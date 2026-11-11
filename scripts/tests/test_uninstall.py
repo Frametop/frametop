@@ -229,6 +229,8 @@ class Uninstall(unittest.TestCase):
                 r = self.bash(f'PATH="$HOME/bin:$PATH"; other_boxes {keep_rel} {keep_dev}')
                 self.assertEqual(sorted(r.stdout.split()), want, r.stderr)
 
+    def test_boot_local_pin_history_is_removed(self):
+        self.assertIn('run rm -f "/run/user/$(id -u)/frametop-pin-proof"', SCRIPT.read_text())
 
 if __name__ == "__main__":
     unittest.main()

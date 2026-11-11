@@ -17,7 +17,7 @@ def snapshot(**changes):
 
 
 class Watch(unittest.TestCase):
-    def run_watch(self, samples, *, pauses=None, query_ms=0):
+    def run_watch(self, samples, *, pauses=None, query_ms=0, trusted_generation=None):
         samples = iter(samples)
         publications = []
         clock = [1000, 1000]
@@ -42,13 +42,21 @@ class Watch(unittest.TestCase):
                   patch.object(pin_lock, "publish", side_effect=lambda permit, stamp: publications.append(permit)),
                   patch.object(pin_lock.steamui, "evaluate", side_effect=evaluate),
                   patch.object(pin_lock.signal, "signal"), patch.object(pin_lock.time, "sleep", sleep)):
+                if trusted_generation is not None:
+                    pin_lock.save_proof(trusted_generation, tuple(clock))
                 with self.assertRaises(StopIteration):
                     pin_lock.watch()
+                self.last_proof = pin_lock.load_proof(tuple(clock))
         return publications
 
-    def test_fresh_initialized_inactive_start_does_not_require_lock_cycle(self):
+    def test_cold_start_inactive_flags_cannot_precede_initial_pin(self):
         states = self.run_watch([snapshot(), snapshot(active=True, mandatory=True), snapshot()])
-        self.assertEqual(states, [False, True, False, True, False])
+        self.assertEqual(states, [False, False, False, True, False])
+
+    def test_delayed_boot_prompt_never_leases_during_loaded_inactive_window(self):
+        states = self.run_watch([snapshot()] * 30 + [snapshot(active=True, mandatory=True), snapshot()])
+        self.assertFalse(any(states[:-2]))
+        self.assertEqual(states[-2:], [True, False])
 
     def test_unknown_and_reset_revoke_access(self):
         for failure in (None, snapshot(resetting=True), pin_lock.steamui.SteamUnreachable("test")):
@@ -63,17 +71,17 @@ class Watch(unittest.TestCase):
                                           snapshot(configured=False, mandatory=True)])
         self.assertEqual(states, [False, False, True, False, False, False])
 
-    def test_scheduling_gap_denies_before_fresh_query_recovers(self):
+    def test_scheduling_gap_discards_authentication(self):
         states = self.run_watch(
             [snapshot(active=True, mandatory=True), snapshot(), snapshot()],
             pauses=[(150, 150), (800, 800)])
-        self.assertEqual(states, [False, False, True, False, True, False])
+        self.assertEqual(states, [False, False, True, False, False, False])
 
     def test_suspend_discards_unexpired_unlock(self):
         states = self.run_watch(
             [snapshot(active=True, mandatory=True), snapshot(), snapshot()],
             pauses=[(150, 150), (300, 150)])
-        self.assertEqual(states, [False, False, True, False, True, False])
+        self.assertEqual(states, [False, False, True, False, False, False])
 
     def test_slow_response_cannot_establish_unlock_proof(self):
         states = self.run_watch(
@@ -88,11 +96,11 @@ class Watch(unittest.TestCase):
         states = self.run_watch([None] * 20)
         self.assertFalse(any(states))
 
-    def test_failed_observation_denies_then_recovers_from_fresh_inactive_state(self):
+    def test_failed_observation_requires_new_mandatory_cycle(self):
         states = self.run_watch([snapshot(active=True, mandatory=True), snapshot(),
                                  pin_lock.steamui.SteamUnreachable("test"), snapshot(), snapshot(),
                                  snapshot(active=True, mandatory=True), snapshot()])
-        self.assertEqual(states, [False, False, True, False, True, True, False, True, False])
+        self.assertEqual(states, [False, False, True, False, False, False, False, True, False])
 
     def test_ui_restart_uses_current_snapshot_instead_of_old_unlock(self):
         states = self.run_watch([snapshot(active=True, mandatory=True), snapshot(),
@@ -101,9 +109,35 @@ class Watch(unittest.TestCase):
                                  snapshot(generation=2000)])
         self.assertEqual(states, [False, False, True, False, False, False, True, False])
 
-    def test_uninitialized_then_loaded_settings_recovers_without_lock_cycle(self):
+    def test_loaded_settings_alone_do_not_establish_authentication(self):
         states = self.run_watch([None, {}, snapshot()])
-        self.assertEqual(states, [False, False, False, True, False])
+        self.assertEqual(states, [False, False, False, False, False])
+
+    def test_warm_start_uses_saved_proof_and_fresh_inactive_query(self):
+        self.assertEqual(self.run_watch([snapshot()], trusted_generation=1000), [False, True, False])
+
+    def test_warm_start_cannot_restore_proof_in_new_ui(self):
+        self.assertFalse(any(self.run_watch([snapshot(generation=2000)], trusted_generation=1000)))
+
+    def test_warm_start_proof_cannot_override_locked_or_failed_query(self):
+        self.assertEqual(self.run_watch([snapshot(active=True, mandatory=True)], trusted_generation=1000),
+                         [False, False, False])
+        self.assertIsNone(self.last_proof)
+        for value in (None, pin_lock.steamui.SteamUnreachable("test")):
+            self.assertFalse(any(self.run_watch([value, snapshot()], trusted_generation=1000)))
+            self.assertIsNone(self.last_proof)
+
+    def test_stale_response_cannot_restore_warm_start_proof(self):
+        self.assertFalse(any(self.run_watch([snapshot()], trusted_generation=1000, query_ms=800)))
+
+    def test_observed_cycle_saves_proof_for_next_guard_start(self):
+        self.run_watch([snapshot(active=True, mandatory=True), snapshot()])
+        self.assertEqual(self.last_proof, 1000)
+        self.assertEqual(self.run_watch([snapshot()], trusted_generation=self.last_proof), [False, True, False])
+
+    def test_no_pin_start_does_not_create_authentication_evidence(self):
+        self.assertEqual(self.run_watch([snapshot(configured=False)]), [False, True, False])
+        self.assertIsNone(self.last_proof)
 
     def test_atomic_private_publication(self):
         with tempfile.TemporaryDirectory(prefix="ft-pin-publish-") as folder:

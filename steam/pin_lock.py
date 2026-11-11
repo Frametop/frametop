@@ -1,9 +1,8 @@
 """Passive Steam PIN observer: diagnostic or opt-in access leases with --watch.
 
-Accept an inactive lock only in a fresh, well-formed snapshot with loaded PIN
-settings and no reset or inconsistent mandatory prompt. Do not require an earlier
-lock cycle. On a cold boot the first lease can come about a second before Steam's
-PIN screen (docs/steam-pin-lock.md).
+Inactive flags precede Steam's initial PIN screen: a new UI session must first
+show and dismiss a mandatory lock. Private boot/UI/suspend-bound evidence permits
+warm observer restarts, but never substitutes for a fresh current-state query.
 Never fetch the settings object over CDP: it can contain the user's PIN.
 Steam alone controls locking and authentication; this module never requests either.
 """
@@ -13,6 +12,7 @@ import math
 import fcntl
 import os
 import signal
+import stat
 import sys
 import tempfile
 import time
@@ -46,17 +46,64 @@ SNAPSHOT = """(() => {
     };
 })()"""
 
-def publish(permit, stamp):
-    """Atomic, private, boot-local state; request time, not response time, dates proof."""
-    path = ft_pinlock.STATE
+def atomic_text(path, text):
     fd, temporary = tempfile.mkstemp(prefix=".frametop-pin-", dir=path.parent)
     try:
         with os.fdopen(fd, "w") as output:
-            output.write(f"FTPIN1 {int(permit)} {stamp[0]} {stamp[1]} {os.getpid()}\n")
+            output.write(text)
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def publish(permit, stamp):
+    """Atomic, private, boot-local state; request time dates the access lease."""
+    atomic_text(ft_pinlock.STATE, f"FTPIN1 {int(permit)} {stamp[0]} {stamp[1]} {os.getpid()}\n")
+
+
+def proof_path():
+    return ft_pinlock.STATE.with_name("frametop-pin-proof")
+
+
+def boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def forget_proof():
+    proof_path().unlink(missing_ok=True)
+
+
+def save_proof(generation, stamp):
+    """Historical observation, NOT an access lease; valid only with a fresh query."""
+    atomic_text(proof_path(), json.dumps(dict(version=1, generation=generation,
+                                             boot_id=boot_id(), boot=stamp[0], mono=stamp[1])) + "\n")
+
+
+def load_proof(stamp):
+    """Restore only same-boot evidence that has not crossed a suspend."""
+    try:
+        fd = os.open(proof_path(), os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or
+                    info.st_mode & 0o077 or not 0 < info.st_size < 256):
+                return None
+            record = json.loads(os.read(fd, 256).decode("ascii"))
+        finally:
+            os.close(fd)
+        if (not isinstance(record, dict) or set(record) !=
+                {"version", "generation", "boot_id", "boot", "mono"} or
+                type(record["version"]) is not int or record["version"] != 1 or
+                record["boot_id"] != boot_id() or
+                type(record["generation"]) not in (int, float) or
+                not math.isfinite(record["generation"]) or record["generation"] <= 0 or
+                any(type(record[k]) is not int or record[k] < 0 for k in ("boot", "mono"))):
+            return None
+        b, m = stamp[0] - record["boot"], stamp[1] - record["mono"]
+        return record["generation"] if b >= 0 and m >= 0 and abs(b - m) < 50 else None
+    except (OSError, ValueError, UnicodeError):
+        return None
 
 
 def valid_snapshot(snapshot):
@@ -77,9 +124,9 @@ def watch():
     except BlockingIOError:
         os.close(fd)
         return
-    observer = Observer()
     previous = None
     last = ft_pinlock.clocks()
+    observer = Observer(load_proof(last))
     publish(False, last)
     def stop(_sig, _frame):
         raise SystemExit
@@ -88,9 +135,10 @@ def watch():
     try:
         while True:
             stamp = ft_pinlock.clocks()
-            # Deny after a scheduling gap/suspend, then require a fresh Steam query.
+            # A gap can conceal a wake-time PIN transition: discard historical proof.
             if not ft_pinlock.fresh(*last, *stamp):
                 observer.invalidate("observation-gap-or-suspend")
+                forget_proof()
                 publish(False, stamp)
             last = stamp
             try:
@@ -100,10 +148,15 @@ def watch():
                     observer.invalidate("stale-steam-response")
                     state = "unknown"
                 permit = state == "unlocked"
+                if permit and observer.authenticated:
+                    save_proof(observer.generation, stamp)
+                else:
+                    forget_proof()
                 publish(permit, stamp)
                 reason = observer.reason
             except (steamui.SteamUnreachable, OSError, ValueError, KeyError, TypeError):
                 observer.invalidate("steam-query-failed")
+                forget_proof()
                 state = "unknown"
                 reason = observer.reason
                 publish(False, ft_pinlock.clocks())
@@ -119,28 +172,48 @@ def watch():
 
 
 class Observer:
-    """Classify explicit current Steam state; never reuse a previous unlock."""
+    """Require observed mandatory authentication in each new Steam UI session."""
 
-    def __init__(self):
+    def __init__(self, trusted_generation=None):
         self.invalidate()
+        self.generation = trusted_generation
+        self.authenticated = trusted_generation is not None
 
     def invalidate(self, reason="awaiting-steam-state"):
+        self.generation = None
+        self.authenticated = False
+        self.saw_mandatory_lock = False
         self.reason = reason
 
     def sample(self, snapshot):
         if not valid_snapshot(snapshot):
             self.invalidate("invalid-steam-snapshot")
             return "unknown"
+        if snapshot["generation"] != self.generation:
+            self.invalidate("awaiting-mandatory-lock")
+            self.generation = snapshot["generation"]
         if snapshot["resetting"]:
-            self.reason = "pin-reset-in-progress"
+            self.invalidate("pin-reset-in-progress")
             return "unknown"
         if snapshot["mandatory"] and not snapshot["active"]:
             self.invalidate("inconsistent-lock-flags")
             return "unknown"
         if snapshot["active"]:
+            self.authenticated = False
+            self.saw_mandatory_lock = snapshot["configured"] and (self.saw_mandatory_lock or snapshot["mandatory"])
             self.reason = "steam-locked" if snapshot["mandatory"] else "cancellable-steam-prompt"
             return "locked"
-        self.reason = "steam-unlocked" if snapshot["configured"] else "steam-pin-disabled"
+        if not snapshot["configured"]:
+            self.authenticated = self.saw_mandatory_lock = False
+            self.reason = "steam-pin-disabled"
+            return "unlocked"
+        if self.saw_mandatory_lock:
+            self.authenticated = True
+            self.saw_mandatory_lock = False
+        if not self.authenticated:
+            self.reason = "awaiting-mandatory-lock"
+            return "unknown"
+        self.reason = "verified-steam-session"
         return "unlocked"
 
 

@@ -4,7 +4,7 @@
 // too, keeps its place in a frame at the held panel's spot that faces the head and stays level (Frame).
 // So the set turns about you as that spot goes round you, rises and sinks with it, and comes nearer or
 // goes away with it, and nothing in it tilts or rolls, however the hand turns. The 3D mouse's carry-all
-// (vr.cpp: CarryFollow) moves the others with the head instead.
+// (vrcarry.cpp: CarryFollow) moves the others with the head instead.
 //   M is any type with a float m[3][4] (vr::HmdMatrix34_t in vrlayoutgrab.cpp). Header only, no OpenVR, so
 // its test runs anywhere (screens/tests/layoutgrab-test.cpp).
 #pragma once

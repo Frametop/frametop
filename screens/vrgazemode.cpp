@@ -18,10 +18,10 @@ struct {
     int fd = -1;
     int64_t askedMs = INT64_MIN / 2, heardMs = INT64_MIN / 2;
     bool on = false;
-} g_mode;
+} g_gazeMode;
 
 bool Open() {
-    if (g_mode.fd >= 0) return true;
+    if (g_gazeMode.fd >= 0) return true;
     const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return false;
     sockaddr_un me{};
@@ -30,7 +30,7 @@ bool Open() {
         close(fd);
         return false;
     }
-    g_mode.fd = fd;
+    g_gazeMode.fd = fd;
     return true;
 }
 
@@ -41,17 +41,17 @@ bool GazeModeOn() {
     if (Open()) {
         char buf[64];
         ssize_t n;
-        while ((n = recv(g_mode.fd, buf, sizeof buf - 1, MSG_DONTWAIT)) > 0) {
+        while ((n = recv(g_gazeMode.fd, buf, sizeof buf - 1, MSG_DONTWAIT)) > 0) {
             buf[n] = 0;
-            if (std::strncmp(buf, "ok ", 3) == 0) g_mode.on = std::strncmp(buf + 3, "on", 2) == 0, g_mode.heardMs = now;
+            if (std::strncmp(buf, "ok ", 3) == 0) g_gazeMode.on = std::strncmp(buf + 3, "on", 2) == 0, g_gazeMode.heardMs = now;
         }
-        if (now - g_mode.askedMs >= kAskMs) {
-            g_mode.askedMs = now;
+        if (now - g_gazeMode.askedMs >= kAskMs) {
+            g_gazeMode.askedMs = now;
             static const char kAsk[] = "gaze ?";
-            ft_sock_send(g_mode.fd, FT_SOCK_POINTER_HELPER, kAsk, sizeof kAsk - 1, MSG_DONTWAIT);
+            ft_sock_send(g_gazeMode.fd, FT_SOCK_POINTER_HELPER, kAsk, sizeof kAsk - 1, MSG_DONTWAIT);
         }
     }
-    return g_mode.on && now - g_mode.heardMs < kStaleMs;
+    return g_gazeMode.on && now - g_gazeMode.heardMs < kStaleMs;
 }
 
 }  // namespace ftvr

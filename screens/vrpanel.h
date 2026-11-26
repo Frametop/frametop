@@ -35,6 +35,9 @@ namespace palmmenu {
 class PalmMenu;
 }
 
+namespace universefix { enum class Kind; }   // universefix.h
+namespace ftscene { enum class Kind; }      // ../conf/vrscene.h
+
 namespace ftvr {
 
 using Mat = vr::HmdMatrix34_t;
@@ -462,6 +465,59 @@ void SpinForget(int i);      // out of the lazy susan's turn, where it is
 bool HeldElsewhere(const Screen &s, int i);
 bool StepOnItsWay(Screen &s, int i, const Mat &step);
 void StepPlaces(const Mat &step, const recentre::Stood *reset = nullptr);   // a reset: everything went, and you stand there
+
+// ---------------------------------------------------------------- vr.cpp's, for vrcarry.cpp
+
+extern handinput::HandInput g_handInput;   // near hand input (UpdateHandInput)
+void SendPointer(const std::string &msg);   // to the pointer helper
+// The ray device dev carries a panel by: from the eye, through the cursor (a hand ray: the laser itself).
+bool CarryRay(vr::TrackedDeviceIndex_t dev, double eye[3], double dir[3]);
+Mat RayMat(const double eye[3], const double dir[3]);   // that ray as a laser's pose
+// Where a laser meets the screen's surface: u along it (along the arc when curved), v up, metres from
+// its centre, and how far along the laser.
+bool RayOnSurface(const Screen &s, const Mat &p, const Mat &laser, double *u, double *v, double *dist = nullptr);
+bool LevelledPose(const Mat &p, const Mat &pivotLocal, Mat *out);   // p with its roll undone about pivotLocal
+void CarrySet(Screen &s, const Mat &l);   // the carried panel put at l, the carry kept on from there
+void Push(Screen &s, double notches);     // the wheel: away from the head, or nearer
+void FinishDrag(Screen &s, int index);    // let go (pinned to an armed wrist, docked)
+void ForgetIfPlacedFar(int i, Screen &s);
+
+// ---------------------------------------------------------------- vr.cpp's, for vrcommand.cpp
+
+extern Mode g_mode;               // when the panels show (MODE)
+extern Lasers g_lasers;           // when controllers' lasers work the panels (LASERS)
+extern unsigned g_switchGen;      // bumped when the hide/show switch's meaning changes
+extern double g_wristAngle;       // a pinned panel shows while you see its front within this
+extern double g_gestureAngle;     // gesture mode: look within this of the controller
+extern std::string g_gestureHand; // ...that hand's
+extern ftscene::Kind g_scene;     // what SteamVR's scene app is
+extern barhit::Style g_barPreview;   // the grab bar's preview and outline
+extern bool g_catcherShown;       // the catcher panel is up
+extern bool g_carryTurnOn;        // the helper told "carry turn on"
+const char *ModeName();
+const char *LasersName();
+const char *DragName(Drag d);
+const char *HandName(vr::TrackedDeviceIndex_t i);
+vr::TrackedDeviceIndex_t HandDevice(const char *hand);   // "left" / "right"
+void UpdateLasers();
+void Pin(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &rel);
+bool PinAt(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &p);
+Mat HeadRel(const Screen &s);
+uint64_t ReadUniverse();                       // SteamVR's universe, read now
+universefix::Kind UniverseKind(uint64_t id);
+bool SteamInFront();
+bool PadMine();
+void SteamVRSays(bool pad, uint32_t app, bool mine);   // ft-dashpatch's word: Gamepad mode, a theater game
+void GamepadPillReadout(char *reply, int size);
+void SpinToFront(int i);   // typing goes to panel i, as after a spin to it
+// ft_vr_command's handlers that live beside their state in vr.cpp
+void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size);
+void HandFeatureCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size);
+void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size);
+void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size);   // floating windows
+void SpinCommand(const char *arg, char *reply, int size);                                          // the lazy susan
+void ShiftCommand(vrcmd::Verb verb, const vrcmd::Cmd &c, char *reply, int size);                   // the room's shift
+void RefreshPoses();   // this moment's poses, before a command reads them
 
 // ---------------------------------------------------------------- vr.cpp's, for the recentre
 

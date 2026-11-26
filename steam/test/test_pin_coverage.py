@@ -7,8 +7,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class Coverage(unittest.TestCase):
     def test_compositor_show_calls_go_through_gate(self):
-        for part in ("screens/vrgsapps.cpp", "screens/vrtiles.cpp", "screens/vrcarry.cpp", "screens/vrcommand.cpp"):   # (vr.cpp's other parts: PinShow only)
-            self.assertNotIn("ShowOverlay(", (ROOT / part).read_text(), part)
+        # vr.cpp's other parts show through PinShow only. vrsteamfollow.cpp's Steam popups are the
+        # one exception: Place() shows one only while ft_pin_allowed() (checked below).
+        parts = sorted(p for p in (ROOT / "screens").glob("vr*.cpp") if p.name not in ("vr.cpp", "vrsteamfollow.cpp"))
+        self.assertGreater(len(parts), 10, "screens/vr*.cpp: vr.cpp's parts not found")
+        for part in parts:
+            self.assertNotIn("ShowOverlay(", part.read_text(), part.name)
+        follow = (ROOT / "screens/vrsteamfollow.cpp").read_text()
+        self.assertEqual(follow.count("ShowOverlay("), 1, "vrsteamfollow.cpp: a new raw ShowOverlay")
+        self.assertIn("!ft_pin_allowed()) return false;", follow)
         source = (ROOT / "screens/vr.cpp").read_text()
         raw = [line.strip() for line in source.splitlines() if "->ShowOverlay(" in line]
         self.assertEqual(len(raw), 2, "New overlays must use PinShow, not raw ShowOverlay")

@@ -125,6 +125,7 @@
 #include "vr.h"
 #include "vrpanel.h"
 #include "vrcarry.h"
+#include "vrcommand.h"
 #include "../hands/include/fh_events.h"
 
 #include "handcut.h"

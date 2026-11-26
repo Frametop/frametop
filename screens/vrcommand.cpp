@@ -3,12 +3,13 @@
 // and visibility groups are here; the others live beside the state they change (the tiles'
 // TileCommand, the recentre's RecentreCommand, and vr.cpp's lazy susan, room shift, hands, pointer
 // helper's words and floating windows). The handlers change the panels through vrpanel.h.
-#include "vrpanel.h"
+#include "vrcommand.h"
 #include "vrcarry.h"
 #include "universefix.h"
 #include "../conf/ft_conf.h"
 #include "../conf/vrscene.h"  // after openvr.h (vrpanel.h): ftscene::Name
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

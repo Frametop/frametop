@@ -3,18 +3,21 @@
 // takes every other panel along. While it lasts the keyboard steers it (ft_vr_carry_key): Tab goes to
 // the next panel, Enter or a click lets go, Esc or Backspace puts everything back (CarryUndoAll), and
 // Space levels it, faces it to you on a double tap, or, held, locks it to your head. The wheel pushes it
-// (CarryWheel, ft_vr_carry_wheel). What vr.cpp's tick and keys, the panels' events and the commands
-// (vrcommand.cpp) use of it is in vrpanel.h.
+// (CarryWheel, ft_vr_carry_wheel). What vr.cpp and the commands (vrcommand.cpp) use of it is in
+// vrcarry.h (the panels' events' ModCarry, CarryScroll and CarryClick in vrpanel.h); what it uses of
+// vr.cpp is in vrpanel.h.
 #include "vrpanel.h"
 #include "vrcarry.h"
 
 #include <linux/input-event-codes.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <set>
+#include <vector>
 
 namespace ftvr {
 
@@ -25,7 +28,7 @@ namespace ftvr {
 // head follow does with no leash ("follow carry on"), which carries the cursor and so the carried panel;
 // Ctrl's plane and Alt's centre move with the frame too. Panels held otherwise meanwhile stay where they
 // are taken (their place in the frame from there). It ends with the carry, or the next tap.
-struct CarryFollow {
+static struct CarryFollow {
     bool on = false;
     Mat frame{};                  // the frame last tick
     std::map<int, Mat> rel;       // panel -> its pose in the frame
@@ -135,7 +138,7 @@ static void CarrySpaceHold() {
 static bool CarryTake(Screen &s, int i, vr::TrackedDeviceIndex_t dev);
 static void NoteCarryUndo();
 constexpr int64_t kCarryPendingMs = 3000, kCarryPendingSettleMs = 250;
-struct {
+static struct {
     int panel = -1;
     int64_t until = 0;
 } g_carryPending;

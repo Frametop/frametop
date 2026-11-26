@@ -129,7 +129,7 @@ int ft_vr_mouse_panel(void);
 bool ft_vr_held_wheel(int notches, void (*handle)(const struct ft_event *, void *), void *data);
 // Dictation's notice (vrvoice.cpp): "listen hold|toggle|command LEVEL", "typing" or "off", from ft-voiced.
 void ft_vr_voice(const char *words);
-// A command from the control socket (@ft_screens); writes the reply (see vr.cpp).
+// A command from the control socket (@ft_screens); writes the reply (see vrcommand.cpp).
 void ft_vr_command(const char *command, char *reply, int reply_size);
 
 #ifdef __cplusplus

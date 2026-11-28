@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""ft-camrec: record the Arcturus colour cameras from Frametop, without the camera app.
+
+  ft-camrec toggle              start a recording, or stop the one going (for a button)
+  ft-camrec start | stop
+  ft-camrec status              recording or not, what is still being saved, and the cameras' size
+  ft-camrec fullsize [on|off] [--now]   SteamVR's colour cameras at full size (camsize.py)
+  ft-camrec save DIR            save a recording's folder again, after a save that failed
+
+A recording is both eyes at the cameras' full size and rate with the headset's microphone, in
+~/Videos/Frametop/camera-STAMP.mp4 (camrec/README.md). It needs the headset worn with Room View
+in colour, the cameras' full size on, and ft-camgrab's capabilities (camrec/install.sh, once).
+Starting and stopping return at once; a sound in the headset says when each took.
+"""
+import os
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+import camsize  # noqa: E402
+import recording  # noqa: E402
+import tell  # noqa: E402
+import units  # noqa: E402
+
+VIDEOS = os.path.expanduser("~/Videos/Frametop")
+ROOM = 4 << 30   # free space a recording starts with: about five minutes, with its save
+
+
+def start():
+    if units.active(units.RECORD_UNIT):
+        return tell.say("A recording is going already.", "error") or 1
+    os.makedirs(VIDEOS, exist_ok=True)
+    if shutil.disk_usage(VIDEOS).free < ROOM:
+        return tell.say("Not recording: under 4 GB free for videos.", "error", problem=True) or 1
+    folder = os.path.join(VIDEOS, ".camera-" + time.strftime("%Y%m%d-%H%M%S"))
+    problem = units.start(units.RECORD_UNIT, "Frametop camera recording",
+                          [sys.executable, os.path.join(HERE, "recording.py"), folder],
+                          ["KillMode=mixed", "TimeoutStopSec=20"])
+    if problem:
+        return tell.say(f"The recording didn't start ({problem}).", "error", problem=True) or 1
+    return 0
+
+
+def stop():
+    if not units.active(units.RECORD_UNIT):
+        print("not recording")
+        return 1
+    problem = units.interrupt(units.RECORD_UNIT)
+    if problem:
+        return tell.say(f"The recording couldn't be stopped ({problem}).", "error", problem=True) or 1
+    return 0
+
+
+def status():
+    if units.active(units.RECORD_UNIT):
+        try:
+            with open(recording.MARK) as f:
+                folder = f.read().strip()
+            since = time.time() - os.path.getmtime(os.path.join(folder, "started"))
+            print(f"recording for {int(since) // 60}:{int(since) % 60:02d} ({recording.used(folder) / 1e9:.1f} GB)")
+        except OSError:
+            print("recording: starting or stopping")
+    else:
+        print("not recording")
+    for unit in units.saving():
+        print(f"saving {unit.removeprefix(units.SAVE_PREFIX).removesuffix('.service')}")
+    try:
+        left = [e.path for e in os.scandir(VIDEOS) if e.name.startswith(".camera-") and e.is_dir()
+                and e.name[1:] not in " ".join(units.saving()) and os.path.exists(os.path.join(e.path, "finished"))]
+    except OSError:
+        left = []
+    for folder in left:
+        print(f"not saved: {folder} (ft-camrec save {folder})")
+    return camsize.main(["status"])
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    if cmd == "toggle" and len(argv) == 1:
+        return stop() if units.active(units.RECORD_UNIT) else start()
+    if cmd in ("start", "stop", "status") and len(argv) == 1:
+        return {"start": start, "stop": stop, "status": status}[cmd]()
+    if cmd == "fullsize":
+        return camsize.main(argv[1:] or ["status"])
+    if cmd == "save" and len(argv) == 2:
+        return os.execv(sys.executable, [sys.executable, os.path.join(HERE, "saving.py"), argv[1]])
+    print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

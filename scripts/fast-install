@@ -74,6 +74,9 @@ MODELFILE = 'avatar/modelfile.cpp'   # the model file's reader, built into ft-ha
 # ft-avatars, built beside ft-handview: it wears its hands, and draws a shared room's people
 AVATARS = ('avatar/bodyfile.cpp', 'avatar/pose', 'avatar/view', 'avatar/face', 'avatar/room', 'avatar/abstract')
 ROOM_CLIENT = ('avatar/room/client.cpp', 'avatar/room/people.cpp')   # a room's people as ft-together tells them, built into ft-roomvoice too
+# ft-camgrab borrows SteamVR's camera buffers with ft-camd's code, and encodes with ft-together's
+CAMGRAB_READS = ('hands/camd/tp.c', 'hands/camd/tp.h', 'hands/camd/xrcams.c', 'hands/camd/xrcams.h',
+                 'together/media/irisenc.cpp', 'together/media/irisenc.h')
 HANDS_API = 'hands/include'   # ft-hands' event and gesture structs, which its readers include
 COMPONENTS = {
     'screens': ((HANDS_API, 'frunner/ft-spotpanel.cpp', 'frunner/reserve.h', MODELFILE, *AVATARS, OPENVR, STB, OBJS),
@@ -90,6 +93,7 @@ COMPONENTS = {
     'voice': ((), ('bin/whisper-server',)),
     'hands': ((), ('ft-hands', 'ft-camd')),
     'hands/rec': ((OPENVR, STB), ('ft-handpanel',)),
+    'camrec': ((*CAMGRAB_READS,), ('ft-camgrab',)),
     'avatar': ((MODELDEPS, STB), ('ft-model-import',)),
     # msquic is fetched at the commit together/build.sh pins, and stays built in the stage
     'together': ((*ROOM_CLIENT, MODELFILE, OPENVR), ('ft-together', 'ft-sharepanel', 'ft-peerpanel', 'ft-roomvoice', 'ft-roompoints', 'libmsquic.so.2')),
@@ -105,6 +109,9 @@ INSTALLED = {
     'hands/build/ft-camd': (('hands/camd',), True,
                             'hand tracking held back: a new ft-camd needs file capabilities '
                             '(hands/run.sh caps, sudo), so test it with the full build'),
+    'camrec/build/ft-camgrab': (('camrec/grab', *CAMGRAB_READS), False,
+                                'camrec/install.sh from the live tree (sudo: a new ft-camgrab needs '
+                                'its file capabilities)'),
     'gaze/tracker/build/ft-eyegrab': (('gaze/tracker/ft-eyegrab.c',), False,
                                       'gaze/tracker/install.sh install from the live tree (sudo: it '
                                       'runs as root, from a copy under /etc)'),

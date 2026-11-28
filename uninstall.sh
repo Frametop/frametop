@@ -13,7 +13,8 @@
 #      Frametop's Native Desktop entry, services, SteamVR driver, menu entries, and system files
 #      (our eye tracker's frame grabber, NPU hand tracking's ft-npud, which it stops, and the Bluetooth
 #      fixes, with sudo) are removed, and so
-#      are the file capabilities of hand tracking's camera broker (ft-camd, with sudo). The
+#      are the file capabilities of hand tracking's camera broker and the camera recorder's
+#      grabber (ft-camd and ft-camgrab, with sudo). The
 #      tracking cameras go back to SteamVR's own mode if 60 fps hand tracking changed it. What
 #      runs now keeps running until you restart the headset.
 #   2. After the restart, run it again. It deletes the code (~/frametop, or the releases in
@@ -187,6 +188,8 @@ main() {
   repo=$(find_repo)
   camd=$repo/hands/build/ft-camd
   camd_caps=$(getcap "$camd" 2>/dev/null || true)
+  camgrab=$repo/camrec/build/ft-camgrab
+  camgrab_caps=$(getcap "$camgrab" 2>/dev/null || true)
 
   # Step 1: what makes Frametop start. Nothing here stops a running program.
   [ -f "$override" ] && grep -q 'Frametop' "$override" || override=
@@ -199,6 +202,10 @@ main() {
   grep -qF "$bashrc_mark" "$HOME/.bashrc" 2>/dev/null && bashrc_lines=1
   [ -f "$eye_rate" ] && [ -f "$repo/gaze/eye-rate.py" ] || eye_rate=
   [ -f "$dash_debugger" ] && [ -f "$repo/pointer/dashpatch/ft-dashpatch.py" ] || dash_debugger=
+  # The colour cameras' full size, if Frametop turned it on (camrec/camsize.py keeps what was there before).
+  cam_size=
+  [ -f "$HOME/.config/frametop/camsize.json" ] && [ -f "$repo/camrec/camsize.py" ] &&
+    python3 "$repo/camrec/camsize.py" status --json 2>/dev/null | grep -q '"on": true' && cam_size=1
   hands_rate=$(hands_rate_state "$repo")
   if [ "$hands_rate" = manual ]; then
     hands_rate=
@@ -208,10 +215,10 @@ main() {
     echo "  then restart SteamVR." >&2
   fi
   exists "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit" "$npu_tree" && sys=1
-  said sudo "$([ "$sys" = 1 ] || [ -n "$camd_caps" ] && echo yes || echo no)"
+  said sudo "$([ "$sys" = 1 ] || [ -n "$camd_caps$camgrab_caps" ] && echo yes || echo no)"
 
   if [ -n "$override" ] || [ -n "$native_copy" ] || [ ${#units[@]} -gt 0 ] || [ ${#entries[@]} -gt 0 ] ||
-     [ -d "$driver" ] || [ -n "$handsctl" ] || [ -n "$cmd_link" ] || [ -n "$ondesktop_link" ] || [ "$bashrc_lines" = 1 ] || [ "$sys" = 1 ] || [ -n "$camd_caps" ] || [ -n "$eye_rate" ] || [ -n "$dash_debugger" ] || [ -n "$hands_rate" ]; then
+     [ -d "$driver" ] || [ -n "$handsctl" ] || [ -n "$cmd_link" ] || [ -n "$ondesktop_link" ] || [ "$bashrc_lines" = 1 ] || [ "$sys" = 1 ] || [ -n "$camd_caps$camgrab_caps" ] || [ -n "$cam_size" ] || [ -n "$eye_rate" ] || [ -n "$dash_debugger" ] || [ -n "$hands_rate" ]; then
     said step1 yes
     step "Step 1 of 2: stop Frametop from starting"
     echo "This removes:"
@@ -227,7 +234,9 @@ main() {
     [ -n "$eye_rate" ] && echo "  - gaze mode's SteamVR setting for 90 fps eye cameras (steamvr.gazeDepEyeToHeadEnable2, or gazeDepEyeToHeadEnable before SteamOS 0.5)"
     [ -n "$dash_debugger" ] && echo "  - SteamVR's dashboard debugger, which the 3D mouse's window moves use (VRWebHelper.DebuggerEnabled)"
     [ -n "$hands_rate" ] && echo "  - 60 fps hand tracking's camera mode in SteamVR's XRServiceSettings.json (the controllers track again after the restart)"
+    [ -n "$cam_size" ] && echo "  - the colour cameras' full size in SteamVR's XRServiceSettings.json (Room View goes back to what it was after the restart)"
     [ -n "$camd_caps" ] && echo "  - the hand camera broker's file capabilities (needs your password)"
+    [ -n "$camgrab_caps" ] && echo "  - the camera recorder's file capabilities (ft-camgrab; needs your password)"
     exists "${eyegrab_files[@]}" && echo "  - our eye tracker's frame grabber (a system service: needs your password)"
     exists "${bt_files[@]}" && echo "  - the Bluetooth fixes (system files: needs your password)"
     exists "$npu_unit" "$npu_tree" && echo "  - NPU hand tracking (ft-npud, a system service: it stops now, and hand tracking goes on with the CPU; needs your password)"
@@ -260,13 +269,15 @@ main() {
       echo "warning: SteamVR's eye camera setting stays on. Turn it off with: python3 $repo/gaze/eye-rate.py off" >&2; }
     [ -n "$dash_debugger" ] && { run python3 -I "$repo/pointer/dashpatch/ft-dashpatch.py" off ||
       echo "warning: SteamVR's dashboard debugger stays on. Turn it off with: python3 -I $repo/pointer/dashpatch/ft-dashpatch.py off" >&2; }
+    [ -n "$cam_size" ] && { run python3 "$repo/camrec/camsize.py" off ||
+      echo "warning: the colour cameras stay at full size. Put it back with: python3 $repo/camrec/camsize.py off" >&2; }
     [ -n "$hands_rate" ] && { run python3 "$repo/hands/handsrate.py" off ||
       echo "warning: the tracking cameras stay in 60 fps hand tracking's mode, where the controllers don't track. Put SteamVR's own back with: python3 $repo/hands/handsrate.py off" >&2; }
     if [ "$sys" = 1 ]; then
       echo "The system files need your password (sudo)."
-      # $1 is ft-camd when it has capabilities to remove, else empty; $2 ft-npud's tree; the system files follow.
+      # $1 is ft-camd when it has capabilities to remove, else empty; $2 ft-npud's tree; $3 ft-camgrab, as $1; the system files follow.
       if ! sudo_ bash -c '
-        camd=$1 npu_tree=$2; shift 2
+        camd=$1 npu_tree=$2 camgrab=$3; shift 3
         for u in frametop-eyegrab steamframe-bt-fixups; do systemctl disable $u.service 2>/dev/null; done
         systemctl disable --now ft-npud.service 2>/dev/null
         rm -f "$@"
@@ -274,14 +285,17 @@ main() {
         rmdir /var/lib/ft-npud /var/lib/ft-npud.prev /var/lib/ft-npud.new 2>/dev/null
         rmdir /etc/frametop /etc/steamframe /etc/systemd/system/bluetooth.service.d 2>/dev/null
         [ -n "$camd" ] && [ -x "$camd" ] && setcap -r "$camd" 2>/dev/null
-        systemctl daemon-reload; true' sys "${camd_caps:+$camd}" "$npu_tree" "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit"; then
+        [ -n "$camgrab" ] && [ -x "$camgrab" ] && setcap -r "$camgrab" 2>/dev/null
+        systemctl daemon-reload; true' sys "${camd_caps:+$camd}" "$npu_tree" "${camgrab_caps:+$camgrab}" "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit"; then
         echo "warning: the system files weren't removed (no password?). Run this again to retry." >&2
         left=1
       fi
-    elif [ -n "$camd_caps" ]; then
-      echo "ft-camd's file capabilities need your password (sudo) to remove."
-      sudo_ setcap -r "$camd" ||
-        { echo "warning: ft-camd keeps its capabilities (no password?). Run this again to retry." >&2; left=1; }
+    elif [ -n "$camd_caps$camgrab_caps" ]; then
+      echo "The file capabilities of ft-camd and ft-camgrab need your password (sudo) to remove."
+      for capped in ${camd_caps:+"$camd"} ${camgrab_caps:+"$camgrab"}; do
+        sudo_ setcap -r "$capped" ||
+          { echo "warning: $(basename "$capped") keeps its capabilities (no password?). Run this again to retry." >&2; left=1; }
+      done
     fi
     [ "$dry" = 1 ] || echo "Frametop no longer starts."
   else

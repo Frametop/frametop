@@ -153,6 +153,8 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      pairing of one of the host's displays -> its id
   ft-layout remote kwin-size N WxH METRES
                                      (ft-screens) the PC resized panel N's window: keep its size
+  ft-layout screen-size N WxH METRES (ft-screens) desktop screen N's edge set its resolution:
+                                     KWin's output gets it, and the layout keeps it and the width
   ft-layout window list HOST         a PC's app windows (its Frametop windows instance: the host's
                                      "windows" port, docs/remote-displays.md)
   ft-layout window apps HOST         the desktop apps it can start
@@ -2421,6 +2423,9 @@ def main(argv):
                 return main([argv[0], "use", name] if name in layout.get("layouts", {}) else [argv[0], "apply"])
         elif cmd == "remote":
             remote_command(argv[2:])
+        elif cmd == "screen-size":
+            import ft_screensize   # (its own module: a desktop screen's edge set its resolution)
+            ft_screensize.command(argv[2:])
         elif cmd == "window":
             import ft_windows   # (its own module: the host's windows API)
             ft_windows.window_command(argv[2:])

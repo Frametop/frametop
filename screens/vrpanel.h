@@ -570,6 +570,14 @@ void UpdatePad();        // each tick: the mode's ends, and its word to the inpu
 bool PadLeave(const char *why);          // "padmode off": false when it wasn't on
 void PadState(char *reply, int size);    // "gamepadpill"'s reply
 
+// ---------------------------------------------------------------- vrdeskedge.cpp's
+
+// A desktop screen held by an edge (sx or sy 0, not a corner) changes its resolution, not its scale.
+bool DesktopEdge(const Screen &s, int sx, int sy);
+// ...that edge to hx, hy (m from its centre, grabbed grabX, grabY off it): stretched to that many pixels.
+void ResizeDesktopEdge(Screen &s, double hx, double hy, double grabX, double grabY, int sx, int sy);
+void SendDesktopSize(const Screen &s);   // let go: KWin's output gets the stretch's pixels, the layout keeps them
+
 // ---------------------------------------------------------------- vrkbspot.cpp's
 
 // dev's laser is on Full Keyboard's panel, before `behind` (an overlay it may also be on). SteamVR's own

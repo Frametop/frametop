@@ -1920,6 +1920,7 @@ void Stretch(Screen &s, int w, int h) {
 }
 
 constexpr long kStretchAnswerTicks = 120;   // about 1.3 s at 90 Hz for ft-floatd's answer to a resize
+constexpr long kDesktopSizeTicks = 90 * 5;     // about 5 s for ft-layout and KWin to resize a desktop screen
 constexpr long kWindowResizeTicks = 90 * 30; // about 30 s for a PC window's stream to come back at its new size
                                              // (a host's streams start one at a time; a later picture still fits)
 
@@ -1928,6 +1929,12 @@ constexpr long kWindowResizeTicks = 90 * 30; // about 30 s for a PC window's str
 void SendStretch(Screen &s) {
     if (s.stretchW <= 0) return;
     if (s.stretchW == PictureW(s) && s.stretchH == PictureH(s)) return Stretch(s, 0, 0);
+    if (s.Desktop()) {
+        // A desktop screen's edge (vrdeskedge.cpp): KWin's output gets the pixels; the stretch stays
+        // till a picture that size comes (ft_vr_screen_present), or goes back after kDesktopSizeTicks.
+        s.stretchUntil = g_tick + kDesktopSizeTicks, s.keepUntil = g_tick + kDesktopSizeTicks + 15;
+        return SendDesktopSize(s);
+    }
     if (s.remote) {
         // A PC window's panel: the window gets the pixels and its stream starts over at that size
         // (ft-layout window resize); the stretch stays till a picture of a new size comes.
@@ -1953,7 +1960,7 @@ void EndDrag(Screen &s) {
     // (a floating window's last resize may be answered after the release: its corner stays kept a while)
     if (s.drag == Drag::Resize) s.keepUntil = g_tick + 45;
     else s.keepX = -1, s.keepY = 1;
-    if (s.drag == Drag::Resize && (s.floating || s.remote)) SendStretch(s);   // (a whole PC display never stretches)
+    if (s.drag == Drag::Resize && (s.floating || s.remote || s.Desktop())) SendStretch(s);   // (a whole PC display never stretches)
     s.drag = Drag::None;
     s.dragDevice = kNone;
     s.barPressMs = -1;   // (a press still waiting on the bar: a command took over, it never moves)
@@ -2502,6 +2509,7 @@ void UpdateDrag(Screen &s, int index) {
     if (!LaserPose(s.dragDevice, &l) || !ScreenPose(s, &p) || !RayOnSurface(s, p, l, &hx, &hy)) return;
     if (s.floating) return ResizeFloat(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
     if (IsWindowPanel(s)) return ResizeWindowPanel(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
+    if (DesktopEdge(s, s.cornerX, s.cornerY)) return ResizeDesktopEdge(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
     ResizeScreen(s, hx - s.grabX, hy - s.grabY);
 }
 
@@ -5663,7 +5671,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                 if (g_handInput.grabPanel(1 - e.side) == e.panel) {   // two hands to one
                     s.dragDevice = kHandHolder[1 - e.side];
                     if (s.drag == Drag::Resize) {
-                        if (s.floating || IsWindowPanel(s)) SendStretch(s);
+                        if (s.floating || IsWindowPanel(s) || s.Desktop()) SendStretch(s);
                         s.drag = Drag::Move;
                     }
                     ApplyAlpha(s);
@@ -5689,6 +5697,8 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                 ResizeFloat(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
             } else if (IsWindowPanel(s)) {   // (new pixels, as the laser's resize: a tile keeps its scale, TileResized)
                 ResizeWindowPanel(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
+            } else if (DesktopEdge(s, c.sx, c.sy)) {   // (its resolution, as the laser's)
+                ResizeDesktopEdge(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
             } else if (c.width > 0) {   // the width, and the centre so the opposite corner stays put
                 s.metres = std::clamp(c.width, kMinWidth, 12.0);
                 vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
@@ -6945,6 +6955,12 @@ bool ft_vr_screen_present(int index, const void *key, const struct ft_dmabuf *b)
                 std::snprintf(m, sizeof m, "%.4f", s.metres);
                 RunLayout({"remote", "kwin-size", std::to_string(index + 1),
                            std::to_string(s.width) + "x" + std::to_string(s.height), m});
+            } else if (s.Desktop() && s.stretchW > 0 && s.drag != Drag::Resize) {
+                // A desktop screen's edge resize answered (vrdeskedge.cpp): its new pixels at the
+                // density it had, the opposite edge kept, and KWin's outputs laid out for the new size.
+                s.keepUntil = std::max(s.keepUntil, g_tick + 1);
+                Stretch(s, 0, 0);
+                ArrangeDesktopSoon();
             } else {
                 ApplyTexelAspect(s);
             }

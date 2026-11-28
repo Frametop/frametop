@@ -1545,13 +1545,12 @@ def tests():
           (len(KB_STARTS), [m for m in typed() if m.startswith("vrkeyboard")]), (1, ["vrkeyboard toggle"]))
     heard()
     from_kb("kbhello 0")
-    check("Full Keyboard's hello: the word back (Steam, nothing shown)", heard(), ["kb 0 0 0"])
+    check("Full Keyboard's hello: the word back (Steam, nothing shown, Steam's own keyboard shut)", heard(), ["kb 0 0 1"])
     check("...and ft-screens hears it's there", [m for m in typed() if m.startswith("fullkb")], ["fullkb 0"])
     check("...logged", [m for m in LOG if m.startswith("Full Keyboard")][-1:], ["Full Keyboard connected"])
     to_relay("keyboard desktop 1")
     time.sleep(0.1)
-    check("typing goes to the desktop, the screens show: it hears at once, and Steam's keyboard stays shut",
-          heard(), ["kb 1 1 1"])
+    check("typing goes to the desktop, the screens show: it hears at once", heard(), ["kb 1 1 1"])
     from_kb("kbhello 1")
     check("a hello always gets the word", heard(), ["kb 1 1 1"])
     check("...and ft-screens hears it's up", [m for m in typed() if m.startswith("fullkb")], ["fullkb 1"])
@@ -1588,7 +1587,7 @@ def tests():
     from_kb(f"kbkey {SHIFT} 1")
     to_relay("keyboard steam 1")
     time.sleep(0.1)
-    check("typing goes to Steam: it hears", heard(), ["kb 0 1 0"])
+    check("typing goes to Steam: it hears", heard(), ["kb 0 1 1"])
     from_kb(f"kbkey {SHIFT} 0")
     from_kb("kbkey 30 1")
     from_kb("kbkey 30 0")
@@ -1638,18 +1637,42 @@ def tests():
     to_relay("kbpanel toggle")
     check("...malformed ones don't go on", heard(), [])
     typed()
-    # Steam's own keyboard stays shut while typing goes to a screen of the desktop, whatever the
-    # Keyboard setting says, and not while a gamescope app's panel has it (ft-screens' seventh word).
-    to_relay("keyboard desktop 1 0 0 0 1")
+    # Full Keyboard is the keyboard in Steam too: Steam's own stays shut wherever typing goes (the
+    # third word), and what Steam asks it for comes from ft-kbhost as "kbsteam 1", opening Full
+    # Keyboard by the Keyboard setting as a text field on the desktop would.
+    to_relay("keyboard steam 1")
     time.sleep(0.1)
-    check("typing goes to an app's panel: Steam's keyboard is Steam's", heard(), ["kb 1 1 0"])
-    to_relay("keyboard desktop 1 0 0 0 0")
-    time.sleep(0.1)
-    check("...and back on a screen of the desktop it stays shut", heard(), ["kb 1 1 1"])
+    heard(), typed()
+    LOG.clear()
+    steam_said = lambda: [m for m in LOG if m.startswith("Steam asked")]
+    from_kb("kbsteam 1")
+    check("Steam asks, a keyboard connected (default setting): no keyboard, and the log says why",
+          ([m for m in typed() if m.startswith("vrkeyboard")], steam_said()),
+          ([], ["Steam asked for a keyboard: not opening Frametop's keyboard: a keyboard is connected (test keyboard), "
+                "and the Keyboard setting opens it only without one"]))
+    vr_keyboard["mode"] = "always"
+    use({})
+    from_kb("kbsteam 1")
+    check("Steam asks, setting always: ft-screens opens it over Steam",
+          [m for m in typed() if m.startswith("vrkeyboard")], ["vrkeyboard show steam"])
+    from_kb("kbsteam 1", other := socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM))
+    check("...not from an address that isn't Full Keyboard's", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    other.close()
+    from_kb("kbsteam 2")
+    from_kb("kbsteam")
+    check("...malformed ones do nothing", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    was_allowed, relay.ft_pinlock.allowed = relay.ft_pinlock.allowed, lambda: False
+    from_kb("kbsteam 1")
+    check("...and nothing opens over Steam's PIN screen", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    relay.ft_pinlock.allowed = was_allowed
+    from_kb("kbsteam 0")
+    check("Steam put its keyboard away: Frametop's stays (the default)", [m for m in typed() if m.startswith("vrkeyboard")], [])
     vr_keyboard["mode"] = "never"
     use({})
     from_kb("kbhello 0")
-    check("the rule never: Steam's keyboard still stays shut over the desktop", heard()[-1:], ["kb 1 1 1"])
+    check("the rule never: Steam's keyboard is Steam's", heard()[-1:], ["kb 0 1 0"])
+    from_kb("kbsteam 1")
+    check("...and an ask opens nothing", [m for m in typed() if m.startswith("vrkeyboard")], [])
     vr_keyboard["mode"] = None
     use({})
     to_relay("keyboard desktop 1")   # ft-screens' word lasts 3 s: say it again for what follows
@@ -1665,7 +1688,7 @@ def tests():
     check("...malformed ones don't", heard(), [])
     pause("on")
     time.sleep(0.1)
-    check("paused: typing to Steam, and not over the screens", heard(), ["kb 0 0 0"])
+    check("paused: typing to Steam, and not over the screens", heard(), ["kb 0 0 1"])
     pause("off")
     # Native Desktop (SteamOS's own, in gamescope), focused, with a French layout: Full Keyboard's
     # typing comes through the relay and goes on the virtual keyboard, as that layout's keys.
@@ -1682,7 +1705,7 @@ def tests():
         heard()
         FOCUS["native"] = True
         from_kb("kbhello 1")
-        check("Native Desktop focused: its typing goes through the relay", heard()[-1:], ["kb 1 1 0"])
+        check("Native Desktop focused: its typing goes through the relay", heard()[-1:], ["kb 1 1 1"])
         typed(), emitted()
         from_kb("kbtext aéê")
         from_kb(f"kbkey {ENTER} 1")
@@ -1705,7 +1728,7 @@ def tests():
         from_kb(f"kbkey {SHIFT} 1")
         FOCUS["native"] = False
         from_kb("kbhello 1")
-        check("focus elsewhere: Steam again", heard()[-1:], ["kb 0 1 0"])
+        check("focus elsewhere: Steam again", heard()[-1:], ["kb 0 1 1"])
         from_kb(f"kbkey {SHIFT} 0")
         time.sleep(0.1)
         check("...a key held from before comes up on the virtual keyboard", emitted(),

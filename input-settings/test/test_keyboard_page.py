@@ -65,7 +65,7 @@ class Page(unittest.TestCase):
         self.engine = engine  # kept: the page lives as long as it
         hint, counted = root.findChild(QObject, "keyedPointers"), root.findChild(QObject, "keyboardsConnected")
         self.assertIsNotNone(hint, "the Keyboard page didn't open")
-        self.assertIsNotNone(root.findChild(QObject, "steamKeyboardHint"), "nothing says Steam keeps its own keyboard")
+        self.assertIsNotNone(root.findChild(QObject, "steamKeyboardHint"), "nothing says it's Steam's keyboard too")
         lines = (ROOT / "input-settings" / "InputPages.qml").read_text().split("\n")
         first = next(i for i, t in enumerate(lines) if "id: keyboardPage" in t) + 1
         last = next(i for i in range(first, len(lines)) if "// ------" in lines[i]) + 1

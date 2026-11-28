@@ -5,8 +5,8 @@ hosted mode, with Frametop as its shell (keyboard/FRAMETOP.md).
   ft-kbhost [--keyboard DIR]
 
 It starts the keyboard on a socket pair and keeps its lease (hosted.py), talks to the input
-relay as Frametop's keyboard always has (relaylink.py), keeps Steam's own keyboard shut while
-typing goes to Frametop's panels (steamhook.py), and decides the rest (host.py).
+relay as Frametop's keyboard always has (relaylink.py), keeps Steam's own keyboard shut and
+takes what Steam asks it for (steamhook.py), and decides the rest (host.py).
 frametop-keyboard.service runs it with SteamVR.
 
 Exits 3 when the user quit the keyboard from its panel, and 4 when its release doesn't speak
@@ -138,10 +138,13 @@ def main():
                     for item in steam.results():
                         if item[0] == "steam" and item[1] != steam_up:
                             steam_up = item[1]
-                            log("Steam's keyboard stays shut while typing goes to Frametop's panels" if steam_up
+                            log("Steam's UI is reachable: Full Keyboard is its keyboard too" if steam_up
                                 else "Steam's UI isn't reachable: its keyboard is left as it is")
                         elif item[0] == "kept":
-                            log(f"kept Steam's keyboard shut ({item[1]}): typing goes to Frametop's panels")
+                            log(f"kept Steam's keyboard shut ({item[1]})")
+                        elif item[0] in ("ask", "done"):
+                            log("Steam asked for a keyboard" if item[0] == "ask" else "Steam put its keyboard away")
+                            host.on_steam(now, item[0])
             now = time.monotonic()
             keyboard.tick(now)
             host.tick(now)

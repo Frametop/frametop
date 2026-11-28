@@ -214,12 +214,15 @@ asking for it). ft-kbhost says "kbhello OPEN" on the control socket every second
 from this user, and gets "kb DESKTOP SURFACE SHUT" back: whether its typing goes through the
 relay (to the Frametop desktop, or to Native Desktop while that has gamescope's focus),
 whether the screens show with Frametop not paused (it may show over them with the dashboard
-closed), and whether Steam's own keyboard stays shut (steam_keyboard_shut: while typing goes
-to a screen of the desktop, a remote display or frunner, so it doesn't come up over them;
-Steam's own text fields, and a game on its panel, keep Steam's keyboard as SteamOS has it, user
-2026-11-28). The relay tells ft-screens "fullkb OPEN", and while that's fresh ft-screens
+closed), and whether Steam's own keyboard stays shut (steam_keyboard_shut: Full Keyboard is
+the keyboard in Steam too, user 2026-11-28, "make it the keyboard across the board", unless
+"vr_keyboard" is "never"). The relay tells ft-screens "fullkb OPEN", and while that's fresh ft-screens
 passes its "vrkeyboard" commands on as "kbpanel show [head|dash POSE] | hide", which the relay
-sends on as "kb show ... | hide". A fingertip on its panel comes from ft-screens as "kbpoke SIDE VERB [x y z]" and goes
+sends on as "kb show ... | hide". What Steam asks its own keyboard for (a text field of
+Steam's, a game, its keyboard button) comes from ft-kbhost as "kbsteam 1", and opens Full
+Keyboard as a text field on the desktop would (the same "vr_keyboard" rule): ft-screens opens it
+("vrkeyboard show steam"), or it opens in place ("kb show") while ft-screens isn't there. "kbsteam
+0" says Steam put its own away, as a text field losing focus. A fingertip on its panel comes from ft-screens as "kbpoke SIDE VERB [x y z]" and goes
 to it as "kb poke SIDE VERB [x y z]", so its keys take hands as our screens do, with no laser.
 Its typing for the desktop comes as "kbkey CODE 0|1" and "kbtext TEXT", only from
 the address that said hello: they go in order with dictation's typing, keys as they are (a held
@@ -1485,7 +1488,6 @@ class Relay:
         self.desktop_until, self.typing_applied = 0.0, None
         self.vr_capture_until, self.vr_bind_retry = 0.0, False
         self.calpanel_until, self.shown_until, self.wheel_until = 0.0, 0.0, 0.0
-        self.app_typing = False  # ft-screens' seventh word: typing goes to a gamescope app's panel
         self.pc_word = "0"  # ft-screens' "keyboard" sixth word: a PC has the typing (pc_typing, pc_keys)
         self.remote_keys = {}  # the rules' "remote_key_bindings" (ft_remote_keys): pressed -> sent
         self.tile_focus_until = 0.0  # ft-screens' "tilefocus 1" or "2": the tiling keys are its until then
@@ -1629,11 +1631,11 @@ class Relay:
                        if n.candidate and n.is_keyboard and n.role == "passthrough" and not n.uinput
                        and (not n.network or (n.typed_at is not None and now - n.typed_at < HOST_KEYBOARD_IN_USE))})
 
-    def steam_keyboard_shut(self, now):
-        """Steam's own keyboard stays shut: typing goes to a screen of the desktop, a remote
-        display or frunner, where Full Keyboard is the keyboard. Not for a game or app on its panel,
-        which may ask Steam for its keyboard itself, and not for Steam's own text fields."""
-        return now < self.desktop_until and not self.app_typing
+    def steam_keyboard_shut(self):
+        """Steam's own keyboard stays shut: Full Keyboard is the keyboard everywhere, Steam's own
+        text fields and games included (user, 2026-11-28: "make it the keyboard across the board").
+        Not with the Keyboard setting on "never": Steam's is then the only one there is."""
+        return self.vr_keyboard_mode() != "never"
 
     def wheel_to(self, notches, hwheel=0):
         """The 3D mouse's wheel to ft-screens, while its laser is on a panel (Pointer.scroll):
@@ -1650,9 +1652,10 @@ class Relay:
             return False  # ft-screens not running, or behind: the joystick then
         return True
 
-    def text_field(self, focused, what="text field focused"):
-        """A text field on the desktop gained or lost keyboard focus (the input method), or a
-        click on a remote display stood in for one (what says which, for the log)."""
+    def text_field(self, focused, what="text field focused", steam=False):
+        """A text field on the desktop gained or lost keyboard focus (the input method), a click
+        on a remote display stood in for one, or Steam asked for its keyboard or put it away
+        (steam; what says which, for the log)."""
         mode = self.vr_keyboard_mode()
         if not focused:
             if not self.rules.get("vr_keyboard_persist", True):
@@ -1660,7 +1663,8 @@ class Relay:
             return
         keyboards = self.physical_keyboards()
         if mode == "always" or (mode == "no_keyboard" and not keyboards):
-            self.vr_keyboard("show")
+            if not self.vr_keyboard("show steam" if steam else "show") and steam:
+                self.kb_tell(time.monotonic(), "kb show")  # no ft-screens to say where: it opens where it is
             why = "asking ft-screens to open Frametop's keyboard"
         elif mode == "no_keyboard":
             why = (f"not opening Frametop's keyboard: a keyboard is connected ({', '.join(keyboards)}), "
@@ -1669,9 +1673,10 @@ class Relay:
             why = f"not opening Frametop's keyboard (Keyboard setting: {mode})"
         # For bug reports (scripts/report.sh): once per decision, again after 30 s.
         now = time.monotonic()
-        if why != self.text_field_said or now - self.text_field_said_at > 30:
-            log(f"{what}: {why}")
-            self.text_field_said, self.text_field_said_at = why, now
+        said = f"{what}: {why}"
+        if said != self.text_field_said or now - self.text_field_said_at > 30:
+            log(said)
+            self.text_field_said, self.text_field_said_at = said, now
 
     def do_action(self, action, value, now, source="mouse"):
         """A mapped mouse or controller button, or key combination (pointer mode only, but
@@ -2540,7 +2545,7 @@ class Relay:
             through = self.target_layout(self.typing_target(now)) is not None
             message = (f"kb {int(through)}"
                        f" {int(now < self.shown_until and not self.pause.paused)}"
-                       f" {int(self.steam_keyboard_shut(now))}")
+                       f" {int(self.steam_keyboard_shut())}")
             if message == self.kb.said:
                 return
             self.kb.said = message
@@ -2580,18 +2585,16 @@ class Relay:
         the sender's address (empty for an unbound one); pid and uid, the sender's, from the kernel."""
         if cmd == "keyboard":
             # From ft-screens (unbound, no reply): where typing goes, repeated every second.
-            # "keyboard desktop|steam 1|0 1|0 1|0 0|1|2|3 0|1": the third word, whether the screens
+            # "keyboard desktop|steam 1|0 1|0 1|0 0|1|2|3": the third word, whether the screens
             # show; the fourth, whether it's paused, the fifth whether the 3D mouse's laser is on a
             # panel so ft-screens takes its wheel, the sixth whether a PC has the typing (pc_typing:
-            # 1 to 3) and its desktop the key combinations the rules give it (pc_keys: 1, 2), the
-            # seventh whether a gamescope app's panel has it (steam_keyboard_shut)
+            # 1 to 3) and its desktop the key combinations the rules give it (pc_keys: 1, 2)
             # (an older ft-screens leaves them out).
             desktop = len(words) > 1 and words[1] == "desktop" and not self.pause.paused
             self.desktop_until = now + 3.0 if desktop else 0.0
             self.shown_until = now + 3.0 if len(words) > 2 and words[2] == "1" else 0.0
             self.wheel_until = now + 3.0 if len(words) > 4 and words[4] == "1" else 0.0
             self.pc_word = words[5] if len(words) > 5 and words[5] in ("1", "2", "3") else "0"
-            self.app_typing = desktop and len(words) > 6 and words[6] == "1"
             if uid == os.getuid():
                 self.pause.screens_seen(pid)  # a desktop started while paused hides too
                 if len(words) > 3 and words[3] in ("0", "1"):
@@ -2763,6 +2766,17 @@ class Relay:
                 pass  # ft-screens not running
             if asked_for and opened == "0":
                 self.vr_keyboard("show")  # the keyboard_toggle that started it (after "fullkb": ft-screens knows it's there)
+            return
+        if cmd == "kbsteam" and words[1:] in (["0"], ["1"]):
+            # From Full Keyboard (ft-kbhost), only the one that said hello: Steam asked its own
+            # keyboard to open (1: a text field of Steam's, a game, its keyboard button), which
+            # stays shut (steam_keyboard_shut), or put it away (0). As a text field on the
+            # desktop: the Keyboard setting decides, and ft-screens says where. Nothing opens
+            # over Steam's PIN screen.
+            if uid != os.getuid() or addr is None or addr != self.kb.addr:
+                return
+            if words[1] == "0" or ft_pinlock.allowed():
+                self.text_field(words[1] == "1", "Steam asked for a keyboard", steam=True)
             return
         if cmd in ("kbkey", "kbtext"):
             # Full Keyboard's typing, while it was told it goes to the desktop: "kbkey CODE

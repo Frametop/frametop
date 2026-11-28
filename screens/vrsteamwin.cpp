@@ -11,8 +11,8 @@
 // window tiled, the dashboard tiles keep no slot for Steam's menu (vrtiles.cpp's Regroup).
 //
 // Steam may tag its windows back itself: each time is logged, and after steamwin::kMaxRetakes in a
-// row it's given back (docs/design.md). Keys aren't sent to them: a click in a text field opens
-// Steam's own keyboard, as in Steam's own overlay (keyboard/FRAMETOP.md). Steam's own panels are
+// row it's given back (docs/design.md). Keys aren't sent to them: a click in a text field has
+// Steam ask for its keyboard, as in Steam's own overlay, and Full Keyboard opens (keyboard/FRAMETOP.md). Steam's own panels are
 // left shown: with a window ours they have no texture (gamescope forwards to one overlay), so they
 // draw nothing, and Steam paints only while its panel counts as visible (alpha 0 = a black tile).
 // Shown, they'd catch the laser in front of the tiles: vrsteamhit.cpp shrinks them to nothing.

@@ -51,14 +51,16 @@ class SteamHookTest(unittest.TestCase):
                 out += hook.results()
         return out
 
-    def test_installs_and_polls_with_whether_typing_is_frametops(self):
-        session = FakeSession([{"kept": 0}, {"kept": 2}])
+    def test_installs_and_polls_with_whether_frametops_keyboard_is_in_service(self):
+        session = FakeSession([{"kept": 0, "ask": False, "done": False}, {"kept": 2, "ask": True, "done": False},
+                               {"kept": 0, "ask": False, "done": True}])
         hook = steamhook.SteamHook(lambda: session, source="(function install(root, leaseMs) {})")
         hook.shut = True
         hook.start()
         try:
-            got = self.results(hook, 2)
-            self.assertEqual(got, [("steam", True), ("kept", 2)])   # a poll that kept nothing says nothing
+            got = self.results(hook, 4)
+            # a poll with nothing kept, asked or done says nothing
+            self.assertEqual(got, [("steam", True), ("kept", 2), ("ask",), ("done",)])
             self.assertEqual(session.seen[0], "((function install(root, leaseMs) {}))(globalThis, 1500)")
             self.assertIn("poll(true)", session.seen[1])
             hook.shut = False

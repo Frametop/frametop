@@ -2,7 +2,8 @@
 //   node keyboard/test/steamhook-test.js keyboard/host/steamhook.js
 // Steam's parts are stand-ins with the names the hook reaches for: SteamUIStore's windows and
 // their VirtualKeyboardManager (its show on the prototype, as Steam's is, and whether it's up
-// in m_bIsVirtualKeyboardShowing), and each window's document for the user's presses.
+// in m_bIsVirtualKeyboardShowing), and each window's document for the user's presses and the
+// focused element.
 "use strict";
 const fs = require("fs");
 const assert = require("assert");
@@ -17,6 +18,7 @@ function check(what, fn) {
 
 function makeDoc() {
     return {
+        activeElement: null,
         listeners: {},
         addEventListener(kind, fn) { (this.listeners[kind] ||= []).push(fn); },
         removeEventListener(kind, fn) { this.listeners[kind] = (this.listeners[kind] || []).filter(f => f !== fn); },
@@ -46,71 +48,131 @@ root.SteamUIStore.WindowStore.SteamUIWindows.push({VirtualKeyboardManager: main}
 const api = () => root.__frametopKeyboardV1;
 const poll = shut => { clock += 100; return api().poll(shut); };
 
+const NONE = {kept: 0, ask: false, done: false};
+const field = () => ({tagName: "INPUT"});
+
 check("it goes in, and only into Steam's own windows", () => {
     assert.strictEqual(install(root, 1500), true);
-    assert.deepStrictEqual(poll(false), {kept: 0});
+    assert.deepStrictEqual(poll(false), NONE);
     assert.ok(Object.prototype.hasOwnProperty.call(main, "SetVirtualKeyboardShownInternal"));
     assert.ok(!Object.prototype.hasOwnProperty.call(other, "SetVirtualKeyboardShownInternal"));
     assert.strictEqual(otherDoc.count(), 0);
 });
 
-check("while typing is Steam's, its keyboard is its own", () => {
+check("while Frametop's keyboard isn't in service, Steam's is its own", () => {
+    doc.activeElement = field();
     main.SetVirtualKeyboardShownInternal(true);
     main.SetVirtualKeyboardShownInternal(false);
     assert.deepStrictEqual(main.take(), [true, false]);
-    assert.deepStrictEqual(poll(false), {kept: 0});
+    assert.deepStrictEqual(poll(false), NONE);
 });
 
-check("a keyboard up as typing goes to Frametop's panels is closed, once", () => {
+check("a keyboard of Steam's that's up as Frametop's comes into service is closed, once", () => {
     main.SetVirtualKeyboardShownInternal(true);
     main.take();
-    assert.deepStrictEqual(poll(true), {kept: 1});
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: false, done: false});
     assert.deepStrictEqual(main.take(), [false]);
-    assert.deepStrictEqual(poll(true), {kept: 0});
+    assert.deepStrictEqual(poll(true), NONE);
     assert.deepStrictEqual(main.take(), []);
 });
 
-check("a show Steam makes on its own stays shut while typing is Frametop's", () => {
+check("a show stays shut and asks for Full Keyboard", () => {
+    doc.activeElement = field();
+    main.SetVirtualKeyboardShownInternal(true);
+    assert.deepStrictEqual(main.take(), []);
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: true, done: false});
+    assert.deepStrictEqual(poll(true), NONE);
+});
+
+check("Steam showing again for the field that keeps its focus isn't a new ask", () => {
     clock += 5000;
     api().poll(true);
     main.SetVirtualKeyboardShownInternal(true);
     assert.deepStrictEqual(main.take(), []);
-    assert.deepStrictEqual(poll(true), {kept: 1});
-    main.SetVirtualKeyboardShownInternal(false);   // a hide always goes through
-    assert.deepStrictEqual(main.take(), [false]);
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: false, done: false});
 });
 
-check("a show after the user's own press in Steam's window opens, and stays open", () => {
+check("the user's own press in that window asks again for the same field", () => {
     for (const kind of ["pointerdown", "vgp_onbuttondown"]) {
         clock += 5000;
         api().poll(true);
         doc.fire(kind);
         clock += 300;
         main.SetVirtualKeyboardShownInternal(true);
-        assert.deepStrictEqual(main.take(), [true], kind);
-        assert.deepStrictEqual(poll(true), {kept: 0}, kind);   // not closed: typing didn't move since
         assert.deepStrictEqual(main.take(), [], kind);
-        main.SetVirtualKeyboardShownInternal(false);
-        main.take();
+        assert.deepStrictEqual(poll(true), {kept: 1, ask: true, done: false}, kind);
     }
 });
 
-check("a press long before doesn't open it", () => {
+check("a press long before, or in another window, doesn't", () => {
     doc.fire("pointerdown");
     clock += 1001;
     api().poll(true);
     main.SetVirtualKeyboardShownInternal(true);
-    assert.deepStrictEqual(main.take(), []);
-    poll(true);
-});
-
-check("a press in another window doesn't open this one's", () => {
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: false, done: false});
     clock += 5000;
     api().poll(true);
     otherDoc.fire("pointerdown");
     main.SetVirtualKeyboardShownInternal(true);
-    assert.deepStrictEqual(main.take(), []);
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: false, done: false});
+});
+
+check("another field asks, and so does this one once focus left it", () => {
+    const first = doc.activeElement;
+    doc.activeElement = field();
+    main.SetVirtualKeyboardShownInternal(true);
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: true, done: false});
+    doc.activeElement = null;
     poll(true);
+    doc.activeElement = first;
+    main.SetVirtualKeyboardShownInternal(true);
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: true, done: false});
+});
+
+check("Steam putting its keyboard away after an ask is said, once, and passes", () => {
+    main.SetVirtualKeyboardShownInternal(false);
+    assert.deepStrictEqual(main.take(), [false]);
+    assert.deepStrictEqual(poll(true), {kept: 0, ask: false, done: true});
+    main.SetVirtualKeyboardShownInternal(false);   // no ask out: nothing to say
+    assert.deepStrictEqual(poll(true), NONE);
+});
+
+check("between polls the last word counts: away then asked asks, asked then away is done", () => {
+    doc.activeElement = field();
+    main.SetVirtualKeyboardShownInternal(true);
+    poll(true);
+    main.SetVirtualKeyboardShownInternal(false);
+    doc.activeElement = field();
+    main.SetVirtualKeyboardShownInternal(true);
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: true, done: false});
+    doc.activeElement = field();
+    main.SetVirtualKeyboardShownInternal(true);
+    main.SetVirtualKeyboardShownInternal(false);
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: false, done: true});
+    main.take();
+});
+
+check("an ask with no field focused (a game's, Steam's keyboard button) asks every time", () => {
+    doc.activeElement = {tagName: "BODY"};
+    for (let i = 0; i < 2; i++) {
+        clock += 5000;
+        api().poll(true);
+        main.SetVirtualKeyboardShownInternal(true);
+        assert.deepStrictEqual(main.take(), []);
+        assert.deepStrictEqual(poll(true), {kept: 1, ask: true, done: false});
+    }
+    main.SetVirtualKeyboardShownInternal(false);
+    main.take();
+    poll(true);
+});
+
+check("out of service, nothing is asked or said", () => {
+    doc.activeElement = field();
+    main.SetVirtualKeyboardShownInternal(true);
+    assert.deepStrictEqual(poll(false), {kept: 1, ask: false, done: false});
+    main.SetVirtualKeyboardShownInternal(false);
+    assert.deepStrictEqual(poll(false), NONE);
+    main.take();
 });
 
 check("a window that comes later is taken in on the next poll", () => {
@@ -128,15 +190,15 @@ check("a window that comes later is taken in on the next poll", () => {
     poll(true);
     noDoc.SetVirtualKeyboardShownInternal(true);
     assert.deepStrictEqual(noDoc.take(), []);
-    poll(true);
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: true, done: false});
 });
 
 check("a window that throws keeps Steam's keyboard, and the others are still served", () => {
     const broken = {get m_Instance() { throw Error("gone"); }};
     root.SteamUIStore.WindowStore.SteamUIWindows.unshift({VirtualKeyboardManager: broken});
-    assert.deepStrictEqual(poll(false), {kept: 0});
+    assert.deepStrictEqual(poll(false), NONE);
     main.SetVirtualKeyboardShownInternal(true);
-    assert.deepStrictEqual(poll(true), {kept: 1});
+    assert.deepStrictEqual(poll(true), {kept: 1, ask: false, done: false});
     assert.deepStrictEqual(main.take(), [true, false]);
     root.SteamUIStore.WindowStore.SteamUIWindows.shift();
 });

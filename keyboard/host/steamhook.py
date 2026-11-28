@@ -1,10 +1,10 @@
-"""Steam's own keyboard out of the way of Frametop's panels: steamhook.js in Steam's UI, driven
-from a thread.
+"""Full Keyboard as Steam's keyboard too: steamhook.js in Steam's UI, driven from a thread.
 
 The thread keeps one connection to Steam's SharedJSContext (steam/steamui.py), installs the
-hook, and polls it every POLL seconds, which renews its lease and says whether typing goes to
-Frametop's panels (shut): Steam's keyboard then stays shut. What happens comes back to the main
-loop through results(), and fileno() becomes readable when there's some.
+hook, and polls it every POLL seconds, which renews its lease and says whether Frametop's
+keyboard is in service (shut): Steam's own then stays shut, and what Steam asks its keyboard for
+comes back as an ask for Full Keyboard. What happens comes back to the main loop through
+results(), and fileno() becomes readable when there's some.
 
 While Steam isn't reachable it tries again every RETRY seconds; Steam's own keyboard is untouched
 meanwhile, since an unrenewed hook takes itself out after LEASE_MS.
@@ -31,7 +31,7 @@ class SteamHook:
     def __init__(self, session_factory=steamui.Session, source=None):
         self.session_factory = session_factory
         self.source = source if source is not None else SOURCE.read_text()
-        self.shut = False   # typing goes to Frametop's panels: Steam's keyboard stays shut (the main loop sets it)
+        self.shut = False   # Frametop's keyboard is in service: Steam's own stays shut (the main loop sets it)
         self.out = queue.Queue()
         self.wake_r, self.wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
         self.stopping = threading.Event()
@@ -45,7 +45,8 @@ class SteamHook:
 
     def results(self):
         """What the thread produced since the last call: ("steam", True|False) when the hook went
-        in or Steam went away, ("kept", N) when it kept Steam's keyboard shut N times."""
+        in or Steam went away, ("kept", N) when it kept Steam's keyboard shut N times, ("ask",)
+        when Steam asked for a keyboard, ("done",) when it put its own away after an ask."""
         try:
             while os.read(self.wake_r, 4096):
                 pass
@@ -110,4 +111,7 @@ class SteamHook:
             kept = state.get("kept") if isinstance(state, dict) else None
             if isinstance(kept, int) and kept > 0:
                 self._post(("kept", kept))
+            for word in ("ask", "done"):
+                if isinstance(state, dict) and state.get(word) is True:
+                    self._post((word,))
             self.stopping.wait(POLL)

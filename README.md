@@ -306,7 +306,7 @@ A Plasma session runs nested inside ft-screens (`screens/`), a small Wayland com
 | `float/` | Floating windows: ft-floatd and the KWin script that float a desktop window in VR. |
 | `decoration/` | The desktop's window decoration: Breeze's look plus the float button. |
 | `input/` | The input relay (Bluetooth mice and keyboards, button maps). |
-| `keyboard/` | Frametop's keyboard: Full Keyboard for Steam Frame by TaiKeid (its newest release, hosted by `keyboard/host/ft-kbhost`), on the desktop's screens and remote displays; Steam's menus keep Steam's own. See [keyboard/FRAMETOP.md](keyboard/FRAMETOP.md). |
+| `keyboard/` | Frametop's keyboard: Full Keyboard for Steam Frame by TaiKeid (its newest release, hosted by `keyboard/host/ft-kbhost`), on the desktop's screens, remote displays, and in place of Steam's own keyboard in Steam's menus and games. See [keyboard/FRAMETOP.md](keyboard/FRAMETOP.md). |
 | `pointer/` | The 3D mouse: SteamVR driver, helper service, and a probe tool. |
 | `power/` | ft-powerd: turns the displays off while the headset isn't used. |
 | `voice/` | Frametop Voice: dictation and wake words, recognised on the headset; the input relay types the text. See [voice/README.md](voice/README.md). |

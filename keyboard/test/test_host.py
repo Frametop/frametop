@@ -26,13 +26,16 @@ class FakeKeyboard:
 class FakeRelay:
     def __init__(self):
         self.heard = True
-        self.hellos, self.texts, self.keys = [], [], []
+        self.hellos, self.texts, self.keys, self.steams = [], [], [], []
 
     def fresh(self, now):
         return self.heard
 
     def hello(self, shown):
         self.hellos.append(shown)
+
+    def steam(self, wants):
+        self.steams.append(wants)
 
     def text(self, now, text):
         self.texts.append(text)
@@ -131,17 +134,33 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.keyboard.sent, [("ack", {"context": "gone-9", "seq": 3})])   # a context that ended: dropped
         self.assertEqual(self.relay.texts, ["hé"])
 
-    def test_steams_keyboard_stays_shut_while_typing_goes_to_frametops_panels(self):
+    def test_steams_keyboard_stays_shut_while_the_relay_says_so(self):
         self.assertFalse(self.steam.shut)
-        self.host.on_relay(0.0, ["1", "1", "1"])   # typing to a screen of the desktop or a remote display
+        self.host.on_relay(0.0, ["0", "1", "1"])   # typing goes to Steam, and Frametop's keyboard is in service
         self.assertTrue(self.steam.shut)
         self.assertEqual(self.ops(), [])           # Full Keyboard itself opens only when asked
-        self.host.on_relay(0.1, ["0", "1", "0"])   # a click on Steam: its keyboard is its own again
+        self.host.on_relay(0.1, ["0", "1", "0"])   # the Keyboard setting on "never": Steam's is its own again
         self.assertFalse(self.steam.shut)
         self.host.on_relay(0.2, ["1", "1", "1"])
         self.relay.heard = False                   # the relay went quiet: nothing holds it shut
         self.host.tick(0.3)
         self.assertFalse(self.steam.shut)
+
+    def test_what_steam_asks_its_keyboard_for_goes_to_the_relay(self):
+        self.host.on_steam(0.0, "ask")             # nothing says Steam's keyboard is shut: not ours to answer
+        self.assertEqual(self.relay.steams, [])
+        self.host.on_relay(0.0, ["0", "1", "1"])
+        self.host.on_steam(0.1, "ask")
+        self.host.on_steam(0.2, "done")
+        self.assertEqual(self.relay.steams, [True, False])
+        self.assertEqual(self.ops(), [])           # the relay decides whether it opens ("kb show")
+        self.host.on_relay(0.3, ["show"])
+        self.shown()
+        self.assertEqual(self.host.route, "normal")   # it types into Steam as a keyboard does
+        self.allowed = False                       # Steam's PIN screen: its own keyboard, and no asks
+        self.host.tick(1.0)
+        self.host.on_steam(1.1, "ask")
+        self.assertEqual(self.relay.steams, [True, False])
 
     def test_the_pin_lock_hides_it_and_leaves_steams_keyboard(self):
         self.host.on_relay(0.0, ["1", "1", "1"])

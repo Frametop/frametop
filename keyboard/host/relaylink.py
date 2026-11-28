@@ -51,6 +51,11 @@ class RelayLink:
     def hello(self, shown):
         self.send(f"kbhello {int(bool(shown))}")
 
+    def steam(self, wants):
+        """Steam asked for a keyboard (its own stays shut), or put its own away: the relay decides
+        as for a text field on the desktop."""
+        self.send(f"kbsteam {int(bool(wants))}")
+
     def text(self, now, text):
         return self.fresh(now) and self.send(f"kbtext {text}")
 

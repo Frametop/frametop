@@ -10,10 +10,12 @@ It opens when the relay says ("kb show", from ft-screens' "vrkeyboard" commands,
 placement.spot). It closes for "kb hide", when the screens it opened over hide, and while
 Steam's PIN lock holds (it then opens for nothing).
 
-Steam's own text fields keep Steam's own keyboard, untouched. While the relay says typing goes
-to Frametop's panels (a screen of the desktop, a remote display, an app's panel), Steam's
-keyboard stays shut (steam.shut, steamhook), so it doesn't come up over them; not while Steam's
-PIN lock holds, whose screen needs it.
+It's Steam's keyboard too (user, 2026-11-28: "make it the keyboard across the board"). While the
+relay says so (the third word: every Keyboard setting but "never"), Steam's own stays shut
+(steam.shut, steamhook), and what Steam asks its keyboard for (a text field of its own, a game,
+its keyboard button) goes to the relay as "kbsteam 1", which opens this one as it would for a
+text field on the desktop; Steam putting its own away goes as "kbsteam 0". Not while Steam's PIN
+lock holds, whose screen needs Steam's keyboard.
 
 Collaborators come in (DIP): keyboard (hosted.Hosted's send), relay (relaylink.RelayLink),
 steam (steamhook.SteamHook's shut), allowed (ft_pinlock.allowed), clock.
@@ -120,9 +122,16 @@ class Host:
         self.sink = None                  # and the sink: a Stop it raced no longer names a context
 
     def shut_steam(self, now):
-        """Steam's keyboard stays shut while typing goes to Frametop's panels, on the relay's
-        fresh word only (a stopped relay doesn't hold it shut), and never over Steam's PIN screen."""
+        """Steam's keyboard stays shut while the relay says Frametop's is in service, on its fresh
+        word only (a stopped relay doesn't hold it shut), and never over Steam's PIN screen."""
         self.steam.shut = self.shut and self.pin_ok and self.relay.fresh(now)
+
+    # ---- from Steam (steamhook)
+    def on_steam(self, now, what):
+        """Steam asked for a keyboard ("ask"), or put its own away after asking ("done")."""
+        self.shut_steam(now)
+        if self.steam.shut:
+            self.relay.steam(what == "ask")
 
     # ---- from the relay
     def on_relay(self, now, words):

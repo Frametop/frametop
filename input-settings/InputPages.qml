@@ -803,7 +803,7 @@ Item {
                 Ft.Hint { text: "Also reopens the keyboard if you previously closed it from its panel." }
                 Ft.Hint {
                     objectName: "steamKeyboardHint"
-                    text: "Steam's menus and games keep Steam's own keyboard. This one is for the desktop's screens and remote displays."
+                    text: "This is the keyboard in Steam's menus and games too. Steam's own stays closed unless this is set to Never."
                 }
                 Controls.Label {
                     objectName: "keyboardsConnected"

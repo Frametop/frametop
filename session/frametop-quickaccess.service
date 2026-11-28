@@ -1,0 +1,25 @@
+# Template: the installer replaces @REPO@ with the repo path on the Frame.
+[Unit]
+Description=Frametop Quick Access without the desktop: the palm's Steam menu and Quick Access card while the Frametop desktop is closed
+Documentation=file://@REPO@/docs/reference.md
+# Needs SteamVR's IPC, and the pointer helper's word on which hands may work; it starts and stops
+# with SteamVR. With HANDS_MODE=always, hands/handsmode.py has SteamVR want it, and starts it as the
+# desktop ends; the desktop's session stops it before its own ft-screens starts.
+After=steamvr.service frametop-input-relay.service frametop-pointer.service frametop-hands.service
+PartOf=steamvr.service
+Requisite=steamvr.service
+
+[Service]
+# ft-screens --quick-only runs in the container it was built in (scripts/in-box, which starts it
+# in a scope of its own, so stopping this service can't stop it): clean the process up explicitly
+# around it. It names itself ft-quickaccess.
+ExecStartPre=-/usr/bin/pkill -x ft-quickaccess
+ExecStart=@REPO@/session/quickaccess.sh
+ExecStopPost=-/usr/bin/pkill -x ft-quickaccess
+Restart=on-failure
+RestartSec=3
+# The container session (conmon) ignores SIGTERM; don't wait 90 s for it.
+TimeoutStopSec=5
+
+[Install]
+WantedBy=steamvr.service

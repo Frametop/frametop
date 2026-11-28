@@ -95,6 +95,24 @@ int main() {
     check("cut between UTF-8 characters", labelfit::Shorter("a…") == "a" && labelfit::Shorter("") == "");
     check("spaces alone: no lines", labelfit::Make("  ", {28}, 130, 3, width).lines.empty());
 
+    // Without the desktop (ft-screens --quick-only)
+    {
+        const Menu w = WithoutDesktop(d);
+        check("without the desktop: its tiles go, Open Frametop takes the next slot",
+              names(w.first) == "steam_menu desktop_start" && w.first[1].label == "Open Frametop");
+        check("...and its Quick Settings keep what works", names(w.quick) == "keyboard_toggle hands_toggle pause_toggle dictate");
+        check("...the eye row stays", w.eyesShown && w.eyes.action == "gaze_quickcal");
+        check("...tiling, profiles and Search need it", NeedsDesktop("tile_left") && NeedsDesktop("profile:Desk") &&
+                                                         NeedsDesktop("frunner") && !NeedsDesktop("run:gonk") &&
+                                                         !NeedsDesktop("steam_menu") && !NeedsDesktop("keys:ctrl+c"));
+        const Menu full = WithoutDesktop(Parse("menu\t1\ta\tA\nmenu\t1\tb\tB\nmenu\t1\tc\tC\n"
+                                               "menu\t1\td\tD\nmenu\t1\te\tE\nmenu\t1\tf\tF\n"));
+        check("...a first page that's full keeps its tiles", names(full.first) == "a b c d e f");
+        check("...and one that has it gets no second", names(WithoutDesktop(w).first) == "steam_menu desktop_start");
+        check("...and the pinch still starts on Steam Menu", PinchSlot(w) == 0);
+        check("...Open Frametop doesn't work paused", !WorksPaused(kOpenDesktop));
+    }
+
     std::printf("%d failed\n", failed);
     return failed != 0;
 }

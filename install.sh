@@ -517,7 +517,7 @@ fi
 # Installed, hand tracking runs with the Frametop desktop (HANDS_MODE=frametop), unless the
 # settings already pick always.
 step "9/14 hand tracking (optional, experimental: your hands work the screens; it uses a lot of the headset's CPU)"
-hand_units="frametop-camd.service frametop-hands.service frametop-handview.service"
+hand_units="frametop-camd.service frametop-hands.service frametop-handview.service frametop-quickaccess.service"
 hands_done=0
 if [ "$do_hands" = 1 ]; then
   if "$root/hands/run.sh" install; then

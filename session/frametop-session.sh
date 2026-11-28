@@ -17,6 +17,10 @@
 # FT_STREAMS_ONLY=1 (Remote Displays' Stream without the desktop, desktops.sh streams) starts
 # ft-screens alone, with no KWin or Plasma: the remote displays stream as panels, and the
 # desktop's screens aren't there. Screens backend only.
+#
+# With HANDS_MODE=always, Quick Access without the desktop (session/quickaccess.sh) runs while no
+# session does; a session with the screens backend stops it before its ft-screens starts, and
+# handsmode's "desktop down" starts it again as the session ends.
 set -eu
 
 here=$(dirname "$(readlink -f "$0")")
@@ -167,6 +171,11 @@ if [ "${1:-}" != --inner ]; then
   mkdir -p "${screens_log%/*}"
   read -ra screen_args <<< "$("$here/../layout/ft-layout" screen-args)"
   export FT_SCREEN_COUNT=$(( ${#screen_args[@]} / 2 )) FT_FLOAT_SLOTS=$float_slots
+  # Quick Access without the desktop (session/quickaccess.sh, HANDS_MODE=always) has ft-screens'
+  # control socket and the palm's overlays: it goes first, and this ft-screens has them instead.
+  # "handsmode down" (stop_screens) starts it again as the session ends.
+  XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus \
+    systemctl --user stop frametop-quickaccess.service 2>/dev/null || true
   "$here/../scripts/in-box" "$here/../screens/build/ft-screens" --log "$screens_log" --socket "$socket" \
     "${screen_args[@]}" --spares "$float_slots" >> "$screens_log" 2>&1 < /dev/null &
   screens_pid=$!  # in-box, which waits for ft-screens in the container

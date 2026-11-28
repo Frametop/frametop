@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -110,6 +111,29 @@ inline Menu Parse(const std::string &text, const char *quick = nullptr) {
 
 // The card with no file. `quick`: QUICK_SETTINGS's value (null: unset, all; empty: none).
 inline Menu Defaults(const char *quick) { return Parse(kDefault, quick); }
+
+// Without the desktop (ft-screens --quick-only: Quick Access while the Frametop desktop is closed), the
+// tiles that need it are left out: its screens, windows and panels, Search, and profiles (the relay's
+// "profile:" arranges a desktop that isn't there). kOpenDesktop takes the first page's next free slot.
+constexpr const char *kOpenDesktop = "desktop_start";   // the relay's: desktops.sh start
+constexpr const char *kOpenDesktopLabel = "Open Frametop";
+constexpr const char *kDesktopActions[] = {"screens_toggle", "layout_reset", "spin_prev", "spin_next", "dock_all",
+                                           "desktopless_toggle", "float_toggle", "carry_toggle", "anchor_toggle",
+                                           "frunner", "os_menu", "keys_list"};
+inline bool NeedsDesktop(const std::string &action) {
+    for (const char *a : kDesktopActions)
+        if (action == a) return true;
+    return action.rfind("tile_", 0) == 0 || action.rfind("profile:", 0) == 0;
+}
+inline Menu WithoutDesktop(Menu m) {
+    for (std::vector<Entry> *page : {&m.first, &m.quick})
+        page->erase(std::remove_if(page->begin(), page->end(), [](const Entry &e) { return NeedsDesktop(e.action); }),
+                    page->end());
+    if (NeedsDesktop(m.eyes.action)) m.eyesShown = false;
+    const bool there = std::any_of(m.first.begin(), m.first.end(), [](const Entry &e) { return e.action == kOpenDesktop; });
+    if (!there && int(m.first.size()) < kMax) m.first.push_back({kOpenDesktop, kOpenDesktopLabel});
+    return m;
+}
 
 // What still works while Frametop is paused for a VR game: the relay's PAUSED_ACTIONS
 // (input/game_pause.py; quicksettings/test checks it) and commands.

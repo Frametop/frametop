@@ -15,10 +15,17 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 . "$root/scripts/_env.sh"
 . "$root/scripts/install-lib.sh"
 frame="$root/scripts/frame.sh"
-units="frametop-camd.service frametop-hands.service frametop-handview.service"
+units="frametop-camd.service frametop-hands.service frametop-handview.service frametop-quickaccess.service"
 # ft-handview (the hands drawn with Room View off) is screens/' build (screens/build.sh, which
-# the desktop's install runs); its unit sits there too.
-unit_dir() { [ "$1" = frametop-handview.service ] && echo screens || echo hands; }
+# the desktop's install runs); its unit sits there too. Quick Access without the desktop (the palm
+# menu while the desktop is closed, HANDS_MODE=always) is ft-screens too, run by session/quickaccess.sh.
+unit_dir() {
+  case $1 in
+    frametop-handview.service) echo screens ;;
+    frametop-quickaccess.service) echo session ;;
+    *) echo hands ;;
+  esac
+}
 # pidfd_getfd on XRService (ptrace_scope=1), system-wide tracepoints, and their root-only
 # format files. ft-camd drops them all once it has set up.
 caps=cap_sys_ptrace,cap_perfmon,cap_dac_read_search+ep

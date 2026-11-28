@@ -492,6 +492,7 @@
        "tile_nudge_down",
        "anchor_toggle",
        "keys_list",
+       "desktop_start",
        "key",
        "none"
       ],
@@ -565,6 +566,7 @@
        "tile_nudge_down",
        "anchor_toggle",
        "keys_list",
+       "desktop_start",
        "key",
        "none"
       ],
@@ -1778,6 +1780,75 @@
   "log": [
    "palm: 'no_such_action' isn't on the palm menu"
   ],
+  "raised": null
+ },
+ "palm desktop_start (the card's own)": {
+  "addr": "",
+  "calls": [
+   [
+    "Popen",
+    [
+     "REPO/desktops.sh",
+     "start"
+    ]
+   ],
+   [
+    "reply",
+    [
+     "",
+     {
+      "action": "desktop_start",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm desktop_start",
+  "log": [
+   "desktop_start"
+  ],
+  "raised": null
+ },
+ "palm desktop_start, other user": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "another user's",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm desktop_start",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "palm desktop_start, paused": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "paused",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm desktop_start",
+  "log": [],
+  "paused": true,
   "raised": null
  },
  "palm dictate (not there)": {

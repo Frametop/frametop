@@ -101,6 +101,9 @@ void ft_remote_pad(int index, const char *msg);
 // A second ft-screens next to the running desktop (--beside): nothing goes to ft-floatd or
 // ft-layout.
 void ft_vr_beside(void);
+// Quick Access alone, while the Frametop desktop is closed (--quick-only): the palm menu leaves out
+// the tiles that need the desktop and offers Open Frametop (palmtiles::WithoutDesktop).
+void ft_vr_quick_only(void);
 // A spare output's panel, for floating windows (slot numbers from 1): hidden until
 // ft-floatd floats a window on it and KWin has the output turned on.
 void ft_vr_float_create(int index, int slot);

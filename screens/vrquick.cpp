@@ -7,7 +7,8 @@
 //   What the tiles say and run is the user's (palmtiles.h), read from ~/.config/frametop-palm.txt each
 // time the card shows. A tile is the input relay's own action (its "palm ACTION"), under its rules
 // (this user; while Frametop is paused for a VR game only some, and the rest dim); Reset Layout is ours
-// (DoReset: at once, as ft-layout's reset counts 3-2-1 in front of you itself).
+// (DoReset: at once, as ft-layout's reset counts 3-2-1 in front of you itself). Without the desktop
+// (--quick-only), the tiles that need it are left out and Open Frametop is added (palmtiles::WithoutDesktop).
 //   The palm hand's own pinch holds the card still where it was, lights Steam Menu (palmtiles::PinchSlot),
 // and moves what's lit as the pinch moves across it (quickaccess::Drag); its release does that tile
 // (PinchRelease). With no card to see, the pinch is Steam Menu.
@@ -29,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ftvr {
@@ -93,6 +95,9 @@ const palmtiles::Entry *At(int i) {
     return i >= 0 && i < int(Page().size()) ? &Page()[i] : nullptr;
 }
 
+// Without the desktop (--quick-only), only the tiles that work without it, and Open Frametop.
+palmtiles::Menu Desktopless(palmtiles::Menu m) { return g_quickOnly ? palmtiles::WithoutDesktop(std::move(m)) : m; }
+
 // The palm menu's file now (palmtiles.h); with none, the default card.
 palmtiles::Menu ReadMenu() {
     const char *home = std::getenv("HOME");
@@ -103,10 +108,10 @@ palmtiles::Menu ReadMenu() {
         size_t n;
         while ((n = std::fread(buf, 1, sizeof buf, f)) > 0 && text.size() < (1 << 18)) text.append(buf, n);
         std::fclose(f);
-        return palmtiles::Parse(text);
+        return Desktopless(palmtiles::Parse(text));
     }
     char value[512];
-    return palmtiles::Defaults(ft_conf_setting("QUICK_SETTINGS", value, sizeof value) ? value : nullptr);
+    return Desktopless(palmtiles::Defaults(ft_conf_setting("QUICK_SETTINGS", value, sizeof value) ? value : nullptr));
 }
 
 int H() { return quickaccess::Height(g_card.eyes); }   // the card's height in pixels now

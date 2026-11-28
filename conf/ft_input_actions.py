@@ -146,6 +146,7 @@ ACTION_LABELS = MappingProxyType({
     "tile_nudge_up": "Dashboard tile: nudge up 1°", "tile_nudge_down": "Dashboard tile: nudge down 1°",
     "anchor_toggle": "Anchor the focused panel to the dashboard / let it go",
     "keys_list": "List the key combinations (frunner)",
+    "desktop_start": "Open the Frametop desktop",
     "key": "Pass through as key",
     "none": "Do nothing",
 })

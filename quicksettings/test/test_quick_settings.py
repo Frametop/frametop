@@ -49,7 +49,16 @@ class OneCatalogue(unittest.TestCase):
         offered = {a for a, _ in palm.CATALOGUE}
         self.assertLessEqual(offered, set(ACTION_LABELS))
         self.assertFalse(offered & palm.LEFT_OUT)
-        self.assertFalse({a for a in actions if a in ACTION_LABELS} - offered - palm.LEFT_OUT)
+        self.assertFalse({a for a in actions if a in ACTION_LABELS} - offered - palm.LEFT_OUT - palm.ADDED)
+
+    def test_the_card_without_the_desktop(self):
+        # Open Frametop is the card's own (palmtiles::WithoutDesktop), not a tile to pick, and what it
+        # leaves out are tiles there are to pick.
+        added = re.search(r'kOpenDesktop = "([a-z_]+)"', CARD).group(1)
+        self.assertEqual({added}, set(palm.ADDED))
+        self.assertFalse(palm.ADDED & ({a for a, _ in palm.CATALOGUE} | palm.LEFT_OUT))
+        block = re.search(r"kDesktopActions\[\] = \{(.*?)\};", CARD, re.S).group(1)
+        self.assertLessEqual(set(c_strings(block)), {a for a, _ in palm.CATALOGUE})
 
     def test_defaults_are_offered_under_their_own_words(self):
         for e in palm.parse(palm.DEFAULT)[0]:

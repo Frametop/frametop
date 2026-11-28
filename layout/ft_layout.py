@@ -211,6 +211,9 @@ FLOAT = "\0frametop_float"  # ft-floatd: the apps' windows (profiles)
 # it shows the remote displays and no screens of the desktop. The session script keeps this
 # file while it runs, so every ft-layout run then knows.
 STREAMS_ONLY_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "frametop-streams-only")
+# Quick Access alone (session/quickaccess.sh: ft-screens --quick-only, while the desktop is closed)
+# answers on ft-screens' socket too, but under a process name of its own, so it isn't the desktop.
+QUICK_ONLY_NAME = "ft-quickaccess"
 # The sizes Display Settings offers for a screen and Remote Displays for a stream: (w, h, what).
 # ft-screens has no pixel limit; portrait screens are just tall.
 SCREEN_RESOLUTIONS = [(1920, 1080, ""), (2560, 1440, ""), (3840, 2160, "4K"), (2560, 1080, "ultrawide"),
@@ -282,6 +285,11 @@ def backend():
 def streams_only():
     """Whether Frametop runs only its remote displays (no desktop): STREAMS_ONLY_PATH."""
     return os.path.exists(STREAMS_ONLY_PATH)
+
+
+def quick_only():
+    """Whether what answers on ft-screens' socket is Quick Access alone (no desktop, no streams)."""
+    return subprocess.run(["pgrep", "-x", QUICK_ONLY_NAME], capture_output=True).returncode == 0
 
 
 def native_count(layout=None):
@@ -2018,6 +2026,8 @@ def start_profile(layout):
 
 
 def desktop_running():
+    if quick_only():
+        return False  # Quick Access alone: the desktop is closed
     try:
         screens_socket().ask("screens", timeout=2)
         return True

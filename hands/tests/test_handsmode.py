@@ -154,6 +154,29 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(plan("always", h), [])
         self.assertEqual(plan("frametop", h), [])
 
+    def test_quick_access_without_the_desktop(self):
+        # mode always: SteamVR wants it, and it runs while the desktop doesn't
+        h = FakeHost(loaded=(CAMD, HANDS, hm.QUICK), desktop=False)
+        self.assertEqual(plan("always", h), [["add-wants", hm.STEAMVR, CAMD, HANDS],
+                                             ["start", "--no-block", CAMD, HANDS],
+                                             ["add-wants", hm.STEAMVR, hm.QUICK], ["start", "--no-block", hm.QUICK]])
+        # the desktop up (its session stopped it): not started again until "desktop down"
+        h = FakeHost(loaded=(CAMD, HANDS, hm.QUICK), desktop=True, wanted=(CAMD, HANDS, hm.QUICK))
+        self.assertEqual(plan("always", h), [["start", "--no-block", CAMD, HANDS]])
+        self.assertEqual(plan("always", h, desktop=False)[-1], ["start", "--no-block", hm.QUICK])
+        # running already, or no ft-camd to track hands with: nothing to start
+        h = FakeHost(loaded=(CAMD, HANDS, hm.QUICK), desktop=False, active=(hm.QUICK,), wanted=(CAMD, HANDS, hm.QUICK))
+        self.assertNotIn(["start", "--no-block", hm.QUICK], plan("always", h))
+        h = FakeHost(loaded=(CAMD, HANDS, hm.QUICK), desktop=False, caps=False, wanted=(hm.QUICK,))
+        self.assertNotIn(["start", "--no-block", hm.QUICK], plan("always", h))
+
+    def test_quick_access_other_modes(self):
+        h = FakeHost(loaded=(CAMD, HANDS, hm.QUICK), desktop=False, active=(hm.QUICK,), wanted=(hm.QUICK,))
+        self.assertEqual(plan("frametop", h), [["disable", hm.QUICK]])  # (a desktop hook leaves it)
+        self.assertEqual(plan("off", h, strict=True), [["disable", hm.QUICK], ["stop", "--no-block", hm.QUICK]])
+        self.assertEqual(plan("always", FakeHost(desktop=False)), [["add-wants", hm.STEAMVR, CAMD, HANDS],
+                                                                   ["start", "--no-block", CAMD, HANDS]])  # not installed
+
     def test_apply_runs_the_plan(self):
         h = FakeHost()
         calls, _ = hm.apply(h, {"HANDS_MODE": "frametop"})

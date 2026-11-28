@@ -172,7 +172,8 @@ class Backend(QObject):
         {remote screen: state}). ft-screens shows the remote displays in the desktop and
         without it, so it's what's asked; one that's slow to answer still runs."""
         reply = client.ask(FT_SCREENS, "remotes")
-        running = reply is not None or client.why != ftipc.NOBODY
+        # (Quick Access alone answers there too, with the desktop closed: it shows no streams)
+        running = (reply is not None or client.why != ftipc.NOBODY) and not ft_layout.quick_only()
         states = {}
         if reply and reply.startswith("ok"):
             for e in reply.split()[2:]:

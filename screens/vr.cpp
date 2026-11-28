@@ -1658,6 +1658,7 @@ void UpdateControls() {
 // To ft-floatd (@frametop_float), for floating windows: dock, close, resize. From an unbound
 // socket, so its replies go nowhere.
 bool g_beside = false;  // a second ft-screens next to the desktop (ft_vr_beside)
+bool g_quickOnly = false;  // Quick Access alone, the desktop closed (ft_vr_quick_only)
 
 // One datagram to @name from an unbound socket of its own; a failing destination is logged
 // when it starts failing (ftsock.h).
@@ -6414,6 +6415,7 @@ void ft_vr_remote_named(int index, const char *host, const char *app) {
 }
 
 void ft_vr_beside(void) { g_beside = true; }
+void ft_vr_quick_only(void) { g_quickOnly = true; }
 
 // A spare output's panel (number `slot` from 1): made when a window floats on it (SetFloat).
 void ft_vr_float_create(int index, int slot) {

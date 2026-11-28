@@ -184,6 +184,17 @@ class StreamsCommand(unittest.TestCase):
         self.assertEqual(used, [])
         self.assertNotEqual(self.m.load_layout().get("active"), "Work")
 
+    def test_profile_launcher_with_quick_access_alone(self):
+        # Quick Access without the desktop answers on ft-screens' socket too: a profile's launcher
+        # starts the desktop in it, not a switch to it in a desktop that isn't there.
+        self.m.save_layout({"screens": [{}], "layouts": {"Work": [{}]}})
+        used = []
+        self.m.start_desktop = used.append
+        self.m.screens_socket = lambda: self.fail("asked ft-screens: Quick Access alone isn't the desktop")
+        self.assertEqual(self.m.main(["ft-layout", "open", "Work"]), 0)  # (the stand-in pgrep finds it)
+        self.assertEqual(used, ["Work"])
+        self.assertIn(["pgrep", "-x", "ft-quickaccess"], self.ran)
+
     def test_usage(self):
         self.assertEqual(self.m.main(["ft-layout", "streams", "restart"]), 2)
         self.assertEqual((self.sessions, self.ran), ([], []))

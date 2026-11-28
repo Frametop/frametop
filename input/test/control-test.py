@@ -268,6 +268,10 @@ CASES += [
     ("palm gaze_quickcal", "palm gaze_quickcal", {"addr": b""}),
     ("palm gaze_quickcal, no pointer", "palm gaze_quickcal", {"addr": b"", "no_pointer": True}),
     ("palm gaze_quickcal, paused", "palm gaze_quickcal", {"paused": True}),
+    # Open Frametop: ft-screens adds it to the card without the desktop, with no line in the file
+    ("palm desktop_start (the card's own)", "palm desktop_start", {"addr": b""}),
+    ("palm desktop_start, paused", "palm desktop_start", {"paused": True}),
+    ("palm desktop_start, other user", "palm desktop_start", {"uid": OTHER}),
 ]
 # Wrong word counts: each command with a word too many or too few.
 for w in ("vrbtn left/view 1 2", "vrhello 1", "vrgame 1 2", "vrdash", "gamepad", "gamepad desktop 1", "vrpad",

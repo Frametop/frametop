@@ -47,6 +47,8 @@ esac
 [ "$1 $2" = "-x ft-screens" ] && { echo pkill >> "$STATE/log"; rm -f "$STATE/up"; }
 exit 0
 """,
+    # The session stops Quick Access without the desktop (session/quickaccess.sh) before its ft-screens
+    "bin/systemctl": "#!/bin/bash\necho \"systemctl $*\" >> \"$STATE/log\"\n",
     # Waiting for ft-screens' socket: one look (it's there by then, or the test wants none)
     "bin/seq": "#!/bin/bash\necho 1\n",
     # The desktop (--inner) must not start: if it does, it gets no further than this
@@ -139,11 +141,24 @@ class StreamsOnly(unittest.TestCase):
         self.assertFalse(os.path.exists(self.marker))
         self.assertNotIn("plasma", self.log())
 
+    def test_quick_access_goes_first_and_comes_back(self):
+        # Both need ft-screens' control socket: Quick Access without the desktop stops before this
+        # ft-screens starts, and handsmode's "desktop down" starts it again (HANDS_MODE=always).
+        self.start()
+        self.up()
+        log = self.log()
+        self.assertIn("systemctl --user stop frametop-quickaccess.service", log)
+        self.assertLess(log.index("stop frametop-quickaccess"), log.index("in-box"))
+        os.remove(os.path.join(self.state, "up"))
+        self.proc.wait(timeout=10)
+        self.assertIn("hands desktop down", self.log())
+
     def test_needs_the_screens_backend(self):
         self.start(FT_BACKEND="gamescope")
         self.assertEqual(self.proc.wait(timeout=10), 1)
         self.assertIn("needs the screens backend", self.proc.stdout.read())
         self.assertNotIn("in-box", self.log())
+        self.assertNotIn("quickaccess", self.log())  # (left running: the session didn't start)
         self.assertFalse(os.path.exists(self.marker))
 
     def test_desktop_clears_a_stale_marker(self):

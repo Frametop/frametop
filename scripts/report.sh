@@ -94,6 +94,8 @@ if has system; then
   done
   echo "failed user units: $(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | xargs | grep . || echo none)"
   echo "desktop: $(pgrep -x ft-screens >/dev/null && echo running || echo 'not running'), plasmashell: $(pgrep -c plasmashell || true)"
+  # (the palm's Steam menu with the desktop closed, HANDS_MODE=always: session/quickaccess.sh)
+  echo "quick access without the desktop: $(pgrep -x ft-quickaccess >/dev/null && echo running || echo 'not running'), unit $(systemctl --user is-enabled frametop-quickaccess.service 2>/dev/null || true)"
   echo "paused for VR games: $(cat /run/user/$(id -u)/frametop-pause.json 2>/dev/null || echo 'no (never paused since boot)')"
   # SteamVR's config folder: a terminal in the desktop has the session's own (docs/design.md).
   XDG_CONFIG_HOME=$HOME/.config LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 /opt/steamvr/bin/linuxarm64/vrpathreg show 2>/dev/null | sed -n '/xternal/,$p'

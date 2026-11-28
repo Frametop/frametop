@@ -16,7 +16,7 @@
 //     scale first ("scale <screen> <s>", from ft-layout).
 //
 // Usage: ft-screens [--socket NAME] [--control NAME] [--no-vr] [--beside] [--screen WxH@METRES[xSCALE]]...
-//                   [--spares N] [--rates F,V,H] [-- COMMAND ARGS...]
+//                   [--spares N] [--rates F,V,H] [--quick-only] [-- COMMAND ARGS...]
 //   --socket    Wayland socket name in $XDG_RUNTIME_DIR (default ft-screens-0)
 //   --control   the control socket's abstract name (default ft_screens)
 //   --no-vr     run without SteamVR, for tests next to the running desktop: no panels, no
@@ -30,6 +30,9 @@
 //               turns them on and sizes them; see docs/floating-windows.md)
 //   --rates     frame rates in Hz for screens you look at, the rest you see, and hidden ones
 //               (0: every display frame; default 0,15,1; see frame_interval)
+//   --quick-only  the palm's Quick Access and Steam menu while the Frametop desktop is closed
+//               (session/quickaccess.sh): no KWin or COMMAND, its process named ft-quickaccess, and
+//               the tiles that need the desktop left out (palmtiles::WithoutDesktop)
 //   COMMAND     run with WAYLAND_DISPLAY set to our socket (e.g. the Frametop session)
 // Runs in the dev container (wlroots 0.20); KWin connects from the host.
 #define _GNU_SOURCE
@@ -43,6 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -1804,6 +1808,7 @@ int main(int argc, char **argv) {
     s.phase_ms = 1;
     const char *socket_name = "ft-screens-0", *control_name = FT_SOCK_SCREENS;
     char **command = NULL;
+    bool quick_only = false;
     s.vr = true;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
@@ -1818,6 +1823,8 @@ int main(int argc, char **argv) {
             s.vr = false;
         } else if (strcmp(argv[i], "--beside") == 0) {
             s.beside = true;
+        } else if (strcmp(argv[i], "--quick-only") == 0) {
+            quick_only = true;
         } else if (strcmp(argv[i], "--rates") == 0 && i + 1 < argc) {
             if (sscanf(argv[++i], "%d,%d,%d", &s.rate[FT_FOCUSED], &s.rate[FT_IN_VIEW], &s.rate[FT_HIDDEN]) != 3) {
                 fprintf(stderr, "bad --rates %s (want FOCUSED,IN_VIEW,HIDDEN in Hz, 0 full)\n", argv[i]);
@@ -1842,7 +1849,7 @@ int main(int argc, char **argv) {
         } else {
             fprintf(stderr,
                     "usage: %s [--log FILE] [--socket NAME] [--control NAME] [--no-vr] [--beside] [--screen WxH@METRES[xSCALE]]... "
-                    "[--spares N] [--rates F,V,H] [-- COMMAND ARGS...]\n",
+                    "[--spares N] [--rates F,V,H] [--quick-only] [-- COMMAND ARGS...]\n",
                     argv[0]);
             return 2;
         }
@@ -1863,6 +1870,11 @@ int main(int argc, char **argv) {
     wlr_log_init(WLR_INFO, NULL);
     if (s.vr && !ft_vr_init()) return 1;
     if (s.beside) ft_vr_beside();
+    if (quick_only) {
+        // Its own name, so what asks whether the desktop runs (pgrep -x ft-screens) doesn't count it.
+        prctl(PR_SET_NAME, "ft-quickaccess");
+        ft_vr_quick_only();
+    }
     if (!s.vr) wlr_log(WLR_INFO, "--no-vr: running without SteamVR");
 
     s.display = wl_display_create();

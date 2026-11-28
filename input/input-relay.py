@@ -54,7 +54,9 @@ by default), release_keys = let go of every key held anywhere: what the desktop,
 display and this relay hold, and every modifier in KWin, known to be held or not ("keys
 release" to ft-screens; Ctrl+Alt+Shift+Esc by default), desktopless_toggle = desktopless mode on or off
 (ft-layout desktopless toggle, docs/desktopless.md; Meta+Shift+D by default), close_app = close the app
-you're typing in: Alt+F4 tapped where typing goes, as a keys: action is (Meta+W by default), run:NAME = run your command NAME in the background (commands/ft_commands.py: a
+you're typing in: Alt+F4 tapped where typing goes, as a keys: action is (Meta+W by default),
+desktop_start = start the Frametop desktop if it isn't running (desktops.sh start; the palm's Open
+Frametop tile while the desktop is closed, screens/palmtiles.h), run:NAME = run your command NAME in the background (commands/ft_commands.py: a
 transient systemd user unit, output to the journal; docs/commands.md), command:CMD = run CMD with
 sh -c (on the host, as this service: its environment, output to its log, and COMMAND_PATH, so
 ft-layout, ft-float, ft-steam, ft-voice and ft-room need no path), keys:CODES = tap that key combination
@@ -447,7 +449,7 @@ ACTIONS = ("left", "right", "middle", "back", "scroll_up", "scroll_down", "dashb
            "gaze_quickcal", "sens_up", "sens_down", "layout_reset", "screens_toggle", "keyboard_toggle", "float_toggle",
            "dock_all", "spin_next", "spin_prev", "carry_toggle", "steam_menu", "pause_toggle", "dictate", "dictate_hold",
            "frunner", "os_menu", "hands_toggle", "release_keys", "desktopless_toggle", "close_app", *TILE_ACTIONS,
-           "keys_list", "key", "none")
+           "keys_list", "desktop_start", "key", "none")
 # GAZE_ACTIONS (mouse and keyboard only) and DEFAULT_KEY_BINDINGS, the key combinations a rules
 # file without "key_bindings" gets, are ft_input_actions'.
 # Frametop Voice (voice/): dictation starts and stops on its socket. With it installed (its unit
@@ -553,7 +555,7 @@ def known_action(a):
 def needs_pointer(a):
     return (a not in FLOAT_ACTIONS and a not in SCREENS_ACTIONS and a not in VOICE_ACTIONS and a not in TILE_ACTIONS
             and a not in ("steam_menu", "pause_toggle", "frunner", "os_menu", "keys_list", "hands_toggle", "release_keys",
-                          "desktopless_toggle", "close_app", "gaze_quickcal")
+                          "desktopless_toggle", "close_app", "gaze_quickcal", "desktop_start")
             and not a.startswith((PROFILE, COMMAND, RUN, KEYS)))
 
 
@@ -571,6 +573,7 @@ PAUSE_SOURCES = {"mouse": "mouse button", "keyboard": "key combination", "left":
                  "right": "controller button", "frunner": "frunner", "palm": "palm menu"}
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FT_LAYOUT = os.path.join(REPO, "layout", "ft-layout")
+DESKTOPS = os.path.join(REPO, "desktops.sh")
 FT_STEAM = os.path.join(REPO, "steam", "ft-steam")
 HANDSMODE = os.path.join(REPO, "hands", "handsmode.py")
 # Commands ("command:CMD") find Frametop's own tools (ft-layout, ft-float, ft-steam, ft-voice, ft-room) on
@@ -1710,6 +1713,13 @@ class Relay:
         elif action == "release_keys":
             if value == 1:
                 self.release_all_keys()
+        elif action == "desktop_start":
+            if value == 1:
+                # About 15 s (the session's own unit, frametop-desktop); its outcome goes to
+                # /tmp/frametop-session.log, and "already running" when it is.
+                subprocess.Popen([DESKTOPS, "start"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                log(action)
         elif action == "desktopless_toggle":
             if value == 1:
                 # Takes a few seconds (every window moves); its outcome goes to this service's log.
@@ -1798,7 +1808,8 @@ class Relay:
         anything else can't run a command that isn't there; and only from this user."""
         if uid != os.getuid():
             self.reply(addr, {"t": "error", "error": "another user's"})
-        elif action not in ft_palm_menu.actions(ft_palm_menu.load()) or not known_action(action):
+        elif (action not in ft_palm_menu.actions(ft_palm_menu.load()) | ft_palm_menu.ADDED
+              or not known_action(action)):
             log(f"palm: {action!r} isn't on the palm menu")
             self.reply(addr, {"t": "error", "error": f"not on the palm menu {action!r}"})
         elif self.pause.paused and not works_paused(action):

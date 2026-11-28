@@ -61,6 +61,9 @@ CATALOGUE = (
     ("tile_wider", "Tile Wider"), ("tile_narrower", "Tile Narrower"), ("tile_taller", "Tile Taller"),
     ("tile_shorter", "Tile Shorter"), ("tile_nudge_up", "Nudge Tile Up"), ("tile_nudge_down", "Nudge Tile Down"),
 )
+# What ft-screens adds to the card itself, with no line in the file: Open Frametop, while the desktop is
+# closed (screens/palmtiles.h's kOpenDesktop, WithoutDesktop). The relay takes these from the palm too.
+ADDED = frozenset({"desktop_start"})
 # The relay's other actions make no sense from a tap on the palm: clicks and scrolls where the
 # pointer is, what's held down, and the two that pass a button through or do nothing.
 LEFT_OUT = frozenset({"left", "right", "middle", "back", "scroll_up", "scroll_down", "gaze_precision", "gaze_drag",

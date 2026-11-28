@@ -465,6 +465,22 @@ bool HeldElsewhere(const Screen &s, int i);
 bool StepOnItsWay(Screen &s, int i, const Mat &step);
 void StepPlaces(const Mat &step, const recentre::Stood *reset = nullptr);   // a reset: everything went, and you stand there
 
+// ---------------------------------------------------------------- vr.cpp's, for vrcarry.cpp
+
+extern handinput::HandInput g_handInput;   // near hand input (UpdateHandInput)
+void SendPointer(const std::string &msg);   // to the pointer helper
+// The ray device dev carries a panel by: from the eye, through the cursor (a hand ray: the laser itself).
+bool CarryRay(vr::TrackedDeviceIndex_t dev, double eye[3], double dir[3]);
+Mat RayMat(const double eye[3], const double dir[3]);   // that ray as a laser's pose
+// Where a laser meets the screen's surface: u along it (along the arc when curved), v up, metres from
+// its centre, and how far along the laser.
+bool RayOnSurface(const Screen &s, const Mat &p, const Mat &laser, double *u, double *v, double *dist = nullptr);
+bool LevelledPose(const Mat &p, const Mat &pivotLocal, Mat *out);   // p with its roll undone about pivotLocal
+void CarrySet(Screen &s, const Mat &l);   // the carried panel put at l, the carry kept on from there
+void Push(Screen &s, double notches);     // the wheel: away from the head, or nearer
+void FinishDrag(Screen &s, int index);    // let go (pinned to an armed wrist, docked)
+void ForgetIfPlacedFar(int i, Screen &s);
+
 // ---------------------------------------------------------------- vr.cpp's, for the recentre
 
 void SettleForReset();       // the front slot's panel home, what's on its way there

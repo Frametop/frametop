@@ -124,6 +124,8 @@
 // time the dashboard moves (MoveFramePins).
 #include "vr.h"
 #include "vrpanel.h"
+#include "vrcarry.h"
+#include "vrcommand.h"
 #include "../hands/include/fh_events.h"
 
 #include "handcut.h"
@@ -435,6 +437,13 @@ struct {
     int64_t atMs = 0;
 } g_steamvr;
 constexpr int64_t kSteamVRWordMs = 5000;
+// ft-dashpatch's word (the steamvr-mode command, vrcommand.cpp).
+void SteamVRSays(bool pad, uint32_t app) {
+    if (pad != g_steamvr.gamepad || app != g_steamvr.theater)
+        std::printf("SteamVR: %s, %s\n", pad ? "gamepad mode (panels leave the laser alone)" : "laser mode",
+                    app ? ("theater game " + std::to_string(app)).c_str() : "no theater game");
+    g_steamvr.gamepad = pad, g_steamvr.theater = app, g_steamvr.atMs = NowMs();
+}
 bool g_paused = false;                   // Frametop paused for a VR game: everything hidden (see the top)
 InGames g_inGames = InGames::Hide;       // during a VR game, the always mode acts like the dashboard mode
 
@@ -876,7 +885,6 @@ const overlayregion::Region &ResizeRegion(int sx, int sy) {
     }
     return regions[(sy < 0 ? 2 : 0) + (sx > 0 ? 1 : 0)];
 }
-void SendPointer(const std::string &msg);
 void PaintResizeMask(Screen &s) {
     if (s.handle == vr::k_ulOverlayHandleInvalid) return;
     const bool same = s.resizePaintedVersion == g_resizeVersion && s.resizePaintedX == s.cornerX && s.resizePaintedY == s.cornerY;
@@ -1461,7 +1469,7 @@ double RayDistance(const Mat &d, const Mat &c) {
 
 // Where a laser meets the screen's surface: u along it (along the arc when curved), v up, metres from
 // its centre, and how far along the laser.
-bool RayOnSurface(const Screen &s, const Mat &p, const Mat &laser, double *u, double *v, double *dist = nullptr);
+// (RayOnSurface: vrpanel.h)
 
 // The resize handle goes to the corner something aims at, and brightens the closer the aim (user,
 // 2026-10-10: Vision Pro-style resize from any corner, for hands, the gaze and lasers): a laser's ray
@@ -2146,7 +2154,6 @@ void PinToDash(Screen &s, int index, const char *by) {
 }
 
 void RememberPlace(int i, Screen &s);       // (how far out a sent-away panel goes: by SendBack)
-void ForgetIfPlacedFar(int i, Screen &s);
 
 // A button release on any of our panels ends that device's drags (it may be over another
 // screen by then).
@@ -4932,20 +4939,6 @@ void UpdateTargetGlow() {
     if (!g_target.shown) PinShow(g_target.overlay), g_target.shown = true;
 }
 
-// carry_toggle's carry-all (user, 2026-11-01: "while in carry mode, all floating screens, windows, and
-// the cursor's origin all follow the user's head"; then "default to only moving the carried window ...
-// have additional four-finger taps toggle carry-all mode"): the other panels in the room (not pinned) keep their
-// place in a frame at the eyes facing the way the head does, without its roll, as the pointer helper's
-// head follow does with no leash ("follow carry on"), which carries the cursor and so the carried panel;
-// Ctrl's plane and Alt's centre move with the frame too. Panels held otherwise meanwhile stay where they
-// are taken (their place in the frame from there). It ends with the carry, or the next tap.
-struct CarryFollow {
-    bool on = false;
-    Mat frame{};                  // the frame last tick
-    std::map<int, Mat> rel;       // panel -> its pose in the frame
-    bool lockOnly = false;        // Space held: only the carried panel (and the cursor) follow (CarrySpaceHold)
-} g_carryFollow;
-
 // The border on the panel the 3D mouse carries (carry_toggle; user, 2026-11-01: "a glowing aqua border
 // with a small air gap between it and the window ... pulse an outward-expanding translucent version of
 // the border every 5 seconds"): softglow::CarryTexture, and from the pick-up on, every kCarryPulseMs,
@@ -5044,7 +5037,6 @@ bool UpdateCarryGlowSlot(CarryGlow &g) {
     return true;
 }
 
-bool CarryAllHas(int panel) { return g_carryFollow.on && g_carryFollow.rel.count(panel); }   // (carry-all moves it)
 
 void UpdateCarryGlow() {
     const int64_t now = NowMs();
@@ -5167,7 +5159,7 @@ void UpdateCarryAids() {
         const Mat l = Mul(Inverse(c->carryPlane), p);
         // fuchsia while the head carries it (Space held, carry-all; user, 2026-11-01: "change the grid color to
         // fuchsia while the carried panel is headlocked ... backport the fuchsia grid color to carry-all mode")
-        const softglow::Rgb rgb = g_carryFollow.on ? softglow::kFuchsia : softglow::kGridRgb;
+        const softglow::Rgb rgb = CarryAllOn() ? softglow::kFuchsia : softglow::kGridRgb;
         std::vector<double> key = {double(a.mode), double(gw), double(gh), W, H, double(rgb.r)};
         for (int i = 0; i < 3; ++i)
             for (int k = 0; k < 4; ++k) key.push_back(a.mode == 1 ? l.m[i][k] : q.m[i][k] - (k == 3 ? eye[i] : 0));
@@ -6075,7 +6067,7 @@ bool ft_vr_init(void) {
 void ft_vr_shutdown(void) {
     // the pointer helper's carry modes end with us (they'd freeze its cursor or keep the laser)
     if (g_carryTurnOn) SendPointer("carry turn off"), g_carryTurnOn = false;
-    if (g_carryFollow.on) SendPointer("follow carry off");
+    if (CarryAllOn()) SendPointer("follow carry off");
     TilesStopping();   // (the panels about to go are coming back: no gaps filled for them)
     // (a change from the last 2 seconds; before GsShutdown on purpose: the apps going back to gamescope
     // aren't the user's changes, so their panels' last states stay as they were)
@@ -6142,396 +6134,6 @@ bool ft_vr_paused(void) { return g_paused; }
 int g_mouseScreen = -1;
 vr::TrackedDeviceIndex_t g_mouseDevice = kNone;  // the 3D mouse's device, from its last event there
 
-// carry_toggle (the input relay's "carry toggle", Meta+A: the touchpad's four-finger tap; user,
-// 2026-10-31): the panel under the 3D mouse (none: the one nearest straight ahead of the eyes) is
-// carried by its ray until a click or Enter (Esc or Backspace: put back, CarryUndoAll), UpdateToggleCarry;
-// the wheel pushes it, Push. The click doesn't reach the desktop. Another tap meanwhile turns carry-all
-// on or off (CarryFollow).
-static uint32_t g_carryClicks = 0;  // VRMouseButton bits whose release a carry's click keeps too
-static vr::TrackedDeviceIndex_t g_carryClickDev = kNone;  // the device that clicked them
-
-static bool CarryLetGo(const char *by) {
-    for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) {
-            std::printf("screen %d: carry_toggle: let go (%s)\n", i + 1, by);
-            FinishDrag(s, i), ForgetIfPlacedFar(i, s);
-            return true;
-        }
-    return false;
-}
-
-
-static bool FollowFrame(Mat *out) {
-    Mat head;
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return false;
-    const double ahead[3] = {head.m[0][3] - head.m[0][2], head.m[1][3] - head.m[1][2], head.m[2][3] - head.m[2][2]};
-    *out = FacingPose(ahead, head);
-    for (int k = 0; k < 3; ++k) out->m[k][3] = head.m[k][3];
-    return true;
-}
-
-// others: carry-all (the other panels too), or Space held's head lock (the carried panel only); carry-all
-// over a head lock takes the others in.
-static void CarryFollowStart(int carried, bool others = true) {
-    CarryFollow &f = g_carryFollow;
-    if (f.on && (!f.lockOnly || !others)) return;
-    if (!f.on) {
-        if (!FollowFrame(&f.frame)) return;
-        f.on = true, f.rel.clear();
-        // with the point held, so the cursor stays on it as its origin goes to the eye
-        const auto c = g_screens.find(carried);
-        Mat p;
-        char msg[96] = "follow carry on";
-        if (c != g_screens.end() && ScreenPose(c->second, &p)) {
-            const Mat g = Mul(p, c->second.carryMode == 2 ? Identity() : c->second.carryGrab);
-            std::snprintf(msg, sizeof msg, "follow carry on %.4f %.4f %.4f", g.m[0][3], g.m[1][3], g.m[2][3]);
-        }
-        SendPointer(msg);
-    }
-    f.lockOnly = !others;
-    if (!others) return (void)std::printf("carry_toggle: head lock on (Space held)\n");
-    const Mat inv = Inverse(f.frame);
-    for (auto &[i, s] : g_screens) {
-        Mat p;
-        if (i == carried || !s.visible || s.pinned != kNone || !ScreenPose(s, &p)) continue;
-        f.rel[i] = Mul(inv, p);
-        g_spin.base.erase(i);
-    }
-    std::printf("carry_toggle: carry-all on: %zu other panels follow the head\n", f.rel.size());
-}
-
-static void CarryFollowEnd() {
-    CarryFollow &f = g_carryFollow;
-    if (!f.on) return;
-    bool screens = false;
-    for (const auto &[i, rel] : f.rel) {
-        g_spin.base.erase(i);
-        const auto it = g_screens.find(i);
-        if (it != g_screens.end() && it->second.Desktop()) screens = true;
-    }
-    if (screens) ArrangeDesktopSoon();   // KWin's outputs follow where the screens are
-    f.on = f.lockOnly = false, f.rel.clear();
-    SendPointer("follow carry off");
-    std::printf("carry_toggle: carry-all off: the panels stay in the room\n");
-}
-
-
-// Space held past kSpaceHoldMs while carrying (user, 2026-11-01: "hold spacebar to headlock the carried
-// panel (same as carry-all mode but single-panel). release spacebar to drop the headlock"): the carried
-// panel and the cursor follow the head, as in carry-all, till Space comes up (ft_vr_carry_key). A
-// shorter press is Space's tap (CarrySpace, on the release).
-constexpr int64_t kSpaceHoldMs = 300;
-static int64_t g_spaceDownMs = -1;   // Space down during a carry since (-1: up)
-static bool g_spaceLock = false;     // ... and it has locked the panel to the head
-static void CarrySpaceHold() {
-    if (g_spaceDownMs < 0 || g_spaceLock || NowMs() - g_spaceDownMs < kSpaceHoldMs) return;
-    for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) {
-            g_spaceLock = true;
-            if (!g_carryFollow.on) CarryFollowStart(i, false);
-            return;
-        }
-}
-
-// A window gone from the desktop to floating is carried at once ("carry take N", from ft-floatd with
-// Input Settings' carry_on_float on, off by default; user,
-// 2026-11-01: "auto-engage carry mode when a window transitions from desktop to floating"), as a tap
-// takes a panel (CarryTake: by its centre, the cursor sent there), once its panel shows, ft-floatd has
-// placed it and no button is held (the release of the title bar's button would end it), within
-// kCarryPendingMs; not if a carry is on, or anything holds it.
-static bool CarryTake(Screen &s, int i, vr::TrackedDeviceIndex_t dev);
-static void NoteCarryUndo();
-constexpr int64_t kCarryPendingMs = 3000, kCarryPendingSettleMs = 250;
-struct {
-    int panel = -1;
-    int64_t until = 0;
-} g_carryPending;
-static void CarryPendingTake() {
-    if (g_carryPending.panel < 0) return;
-    const int64_t now = NowMs();
-    if (now > g_carryPending.until) return void(g_carryPending.panel = -1);
-    const auto it = g_screens.find(g_carryPending.panel);
-    if (it == g_screens.end()) return void(g_carryPending.panel = -1);
-    Screen &s = it->second;
-    Mat p;
-    if (now < g_carryPending.until - kCarryPendingMs + kCarryPendingSettleMs || !s.visible || !s.floatOn || g_press.buttons ||
-        g_mouseDevice == kNone || !ScreenPose(s, &p))
-        return;
-    g_carryPending.panel = -1;
-    for (const auto &[i, o] : g_screens)
-        if (o.toggleCarry) return;
-    if (s.drag != Drag::None || s.titleCarry || g_handInput.heldByHand(it->first)) return;
-    NoteCarryUndo();
-    if (CarryTake(s, it->first, g_mouseDevice)) std::printf("screen %d: carry_toggle: carried (floated just now)\n", it->first + 1);
-}
-
-static void UpdateCarryFollow() {
-    CarrySpaceHold();
-    CarryPendingTake();
-    CarryFollow &f = g_carryFollow;
-    if (!f.on) return;
-    Screen *c = nullptr;
-    for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) c = &s;
-    if (!c) return CarryFollowEnd();
-    Mat F;
-    if (!FollowFrame(&F)) return;
-    const Mat delta = Mul(F, Inverse(f.frame)), inv = Inverse(F);
-    f.frame = F;
-    for (auto it = f.rel.begin(); it != f.rel.end();) {
-        const auto sit = g_screens.find(it->first);
-        if (sit == g_screens.end() || sit->second.pinned != kNone) {
-            it = f.rel.erase(it);
-            continue;
-        }
-        Screen &o = sit->second;
-        Mat p;
-        if (o.drag != Drag::None || g_handInput.heldByHand(it->first)) {
-            if (ScreenPose(o, &p)) it->second = Mul(inv, p);
-        } else {
-            SetAbsolute(o, Mul(F, it->second));
-        }
-        ++it;
-    }
-    if (c->carryMode == 1 || c->carryMode == 2) c->carryPlane = Mul(delta, c->carryPlane);
-    {
-        const Mat e = Mul(delta, Translation(c->carryEye[0], c->carryEye[1], c->carryEye[2]));
-        for (int k = 0; k < 3; ++k) c->carryEye[k] = e.m[k][3];
-    }
-    if (c->carryMode == 2) {
-        const Mat at = Mul(delta, Translation(c->carryAt[0], c->carryAt[1], c->carryAt[2]));
-        for (int k = 0; k < 3; ++k) c->carryAt[k] = at.m[k][3];
-    }
-}
-
-// The 3D mouse's carry takes panel s (index i) by its centre, as it is, and the cursor goes there
-// (the helper's "aimat"; UpdateToggleCarry waits for it): Tab's next one, or a tap's off any panel.
-static bool CarryTake(Screen &s, int i, vr::TrackedDeviceIndex_t dev) {
-    Mat p, head;
-    double eye[3], dir[3];
-    if (!ScreenPose(s, &p) || !CarryRay(dev, eye, dir)) return false;
-    StartDrag(s, Drag::Move, dev);
-    if (s.drag != Drag::Move) return false;
-    const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
-    s.toggleCarry = true, s.carryMode = g_ctrl ? 1 : g_alt ? 2 : 0, s.carryWaitUntil = NowMs() + 400, s.carryAims = 0;
-    s.carryDist = std::sqrt((at[0] - eye[0]) * (at[0] - eye[0]) + (at[1] - eye[1]) * (at[1] - eye[1]) + (at[2] - eye[2]) * (at[2] - eye[2]));
-    s.carryGrab = Identity(), s.carryPlane = p;
-    for (int k = 0; k < 3; ++k) s.carryAt[k] = at[k], s.carryEye[k] = eye[k];
-    s.carryTurn = DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) ? Mul(Inverse(FacingPose(at, head)), p) : Identity();
-    for (int k = 0; k < 3; ++k) s.carryTurn.m[k][3] = 0;
-    g_carryFollow.rel.erase(i);
-    char msg[96];
-    std::snprintf(msg, sizeof msg, "aimat %.4f %.4f %.4f", at[0], at[1], at[2]);
-    SendPointer(msg);
-    return true;
-}
-
-// Tab, Shift+Tab while carrying (user, 2026-11-01): the carry goes to the next panel on the right (left)
-// round the head, of those in the room (not pinned; in carry-all, in view), and the cursor to its centre;
-// in carry-all the one let go follows the head with the others.
-constexpr double kTabViewDeg = 50;
-static void CarryCycle(int step) {
-    int ci = -1;
-    for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) ci = i;
-    Mat F;
-    if (ci < 0 || !FollowFrame(&F)) return;
-    const Mat inv = Inverse(F);
-    std::vector<std::pair<double, int>> order;   // (angle right of straight ahead, panel)
-    for (auto &[i, s] : g_screens) {
-        Mat p;
-        if (!s.visible || s.pinned != kNone || !ScreenPose(s, &p)) continue;
-        if (i != ci && (s.drag != Drag::None || g_handInput.heldByHand(i))) continue;
-        const Mat l = Mul(inv, p);
-        // carry-all: only those in view (user, 2026-11-01: "only panels you can see"), their centres
-        // within kTabViewDeg of straight ahead
-        if (i != ci && g_carryFollow.on &&
-            -l.m[2][3] < std::cos(kTabViewDeg * M_PI / 180) * std::sqrt(l.m[0][3] * l.m[0][3] + l.m[1][3] * l.m[1][3] + l.m[2][3] * l.m[2][3]))
-            continue;
-        order.push_back({std::atan2(l.m[0][3], -l.m[2][3]), i});
-    }
-    std::sort(order.begin(), order.end());
-    const int n = int(order.size());
-    int pos = 0;
-    while (pos < n && order[pos].second != ci) ++pos;
-    if (pos == n || n < 2) return;
-    const int next = order[((pos + step) % n + n) % n].second;
-    Screen &old = g_screens[ci], &s = g_screens[next];
-    const vr::TrackedDeviceIndex_t dev = old.dragDevice;
-    std::printf("screen %d: carry_toggle: %s to screen %d\n", ci + 1, step > 0 ? "Tab" : "Shift+Tab", next + 1);
-    FinishDrag(old, ci), ForgetIfPlacedFar(ci, old);
-    Mat p;
-    if (g_carryFollow.on && ScreenPose(old, &p)) g_carryFollow.rel[ci] = Mul(inv, p);
-    CarryTake(s, next, dev);
-}
-
-// Off any panel, a tap carries the one nearest straight ahead of the eyes (user, 2026-11-01: "a
-// four-finger tap with the cursor in no panel carries the panel closest to the user's centered gaze
-// vector, and moves the cursor to its center"): of those in the room (not pinned) not held.
-static int GazePanel() {
-    Mat head;
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return -1;
-    const double fwd[3] = {-head.m[0][2], -head.m[1][2], -head.m[2][2]};
-    int best = -1;
-    double bestCos = -2;
-    for (auto &[i, s] : g_screens) {
-        Mat p;
-        if (!s.visible || s.pinned != kNone || s.drag != Drag::None || s.titleCarry || g_handInput.heldByHand(i) || !ScreenPose(s, &p)) continue;
-        double to[3] = {p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3]};
-        const double n = std::sqrt(Dot3(to, to)) + 1e-9, cs = Dot3(to, fwd) / n;
-        if (cs > bestCos) bestCos = cs, best = i;
-    }
-    return best;
-}
-
-static void CarryToggle(char *reply, int size) {
-    for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) {
-            if (g_carryFollow.on && !g_carryFollow.lockOnly) CarryFollowEnd();
-            else CarryFollowStart(i);
-            return (void)std::snprintf(reply, size, "ok carry-all %s", g_carryFollow.on ? "on" : "off");
-        }
-    if (!g_vr || g_paused || g_mouseDevice == kNone) return (void)std::snprintf(reply, size, "error no 3D mouse yet");
-    // the panel under the 3D mouse, else the one nearest the gaze; either way by its centre, the cursor
-    // sent there (user, 2026-11-01: "update carry init so it always relocates the cursor to the center
-    // of the panel")
-    const auto it = g_screens.find(g_mouseScreen);
-    Mat p;
-    double u, v, dist, eye[3], dir[3];
-    const bool on = it != g_screens.end() && it->second.visible && ScreenPose(it->second, &p) && CarryRay(g_mouseDevice, eye, dir) &&
-                    RayOnSurface(it->second, p, RayMat(eye, dir), &u, &v, &dist);
-    if (g_press.buttons || g_press.torn)   // (a title-bar or torn carry, or a drag, by a held button)
-        return (void)std::snprintf(reply, size, "error a button is held");
-    if (on && (it->second.drag != Drag::None || it->second.titleCarry || g_handInput.heldByHand(it->first)))
-        return (void)std::snprintf(reply, size, "error the panel is held");
-    if (on && it->second.pinned != kNone) return (void)std::snprintf(reply, size, "error the panel is pinned");
-    const int i = on ? it->first : GazePanel();
-    if (i < 0) return (void)std::snprintf(reply, size, "error no panel to carry");
-    NoteCarryUndo();
-    if (!CarryTake(g_screens[i], i, g_mouseDevice)) return (void)std::snprintf(reply, size, "error no pose");
-    std::printf("screen %d: carry_toggle: carried (%s)\n", i + 1, on ? "under the 3D mouse" : "nearest the gaze");
-    std::snprintf(reply, size, "ok carrying %d", i + 1);
-}
-
-// Space while carrying (user, 2026-11-01: "carrying one: levels from center. double-spacebar also
-// changes angle to face the user's head. carrying all: both behave the same as for carrying one, but
-// just applied to all panels"): the carried panel, and in carry-all the others it moves, each levelled
-// about its centre (its bottom edge parallel to the floor), or with `face` (Space twice within
-// kDoubleSpaceMs) also turned there to face the head.
-constexpr int64_t kDoubleSpaceMs = 400;
-static void CarrySpace(bool face) {
-    Mat head, F;
-    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
-    const bool frame = g_carryFollow.on && FollowFrame(&F);
-    const Mat inv = frame ? Inverse(F) : Identity();
-    int n = 0;
-    bool screens = false;
-    for (auto &[i, s] : g_screens) {
-        Mat p, l;
-        if (!s.visible || !ScreenPose(s, &p) || !(s.toggleCarry || CarryAllHas(i))) continue;
-        if (!s.toggleCarry && (s.drag != Drag::None || s.titleCarry || g_handInput.heldByHand(i))) continue;
-        const double at[3] = {p.m[0][3], p.m[1][3], p.m[2][3]};
-        if (face) l = FacingPose(at, head);
-        else if (!LevelledPose(p, Identity(), &l)) continue;
-        ++n;
-        if (s.toggleCarry) {
-            CarrySet(s, l);
-            continue;
-        }
-        SetAbsolute(s, l);
-        g_spin.base.erase(i);
-        if (frame) g_carryFollow.rel[i] = Mul(inv, l);
-        if (s.Desktop()) screens = true;
-    }
-    if (screens) ArrangeDesktopSoon();
-    std::printf("carry_toggle: %d panel(s) %s (Space%s)\n", n, face ? "facing you" : "levelled", face ? " twice" : "");
-}
-
-// Backspace or Esc while carrying (user, 2026-11-01: "agree with "backspace to undo""): the carry ends, and
-// every panel it moved (the carried ones, Tab's, carry-all's, Space's) goes back to where it was and
-// its size when it began (CarryToggle notes them).
-struct CarryUndo {
-    Mat pose;
-};
-static std::map<int, CarryUndo> g_carryUndo;
-
-static void NoteCarryUndo() {
-    g_carryUndo.clear();
-    for (auto &[i, s] : g_screens) {
-        Mat p;
-        if (s.visible && s.pinned == kNone && ScreenPose(s, &p)) g_carryUndo[i] = {p};
-    }
-}
-
-static bool CarryLetGo(const char *by);
-static void CarryUndoAll() {
-    CarryLetGo("Backspace: back as it was");
-    CarryFollowEnd();
-    bool screens = false;
-    for (const auto &[i, u] : g_carryUndo) {
-        const auto it = g_screens.find(i);
-        if (it == g_screens.end()) continue;
-        Screen &s = it->second;
-        if (s.pinned != kNone || s.drag != Drag::None || s.titleCarry || g_handInput.heldByHand(i)) continue;
-        SetAbsolute(s, u.pose);
-        g_spin.base.erase(i);
-        if (s.Desktop()) screens = true;
-    }
-    if (screens) ArrangeDesktopSoon();
-    g_carryUndo.clear();
-}
-
-
-// The wheel of the device that carries a carry_toggle carry pushes it (Push), whatever panel or control
-// its ray is on (user, 2026-11-01: "if the carried panel ends up behind another panel, scroll events no
-// longer reach it ... the interruption happens when the panel in front blocks the pointer"): true if it
-// did.
-// A bar's carry and Move All Windows' the same (the laser may be off its bar: the carry starts where the hand is when it's held),
-// and a bar's press still waiting: the wheel makes it a move at once.
-// (a sideways-only notch is taken but starts nothing: a waiting press stays a tap)
-static bool CarryWheel(vr::TrackedDeviceIndex_t dev, double notches) {
-    bool waits = false;
-    for (auto &[i, s] : g_screens)
-        if (s.barPressMs >= 0 && s.barPressDevice == dev) {
-            waits = true;
-            if (notches != 0) BarCarry(s, "the wheel");
-        }
-    for (auto &[i, s] : g_screens)
-        if ((s.toggleCarry || (s.barCarry && s.drag == Drag::Move)) && s.dragDevice == dev) return Push(s, notches), true;
-    return waits;
-}
-extern "C++" bool ftvr::CarryScroll(const vr::VREvent_t &ev) {
-    return ev.eventType == vr::VREvent_ScrollDiscrete && CarryWheel(ev.trackedDeviceIndex, ev.data.scroll.ydelta);
-}
-
-// A press by the carrying device lets go of a carry_toggle carry: true if this event was that press,
-// or its release, which the desktop doesn't get either.
-extern "C++" bool ftvr::CarryClick(const vr::VREvent_t &ev) {
-    const uint32_t bit = ev.data.mouse.button;
-    const bool same = ev.trackedDeviceIndex == g_carryClickDev;   // another device's button is its own
-    if (ev.eventType == vr::VREvent_MouseButtonUp && same && (g_carryClicks & bit)) return g_carryClicks &= ~bit, true;
-    if (ev.eventType != vr::VREvent_MouseButtonDown) return false;
-    for (auto &[i, s] : g_screens)
-        if (s.toggleCarry && s.dragDevice == ev.trackedDeviceIndex) {
-            if (!same) g_carryClicks = 0, g_carryClickDev = ev.trackedDeviceIndex;
-            g_carryClicks |= bit;
-            return CarryLetGo("a click");
-        }
-    if (same) g_carryClicks &= ~bit;   // (a carry's release that went elsewhere: this press's release is its own)
-    return false;
-}
-
-// The input relay's wheel (compositor.c's "wheel", sent while the 3D mouse's laser is on a panel that
-// isn't moving): during a carry it pushes the carried panel (CarryScroll), not that panel's window
-// (user, 2026-11-01: "scrolling with a panel in front still doesn't work"). True if it did. The 3D
-// mouse's own bar press or carry the same, in the ~100 ms before the relay hears ft_vr_mouse_screen()
-// went -1 for it.
-bool ft_vr_carry_wheel(int notches) {
-    if (!g_vr) return false;
-    for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) return Push(s, notches), true;
-    return g_mouseDevice != kNone && OurPointer(g_mouseDevice) > 0 && CarryWheel(g_mouseDevice, notches);
-}
 
 int ft_vr_mouse_panel(void) {
     if (!g_vr || g_paused || g_mouseScreen < 0) return -1;
@@ -6841,41 +6443,6 @@ void ft_vr_key(uint32_t code, int value) {
     if (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) meta[code == KEY_RIGHTMETA] = value != 0, g_meta = meta[0] || meta[1];
 }
 
-bool ft_vr_carry_key(uint32_t code, int value) {
-    static std::set<uint32_t> kept;  // presses the desktop didn't get: their releases don't go either
-    const bool mod = code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL || code == KEY_LEFTALT || code == KEY_RIGHTALT ||
-                     code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT;
-    if (!mod && code != KEY_TAB && code != KEY_SPACE && code != KEY_ESC && code != KEY_BACKSPACE && code != KEY_ENTER && code != KEY_KPENTER)
-        return false;
-    if (value == 0 && code == KEY_SPACE && g_spaceDownMs >= 0) {
-        // up: a head lock's end, or a tap (twice within kDoubleSpaceMs: facing too)
-        static int64_t lastTap = -kDoubleSpaceMs;
-        const int64_t now = NowMs();
-        bool carrying = false;
-        for (auto &[i, s] : g_screens) carrying |= s.toggleCarry;
-        if (g_spaceLock) {
-            if (g_carryFollow.on && g_carryFollow.lockOnly) CarryFollowEnd();
-        } else if (carrying && now - lastTap < kDoubleSpaceMs) {
-            CarrySpace(true), lastTap = -kDoubleSpaceMs;
-        } else if (carrying) {
-            CarrySpace(false), lastTap = now;
-        }
-        g_spaceDownMs = -1, g_spaceLock = false;
-    }
-    if (value == 0) return kept.erase(code) > 0;
-    if (kept.count(code)) return true;
-    Screen *c = nullptr;
-    for (auto &[i, s] : g_screens)
-        if (s.toggleCarry) c = &s;
-    if (!c) return false;
-    kept.insert(code);
-    if (code == KEY_TAB) CarryCycle(g_shift ? -1 : 1);
-    // (user, 2026-11-01: "let's have enter behave just like single click, and esc behave just like backspace")
-    if (code == KEY_ENTER || code == KEY_KPENTER) CarryLetGo("Enter");
-    if (code == KEY_ESC || code == KEY_BACKSPACE) CarryUndoAll();
-    if (code == KEY_SPACE) g_spaceDownMs = NowMs();   // (its tap or hold: on the release, CarrySpaceHold)
-    return true;
-}
 
 void ft_vr_screen_destroy(int index) {
     auto it = g_screens.find(index);
@@ -7104,7 +6671,7 @@ void ShiftRoom(const roomshift::Shift &by, char *reply, int size) {
     std::snprintf(reply, size, "ok %d", moved);
 }
 
-void ShiftCommand(vrcmd::Verb verb, const vrcmd::Cmd &c, char *reply, int size) {
+extern "C++" void ftvr::ShiftCommand(vrcmd::Verb verb, const vrcmd::Cmd &c, char *reply, int size) {
     if (verb == vrcmd::ShiftBack) {
         ShiftRoom(roomshift::Back(g_shifted), reply, size);
         g_shifted = {};   // exactly
@@ -7117,6 +6684,8 @@ void ShiftCommand(vrcmd::Verb verb, const vrcmd::Cmd &c, char *reply, int size) 
 // ---------------------------------------------------------------- for the layout's carry (vrlayoutgrab.cpp)
 
 extern "C++" void ftvr::SpinForget(int i) { g_spin.base.erase(i); }
+// Typing and the active window go to panel i where it is, as after a spin to it (the front command).
+extern "C++" void ftvr::SpinToFront(int i) { g_spin.front = i; }
 // Another laser, its title bar, a hand or carry-all has it.
 extern "C++" bool ftvr::HeldElsewhere(const Screen &s, int i) {
     return s.drag != Drag::None || s.titleCarry || g_handInput.heldByHand(i) || CarryAllHas(i);
@@ -7513,392 +7082,16 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     SaveTileMemoryDue();
 }
 
-// fn on screen <which> (a number) or on every screen but the floating windows ("all"): false
-// when there is no such screen.
-extern "C++" {  // (a template: this part of the file is extern "C")
-template <typename Fn>
-static bool EachScreen(const char *which, Fn fn) {
-    if (std::strcmp(which, "all") == 0) {
-        for (auto &[i, s] : g_screens)
-            if (!s.floating) fn(s);
-        return true;
-    }
-    Screen *s = Find(std::atoi(which));
-    if (s) fn(*s);
-    return s != nullptr;
-}
-}
 
-// ft_vr_command's handlers, one per group of commands: a verb's case goes in the handler of the
-// group vrcmd::GroupOf (vrcmd.h) names.
+}  // extern "C"
 
-// A panel's place, width, curve and pin, and which one gets typing.
-static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
-    int &n = parsed.n;
-    double &x = parsed.x;
-    double &y = parsed.y;
-    double &z = parsed.z;
-    double &yaw = parsed.yaw;
-    double &pitch = parsed.pitch;
-    double &roll = parsed.roll;
-    double &w = parsed.w;
-    char(&word)[16] = parsed.word;
-    char(&hand)[16] = parsed.hand;
-    float(&r)[12] = parsed.r;
-    const int got = parsed.got;
-    switch (verb) {
-    case vrcmd::Place: {
-        Screen *s = Find(n);
-        if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
-        // An anchored panel's place is the dashboard tiles' ("anchor N off" first): a profile or a reset
-        // placing every screen leaves it where it is.
-        if (TileAnchored(n - 1)) return (void)std::snprintf(reply, size, "ok anchored");
-        LayoutPlaced(n - 1);
-        EndDrag(*s);
-        g_spin.base.erase(n - 1);
-        s->dashWait = false;
-        SetAbsolute(*s, PanelPose(x, y, z, yaw, pitch, roll));
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::Width: {
-        Screen *s = Find(n);
-        if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
-        if (TileTiled(n - 1)) return (void)std::snprintf(reply, size, "ok anchored");   // (its tile sizes it)
-        SetWidth(*s, w);
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::CurveOnOff: {
-        Screen *s = Find(n);
-        if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
-        if ((s->curve > 0) != (word[1] == 'n')) ToggleCurve(*s);
-        std::snprintf(reply, size, "ok %.3f", s->curve);
-        return;
-    }
-    case vrcmd::BarSide: {
-        if (!Find(n)) return (void)std::snprintf(reply, size, "error no screen %d", n);
-        barside::Side side;
-        barside::Inset inset;
-        if (!std::strcmp(word, "menu") || !std::strcmp(word, "edges")) OpenBarMenu(n - 1, 0, word[0] == 'e');
-        else if (barside::Parse(word, &inset)) SetBarInset(n - 1, inset, "command");
-        else if (!barside::Parse(word, &side))
-            return (void)std::snprintf(reply, size, "error bottom, top, left, right, inside, outside, default, menu or edges");
-        else SetBarSide(n - 1, side, "command");
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::Curve: {
-        Screen *s = Find(n);
-        if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
-        s->curve = w > 0 ? std::max(0.5, w) : 0;
-        ApplyCurve(*s);
-        PlaceChrome(*s);
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::Pin: {
-        if (std::strcmp(hand, "left") && std::strcmp(hand, "right") && std::strcmp(hand, "head") && std::strcmp(hand, "dashboard") &&
-            std::strcmp(hand, "tiled"))
-            return (void)std::snprintf(reply, size, "error pin to left, right, head, dashboard, or tiled");
-        if (!std::strcmp(hand, "tiled")) {
-            // On the dashboard's tiles (dashtiles.h): they place it. Not seen yet this run: in the room until it first opens.
-            const bool found = EachScreen(word, [&](Screen &s) { TileAnchor(ScreenIndexOf(s), dashtiles::Stay::Default, "pin tiled"); });
-            std::snprintf(reply, size, !found ? "error no such screen" : g_dash.a.ever ? "ok" : "ok waiting for the dashboard to open");
-            return;
-        }
-        const vr::TrackedDeviceIndex_t dev = HandDevice(hand);
-        if (dev == kDashboard) {
-            // To the dashboard, off the tiles (user, 2026-11-27: "floating in world displays but justified to when
-            // the dashboard opens ... completely separate from tiled mode"): a panel in the room that rides on
-            // Steam's bar's frame, where it is now or at the pose given (a profile's). Not seen yet this run: in
-            // the room until it first opens (WaitForDash).
-            const bool found = EachScreen(word, [&](Screen &s) {
-                Mat p, rel = Identity();
-                if (got != 14) return PinToDash(s, ScreenIndexOf(s), "pin dashboard");
-                EndDrag(s);
-                TileInRoom(ScreenIndexOf(s), "pin dashboard");
-                for (int k = 0; k < 12; ++k) rel.m[k / 4][k % 4] = r[k];
-                if (g_dash.a.ever) PinIn(s, kDashboard, rel, levelpin::Rigid);
-                else if (ScreenPose(s, &p)) WaitForDash(s, p, &rel);
-            });
-            std::snprintf(reply, size, !found ? "error no such screen" : g_dash.a.ever ? "ok" : "ok waiting for the dashboard to open");
-            return;
-        }
-        Mat c;
-        if (dev == vr::k_unTrackedDeviceIndex_Hmd && !DevicePose(dev, &c))
-            return (void)std::snprintf(reply, size, "error no head pose (headset off?)");
-        if (dev == kNone || !DevicePose(dev, &c))
-            return (void)std::snprintf(reply, size, "error no %s controller tracked", hand);
-        Mat rel = Identity();
-        for (int k = 0; k < 12; ++k) rel.m[k / 4][k % 4] = r[k];
-        const bool found = EachScreen(word, [&](Screen &s) {
-            Mat p;
-            EndDrag(s);
-            TileUnanchor(ScreenIndexOf(s), "pinned elsewhere");
-            if (got == 14 && dev == vr::k_unTrackedDeviceIndex_Hmd) PinAt(s, dev, Mul(c, rel));   // level or not
-            else if (got == 14) Pin(s, dev, rel);
-            else if (ScreenPose(s, &p)) PinAt(s, dev, p);
-        });
-        std::snprintf(reply, size, found ? "ok" : "error no such screen");
-        return;
-    }
-    case vrcmd::Unpin: {
-        const bool found = EachScreen(word, [&](Screen &s) {
-            Mat p;
-            s.dashWait = false;
-            TileUnanchor(ScreenIndexOf(s), "unpin");
-            if (s.pinned != kNone && ScreenPose(s, &p)) SetAbsolute(s, p);
-        });
-        std::snprintf(reply, size, found ? "ok" : "error no such screen");
-        return;
-    }
-    case vrcmd::Get: {
-        Screen *s = Find(n);
-        Mat m;
-        if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
-        if (!ScreenPose(*s, &m)) return (void)std::snprintf(reply, size, "error screen %d has no pose", n);
-        int len = std::snprintf(reply, size,
-                                "ok %.4f %.4f %.4f  %.5f %.5f %.5f  %.5f %.5f %.5f  %.5f %.5f %.5f  %.4f %.4f %.3f %s",
-                                m.m[0][3], m.m[1][3], m.m[2][3], m.m[0][0], m.m[1][0], m.m[2][0], m.m[0][1], m.m[1][1],
-                                m.m[2][1], m.m[0][2], m.m[1][2], m.m[2][2], s->metres, s->heightMetres(), s->curve,
-                                TileAnchored(n - 1)  ? "tiled"   // (the tiles place it: no pin of its own to report)
-                                : s->pinned != kNone ? HandName(s->pinned)
-                                : s->dashWait        ? "dashboard"
-                                                     : "none");
-        // pinned: what it rides on -> it (a floor pin: the headset; the dashboard: its bar); waiting for the
-        // dashboard: the pin it came with, if any
-        if (!TileAnchored(n - 1) && (s->pinned != kNone || (s->dashWait && s->dashHasRel))) {
-            const Mat rel = s->pinned != kNone ? HeadRel(*s) : s->dashRel;
-            for (int k = 0; k < 12 && len < size; ++k)
-                len += std::snprintf(reply + len, size - len, " %.5f", rel.m[k / 4][k % 4]);
-        }
-        return;
-    }
-    case vrcmd::Pose: {
-        Screen *s = Find(n);
-        if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
-        Mat m{};
-        for (int k = 0; k < 12; ++k) m.m[k / 4][k % 4] = r[k];
-        if (TileAnchored(n - 1)) return (void)std::snprintf(reply, size, "ok anchored");   // (as place)
-        LayoutPlaced(n - 1);
-        EndDrag(*s);
-        g_spin.base.erase(n - 1);
-        s->dashWait = false;
-        SetAbsolute(*s, m);
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::Front: {
-        // Typing and the active window go to panel N where it is, as after a spin to it (frunner,
-        // for a pinned panel, which doesn't spin).
-        if (!Find(n)) return (void)std::snprintf(reply, size, "error no panel %d", n);
-        g_spin.front = n - 1;
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    default:
-        std::snprintf(reply, size, "error unknown command");
-    }
-}
-
-// What the screens, the head and the switches are now (read only).
-static void ReadoutCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
-    switch (verb) {
-    case vrcmd::Screens: {
-        // KWin's screens only: ft-layout, Display Settings and ft-floatd count KWin's outputs
-        // by it. Remote screens are listed by "remotes" (remote.c).
-        const auto kwin = [](const Screen &s) { return s.Desktop(); };
-        const size_t count = std::count_if(g_screens.begin(), g_screens.end(), [&](auto &e) { return kwin(e.second); });
-        int len = std::snprintf(reply, size, "ok %zu", count);
-        for (auto &[i, s] : g_screens)
-            if (len < size && kwin(s))
-                len += std::snprintf(reply + len, size - len, " %d:%dx%d:%.3f", i + 1, s.width, s.height, s.metres);
-        return;
-    }
-    case vrcmd::Universe: {
-        // ft-layout doesn't save where the screens are from the head while this says temporary
-        const uint64_t u = ReadUniverse();
-        std::snprintf(reply, size, "ok %llu %s", (unsigned long long)u, universefix::KindName(UniverseKind(u)));
-        return;
-    }
-    case vrcmd::Head: {
-        Mat m;
-        if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &m))
-            return (void)std::snprintf(reply, size, "error no head pose (headset off?)");
-        std::snprintf(reply, size, "ok %.4f %.4f %.4f %.2f", m.m[0][3], m.m[1][3], m.m[2][3],
-                      std::atan2(m.m[0][2], m.m[2][2]) * 180 / M_PI);
-        return;
-    }
-    case vrcmd::Reach: {
-        // Where both hand controllers are on the floor, for the program that pulls you through a
-        // shared room by them (together/ft-roommove). In a game they are the game's.
-        if (g_gameRunning) return (void)std::snprintf(reply, size, "error a game has the controllers");
-        Mat hand[2];
-        const char *side[2] = {"left", "right"};
-        for (int i = 0; i < 2; ++i) {
-            const vr::TrackedDeviceIndex_t dev = HandDevice(side[i]);
-            if (!IsHandController(dev) || !DevicePose(dev, &hand[i]))
-                return (void)std::snprintf(reply, size, "error no %s controller tracked", side[i]);
-        }
-        std::snprintf(reply, size, "ok %.4f %.4f %.4f %.4f %.4f %.4f", hand[0].m[0][3], hand[0].m[1][3], hand[0].m[2][3],
-                      hand[1].m[0][3], hand[1].m[1][3], hand[1].m[2][3]);
-        return;
-    }
-    case vrcmd::GamepadPill: return PadState(reply, size);
-    case vrcmd::Concealed: {
-        int len = std::snprintf(reply, size, "ok");
-        for (auto &[i, s] : g_screens)
-            if (len < size && !s.floating && s.alone) len += std::snprintf(reply + len, size - len, " %d", i + 1);
-        return;
-    }
-    case vrcmd::Debug: {
-        // One line for scripts/report.sh: what decides whether a laser drags.
-        std::string drags;
-        for (const auto &[index, s] : g_screens)
-            if (s.drag != Drag::None)
-                drags += (drags.empty() ? "" : ",") + std::to_string(index + 1) + ":" + DragName(s.drag) + ":" +
-                         DeviceLabel(s.dragDevice);
-        std::snprintf(reply, size,
-                      "ok dashboard=%d steam_front=%d mode=%s manual=%d lasers=%s game=%d paused=%d "
-                      "press=%#x by=%s on=%d mouse=%d/%d catcher=%d drags=%s scene=%s",
-                      vr::VROverlay()->IsDashboardVisible() ? 1 : 0, SteamInFront() ? 1 : 0,
-                      ModeName(), g_manual ? 1 : 0,
-                      LasersName(), g_gameRunning ? 1 : 0, g_paused ? 1 : 0, g_press.buttons,
-                      DeviceLabel(g_press.device).c_str(), g_press.screen + 1, g_mouseScreen + 1,
-                      ft_vr_mouse_screen() + 1, g_catcherShown ? 1 : 0,
-                      drags.empty() ? "-" : drags.c_str(), ftscene::Name(g_scene));
-        return;
-    }
-    case vrcmd::State: {
-        std::snprintf(reply, size, "ok %s %d %.0f %s %.0f %s %d %s %u", ModeName(), g_manual ? 1 : 0, g_wristAngle,
-                      g_gestureHand.c_str(), g_gestureAngle, LasersName(), g_gameRunning ? 1 : 0,
-                      g_inGames == InGames::Hide ? "hide" : "visible", g_switchGen);
-        return;
-    }
-    default:
-        std::snprintf(reply, size, "error unknown command");
-    }
-}
-
-// When the panels and the lasers show: the modes, hide and show, pause.
-static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
-    double &w = parsed.w;
-    char(&word)[16] = parsed.word;
-    char(&hand)[16] = parsed.hand;
-    unsigned &pad = parsed.pad;
-    unsigned &app = parsed.app;
-    switch (verb) {
-    case vrcmd::Visibility: {
-        const std::string m = word;
-        if (m == "always") g_mode = Mode::Always;
-        else if (m == "dashboard") g_mode = Mode::Dashboard;
-        else if (m == "gesture") g_mode = Mode::Gesture;
-        else if (m == "toggle") g_mode = Mode::Toggle;
-        else return (void)std::snprintf(reply, size, "error modes: always dashboard gesture toggle");
-        g_manual = false;
-        ++g_switchGen;
-        std::snprintf(reply, size, "ok %s", ModeName());
-        return;
-    }
-    case vrcmd::Wrist: {
-        g_wristAngle = std::clamp(w, 10.0, 180.0);
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::Gesture: {
-        g_gestureHand = std::strcmp(hand, "right") == 0 ? "right" : "left";
-        g_gestureAngle = std::clamp(w, 5.0, 90.0);
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::ConcealReveal: {
-        const bool hide = cmd[0] == 'c';
-        const Screen *one = std::strcmp(word, "all") ? Find(std::atoi(word)) : nullptr;
-        if (std::strcmp(word, "all") && (!one || one->floating))
-            return (void)std::snprintf(reply, size, "error no screen %s", word);
-        EachScreen(word, [&](Screen &s) { s.alone = hide; });
-        UpdateVisibility();
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::HideShowToggle: {
-        const bool always = EffectiveMode() == Mode::Always;
-        const bool shownNow = always ? !g_manual : g_manual;
-        const bool want = cmd[0] == 's' ? true : cmd[0] == 'h' ? false : !shownNow;
-        g_manual = always ? !want : want;
-        ++g_switchGen;
-        UpdateVisibility();
-        std::snprintf(reply, size, "ok %s", want ? "shown" : "hidden");
-        return;
-    }
-    case vrcmd::Pause: {
-        if (!std::strcmp(word, "on") || !std::strcmp(word, "off")) {
-            const bool on = !std::strcmp(word, "on");
-            if (on != g_paused)
-                std::printf("%s\n", on ? "paused for a VR game: everything hidden, KWin slowed down" : "resumed");
-            if (on && !g_paused) {   // a carry doesn't go on through a game (the helper would keep the laser)
-                CarryLetGo("paused");
-                LayoutLetGo("paused");
-                CarryFollowEnd();
-                g_carryPending.panel = -1;   // a "carry take" from just before doesn't start after the game
-                if (g_carryTurnOn) SendPointer("carry turn off"), g_carryTurnOn = false;
-            }
-            g_paused = on;
-            UpdateVisibility();
-        } else if (std::strcmp(word, "state") != 0) {
-            return (void)std::snprintf(reply, size, "error pause on|off|state");
-        }
-        std::snprintf(reply, size, "ok %s", g_paused ? "paused" : "running");
-        return;
-    }
-    case vrcmd::InGames: {
-        const Mode before = EffectiveMode();
-        if (!std::strcmp(word, "hide")) g_inGames = InGames::Hide;
-        else if (!std::strcmp(word, "visible")) g_inGames = InGames::Visible;
-        else return (void)std::snprintf(reply, size, "error modes: hide visible");
-        // The hide/show switch means something else only in another mode: in the same one it may be
-        // what shows the screen this was picked on.
-        if (EffectiveMode() != before) g_manual = false, ++g_switchGen;
-        UpdateVisibility();
-        std::snprintf(reply, size, "ok %s", word);
-        return;
-    }
-    case vrcmd::SteamvrMode: {
-        if (bool(pad) != g_steamvr.gamepad || app != g_steamvr.theater)
-            std::printf("SteamVR: %s, %s\n", pad ? "gamepad mode (panels leave the laser alone)" : "laser mode",
-                        app ? ("theater game " + std::to_string(app)).c_str() : "no theater game");
-        g_steamvr.gamepad = pad, g_steamvr.theater = app, g_steamvr.atMs = NowMs();
-        // (no lapse: with ft-dashpatch gone mid-theater Steam's windows just stay Steam's)
-        SteamDashTheater(parsed.steamTheater != 0);
-        GsTheaterWord(parsed.gameTheater);
-        UpdateLasers();
-        std::snprintf(reply, size, "ok");
-        return;
-    }
-    case vrcmd::PadMode: {
-        const bool was = PadLeave(*word ? word : "asked");
-        UpdateLasers();
-        std::snprintf(reply, size, "ok %s", was ? "off" : "not on");
-        return;
-    }
-    case vrcmd::Controllers: {
-        const std::string m = word;
-        if (m == "always") g_lasers = Lasers::Always;
-        else if (m == "outside_games") g_lasers = Lasers::OutsideGames;
-        else if (m == "dashboard") g_lasers = Lasers::Dashboard;
-        else return (void)std::snprintf(reply, size, "error modes: always outside_games dashboard");
-        UpdateLasers();
-        std::snprintf(reply, size, "ok %s", LasersName());
-        return;
-    }
-    default:
-        std::snprintf(reply, size, "error unknown command");
-    }
-}
+// ---------------------------------------------------------------- commands on the hands' state
+// ft_vr_command (vrcommand.cpp) hands these groups here: they read and set the hands', the pointer
+// helper's and the floating windows' state above.
+namespace ftvr {
 
 // The pointer helper's and Input Settings' words: hands, rays, typing, the calibration panel.
-static void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
+void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
     int &n = parsed.n;
     char(&word)[16] = parsed.word;
     char(&key)[48] = parsed.key;
@@ -8045,7 +7238,7 @@ static void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 }
 
 // Near hand input, the palm menu and "grab that": on, off and their counts.
-static void HandFeatureCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
+void HandFeatureCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
     char(&word)[16] = parsed.word;
     switch (verb) {
     case vrcmd::HandInput: {
@@ -8101,7 +7294,7 @@ static void HandFeatureCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char 
 }
 
 // The hand cutouts: on, off, prediction, the matte and Room View.
-static void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
+void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
     char(&word)[16] = parsed.word;
     switch (verb) {
     case vrcmd::Cutouts: {
@@ -8177,10 +7370,9 @@ static void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd
     }
 }
 
-// The dashboard tiles' command (anchor, stay, tile, tiles, floatapp): vrtiles.cpp.
 
 // Floating windows (ft-floatd and KWin's script): their rectangles, poses, popups and carries.
-static void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
+void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size) {
     int &n = parsed.n;
     double &w = parsed.w;
     int &x0 = parsed.x0;
@@ -8265,7 +7457,7 @@ static void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     case vrcmd::CarryTake:
         // ft-floatd: a window went from the desktop to floating on panel n
         if (!Find(n)) return (void)std::snprintf(reply, size, "error no panel %d", n);
-        g_carryPending = {n - 1, NowMs() + kCarryPendingMs};
+        CarryTakeSoon(n - 1);
         std::snprintf(reply, size, "ok");
         return;
     case vrcmd::CarryTurn:
@@ -8313,123 +7505,4 @@ static void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     }
 }
 
-// Control commands (datagrams on @ft_screens, replies to the sender):
-//   place <screen> <x> <y> <z> <yaw> <pitch> <roll>   centre (standing universe) and facing
-//   width <screen> <metres>
-//   curve <screen> <radius>   cylinder radius in metres; 0 = flat
-//   curve <screen> on|off     on: the radius is the head's distance to it now -> "ok <radius>"
-//   barside <screen> bottom|top|left|right|menu   the edge its grab bar and buttons are on (remembered
-//                             by the panel's key), or open the bar's right-click menu at its middle
-//   pin <screen|all> <left|right|head|dashboard> [12 numbers]   pin to that hand's controller,
-//                             the headset, or the SteamVR dashboard: as it is now, or at the given
-//                             device->screen transform (rows of a 3x4). The dashboard not seen yet
-//                             this run: "ok waiting for the dashboard to open" (it goes on when it does)
-//   unpin <screen|all>
-//   get <screen>  -> "ok x y z  xx xy xz  yx yy yz  zx zy zz  width height curve pin
-//                     [12 numbers: device->screen, when pinned]"   (pin: none|left|right|head|dashboard)
-//   screens       -> "ok <count> <index>:<pixels w>x<h>:<metres> ..."
-//   head          -> "ok x y z yaw"
-//   recentre [<screen> <degrees>] -> "ok <moved> x y z yaw"   the room's panels in one piece round where your head
-//                    is now (yours in x y z yaw): that screen where the layout has it round you (vrrecentre.cpp)
-//   reach         -> "ok lx ly lz rx ry rz"   where the left and the right hand controller are
-//                    (metres, as head); an error while either isn't tracked or a game runs
-//   universe      -> "ok <id> room|temporary|unknown"   SteamVR's universe now (universefix.h)
-//   visibility always|dashboard|gesture|toggle
-//   wrist <degrees>           a pinned screen shows while you see its front within this
-//   gesture <left|right> <degrees>   the gesture mode: look within this of that controller
-//   hide | show | toggle      the manual switch (see g_manual)
-//   conceal <screen|all> | reveal <screen|all>   a screen hidden on its own, whatever the mode
-//   concealed     -> "ok [<screen> ...]"   the screens hidden on their own
-//   controllers always|outside_games|dashboard   when controllers' lasers work the screens
-//   steamvrmode <gamepad 0|1> <theater app id|0> 0 [<steam page in theater 0|1> [<game in theater app id|0>]]   ft-dashpatch:
-//                             SteamVR's controllers in Gamepad mode, the Steam game in a theater window
-//                             (on change and every second; older than 5 s it lapses), a number nobody
-//                             reads any more (it said the Gamepad mode was the pill's, while that was
-//                             SteamVR's), and whether SteamVR shows Steam's own
-//                             page in its theater (Steam's windows then Steam's: vrsteamwin.cpp), and the
-//                             game whose frame SteamVR's theater shows (a lent app's comes back when it
-//                             leaves: gstheater.h)
-//   gamepadpill   -> "ok over <panel> shown <panel> pad <panel> ours 0|1 lasers 0|1 hover 0|1"   the
-//                    gamepad pill and gamepad mode (0: none; ours: the mode is on or starting)
-//   padmode off [<why>]  -> "ok off|not on"   gamepad mode for a panel ends (the input relay: both
-//                    grips squeezed, the mouse used; vrgamepad.cpp)
-//   ingames hide|visible      during a VR game, "always" acts like "only with the dashboard"
-//                             (hide), or stays as it is (visible)
-//   up                        the pointer helper: the mouse's left button came up. If SteamVR
-//                             hasn't delivered that release to one of our overlays within
-//                             ~100 ms (it landed on something else), KWin gets it anyway
-//   state         -> "ok <mode> <manual 0|1> <wrist deg> <gesture hand> <gesture deg>
-//                     <controllers> <game running 0|1> <ingames> <switch changes>"
-//   spin next|prev|<degrees>  turn every panel in the room about your head (see the lazy
-//                             susan) -> "ok <degrees turned>"
-//   spin to <N>               ...the short way, so panel N comes to straight ahead and gets
-//                             typing -> "ok <degrees>", "error pinned", "error not in the room"
-//   shift <dx> <dz> <degrees>  every panel in the room moves on the floor: turned that much to
-//                             the left about the floor's middle, then moved that many metres
-//                             (you moved yourself through a shared room) -> "ok <panels moved>"
-//   shift back                every shift so far undone (you left the room) -> "ok <panels moved>"
-//   front <N>                 panel N gets typing and its window becomes KWin's active one,
-//                             where it is (as when a spin brings it to the front)
-//   wallpaper on|off          stereo wallpaper (wallimage.h): on reads Display Settings' left.ppm and
-//                             right.ppm again -> "ok wallpaper <w>x<h>", "error <why>"; off -> "ok wallpaper off"
-//   cutouts on|off|state      hand cutouts (see handcut.h) -> "ok <on|off> <ready|idle|unavailable>
-//                             <last composite ms> ms, predict <on|off> lead <ms> ms; ...; room view <on|off> (<why>)"
-//   cutouts roomview auto|on|off   cut only with Room View on: detected (roomview.h), or forced
-//   cutouts predict on|off    move the hands ahead along their velocity (on by default)
-//   cutouts lead <ms>         ...to this long after now: about when the frame is on the displays
-//   cutouts matte circle|mesh|capsules   a round hole per hand, the hand-shaped matte, or ft-hands' capsules
-//   cutouts margin <deg> [<motion ms> [<motion max deg>]]   the matte's margin around the hand
-//   cutouts shift off|"<dist>:<yaw>,<pitch> ..."   the per-distance correction (degrees; off by default)
-//   hands <L> <R> <allowed>   the pointer helper: each side hand|controller|off, hand input allowed 0|1
-//                             (on change and every second; older than 3 s it lapses)
-//   ray <L> <R>               the pointer helper: that side's hand ray is up 0|1 (on change and every
-//                             second, older than 3 s it lapses)
-//   typing <L> <R>            the pointer helper: typing holds that side's hand back 0|1 (no pokes,
-//                             near grabs or "grab that"); on change and every second, older than 3 s it lapses
-//   handinput on|off|force|state   near hand input: on follows the helper's word, force ignores it
-//                             -> "ok <mode> <left state> <right state>; <counts>"
-//   palmmenu on|off|state      the palm menu (HANDS_PALM_MENU) -> "ok <on|off>; <left> <right>; <counts>"
-//   grabthat on|off|state      "grab that" (HANDS_GRAB_THAT) -> "ok <on|off>; <left> <right>; <counts>; <panels that came>"
-// Floating windows (from ft-floatd; <screen> is the spare output's number, after the screens):
-//   float <screen> <metres per pixel> <x> <y> <w> <h> <title>   the window's rectangle in the
-//                             buffer and its title bar's height (pixels); shows the panel
-//   unfloat <screen>          hides it
-//   pose <screen> <12 numbers>  its place in the room (rows of a 3x4, standing universe)
-//   sub <screen> <k> <x> <y> <w> <h> | sub <screen> <k> off   popup or dialog k over it
-//   minimized <screen> 0|1
-//   carry <screen>            the window's own title bar was pressed (an app that draws its
-//                             own): carry the panel with the pressing laser until the release
-// Window drag (windowdrag.h):
-//   windowdrag <mod> <left> <right> <middle>   Frametop Settings: the modifier (meta|alt|off) and what each
-//                             button does with it held (move|resize|none)
-//   pulled <screen> <fx> <fy> <seq>   ft-layout window pull <...> <seq>: the window pulled off a PC's display
-//                             is on panel <screen>, held at fx, fy of it (0 to 1): the laser that pulled it carries it on
-// (size <screen> <w> <h> and key <code> <value> are handled in compositor.c.) Screens are
-// numbered from 1 here, like everywhere the user sees them. "screens" and "all" leave out
-// floating windows.
-void ft_vr_command(const char *cmd, char *reply, int size) {
-    if (!g_vr) return (void)std::snprintf(reply, size, "error no SteamVR (--no-vr)");
-    RefreshPoses();
-    vrcmd::Cmd parsed;  // the command's verb and arguments (vrcmd.h)
-    const vrcmd::Verb verb = vrcmd::Parse(cmd, parsed);
-    // Each group of commands has its own function (above), and vrcmd::GroupOf says which.
-    switch (vrcmd::GroupOf(verb)) {
-    case vrcmd::PanelGroup: return PanelCommand(verb, parsed, cmd, reply, size);
-    case vrcmd::ReadoutGroup: return ReadoutCommand(verb, parsed, cmd, reply, size);
-    case vrcmd::VisibilityGroup: return VisibilityCommand(verb, parsed, cmd, reply, size);
-    case vrcmd::HelperWordGroup: return HelperWordCommand(verb, parsed, cmd, reply, size);
-    case vrcmd::HandFeatureGroup: return HandFeatureCommand(verb, parsed, cmd, reply, size);
-    case vrcmd::CutoutsGroup: return CutoutsCommand(verb, parsed, cmd, reply, size);
-    case vrcmd::FloatGroup: return FloatCommand(verb, parsed, cmd, reply, size);
-    case vrcmd::TileGroup: return TileCommand(verb, parsed, cmd, reply, size);
-    case vrcmd::SpinGroup:
-        if (verb == vrcmd::Recentre) return RecentreCommand(parsed, reply, size);
-        if (verb != vrcmd::Spin) return ShiftCommand(verb, parsed, reply, size);
-        SpinCommand(cmd + 5, reply, size);
-        return;
-    case vrcmd::NoGroup: break;
-    }
-    std::snprintf(reply, size, "error unknown command");
-}
-
-}  // extern "C"
+}  // namespace ftvr

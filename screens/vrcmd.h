@@ -1,4 +1,4 @@
-// Which ft_vr_command (vr.cpp) a "@ft_screens" command is, and its arguments: the
+// Which ft_vr_command (vrcommand.cpp) a "@ft_screens" command is, and its arguments: the
 // command chain's conditions, in its order, on one Cmd. The order matters (the first
 // match wins: "curve 1 on" before "curve 1 1.5", "spindistance" before "spin ", a
 // "steamvrmode" with too few numbers is no "steamvr " list), and so do the partial
@@ -53,8 +53,9 @@ struct Cmd {
     const char *rest = nullptr;           // tiles: "clear", "gaps", "pack", "recentre" or "set ..." (what follows "tiles ")
 };
 
-// Which of ft_vr_command's handlers (vr.cpp) runs a verb: one per group of commands. A verb's case
-// must be in the handler of the group named here, or it answers "error unknown command".
+// Which of ft_vr_command's handlers (vrcommand.cpp's, or one beside its state) runs a verb: one per
+// group of commands. A verb's case must be in the handler of the group named here, or it answers
+// "error unknown command".
 enum Group { NoGroup, PanelGroup, ReadoutGroup, VisibilityGroup, HelperWordGroup, HandFeatureGroup, CutoutsGroup, FloatGroup, SpinGroup,
              TileGroup };
 
@@ -161,7 +162,7 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     char more = 0;
     if (std::sscanf(cmd, "shift %lf %lf %lf %c", &c.x, &c.z, &c.yaw, &more) == 3) return Shift;
     if (std::strcmp(cmd, "shift back") == 0) return ShiftBack;
-    // the dashboard tiles (vr.cpp's TileCommand): "tiles" before "tile ", which would read its "s"
+    // the dashboard tiles (vrtiles.cpp's TileCommand): "tiles" before "tile ", which would read its "s"
     if (std::sscanf(cmd, "anchor %15s %15s", c.word, c.hand) == 2) return Anchor;
     if (std::sscanf(cmd, "stay %15s %15s", c.word, c.hand) == 2) return Stay;
     if (std::strcmp(cmd, "tiles") == 0) return Tiles;

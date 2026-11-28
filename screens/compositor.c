@@ -1447,7 +1447,7 @@ static void keys_state(struct server *s, char *reply, int size) {
 // "frunner on|off" (frunner's search has the typing; see spot_open), "keys" (what's held:
 // keys_state), "keys release" (every key up: release_all_keys), and "click <overlay key>"
 // (from the pointer helper: a mouse click landed on that panel, "-" for none); the rest is in
-// vr.cpp (ft_vr_command).
+// vrcommand.cpp (ft_vr_command).
 static int control_readable(int fd, uint32_t mask, void *data) {
     struct server *s = data;
     char buf[512], reply[2048];

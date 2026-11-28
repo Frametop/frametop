@@ -130,7 +130,8 @@ class KeyboardChoice(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--no-keyboard", r.stdout)
         self.assertIn("--bluetooth     install the Bluetooth fixes", r.stdout)
-        self.assertTrue(r.stdout.rstrip().endswith("without a password prompt)"))
+        self.assertIn("--no-camera     don't offer camera recording", r.stdout)
+        self.assertTrue(r.stdout.rstrip().endswith("colour cameras at full size, without its camera app)"))
 
 
 if __name__ == "__main__":

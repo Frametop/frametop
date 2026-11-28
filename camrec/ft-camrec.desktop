@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Start/Stop Camera Recording
+GenericName=Record the Arcturus camera module's colour cameras
+Comment=Record both colour cameras at full size with the headset's microphone; press again to stop and save it to Videos/Frametop
+Exec=@REPO@/camrec/ft-camrec toggle
+Icon=camera-video
+Categories=AudioVideo;Recorder;
+# Not in SteamVR's Launch a program list (Steam runs in gamescope): it's in the Frametop menu (menu/ft-menu.desktop).
+NotShowIn=gamescope;
+X-Frametop-Menu=tools
+Keywords=camera;record;video;arcturus;passthrough;frametop;

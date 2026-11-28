@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install everything on the Steam Frame: the build container, Frametop (multi-screen
 # desktop, input relay, universal 3D mouse, settings app), and optionally voice dictation,
-# hand tracking, gaze mode, our own eye tracker for it, Frametop Together, and the Bluetooth fixes. Run it on the
-# headset in a terminal, from this repo. It's safe to re-run, for example after `git pull`.
+# hand tracking, gaze mode, our own eye tracker for it, Frametop Together, the Bluetooth fixes, and
+# camera recording (with the Arcturus camera module). Run it on the headset in a terminal, from this repo. It's safe to re-run, for example after `git pull`.
 # (It also works from a PC over SSH; see "Developing from a PC" in the README.)
 # In a release (pack/install-release.sh), the programs come built from its image: this installs the
 # distrobox the release brings, makes the release's container from its image, and builds nothing.
@@ -11,9 +11,10 @@
 #
 # Usage: ./install.sh [--yes] [--no-voice] [--no-hands] [--no-npu] [--no-hand-recorder] [--no-gaze]
 #                    [--no-eye-tracker] [--no-eye-recorder] [--no-keyboard]
-#                    [--no-together | --together] [--no-bluetooth | --bluetooth]
+#                    [--no-together | --together] [--no-bluetooth | --bluetooth] [--no-camera]
 #   --yes           don't ask; installs voice dictation, gaze mode and the Eye Recorder, and hand
-#                   tracking, NPU hand tracking, the Hand Recorder and our eye tracker if sudo can
+#                   tracking, NPU hand tracking, the Hand Recorder, our eye tracker and (on a
+#                   headset with the Arcturus camera module) camera recording if sudo can
 #                   run without a password prompt; skips the Bluetooth fixes, the SteamVR
 #                   restart, and Frametop Together unless it's installed already
 #   --no-voice      don't offer voice dictation (Frametop Voice: it downloads about 870 MB)
@@ -33,17 +34,20 @@
 #   --no-bluetooth  don't offer the Bluetooth fixes
 #   --bluetooth     install the Bluetooth fixes without asking (with --yes: if sudo can run
 #                   without a password prompt)
+#   --no-camera     don't offer camera recording (ft-camrec: the Arcturus camera module's two
+#                   colour cameras at full size, without its camera app)
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$root/scripts/_env.sh"
 
-assume_yes=0 bluetooth=1 eye_tracker=1 eye_recorder=1 gaze=1 hands=1 hand_recorder=1 keyboard=1 npu=1 together=1 voice=1
+assume_yes=0 bluetooth=1 camera=1 eye_tracker=1 eye_recorder=1 gaze=1 hands=1 hand_recorder=1 keyboard=1 npu=1 together=1 voice=1
 for arg in "$@"; do
   case $arg in
     --yes) assume_yes=1 ;;
     --no-bluetooth) bluetooth=0 ;;
     --bluetooth) bluetooth=2 ;;
+    --no-camera) camera=0 ;;
     --no-gaze) gaze=0 eye_tracker=0 eye_recorder=0 ;;
     --no-eye-tracker) eye_tracker=0 eye_recorder=0 ;;
     --no-eye-recorder) eye_recorder=0 ;;
@@ -54,7 +58,7 @@ for arg in "$@"; do
     --no-keyboard) keyboard=0 ;;
     --no-together) together=0 ;;
     --together) together=2 ;;
-    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -99,6 +103,10 @@ drop_other_folder() {
 # so a reinstall of the same release doesn't set them again; a clone's build clears them.
 camd_has_caps() {
   on_frame "getcap $(printf %q "$FRAME_REPO/hands/build/ft-camd") 2>/dev/null | grep -q cap_sys_ptrace"
+}
+# The same for camera recording's grabber (camrec/install.sh sets them).
+camgrab_has_caps() {
+  on_frame "getcap $(printf %q "$FRAME_REPO/camrec/build/ft-camgrab") 2>/dev/null | grep -q cap_sys_ptrace"
 }
 eyegrab_enabled() { on_frame 'systemctl is-enabled -q frametop-eyegrab.service 2>/dev/null'; }
 # Does this user have a password sudo can take? SteamOS starts without one (passwd -S: P has one,
@@ -169,6 +177,8 @@ end_sudo() {
 }
 # Does hand tracking need sudo? A release whose ft-camd has its capabilities already doesn't.
 hands_need_sudo() { [ "$FRAME_RELEASE" = 0 ] || ! camd_has_caps; }
+# The same for camera recording and ft-camgrab.
+camera_needs_sudo() { [ "$FRAME_RELEASE" = 0 ] || ! camgrab_has_caps; }
 # drop_sudo_parts WHY: skip every picked part that needs sudo, saying why at its step.
 drop_sudo_parts() {
   local why=$1
@@ -187,6 +197,9 @@ drop_sudo_parts() {
   fi
   if [ "$do_bt" = 1 ]; then
     do_bt=0 bt_skip="skipped: $why. Install later with: setup/bluetooth/install.sh install"
+  fi
+  if [ "$do_camera" = 1 ] && camera_needs_sudo; then
+    do_camera=0 camera_skip="skipped: $why. Install it later with: $camera_later"
   fi
 }
 # If a step fails, set -e stops here with the steps before it done and the rest still from the
@@ -355,6 +368,23 @@ elif [ "$bluetooth" = 2 ] || { [ "$bluetooth" = 1 ] && ask "Install the Bluetoot
   do_bt=1
 fi
 
+# Camera recording (camrec/README.md): ft-camrec records the Arcturus camera module's two colour
+# cameras at full size from SteamVR's own stream, so it's only offered on a headset that has the
+# module. It needs sudo once per build of ft-camgrab, its grabber (file capabilities to borrow
+# XRService's camera buffers, as hand tracking's camera broker has).
+camera_later="camrec/install.sh"
+[ "$FRAME_RELEASE" = 1 ] || camera_later="camrec/build.sh && camrec/install.sh"
+do_camera=0 camera_skip="skipped. Install it later with: $camera_later"
+if [ "$camera" = 0 ]; then
+  camera_skip="skipped (--no-camera). Install it later with: $camera_later"
+elif ! "$root/camrec/install.sh" module; then
+  camera_skip="skipped: this headset has no Arcturus camera module. With one, install it with: $camera_later"
+elif [ "$assume_yes" = 1 ] && camera_needs_sudo && ! sudo_quiet; then
+  camera_skip="skipped: it needs your password (sudo), and --yes doesn't ask. Install it later with: $camera_later"
+elif ask "Install camera recording? This headset has the Arcturus camera module: Start/Stop Camera Recording in the Frametop menu records both colour cameras at full size (2464x2464 each, 60 a second) to Videos/Frametop, without the camera app. It sets SteamVR's colour cameras to full size, so Room View shows them that way too. Needs your password (sudo): its grabber gets file capabilities." y; then
+  do_camera=1
+fi
+
 do_restart=0
 if ask "Restart SteamVR when the install finishes? It has to restart once, to load the 3D mouse driver; that closes everything open in VR, this terminal too if it's in a VR desktop." n; then
   do_restart=1
@@ -377,6 +407,9 @@ fi
 if [ "$do_bt" = 1 ]; then
   sudo_parts+=("the Bluetooth fixes: system files and a system service (/etc/steamframe, /etc/systemd/system)")
 fi
+if [ "$do_camera" = 1 ] && camera_needs_sudo; then
+  sudo_parts+=("camera recording: file capabilities for its grabber (setcap)")
+fi
 if [ "${#sudo_parts[@]}" -gt 0 ]; then
   if [ "$assume_yes" = 0 ]; then
     echo
@@ -386,7 +419,7 @@ if [ "${#sudo_parts[@]}" -gt 0 ]; then
   sudo_once
 fi
 
-step "1/13 distrobox (container tool, installed in your home folder)"
+step "1/14 distrobox (container tool, installed in your home folder)"
 if on_frame 'test -x ~/.local/bin/distrobox'; then
   echo "already installed: $(on_frame '~/.local/bin/distrobox version | head -1')"
 elif [ "$FRAME_RELEASE" = 1 ]; then
@@ -407,30 +440,30 @@ cd ~/dev/src/distrobox && ./install --prefix ~/.local'
 fi
 
 if [ "$FRAME_RELEASE" = 1 ]; then
-  step "2/13 Frametop's container (from this release's image)"
+  step "2/14 Frametop's container (from this release's image)"
   "$root/pack/release-box.sh"
 else
-  step "2/13 build container (Fedora 44 'dev', about 1-2 GB the first time)"
+  step "2/14 build container (Fedora 44 'dev', about 1-2 GB the first time)"
   "$root/setup/dev-container.sh"
 fi
 
-step "3/13 input relay (keeps Bluetooth mice working in SteamVR, device roles, button maps)"
+step "3/14 input relay (keeps Bluetooth mice working in SteamVR, device roles, button maps)"
 "$root/desktops.sh" relay install
 
-step "4/13 3D mouse: SteamVR driver"
+step "4/14 3D mouse: SteamVR driver"
 build "$root/pointer/driver/build.sh"
 "$root/pointer/driver/install.sh" install
 
-step "5/13 3D mouse: pointer helper service, and the dashboard patch that lets it move SteamVR's windows"
+step "5/14 3D mouse: pointer helper service, and the dashboard patch that lets it move SteamVR's windows"
 build "$root/pointer/helper/build.sh"
 "$root/pointer/helper/run.sh" install
 "$root/pointer/dashpatch/run.sh" install
 
-step "6/13 power service (turns the displays off while the headset isn't used, even on a stand)"
+step "6/14 power service (turns the displays off while the headset isn't used, even on a stand)"
 build "$root/power/build.sh"
 "$root/power/run.sh" install
 
-step "7/13 multi-screen desktop (ft-screens), its keyboard (Full Keyboard), Frametop Settings, and the Tour"
+step "7/14 multi-screen desktop (ft-screens), its keyboard (Full Keyboard), Frametop Settings, and the Tour"
 build "$root/screens/build.sh"
 build "$root/layout/countdown/build.sh"  # visible three-second reset countdown
 build "$root/stream/build.sh"  # ft-stream: remote displays (Frametop Settings > Remote displays)
@@ -468,7 +501,7 @@ on_frame "sed -i 's/^POINTER=0/POINTER=1/' ~/.config/frametop.conf; grep -q '^PO
 echo "the launcher's Desktop entry now opens the multi-screen desktop; 3D mouse on (POINTER=1 in ~/.config/frametop.conf)"
 "$root/scripts/conf-migrate.sh"
 
-step "8/13 voice dictation (optional: speak, and it's typed where you type; nothing leaves the headset)"
+step "8/14 voice dictation (optional: speak, and it's typed where you type; nothing leaves the headset)"
 voice_units="frametop-voice.service frametop-voice-whisper.service"
 if [ "$do_voice" = 1 ]; then
   build "$root/voice/build.sh"
@@ -483,7 +516,7 @@ fi
 
 # Installed, hand tracking runs with the Frametop desktop (HANDS_MODE=frametop), unless the
 # settings already pick always.
-step "9/13 hand tracking (optional, experimental: your hands work the screens; it uses a lot of the headset's CPU)"
+step "9/14 hand tracking (optional, experimental: your hands work the screens; it uses a lot of the headset's CPU)"
 hand_units="frametop-camd.service frametop-hands.service frametop-handview.service"
 hands_done=0
 if [ "$do_hands" = 1 ]; then
@@ -537,14 +570,14 @@ elif [ -n "$rec_hands_skip" ]; then
   echo "$rec_hands_skip"
 fi
 
-step "10/13 gaze mode (optional, experimental: the pointer goes where you look)"
+step "10/14 gaze mode (optional, experimental: the pointer goes where you look)"
 if [ "$do_gaze" = 1 ]; then
   "$root/gaze/run.sh" install
 else
   echo "skipped. Install later with: gaze/run.sh install"
 fi
 
-step "11/13 our own eye tracker for gaze mode (recommended: more accurate than SteamVR's)"
+step "11/14 our own eye tracker for gaze mode (recommended: more accurate than SteamVR's)"
 if [ "$do_tracker" = 1 ]; then
   if "$root/gaze/tracker/install.sh" install; then
     if [ "$tracker_ours" = 1 ]; then
@@ -574,7 +607,7 @@ elif [ -n "$rec_eyes_skip" ]; then
   echo "$rec_eyes_skip"
 fi
 
-step "12/13 Frametop Together (optional, experimental: a room shared with other Steam Frames on your tailnet)"
+step "12/14 Frametop Together (optional, experimental: a room shared with other Steam Frames on your tailnet)"
 together_units="frametop-together.service frametop-room-people.service frametop-room-panels.service frametop-room-voice.service frametop-room-away.service frametop-room-input.service frametop-room-points.service frametop-room-move.service frametop-room-gaze.service"
 if [ "$do_together" = 1 ]; then
   if ! "$root/together/run.sh" install; then
@@ -586,12 +619,26 @@ else
   drop_other_folder "Frametop Together" "together/run.sh install" $together_units
 fi
 
-step "13/13 Bluetooth fixes (optional; they let LE mice and keyboards like the Swiftpoint Z3 reconnect)"
+step "13/14 Bluetooth fixes (optional; they let LE mice and keyboards like the Swiftpoint Z3 reconnect)"
 if [ "$do_bt" = 1 ]; then
   "$root/setup/bluetooth/install.sh" install ||
     echo "Bluetooth fixes: not installed (above). Try again later with: setup/bluetooth/install.sh install"
 else
   echo "$bt_skip"
+fi
+
+step "14/14 camera recording (optional, with the Arcturus camera module: both colour cameras at full size, without its app)"
+if [ "$do_camera" = 1 ]; then
+  build "$root/camrec/build.sh"
+  "$root/camrec/install.sh" install ||
+    echo "camera recording: not installed (above). Try again later with: camrec/install.sh"
+else
+  echo "$camera_skip"
+  # A menu entry from another Frametop folder (the release before, or a clone) would go on
+  # running that folder's recorder, and fail once that folder goes.
+  on_frame "f=~/.local/share/applications/frametop-camrec.desktop
+[ -f \$f ] && ! grep -qF -- $(printf %q "$FRAME_REPO/") \$f || exit 0
+rm -f \$f; echo 'camera recording from another Frametop folder: its menu entry is removed'" || true
 fi
 
 # A release's install.sh is also how you go back to it (pack/README.md), so it makes its own

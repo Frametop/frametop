@@ -5,13 +5,19 @@ the sensors' full 2464x2464 and 60 pictures a second, with the headset's microph
 starting the Arcturus camera app. Save `ft-camrec toggle` as a command and give it a button, a palm menu tile or a voice
 command ([docs/commands.md](../docs/commands.md)): one press starts a recording, the next ends it.
 
+`install.sh` offers it on a headset that has the camera module (yes by default; `--no-camera`
+skips it), and the Frametop Installer lists it as Camera recording. Installed, the Frametop menu
+has Start/Stop Camera Recording under Tools. To add it later, or by hand:
+
 ```
-camrec/build.sh                 # build ft-camgrab (in the dev container)
-camrec/install.sh               # once per build: its file capabilities (sudo)
-ft-camrec fullsize on --now     # once: SteamVR's colour cameras at full size (below)
+camrec/build.sh                 # a clone only: build ft-camgrab (in the dev container)
+camrec/install.sh               # ft-camgrab's file capabilities (sudo), the menu entry, full size on
+ft-camrec fullsize on --now     # full size now, not from SteamVR's next start (below)
 ft-camrec toggle                # start, and stop
 ft-camrec status
 ```
+
+`camrec/install.sh uninstall` takes all three back, and so does `uninstall.sh`; recordings stay.
 
 A recording lands in `~/Videos/Frametop/camera-STAMP.mp4`, in the camera app's own layout: two
 HEVC video tracks (left eye first, about 50 Mbit/s each) and an AAC sound track. A sound in the

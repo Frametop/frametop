@@ -118,6 +118,12 @@ RUN voice/build.sh \
 # file capabilities point, so they aren't copied to /opt/frametop.
 RUN hands/build.sh \
  && test -x hands/build/ft-camd && test -x hands/build/ft-hands
+# Camera recording's grabber, ft-camgrab (static: it runs on the host, with the file
+# capabilities camrec/install.sh sets). It stays in camrec/build/, where the recorder
+# (camrec/recording.py) runs it from.
+RUN camrec/build.sh \
+ && test -x camrec/build/ft-camgrab \
+ && rm -f camrec/build/*.o
 # The Hand Recorder's headset panel: it stays in hands/rec/build/, where the recorder
 # (hands/rec/session.py) runs it from.
 RUN hands/rec/build.sh \

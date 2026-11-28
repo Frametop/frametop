@@ -25,12 +25,14 @@ TEMPLATES = {
     "tour/ft-tour.desktop": "help",
     "tour/ft-recenter-help.desktop": "help",
     "hands/rec/ft-handrec.desktop": "tools",
+    "camrec/ft-camrec.desktop": "tools",
     "gaze/rec/ft-eyerec.desktop": "tools",
     "gaze/bench/ft-gazebench.desktop": "tools",
     "gaze/probe/ft-gazeprobe.desktop": "tools",
 }
 # The names the installers give them, where it isn't the template's.
 INSTALLED_AS = {"hands/rec/ft-handrec.desktop": "frametop-handrec.desktop",
+                "camrec/ft-camrec.desktop": "frametop-camrec.desktop",
                 "gaze/rec/ft-eyerec.desktop": "frametop-eyerec.desktop",
                 "gaze/bench/ft-gazebench.desktop": "frametop-gazebench.desktop"}
 # Entries that stay in Steam's list: the Frametop menu itself and the launcher's Desktop.

@@ -57,6 +57,10 @@ PARTS = (
     Part("bluetooth", "Bluetooth fixes",
          "Lets Bluetooth LE mice and keyboards, like the Swiftpoint Z3, reconnect after they sleep. "
          "System files and a system service.", on="--bluetooth", off="--no-bluetooth", sudo=True),
+    Part("camera", "Camera recording (with the Arcturus camera module)",
+         "Start/Stop Camera Recording in the Frametop menu records the module's two colour cameras "
+         "at full size, without its camera app. Skipped on a headset without the module.",
+         off="--no-camera", sudo=True, added=True),
 )
 BY_KEY = {p.key: p for p in PARTS}
 

@@ -28,6 +28,7 @@ UNITS = [("power/frametop-power.service", None), ("pointer/helper/frametop-point
 ENTRIES = [("gaze/bench/ft-gazebench.desktop", "frametop-gazebench.desktop"),
            ("gaze/rec/ft-eyerec.desktop", "frametop-eyerec.desktop"),
            ("hands/rec/ft-handrec.desktop", "frametop-handrec.desktop"),
+           ("camrec/ft-camrec.desktop", "frametop-camrec.desktop"),
            ("gaze/probe/ft-gazeprobe.desktop", None), ("settings/ft-settings.desktop", None),
            ("display-settings/ft-layout-reset.desktop", None), ("display-settings/ft-screens-toggle.desktop", None),
            ("tour/ft-tour.desktop", None), ("tour/ft-recenter-help.desktop", None),
@@ -36,7 +37,7 @@ ENTRIES = [("gaze/bench/ft-gazebench.desktop", "frametop-gazebench.desktop"),
 USERS = ["power/run.sh", "pointer/helper/run.sh", "keyboard/run.sh", "pointer/dashpatch/run.sh", "gaze/run.sh",
          "voice/run.sh", "hands/run.sh", "desktops.sh", "gaze/bench/install.sh", "gaze/rec/install.sh",
          "hands/rec/install.sh", "gaze/probe/install.sh", "display-settings/install.sh", "tour/install.sh",
-         "settings/install.sh", "menu/install.sh", "together/run.sh"]
+         "settings/install.sh", "menu/install.sh", "together/run.sh", "camrec/install.sh"]
 
 STUB = '#!/bin/sh\nprintf "%s %s\\n" "$(basename "$0")" "$*" >>"$STUB_LOG"\n'
 REFUSE = '#!/bin/sh\necho "$(basename "$0") is not for tests" >&2\nexit 99\n'

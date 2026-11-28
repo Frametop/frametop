@@ -4226,11 +4226,15 @@ bool SendBack(int i, Screen &s, const Mat &to, double ms, const char *why) {
 // The panels "grab that" may take: shown, not pinned, not held (a laser or a hand carries it: s.drag) nor
 // one a hand presses on (user, after the fourth live test: "only activate if the window is not already
 // held and closed up"; near ones: grabthat's Params::nearest, in Pick).
-std::vector<grabthat::Target> GrabThatTargets() {
+// A dashboard tile, for the far stretch (both fists), not for "grab that" with one hand: that would pull it
+// off the dashboard (user, 2026-11-27: "resize displays and windows that are in tiled mode with the hand
+// tracked 2 fists pulling apart or together similar to how floating windows can be resized").
+bool FarTile(const Screen &s, int i) { return s.pinned == kDashboard && TileTiled(i); }
+std::vector<grabthat::Target> GrabThatTargets(bool tiles = false) {
     std::vector<grabthat::Target> targets;
     for (auto &[i, s] : g_screens) {
         Mat p;
-        if (!s.visible || s.width <= 0 || s.height <= 0 || (s.floating && s.cropW <= 0) || s.pinned != kNone ||
+        if (!s.visible || s.width <= 0 || s.height <= 0 || (s.floating && s.cropW <= 0) || (s.pinned != kNone && !(tiles && FarTile(s, i))) ||
             s.drag != Drag::None || g_handInput.heldByHand(i) || g_handInput.pressPanel(0) == i || g_handInput.pressPanel(1) == i ||
             !ScreenPose(s, &p))
             continue;
@@ -4416,14 +4420,16 @@ void EndFarStretch(const char *why) {
     if (it != g_screens.end()) {
         Screen &s = it->second;
         std::printf("screen %d: far stretch ended (%s), %.2f m wide (was %.2f)\n", g_far.panel + 1, why, s.metres, g_far.w0);
-        if (s.floating) {
+        if (s.floating || IsWindowPanel(s)) {
             s.keepX = 0, s.keepY = 0;
             SendStretch(s);
-        } else {
+        } else if (!FarTile(s, g_far.panel)) {
             FitCurve(s);
             if (!s.remote) ArrangeDesktopSoon();
         }
-        ForgetIfPlacedFar(g_far.panel, s);   // (out there, that's its size now)
+        // a tile: that size on the grid from now on, the others making room (as a corner's resize let go)
+        if (FarTile(s, g_far.panel)) TileResized(s, g_far.panel);
+        else ForgetIfPlacedFar(g_far.panel, s);   // (out there, that's its size now)
     }
     g_far.panel = -1;
     g_far.fist[0] = g_far.fist[1] = false;
@@ -4440,7 +4446,7 @@ int FarPanel(std::string *why) {
         mid.eye[q] = (g_far.aim[0].eye[q] + g_far.aim[1].eye[q]) / 2, mid.palm[q] = (g_far.aim[0].palm[q] + g_far.aim[1].palm[q]) / 2,
         mid.normal[q] = (g_far.aim[0].normal[q] + g_far.aim[1].normal[q]) / 2;
     grabthat::Closest closest;
-    const int m = grabthat::Pick(GrabThatTargets(), mid, g_grabThat.params(), &closest);
+    const int m = grabthat::Pick(GrabThatTargets(true), mid, g_grabThat.params(), &closest);
     if (m >= 0) return m;
     char b2[160];
     std::snprintf(b2, sizeof b2, "the hands at screens %d and %d, between them at none (nearest %d, %.0f deg off)", a + 1, b + 1,
@@ -4479,7 +4485,7 @@ void UpdateFarStretch(int64_t t) {
         if (i >= 0) {
             const auto it = g_screens.find(i);
             if (it == g_screens.end() || !it->second.visible) why = "the panel went";
-            else if (it->second.drag != Drag::None || it->second.pinned != kNone) why = "the panel is held or pinned";
+            else if (it->second.drag != Drag::None || (it->second.pinned != kNone && !FarTile(it->second, i))) why = "the panel is held or pinned";
             else if (sep < 0) { if (NsToMs(t - last) < 200) return; why = "a hand not seen"; }
             else if (sep < 0.05) why = "the fists together";
             else s = &it->second;
@@ -4491,7 +4497,7 @@ void UpdateFarStretch(int64_t t) {
         }
         fh_event("screens", "far-stretch", "done", -1, i + 1, "far stretch: screen %d, both fists", i + 1);
         g_far.panel = i, g_far.sep0 = g_far.sep = sep, g_far.w0 = s->metres;
-        g_far.px0 = s->stretchW > 0 ? s->stretchW : s->cropW, g_far.py0 = s->stretchW > 0 ? s->stretchH : s->cropH;
+        g_far.px0 = s->stretchW > 0 ? s->stretchW : PictureW(*s), g_far.py0 = s->stretchW > 0 ? s->stretchH : PictureH(*s);
         g_far.held.clear();
         g_grabMoves.erase(i);
         std::printf("screen %d: far stretch (both fists, %lld ms apart%s), the fists %.2f m apart, %.2f m wide\n", i + 1,
@@ -4501,7 +4507,7 @@ void UpdateFarStretch(int64_t t) {
     const auto it = g_screens.find(g_far.panel);
     if (it == g_screens.end() || !it->second.visible) return EndFarStretch("the panel went");
     Screen &s = it->second;
-    if (s.drag != Drag::None || s.pinned != kNone) return EndFarStretch("taken");
+    if (s.drag != Drag::None || (s.pinned != kNone && !FarTile(s, g_far.panel))) return EndFarStretch("taken");
     for (int k = 0; k < 2; ++k) {
         if (NsToMs(t - g_far.seenNs[k]) > kFarLostMs) return EndFarStretch(k ? "the right hand lost" : "the left hand lost");
         if (!g_far.fist[k]) return EndFarStretch(k ? "the right hand opened" : "the left hand opened");
@@ -4510,9 +4516,11 @@ void UpdateFarStretch(int64_t t) {
     if (now < 0) return;
     g_far.sep += 0.5 * (now - g_far.sep);   // (one camera's view jumps a centimetre or two)
     const double scale = g_far.sep / g_far.sep0;
-    if (s.floating) {   // stretched until the fists let go (EndFarStretch: SendStretch)
+    if (s.floating || IsWindowPanel(s)) {   // stretched until the fists let go (EndFarStretch: SendStretch)
+        if (IsWindowPanel(s) && s.stretchW <= 0 && s.width > 0) s.mpp = s.metres / s.width;   // (its density now)
         if (g_far.px0 <= 0 || s.mpp <= 0) return;
-        const int w = std::max(320, int(std::lround(g_far.px0 * scale))), h = std::max(200, int(std::lround(g_far.py0 * scale)));
+        const int w = std::max(320, int(std::lround(g_far.px0 * scale))) & (s.floating ? ~0 : ~1),
+                  h = std::max(200, int(std::lround(g_far.py0 * scale))) & (s.floating ? ~0 : ~1);
         if (w == s.stretchW && h == s.stretchH) return;
         s.keepX = 0, s.keepY = 0, s.keepUntil = g_tick + 45;   // (round its centre)
         Stretch(s, w, h);
@@ -4530,12 +4538,14 @@ void UpdateGrabThat(const handinput::Input &in) {
         for (int k = 0; k < 2; ++k)
             allowed[k] = in.allowed[k] && !in.typing[k] && !g_handInput.pressing(k) && !g_handInput.grabbing(k);
         const int64_t t = g_hands.captureNs();
-        // each hand's arming (before this frame: a fist ends it), for the far stretch
+        // each hand's arming (before this frame: a fist ends it), for the far stretch: at any panel grab
+        // that takes, or a dashboard tile
+        const std::vector<grabthat::Target> farTargets = g_far.panel < 0 ? GrabThatTargets(true) : std::vector<grabthat::Target>{};
         for (int k = 0; k < 2; ++k) {
             grabthat::Fire f;
             double progress = 0;
             if (g_far.panel < 0 && g_grabThat.params().on && g_grabThat.Aim(k, &f, &progress) && progress >= kFarArmed)
-                g_far.aim[k] = f, g_far.aimPanel[k] = g_grabThatAim[k], g_far.aimNs[k] = t;
+                g_far.aim[k] = f, g_far.aimPanel[k] = grabthat::Pick(farTargets, f, g_grabThat.params()), g_far.aimNs[k] = t;
         }
         g_grabThat.Frame(t, g_hands.seen(), g_hands.captureHead(), allowed);
         for (const grabthat::Fire &f : g_grabThat.fired()) g_far.held.push_back(f);

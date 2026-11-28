@@ -22,14 +22,19 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 PROMPT = re.compile(r"\[(Y/n|y/N)\] ")
 PRIVILEGED = {"hands/run.sh", "npu/install.sh", "hands/rec/install.sh", "gaze/tracker/install.sh", "setup/bluetooth/install.sh"}
 
+# Camera recording's installer: privileged as those are, but only asked for where the headset has
+# the Arcturus camera module, which its stub says only with FAKE_CAMERA=1.
+CAMERA = "camrec/install.sh"
+
 STEP_STUB = r"""#!/bin/bash
 rel=${0#"$FAKE_ROOT"/}
+[ "$rel $*" = "camrec/install.sh module" ] && { [ "${FAKE_CAMERA:-0}" = 1 ]; exit; }
 printf 'STEP %s %s\n' "$rel" "$*" | tee -a "$FAKE_LOG"
 case " $FAKE_FAIL " in *" $rel "*) exit 1 ;; esac
 case " ${FAKE_NOT_STARTED:-} " in *" $rel "*) exit 3 ;; esac   # npu/install.sh: in place, not started yet
 [ "$rel" = hands/run.sh ] && [ -n "${FAKE_STEP_SLEEP:-}" ] && sleep "$FAKE_STEP_SLEEP"
-# hands/run.sh sets ft-camd's capabilities only when they're missing
-if [ -n "$PRIVILEGED" ] && ! { [ "${FAKE_CAPS:-0}" = 1 ] && [ "${rel#hands/}" != "$rel" ]; }; then
+# hands/run.sh sets ft-camd's capabilities only when they're missing, and camrec/install.sh ft-camgrab's
+if [ -n "$PRIVILEGED" ] && ! { [ "${FAKE_CAPS:-0}" = 1 ] && [ "${rel#hands/}${rel#camrec/}" != "$rel$rel" ]; }; then
   . "$FAKE_ROOT/scripts/_env.sh"
   frame_sudo true
 fi
@@ -85,7 +90,7 @@ class InstallOnce(unittest.TestCase):
         shutil.copy(REPO / "scripts/_env.sh", self.root / "scripts/_env.sh")
         for rel in set(re.findall(r'\$root/([\w./-]+)', (REPO / "install.sh").read_text())):
             if rel != "scripts/_env.sh" and not rel.startswith("."):   # .frametop-release: a release's marker
-                stub = STEP_STUB.replace('[ -n "$PRIVILEGED" ]', "true" if rel in PRIVILEGED else "false")
+                stub = STEP_STUB.replace('[ -n "$PRIVILEGED" ]', "true" if rel in PRIVILEGED | {CAMERA} else "false")
                 self.write(self.root / rel, stub)
         (self.root / "hands/handsmode.py").write_text("print('handsmode stub')\n")
         for name, text in (("sudo", SUDO), ("systemctl", SYSTEMCTL), ("getcap", GETCAP), ("passwd", PASSWD)):
@@ -424,6 +429,74 @@ class InstallOnce(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("NPU hand tracking: installed, but ft-npud hasn't started yet; it keeps trying", out)
         self.assertNotIn("NPU hand tracking: not installed", out)
+
+    def test_camera_recording_is_offered_only_with_the_camera_module(self):
+        self.release()
+        self.cached()
+        code, out = self.run_install(args=["--yes"])   # no module: nothing asked, nothing installed
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(CAMERA, self.steps())
+        self.assertIn("skipped: this headset has no Arcturus camera module", out)
+        # with the module: asked with the rest, counted for the password, installed at its step
+        self.log.write_text("")
+        # voice, hands, Hand Recorder, gaze, Eye Recorder (the run above installed our eye tracker),
+        # Together, Bluetooth, camera, restart
+        code, out = self.run_install(["n", "n", "n", "n", "n", "n", "n", "y", "n"], FAKE_CAMERA="1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(PROMPT.findall(out)), 9, out)
+        self.assert_questions_first(out)
+        self.assertLess(out.index("Install the Bluetooth fixes?"), out.index("Install camera recording?"))
+        self.assertIn("camera recording: file capabilities for its grabber", out)
+        self.assertEqual(len(self.asked()), 1, self.entries())
+        self.assertIn(f"STEP {CAMERA} install", self.entries())
+        self.assertNotIn("camrec/build.sh", self.steps())   # a release brings ft-camgrab built
+
+    def test_camera_recording_with_yes_no_camera_and_a_clone(self):
+        self.release()
+        code, out = self.run_install(args=["--yes"], FAKE_CAMERA="1")   # nothing cached
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(CAMERA, self.steps())
+        self.assertIn("--yes doesn't ask. Install it later with: camrec/install.sh", out)
+        # a release whose ft-camgrab has its capabilities needs no password
+        self.log.write_text("")
+        code, out = self.run_install(args=["--yes", "--no-hands", "--no-eye-tracker"], FAKE_CAMERA="1", FAKE_CAPS="1")
+        self.assertEqual(code, 0, out)
+        self.assertIn(CAMERA, self.steps())
+        self.assertEqual(self.sudo_calls(), [])
+        for args, env, want in ((["--yes", "--no-camera"], {}, "skipped (--no-camera)"),
+                                (["--yes"], {"FAKE_FAIL": CAMERA}, "camera recording: not installed (above)")):
+            self.log.write_text("")
+            self.cached()
+            code, out = self.run_install(args=args, FAKE_CAMERA="1", **env)
+            self.assertEqual(code, 0, out)
+            self.assertIn(want, out)
+            self.assertIn("== Done", out)
+        # a clone builds ft-camgrab first, which clears its capabilities
+        (self.root / ".frametop-release").unlink()
+        self.log.write_text("")
+        self.cached()
+        code, out = self.run_install(args=["--yes"], FAKE_CAMERA="1", FAKE_CAPS="1")
+        self.assertEqual(code, 0, out)
+        steps = self.steps()
+        self.assertLess(steps.index("camrec/build.sh"), steps.index(CAMERA))
+        self.assertIn("-n -v", self.sudo_calls())
+
+    def test_a_refused_password_skips_camera_recording(self):
+        self.release()
+        # every part no but the camera; no restart; go on without
+        code, out = self.run_install(["n", "n", "n", "n", "n", "n", "y", "n", "y"], FAKE_CAMERA="1", FAKE_SUDO="deny")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(CAMERA, self.steps())
+        self.assertIn("skipped: sudo didn't take the password. Install it later with: camrec/install.sh", out)
+
+    def test_a_skipped_camera_recording_takes_another_folders_menu_entry(self):
+        entry = self.home / ".local/share/applications/frametop-camrec.desktop"
+        entry.parent.mkdir(parents=True)
+        for exec_root, stays in (("/somewhere/else", False), (str(self.root), True)):
+            entry.write_text(f"[Desktop Entry]\nExec={exec_root}/camrec/ft-camrec toggle\n")
+            code, out = self.run_install(args=["--yes", "--no-camera"])
+            self.assertEqual(code, 0, out)
+            self.assertEqual(entry.exists(), stays, out)
 
     def test_a_signal_still_ends_the_keep_alive(self):
         def stop_at_hands(p):

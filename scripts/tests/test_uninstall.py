@@ -71,6 +71,15 @@ class Uninstall(unittest.TestCase):
             with self.subTest(name):
                 self.assertRegex(text, pattern)
 
+    def test_the_camera_recorder(self):
+        """Step 1 takes ft-camgrab's file capabilities back, with the system files or on their own,
+        and puts the colour cameras' size back through camrec/camsize.py."""
+        text = SCRIPT.read_text()
+        self.assertRegex(text, r'camd=\$1 npu_tree=\$2 camgrab=\$3; shift 3')
+        self.assertRegex(text, r'\[ -n "\$camgrab" \] && \[ -x "\$camgrab" \] && setcap -r "\$camgrab"')
+        self.assertRegex(text, r'for capped in \$\{camd_caps:\+"\$camd"\} \$\{camgrab_caps:\+"\$camgrab"\}; do\s+sudo_ setcap -r "\$capped"')
+        self.assertRegex(text, r'\[ -n "\$cam_size" \] && \{ run python3 "\$repo/camrec/camsize\.py" off \|\|')
+
     def test_the_60_fps_camera_mode(self):
         """Step 1 puts the tracking cameras' mode back through hands/handsrate.py when the 60 fps
         switch is on, and says how to by hand when a mode is set and that code is gone."""

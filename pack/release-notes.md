@@ -8,7 +8,7 @@ On a Steam Frame (SteamOS, VR variant). Download **Frametop.zip** below (about 1
 
 Or skip the zip: download **FrametopInstaller.flatpak** below on the headset's desktop, open it from Downloads, then open Frametop Installer from the application menu. It downloads and installs the release.
 
-A window asks what to install, and your SteamOS password for the optional parts that need it (hand tracking, the Hand Recorder, our own eye tracker, and the Bluetooth fixes); the password is only used for this install. Nothing is compiled on the headset. Restart SteamVR once afterwards. In the terminal, options after `--release` answer ahead: `--together` or `--no-together` for Frametop Together, and `--no-keyboard` to keep a Full Keyboard you run yourself.
+A window asks what to install, and your SteamOS password for the optional parts that need it (hand tracking, the Hand Recorder, our own eye tracker, the Bluetooth fixes, and camera recording); the password is only used for this install. Nothing is compiled on the headset. Restart SteamVR once afterwards. In the terminal, options after `--release` answer ahead: `--together` or `--no-together` for Frametop Together, and `--no-keyboard` to keep a Full Keyboard you run yourself.
 
 Before installing, the installer checks your SteamOS build against the builds Frametop was tested on, and stops if this release is known not to work there.
 

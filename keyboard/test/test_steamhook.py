@@ -1,7 +1,6 @@
 """steamhook.py, offline: its thread against a fake Steam session (what evaluate() answers is
 scripted), and steamhook.js itself under node against a fake Steam window, when node is
 installed (steamhook-test.js)."""
-import json
 import os
 import select
 import shutil
@@ -19,12 +18,11 @@ import steamui  # noqa: E402  (steamhook put steam/ on the path)
 
 
 class FakeSession:
-    """Answers the install with True, each poll with the next scripted state, typing with
-    what `typing` says; a poll answer of "gone" is Steam going away."""
+    """Answers the install with True and each poll with the next scripted state; a poll answer
+    of "gone" is Steam going away."""
 
-    def __init__(self, polls, typing=True):
+    def __init__(self, polls):
         self.polls = list(polls)
-        self.typing = typing
         self.seen = []
         self.closed = False
         self.lock = threading.Lock()
@@ -35,12 +33,10 @@ class FakeSession:
         if expression.startswith("(") and "install(root, leaseMs)" in expression:
             return True
         if ".poll(" in expression:
-            state = self.polls.pop(0) if self.polls else {"events": [], "session": None}
+            state = self.polls.pop(0) if self.polls else {"kept": 0}
             if state == "gone":
                 raise steamui.SteamUnreachable("gone")
             return state
-        if ".type(" in expression or ".key(" in expression:
-            return self.typing
         return None
 
     def close(self):
@@ -55,26 +51,21 @@ class SteamHookTest(unittest.TestCase):
                 out += hook.results()
         return out
 
-    def test_installs_polls_and_types(self):
-        session = FakeSession([{"events": [{"open": 1, "purpose": "text"}], "session": 1}])
+    def test_installs_and_polls_with_whether_typing_is_frametops(self):
+        session = FakeSession([{"kept": 0}, {"kept": 2}])
         hook = steamhook.SteamHook(lambda: session, source="(function install(root, leaseMs) {})")
-        hook.take = True
+        hook.shut = True
         hook.start()
         try:
             got = self.results(hook, 2)
-            self.assertEqual(got, [("steam", True), ("event", {"open": 1, "purpose": "text"})])
+            self.assertEqual(got, [("steam", True), ("kept", 2)])   # a poll that kept nothing says nothing
             self.assertEqual(session.seen[0], "((function install(root, leaseMs) {}))(globalThis, 1500)")
             self.assertIn("poll(true)", session.seen[1])
-            done = []
-            hook.type(1, 'a"b', done.append)
-            hook.key(1, "Backspace", ["Ctrl"], done.append)
-            got = self.results(hook, 2)
-            for _, callback, ok in got:
-                callback(ok)
-            self.assertEqual(done, [True, True])
-            typed = [e for e in session.seen if ".type(" in e or ".key(" in e]
-            self.assertEqual(typed[0], f'{steamhook.GLOBAL}?.type(...{json.dumps([1, "a" + chr(34) + "b"])}) === true')
-            self.assertEqual(typed[1], f'{steamhook.GLOBAL}?.key(...{json.dumps([1, "Backspace", ["Ctrl"]])}) === true')
+            hook.shut = False
+            end = time.monotonic() + 3
+            while time.monotonic() < end and "poll(false)" not in session.seen[-1]:
+                time.sleep(0.02)
+            self.assertIn("poll(false)", session.seen[-1])
         finally:
             hook.stop()
         self.assertTrue(session.closed)
@@ -82,29 +73,19 @@ class SteamHookTest(unittest.TestCase):
         with self.assertRaises(OSError):
             os.fstat(hook.fileno())   # its wake pipe is closed
 
-    def test_steam_going_away_fails_typing_and_tries_again(self):
+    def test_steam_going_away_is_said_and_tried_again(self):
         sessions = []
 
         def factory():
-            if sessions:
-                raise steamui.SteamUnreachable("not again yet")
-            sessions.append(FakeSession(["gone"]))
+            sessions.append(FakeSession(["gone"] if len(sessions) == 0 else []))
             return sessions[-1]
         old = steamhook.RETRY
         steamhook.RETRY = 0.05
         hook = steamhook.SteamHook(factory, source="(function install(root, leaseMs) {})")
-        done = []
-        hook.type(1, "x", done.append)   # waiting when Steam goes
         hook.start()
         try:
             got = self.results(hook, 3)
-            kinds = [g[0] for g in got]
-            self.assertEqual(kinds[:2], ["steam", "steam"])
-            self.assertEqual([g[1] for g in got[:2]], [True, False])
-            for item in got:
-                if item[0] == "done":
-                    item[1](item[2])
-            self.assertEqual(done, [False])
+            self.assertEqual(got[:3], [("steam", True), ("steam", False), ("steam", True)])
         finally:
             hook.stop()
             steamhook.RETRY = old

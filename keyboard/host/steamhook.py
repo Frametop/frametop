@@ -1,11 +1,12 @@
-"""Steam's text fields for Full Keyboard: steamhook.js in Steam's UI, driven from a thread.
+"""Steam's own keyboard out of the way of Frametop's panels: steamhook.js in Steam's UI, driven
+from a thread.
 
 The thread keeps one connection to Steam's SharedJSContext (steam/steamui.py), installs the
-hook, and polls it every POLL seconds, which renews its lease and says whether Steam's fields
-may take the keyboard (take). Typing for a field goes in at once. What happens comes back to
-the main loop through results(), and fileno() becomes readable when there's some.
+hook, and polls it every POLL seconds, which renews its lease and says whether typing goes to
+Frametop's panels (shut): Steam's keyboard then stays shut. What happens comes back to the main
+loop through results(), and fileno() becomes readable when there's some.
 
-While Steam isn't reachable it tries again every RETRY seconds; Steam's own keyboard works
+While Steam isn't reachable it tries again every RETRY seconds; Steam's own keyboard is untouched
 meanwhile, since an unrenewed hook takes itself out after LEASE_MS.
 """
 import json
@@ -30,8 +31,7 @@ class SteamHook:
     def __init__(self, session_factory=steamui.Session, source=None):
         self.session_factory = session_factory
         self.source = source if source is not None else SOURCE.read_text()
-        self.take = False
-        self.commands = queue.Queue()
+        self.shut = False   # typing goes to Frametop's panels: Steam's keyboard stays shut (the main loop sets it)
         self.out = queue.Queue()
         self.wake_r, self.wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
         self.stopping = threading.Event()
@@ -43,19 +43,9 @@ class SteamHook:
     def fileno(self):
         return self.wake_r
 
-    # From the main loop. done(ok) runs there later, through results().
-    def type(self, session, text, done):
-        self.commands.put(("type", session, text, done))
-
-    def key(self, session, name, modifiers, done):
-        self.commands.put(("key", session, [name, list(modifiers)], done))
-
-    def close_session(self, session):
-        self.commands.put(("close", session, None, None))
-
     def results(self):
-        """What the thread produced since the last call: ("event", {...}) from the hook, ("done",
-        done, ok) for typing, ("steam", True|False) when the hook went in or Steam went away."""
+        """What the thread produced since the last call: ("steam", True|False) when the hook went
+        in or Steam went away, ("kept", N) when it kept Steam's keyboard shut N times."""
         try:
             while os.read(self.wake_r, 4096):
                 pass
@@ -69,9 +59,8 @@ class SteamHook:
                 return out
 
     def stop(self, timeout=3):
-        """Takes the hook out of Steam (Steam's own keyboard works at once) and ends the thread."""
+        """Takes the hook out of Steam at once and ends the thread."""
         self.stopping.set()
-        self.commands.put(None)
         if self.thread.is_alive():
             self.thread.join(timeout=timeout)
         if self.thread.is_alive():
@@ -110,47 +99,15 @@ class SteamHook:
                         session.close()
                     except OSError:
                         pass
-            self._fail_waiting()  # typing for a session that went with Steam
             self.stopping.wait(RETRY)
 
     def _serve(self, session):
-        """Polls and types until Steam goes away (SteamUnreachable) or stop()."""
+        """Polls until Steam goes away (SteamUnreachable) or stop()."""
         while not self.stopping.is_set():
-            state = session.evaluate(f"{GLOBAL}?.poll({json.dumps(bool(self.take))}) ?? null")
+            state = session.evaluate(f"{GLOBAL}?.poll({json.dumps(bool(self.shut))}) ?? null")
             if state is None:
                 raise steamui.SteamUnreachable("the hook is gone (Steam's UI reloaded)")
-            for event in state.get("events") or []:
-                if isinstance(event, dict):
-                    self._post(("event", event))
-            try:
-                command = self.commands.get(timeout=POLL)
-            except queue.Empty:
-                continue
-            while command is not None:
-                self._command(session, command)
-                try:
-                    command = self.commands.get_nowait()
-                except queue.Empty:
-                    break
-
-    def _command(self, session, command):
-        kind, sid, argument, done = command
-        if kind == "close":
-            session.evaluate(f"{GLOBAL}?.close({json.dumps(sid)})")
-            return
-        arguments = [sid, argument] if kind == "type" else [sid, *argument]
-        try:
-            ok = session.evaluate(f"{GLOBAL}?.{kind}(...{json.dumps(arguments)}) === true")
-        except steamui.SteamUnreachable:
-            self._post(("done", done, False))
-            raise
-        self._post(("done", done, ok is True))
-
-    def _fail_waiting(self):
-        while True:
-            try:
-                command = self.commands.get_nowait()
-            except queue.Empty:
-                return
-            if command and command[3]:
-                self._post(("done", command[3], False))
+            kept = state.get("kept") if isinstance(state, dict) else None
+            if isinstance(kept, int) and kept > 0:
+                self._post(("kept", kept))
+            self.stopping.wait(POLL)

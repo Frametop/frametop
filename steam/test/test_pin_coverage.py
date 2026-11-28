@@ -63,14 +63,12 @@ class Coverage(unittest.TestCase):
 
     def test_full_keyboard_has_security_gate(self):
         # ft-kbhost hosts TaiKeid's release unmodified, so the gate is in Frametop's host: it
-        # hides the keyboard and keeps Steam's fields off it while locked (keyboard/test/test_host.py),
-        # and the relay won't open it for a Steam field then.
+        # hides the keyboard and leaves Steam's own keyboard alone while locked
+        # (keyboard/test/test_host.py).
         self.assertIn("Host(keyboard, relay, steam, ft_pinlock.allowed)", (ROOT / "keyboard/host/ft-kbhost").read_text())
         host = (ROOT / "keyboard/host/host.py").read_text()
         self.assertIn("ok = self.allowed()", host)
-        self.assertIn("self.steam.take = self.take and ok", host)
-        relay = (ROOT / "input/input-relay.py").read_text()
-        self.assertIn("if not self.steam_takes_keyboard() or not ft_pinlock.allowed():", relay)
+        self.assertIn("self.steam.shut = self.shut and self.pin_ok and self.relay.fresh(now)", host)
 
 
 if __name__ == "__main__":

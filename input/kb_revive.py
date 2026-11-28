@@ -1,7 +1,7 @@
 """Bring Frametop's keyboard back after it was quit.
 
 Quitting Full Keyboard from its own panel ends it, and its unit leaves it closed until SteamVR
-starts again (keyboard/FRAMETOP.md): a text field or one of Steam's fields doesn't open a keyboard
+starts again (keyboard/FRAMETOP.md): a text field doesn't open a keyboard
 someone quit. Asking for it does. The Open/close keyboard action (a mapped button, the palm's
 Quick Settings, Frametop Settings' Keyboard page) with no keyboard running starts the unit again,
 and the keyboard opens once it says hello. Before this, only a SteamVR restart brought it back.

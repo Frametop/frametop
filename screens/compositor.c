@@ -178,6 +178,7 @@ struct server {
     bool keys_paused;     // ...and that we're paused ("pause on" from it)
     bool keys_wheel;      // ...and that the 3D mouse's wheel comes here (see keys_update)
     int keys_pc;          // ...and whether a PC's desktop has the keys, Meta's too (see keys_update)
+    bool keys_app;        // ...and whether a gamescope app's panel has them
     int key_remote;       // the last click was on this remote screen (index): typing goes to it; -1 not
     int mouse_last;       // the panel the 3D mouse was on last, or the one clicked since; -1 none
     int kb_asked;         // the remote screen a click asked the relay to open the keyboard for (-1 none): remote_clicked
@@ -891,8 +892,12 @@ static void keys_update(struct server *s) {
     // letters go to the PC, so Meta does too)
     const int pc = !remote ? 0 : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
                  : mouse < 0 && (s->mouse_last == s->key_remote || s->mouse_parked) ? 2 : 3;
+    // The seventh: a gamescope app's panel has the typing. A game there may ask Steam for its
+    // keyboard itself, so the relay keeps Steam's keyboard shut only for the rest (the desktop's
+    // screens, a remote screen, frunner: input-relay.py's steam_keyboard_shut).
+    const bool app = desktop && !spot_open(s) && ft_vr_app_typing();
     if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel &&
-        pc == s->keys_pc && t - s->relay_sent < 1000)
+        pc == s->keys_pc && app == s->keys_app && t - s->relay_sent < 1000)
         return;
     if (desktop != s->keys_desktop) wlr_log(WLR_INFO, "typing goes to %s", desktop ? "the desktop" : "Steam");
     s->keys_desktop = desktop;
@@ -902,10 +907,11 @@ static void keys_update(struct server *s) {
     if ((pc == 1 || pc == 2) != (s->keys_pc == 1 || s->keys_pc == 2))
         wlr_log(WLR_INFO, "Meta goes to %s", pc == 1 || pc == 2 ? "the PC" : "Frametop");
     s->keys_pc = pc;
+    s->keys_app = app;
     s->relay_sent = t;
     char msg[40];
-    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
-             wheel ? 1 : 0, pc);
+    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
+             wheel ? 1 : 0, pc, app ? 1 : 0);
     relay_send(s, msg);
 }
 
@@ -1363,13 +1369,9 @@ static int focused_screen(struct server *s) {
 }
 
 static void keyboard_command(struct server *s, const char *what, char *reply, int size) {
-    // "show steam": a Steam text field asks (the relay's "kbsteam"). It opens over Steam's page,
-    // with the screens hidden too, and closes with the field (ft-kbhost), not here.
-    const bool steam = strcmp(what, "show steam") == 0;
-    if (steam) what = "show";
     const bool toggle = strcmp(what, "toggle") == 0;
     if (strcmp(what, "hide") && strcmp(what, "close") && strcmp(what, "show") && !toggle)
-        return (void)snprintf(reply, size, "error show|show steam|hide|toggle|close");
+        return (void)snprintf(reply, size, "error show|hide|toggle|close");
     if (!fullkb(s)) {
         s->kb_close_at = 0;
         if (strcmp(what, "show") == 0 || toggle)
@@ -1387,19 +1389,19 @@ static void keyboard_command(struct server *s, const char *what, char *reply, in
         s->fullkb_open = false;
         return (void)snprintf(reply, size, toggle ? "ok closed" : "ok");
     }
-    if (s->fullkb_open && !steam) return (void)snprintf(reply, size, "ok open");
-    if (!steam && !ft_vr_screens_shown()) {
+    if (s->fullkb_open) return (void)snprintf(reply, size, "ok open");
+    if (!ft_vr_screens_shown()) {
         wlr_log(WLR_INFO, "Full Keyboard not opened (%s): the screens are hidden", toggle ? "button" : "text field");
         return (void)snprintf(reply, size, "ok screens hidden");
     }
-    const char *why = steam ? "Steam text field" : toggle ? "button" : "text field";
+    const char *why = toggle ? "button" : "text field";
     wlr_log(WLR_INFO, "Full Keyboard open (%s)", why);
     // Where: keyboard/host/placement.py places it from this (an open one moves there again).
     char msg[320] = "kbpanel show", spot[300];
     if (ft_vr_keyboard_spot(spot, sizeof spot)) snprintf(msg, sizeof msg, "kbpanel show %s", spot);
     relay_send(s, msg);
     s->fullkb_open = true;
-    s->fullkb_auto = !toggle && !steam;
+    s->fullkb_auto = !toggle;
     snprintf(reply, size, "ok opened");
 }
 
@@ -1642,9 +1644,13 @@ static int control_readable(int fd, uint32_t mask, void *data) {
         } else if (strncmp(buf, "click ", 6) == 0) {
             // A click on another panel takes typing to Steam, from the desktop and the apps. Our
             // own panels (the screens, their controls) and Full Keyboard's leave it: a click on a
-            // screen arrives as a panel event, and Full Keyboard types where typing goes.
-            if (strcmp(buf + 6, "-") != 0 && strncmp(buf + 6, "frametop.", 9) != 0 &&
-                strncmp(buf + 6, "org.framekeyboard.", 18) != 0) {
+            // screen arrives as a panel event, and Full Keyboard types where typing goes. Steam's
+            // own windows as panels of ours (frametop.steamdash, .steammenu, .steampopup:
+            // vrsteamwin.cpp) are Steam's: a click in a text field there opens Steam's keyboard,
+            // which the relay keeps shut while typing is the desktop's.
+            const char *key = buf + 6;
+            if (strcmp(key, "-") != 0 && strncmp(key, "org.framekeyboard.", 18) != 0 &&
+                (strncmp(key, "frametop.", 9) != 0 || strncmp(key, "frametop.steam", 14) == 0)) {
                 s->keys_clicked = false;
                 set_key_remote(s, -1);   // (and a remote screen's keys let go: typing is Steam's, not the PC's)
                 ft_vr_app_blur();

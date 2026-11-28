@@ -195,6 +195,12 @@ def tests():
           {"host:testpc:mouse": ("pointer", "network", ["mouse"], "Test PC Mouse"),
            "host:testpc:keyboard": ("passthrough", "network", ["keyboard"], "Test PC Keyboard")})
 
+    # The host's keyboard is at the host, where the wearer may not be: it keeps Frametop's
+    # keyboard shut ("no_keyboard", the default) only once it has typed.
+    to_relay("remoteclick")
+    check("its keyboard, not typed on yet: a click on a remote display still opens Frametop's keyboard",
+          [m for m in received(screens) if m.startswith("vrkeyboard")], ["vrkeyboard show"])
+
     ev("mouse", (relay.EV_REL, relay.REL_X, 30), (relay.EV_REL, relay.REL_Y, 20))
     ev("mouse", (relay.EV_REL, relay.REL_X, 30))
     time.sleep(0.1)
@@ -214,6 +220,9 @@ def tests():
     key(A, 0)
     check("typing to the desktop: the keys go to ft-screens", received(screens), ["key 30 1", "key 30 0"])
     check("...and not out on the virtual keyboard", emitted(), [])
+    to_relay("remoteclick")
+    check("...typed on just now, it counts as a connected keyboard: Frametop's keyboard stays shut",
+          [m for m in received(screens) if m.startswith("vrkeyboard")], [])
 
     to_relay("keyboard steam 1")
     key(A, 1)

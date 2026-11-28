@@ -1,15 +1,14 @@
 """ft-kbhost's side of the input relay's control socket, @frametop_relay (input/input-relay.py).
 
 The relay protocol Frametop's keyboard has spoken since 0.8.1 (keyboard/FRAMETOP.md), plus
-the Steam word:
+the word for Steam's own keyboard:
 
   to the relay:   kbhello 0|1          every second, and at once when the panel opens or closes
                   kbkey CODE 0|1       a key for the desktop (evdev), while the relay says so
                   kbtext TEXT          text for the desktop, the same
-                  kbsteam              a Steam text field asks for the keyboard
-  from the relay: kb DESKTOP SURFACE STEAM
+  from the relay: kb DESKTOP SURFACE SHUT
                                        typing goes to the desktop; the screens show, not paused;
-                                       Steam's fields may take the keyboard (each 0|1)
+                                       Steam's own keyboard stays shut (each 0|1)
                   kb show [head|dash M]   open (where: twelve numbers, a pose; placement.spot)
                   kb hide
                   kb poke SIDE VERB [X Y Z]   a fingertip on the panel
@@ -51,9 +50,6 @@ class RelayLink:
 
     def hello(self, shown):
         self.send(f"kbhello {int(bool(shown))}")
-
-    def steam(self):
-        self.send("kbsteam")
 
     def text(self, now, text):
         return self.fresh(now) and self.send(f"kbtext {text}")

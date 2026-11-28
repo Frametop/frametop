@@ -26,16 +26,13 @@ class FakeKeyboard:
 class FakeRelay:
     def __init__(self):
         self.heard = True
-        self.hellos, self.asked, self.texts, self.keys = [], 0, [], []
+        self.hellos, self.texts, self.keys = [], [], []
 
     def fresh(self, now):
         return self.heard
 
     def hello(self, shown):
         self.hellos.append(shown)
-
-    def steam(self):
-        self.asked += 1
 
     def text(self, now, text):
         self.texts.append(text)
@@ -51,17 +48,7 @@ class FakeRelay:
 
 class FakeSteam:
     def __init__(self):
-        self.take = False
-        self.typed, self.pressed, self.closed = [], [], []
-
-    def type(self, session, text, done):
-        self.typed.append((session, text, done))
-
-    def key(self, session, name, modifiers, done):
-        self.pressed.append((session, name, modifiers, done))
-
-    def close_session(self, session):
-        self.closed.append(session)
+        self.shut = False
 
 
 class HostTest(unittest.TestCase):
@@ -140,68 +127,32 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.relay.keys, [(29, 1), (30, 1), (30, 0), (29, 0)])
         self.assertEqual(self.keyboard.sent, [("ack", {"context": "desktop", "seq": 1}), ("ack", {"context": "desktop", "seq": 2})])
         self.ops()
-        self.host.on_keyboard(0.2, {"event": "commit", "seq": 3, "context": "steam-9", "text": "x"})
-        self.assertEqual(self.keyboard.sent, [("ack", {"context": "steam-9", "seq": 3})])   # a stale field: dropped
+        self.host.on_keyboard(0.2, {"event": "commit", "seq": 3, "context": "gone-9", "text": "x"})
+        self.assertEqual(self.keyboard.sent, [("ack", {"context": "gone-9", "seq": 3})])   # a context that ended: dropped
         self.assertEqual(self.relay.texts, ["hé"])
 
-    def test_a_steam_field_asks_the_relay_then_types_into_steam(self):
-        self.host.on_steam(0.0, [("event", {"open": 4, "purpose": "password", "key": "valve.steam.gamepadui.main"})])
-        self.assertEqual(self.relay.asked, 1)
-        self.assertEqual(self.ops(), [])   # the relay decides first
-        self.host.on_relay(0.1, ["show", "dash", *POSE_WORDS])
-        self.assertEqual(self.keyboard.sent[:2], [("sink", {"on": True}),
-                                                  ("context", {"context": "steam-4", "hints": {"purpose": "password"}})])
-        self.shown()
-        self.ops()
-        self.host.on_keyboard(0.2, {"event": "commit", "seq": 1, "context": "steam-4", "text": "pw"})
-        session, text, done = self.steam.typed[0]
-        self.assertEqual((session, text), (4, "pw"))
-        self.assertEqual(self.keyboard.sent, [])   # acked once Steam says
-        self.host.on_steam(0.3, [("done", done, True)])
-        self.assertEqual(self.keyboard.sent, [("ack", {"context": "steam-4", "seq": 1})])
-        self.ops()
-        self.host.on_keyboard(0.3, {"event": "key", "seq": 2, "context": "steam-4", "key": "Backspace", "modifiers": []})
-        *_, done = self.steam.pressed[0]
-        self.host.on_steam(0.4, [("done", done, False)])
-        self.assertEqual(self.keyboard.sent, [("reject", {"context": "steam-4", "seq": 2})])
-        self.ops()
-        # The field closed in Steam: it hides, as it opened for it.
-        self.host.on_steam(0.5, [("event", {"close": 4, "reason": "blur"})])
-        self.assertEqual(self.ops(), ["hide"])
+    def test_steams_keyboard_stays_shut_while_typing_goes_to_frametops_panels(self):
+        self.assertFalse(self.steam.shut)
+        self.host.on_relay(0.0, ["1", "1", "1"])   # typing to a screen of the desktop or a remote display
+        self.assertTrue(self.steam.shut)
+        self.assertEqual(self.ops(), [])           # Full Keyboard itself opens only when asked
+        self.host.on_relay(0.1, ["0", "1", "0"])   # a click on Steam: its keyboard is its own again
+        self.assertFalse(self.steam.shut)
+        self.host.on_relay(0.2, ["1", "1", "1"])
+        self.relay.heard = False                   # the relay went quiet: nothing holds it shut
+        self.host.tick(0.3)
+        self.assertFalse(self.steam.shut)
 
-    def test_a_steam_field_the_relay_turns_down(self):
-        self.host.on_steam(0.0, [("event", {"open": 1, "purpose": "text"})])
-        self.host.on_relay(0.1, ["nosteam"])
-        self.assertEqual(self.steam.closed, [1])
-        self.host.tick(1.0)
-        self.assertNotIn("show", self.ops())
-
-    def test_without_ft_screens_a_steam_field_opens_where_it_is(self):
-        self.host.on_steam(0.0, [("event", {"open": 1, "purpose": "text"})])
-        self.host.tick(hostmod.STEAM_FALLBACK - 0.1)
-        self.assertNotIn("show", self.ops())
-        self.host.tick(hostmod.STEAM_FALLBACK)
-        self.assertEqual(self.ops()[-2:], ["recenter", "show"])
-        self.assertEqual(self.host.opened_for, "steam")
-
-    def test_steam_going_away_hides_what_opened_for_it(self):
-        self.host.on_steam(0.0, [("event", {"open": 1, "purpose": "text"})])
-        self.host.on_relay(0.1, ["show"])
-        self.shown()
-        self.ops()
-        self.host.on_steam(0.2, [("steam", False)])
-        self.assertEqual(self.ops(), ["hide"])
-
-    def test_the_pin_lock_hides_it_and_keeps_steam_fields(self):
+    def test_the_pin_lock_hides_it_and_leaves_steams_keyboard(self):
         self.host.on_relay(0.0, ["1", "1", "1"])
-        self.assertTrue(self.steam.take)
+        self.assertTrue(self.steam.shut)
         self.host.on_relay(0.0, ["show"])
         self.shown()
         self.ops()
         self.allowed = False
         self.host.tick(1.0)
         self.assertIn("hide", self.ops())
-        self.assertFalse(self.steam.take)
+        self.assertFalse(self.steam.shut)   # Steam's PIN screen needs its keyboard
         self.host.on_relay(1.1, ["show"])
         self.assertEqual(self.ops(), [])   # opens for nothing while locked
 
@@ -259,7 +210,7 @@ class HostTest(unittest.TestCase):
         self.shown()
         self.ops()
         self.clock = hostmod.ECHO_WAIT + 0.1   # its echoes are late: no longer expected
-        for context in (None, "steam-9"):
+        for context in (None, "gone-9"):
             self.host.on_keyboard(self.clock, {"event": "target", "owner": "normal", "context": context})
         self.assertEqual((self.host.sink, self.host.route, self.host.stopped), (True, "desktop", None))
 
@@ -274,26 +225,6 @@ class HostTest(unittest.TestCase):
         self.ops()
         self.host.on_relay(0.2, ["show"])
         self.assertEqual(self.keyboard.sent[0], ("sink", {"on": True}))   # said again, not assumed
-
-    def test_a_steam_fields_hints_hold_when_it_shows(self):
-        self.host.on_steam(0.0, [("event", {"open": 2, "purpose": "password"})])
-        self.host.on_relay(0.1, ["show", "dash", *POSE_WORDS])
-        sent = [f for o, f in self.keyboard.sent if o in ("context", "show") and "context" in f]
-        self.assertEqual(sent, [{"context": "steam-2", "hints": {"purpose": "password"}}])
-        self.assertNotIn("context", self.last("show"))
-
-    def test_steam_turned_down_while_shown_types_where_it_would(self):
-        self.host.on_relay(0.0, ["1", "1", "0"])
-        self.host.on_relay(0.0, ["show"])
-        self.shown()
-        self.host.on_steam(0.1, [("event", {"open": 2, "purpose": "text"})])
-        self.assertEqual(self.host.route, "steam")
-        self.host.on_relay(0.2, ["nosteam"])
-        self.assertEqual((self.host.route, self.host.context), ("desktop", "desktop"))
-        self.ops()
-        self.host.on_keyboard(0.2, {"event": "commit", "seq": 1, "context": "steam-2", "text": "x"})
-        self.assertEqual(self.keyboard.sent, [("ack", {"context": "steam-2", "seq": 1})])   # dropped, no crash
-        self.assertEqual(self.steam.typed, [])
 
     def test_fingertips_while_shown(self):
         self.host.on_relay(0.0, ["poke", "right", "press", "0", "1.2", "-0.7"])
@@ -311,11 +242,9 @@ class HostTest(unittest.TestCase):
         self.shown()
         self.ops()
         self.host.on_keyboard(1.0, GEOMETRY)
-        self.host.on_steam(1.0, [("event", {"open": 5, "purpose": "text"})])
         self.ops()
         self.host.on_keyboard(1.0, {"event": "ready"})   # an update's successor
         self.assertFalse(self.host.visible)
-        self.assertEqual(self.steam.closed, [5])
         self.assertIsNone(self.host.geometry)
         self.host.on_relay(1.1, ["show"])
         self.assertEqual(self.ops(), ["sink", "context", "recenter", "show"])

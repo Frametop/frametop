@@ -801,22 +801,9 @@ Item {
                     onClicked: backend.toggleVrKeyboard()
                 }
                 Ft.Hint { text: "Also reopens the keyboard if you previously closed it from its panel." }
-                Controls.ComboBox {
-                    objectName: "steamFieldsKeyboard"
-                    Kirigami.FormData.label: "In Steam's text fields:"
-                    model: backend.steamFieldsKeyboards
-                    textRole: "text"
-                    valueRole: "value"
-                    Component.onCompleted: currentIndex = indexOfValue(backend.steamFieldsKeyboard)
-                    onActivated: backend.setSteamFieldsKeyboard(currentValue)
-                }
-                Controls.Label {
-                    visible: backend.steamFieldsKeyboard === "steam"
-                    text: "Steam and its games open Steam's keyboard, which a Steam Controller or gamepad can type on. "
-                          + "The desktop keeps the setting above."
-                    wrapMode: Text.Wrap
-                    opacity: 0.7
-                    Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                Ft.Hint {
+                    objectName: "steamKeyboardHint"
+                    text: "Steam's menus and games keep Steam's own keyboard. This one is for the desktop's screens and remote displays."
                 }
                 Controls.Label {
                     objectName: "keyboardsConnected"

@@ -127,7 +127,7 @@ LOG = []  # the relay's own log
 relay.log = lambda *args: LOG.append(" ".join(map(str, args)))
 bindings = {"now": None}  # the rules' key_bindings; None: the relay's defaults
 devices = {"roles": {}, "buttons": {}, "controller": {}}  # the rules' roles, per-device "buttons", controller_buttons
-vr_keyboard = {"mode": None, "steam": None}  # the rules' vr_keyboard and steam_fields_keyboard; None: the default
+vr_keyboard = {"mode": None}  # the rules' vr_keyboard; None: the default
 meta_tap = {"on": None}  # the rules' meta_tap (Meta taps do their binding); None: not in the file
 remote_keys = {"now": None}  # the rules' remote_key_bindings (a PC's combinations); None: not in the file
 MOUSE_ID = "usb:0003:0004:test mouse"  # the fake mouse's id (Node.id)
@@ -140,8 +140,6 @@ def read_rules(path=None):
     rules["key_bindings"] = dict(relay.DEFAULT_KEY_BINDINGS if bindings["now"] is None else bindings["now"])
     if vr_keyboard["mode"]:
         rules["vr_keyboard"] = vr_keyboard["mode"]
-    if vr_keyboard["steam"]:
-        rules["steam_fields_keyboard"] = vr_keyboard["steam"]
     if meta_tap["on"] is not None:
         rules["meta_tap"] = meta_tap["on"]
     if remote_keys["now"] is not None:
@@ -1552,9 +1550,10 @@ def tests():
     check("...logged", [m for m in LOG if m.startswith("Full Keyboard")][-1:], ["Full Keyboard connected"])
     to_relay("keyboard desktop 1")
     time.sleep(0.1)
-    check("typing goes to the desktop, the screens show: it hears at once", heard(), ["kb 1 1 0"])
+    check("typing goes to the desktop, the screens show: it hears at once, and Steam's keyboard stays shut",
+          heard(), ["kb 1 1 1"])
     from_kb("kbhello 1")
-    check("a hello always gets the word", heard(), ["kb 1 1 0"])
+    check("a hello always gets the word", heard(), ["kb 1 1 1"])
     check("...and ft-screens hears it's up", [m for m in typed() if m.startswith("fullkb")], ["fullkb 1"])
     from_kb("kbkey 30 1")
     from_kb("kbkey 30 0")
@@ -1639,57 +1638,18 @@ def tests():
     to_relay("kbpanel toggle")
     check("...malformed ones don't go on", heard(), [])
     typed()
-    from_kb("kbsteam")
-    check("a Steam field, a keyboard connected (default setting): kb nosteam, nothing opens",
-          (heard(), [m for m in typed() if m.startswith("vrkeyboard")]), (["kb nosteam"], []))
-    keyboards = relay.Relay.physical_keyboards
-    relay.Relay.physical_keyboards = lambda self: []
-    from_kb("kbhello 0")
-    check("...with no keyboard connected: the word says Steam's fields may take it",
-          [m.split()[-1] for m in heard()[-1:]], ["1"])
-    from_kb("kbsteam")
-    check("...and a Steam field opens it", [m for m in typed() if m.startswith("vrkeyboard")], ["vrkeyboard show steam"])
-    relay.Relay.physical_keyboards = keyboards
-    from_kb("kbhello 0")
-    heard()
-    vr_keyboard["mode"] = "always"
-    use({})
-    from_kb("kbhello 0")
-    check("the rule always: the word says Steam's fields may take it", heard()[-1:], ["kb 1 1 1"])
-    from_kb("kbsteam")
-    check("...and a Steam field has ft-screens open it, where it says",
-          (heard(), [m for m in typed() if m.startswith("vrkeyboard")]), ([], ["vrkeyboard show steam"]))
-    other = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    other.bind("")
-    from_kb("kbsteam", other)
-    check("...only from the address that said hello", [m for m in typed() if m.startswith("vrkeyboard")], [])
-    other.close()
-    pin_allowed = relay.ft_pinlock.allowed
-    relay.ft_pinlock.allowed = lambda: False
-    from_kb("kbsteam")
-    check("...but not while Steam's PIN lock holds: kb nosteam",
-          (heard(), [m for m in typed() if m.startswith("vrkeyboard")]), (["kb nosteam"], []))
-    relay.ft_pinlock.allowed = pin_allowed
-    screens_up = relay.Relay.vr_keyboard
-    relay.Relay.vr_keyboard = lambda self, command: False
-    from_kb("kbsteam")
-    check("...and without ft-screens it opens where it is: kb show", heard(), ["kb show"])
-    relay.Relay.vr_keyboard = screens_up
-    vr_keyboard["steam"] = "steam"  # issue 102: Steam's own keyboard in Steam's fields
-    use({})
-    from_kb("kbhello 0")
-    check("Steam's fields set to Steam's keyboard: the word says they don't take it", heard()[-1:], ["kb 1 1 0"])
-    from_kb("kbsteam")
-    check("...and a Steam field gets kb nosteam, nothing opens",
-          (heard()[-1:], [m for m in typed() if m.startswith("vrkeyboard")]), (["kb nosteam"], []))
-    vr_keyboard["steam"] = None
-    use({})
-    from_kb("kbhello 0")
-    heard()
+    # Steam's own keyboard stays shut while typing goes to a screen of the desktop, whatever the
+    # Keyboard setting says, and not while a gamescope app's panel has it (ft-screens' seventh word).
+    to_relay("keyboard desktop 1 0 0 0 1")
+    time.sleep(0.1)
+    check("typing goes to an app's panel: Steam's keyboard is Steam's", heard(), ["kb 1 1 0"])
+    to_relay("keyboard desktop 1 0 0 0 0")
+    time.sleep(0.1)
+    check("...and back on a screen of the desktop it stays shut", heard(), ["kb 1 1 1"])
     vr_keyboard["mode"] = "never"
     use({})
-    from_kb("kbsteam")
-    check("the rule never: kb nosteam", heard()[-1:], ["kb nosteam"])
+    from_kb("kbhello 0")
+    check("the rule never: Steam's keyboard still stays shut over the desktop", heard()[-1:], ["kb 1 1 1"])
     vr_keyboard["mode"] = None
     use({})
     to_relay("keyboard desktop 1")   # ft-screens' word lasts 3 s: say it again for what follows

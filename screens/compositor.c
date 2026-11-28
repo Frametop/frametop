@@ -1868,13 +1868,14 @@ int main(int argc, char **argv) {
         printf("==== ft-screens started %s (pid %d)\n", when, (int)getpid());
     }
     wlr_log_init(WLR_INFO, NULL);
-    if (s.vr && !ft_vr_init()) return 1;
-    if (s.beside) ft_vr_beside();
     if (quick_only) {
-        // Its own name, so what asks whether the desktop runs (pgrep -x ft-screens) doesn't count it.
+        // Its own name, so what asks whether the desktop runs (pgrep -x ft-screens) doesn't count it;
+        // and before ft_vr_init, which reads the settings it leaves off (Steam's and gamescope's windows).
         prctl(PR_SET_NAME, "ft-quickaccess");
         ft_vr_quick_only();
     }
+    if (s.vr && !ft_vr_init()) return 1;
+    if (s.beside) ft_vr_beside();
     if (!s.vr) wlr_log(WLR_INFO, "--no-vr: running without SteamVR");
 
     s.display = wl_display_create();

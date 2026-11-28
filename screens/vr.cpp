@@ -5523,8 +5523,8 @@ bool SetHandSetting(const char *key, bool on) {
     else if (n == "DASH_TILE_LOOK") SetTileLookFocus(on);
     else if (n == "DASH_TILE_AT_BAR") SetTileAtBar(on);
     else if (n == "NEW_WINDOWS_TILED") SetNewWindowsTiled(on);
-    else if (n == "GSAPP_PANELS") GsSwitch(on);
-    else if (n == "STEAM_DASH_PANEL") SteamDashSwitch(on);
+    else if (n == "GSAPP_PANELS") GsSwitch(on && !g_quickOnly);   // (Quick Access alone: never, below)
+    else if (n == "STEAM_DASH_PANEL") SteamDashSwitch(on && !g_quickOnly);
     else if (n == "SCREEN_PIN_LEVEL") SetPinMode(on ? levelpin::Level : levelpin::Rigid);   // (2, Walk: the command's own case)
     else return false;
     return true;
@@ -5932,8 +5932,10 @@ bool ft_vr_init(void) {
     SetNewWindowsTiled(handcut::Setting("NEW_WINDOWS_TILED", "1") != "0");   // a new window: on the tiles, or in the room
     LoadTileMemory();
     LoadBarSides();
-    GsSwitch(handcut::Setting("GSAPP_PANELS", "1") != "0");   // the gamescope apps as panels of ours
-    SteamDashSwitch(handcut::Setting("STEAM_DASH_PANEL", "0") == "1");   // Steam's dashboard window as one (Display Settings)
+    // the gamescope apps as panels of ours, and Steam's dashboard window as one (Display Settings); never
+    // for Quick Access alone, with no desktop to put them on: they stay gamescope's and Steam's own
+    GsSwitch(handcut::Setting("GSAPP_PANELS", "1") != "0" && !g_quickOnly);
+    SteamDashSwitch(handcut::Setting("STEAM_DASH_PANEL", "0") == "1" && !g_quickOnly);
     if (!windowdrag::ParseCommand(handcut::Setting("WINDOW_DRAG_MOD", "meta").c_str(), handcut::Setting("WINDOW_DRAG_LEFT", "move").c_str(),
                                   handcut::Setting("WINDOW_DRAG_RIGHT", "resize").c_str(),
                                   handcut::Setting("WINDOW_DRAG_MIDDLE", "none").c_str(), &g_windowDrag))

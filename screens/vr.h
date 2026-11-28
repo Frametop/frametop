@@ -102,7 +102,8 @@ void ft_remote_pad(int index, const char *msg);
 // ft-layout.
 void ft_vr_beside(void);
 // Quick Access alone, while the Frametop desktop is closed (--quick-only): the palm menu leaves out
-// the tiles that need the desktop and offers Open Frametop (palmtiles::WithoutDesktop).
+// the tiles that need the desktop and offers Open Frametop (palmtiles::WithoutDesktop), and Steam's and
+// gamescope's windows stay their own (no GSAPP_PANELS, no STEAM_DASH_PANEL). Before ft_vr_init.
 void ft_vr_quick_only(void);
 // A spare output's panel, for floating windows (slot numbers from 1): hidden until
 // ft-floatd floats a window on it and KWin has the output turned on.

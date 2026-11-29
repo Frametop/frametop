@@ -18,9 +18,9 @@ LDLIBS    = $(NCNN)/lib/libncnn.a -ljsoncpp -fopenmp -lpthread
 LDFLAGS  ?=
 
 CAMD  = camd/camd.c camd/camstart.c camd/tp.c camd/xrcams.c
-TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/record.cpp track/pinch.cpp track/sides.cpp track/skeleton.cpp track/trust.cpp track/separate.cpp track/flagbuf.cpp track/calibfile.cpp \
+TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/record.cpp track/pinch.cpp track/sides.cpp track/skeleton.cpp track/trust.cpp track/separate.cpp track/flagbuf.cpp track/calibfile.cpp track/profile.cpp \
         track/npuheads.cpp track/npuclient.cpp track/npuserver.cpp track/npusession.cpp track/npulandmarks.cpp track/npurequests.cpp track/npudetector.cpp track/detrounds.cpp track/park.cpp track/pidfile.cpp
-HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestures.h include/fh_calib.h ../conf/ft_conf.h
+HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestures.h include/fh_calib.h include/fh_verdicts.h include/fh_shm.hpp ../conf/ft_conf.h
 
 all: build/ft-camd build/ft-hands
 tools: build/ft-handreplay build/ft-fitreplay build/ft-ringplay
@@ -60,6 +60,10 @@ build/predict-test: tests/predict_test.cpp $(SKEL) $(SKEL_HDR) track/fitpub.h in
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/predict_test.cpp $(SKEL)
 
+build/profile-test: tests/profile_test.cpp track/profile.cpp track/profile.h $(SKEL) $(SKEL_HDR) include/fh_verdicts.h include/fh_shm.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/profile_test.cpp track/profile.cpp $(SKEL)
+
 build/pinch-test: tests/pinch_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/pinch_test.cpp $(TRACK) $(LDLIBS)
@@ -68,7 +72,7 @@ build/flagbuf-test: tests/flagbuf_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/flagbuf_test.cpp $(TRACK) $(LDLIBS)
 
-check: build/sides-test build/skeleton-test build/trust-test build/predict-test build/pinch-test build/flagbuf-test build/calibfile-test build/npuheads-test \
+check: build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/flagbuf-test build/calibfile-test build/npuheads-test \
        build/npudetector-test build/npuclient-test build/npuserver-test build/npurequests-test build/trackerdet-test \
        build/cpus-test build/park-test
 	build/cpus-test
@@ -83,6 +87,7 @@ check: build/sides-test build/skeleton-test build/trust-test build/predict-test 
 	build/skeleton-test
 	build/trust-test
 	build/predict-test
+	build/profile-test
 	build/pinch-test
 	build/flagbuf-test
 	build/calibfile-test
@@ -140,6 +145,6 @@ build/ncnn/install/lib/libncnn.a:
 	cmake --build build/ncnn/build --target install > build/ncnn/build.log
 
 clean:
-	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/sides-test build/skeleton-test build/trust-test build/predict-test build/pinch-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
+	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
 
 .PHONY: all tools check clean

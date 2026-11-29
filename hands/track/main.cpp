@@ -312,8 +312,9 @@ int main(int argc, char **argv) {
     // points and capsules; 0 publishes the One Euro filtered landmarks as before, and no skeleton
     bool skeleton = setting("HANDS_SKELETON") != "0";
     // the hand profile (track/profile.h): this wearer's hand size and shape, kept between runs.
-    // HANDS_PROFILE=0 turns it off; --profile FILE keeps it somewhere else (and on for a test run).
-    bool profile_on = setting("HANDS_PROFILE") != "0";
+    // Off unless HANDS_PROFILE=1 (what it learns for the search and the pinch isn't measured in
+    // replays yet); --profile FILE keeps it somewhere else (and on for a test run).
+    bool profile_on = setting("HANDS_PROFILE") == "1";
     std::string profile_path;
     // ...and its parts, each with a switch of its own: where the palm search finds the wearer's hands
     bool profile_search = setting("HANDS_PROFILE_SEARCH") != "0";
@@ -422,7 +423,7 @@ int main(int argc, char **argv) {
                         "          [--full-rate 0|1] (0; 1: slow hands get --max-hz too; HANDS_FULL_RATE)\n"
                         "          [--skeleton 0|1] (1: fit a skeleton with the user's bone lengths and publish it; HANDS_SKELETON)\n"
                         "          [--profile FILE|0] (the wearer's hand size and shape, kept between runs: track/profile.h;\n"
-                        "          ~/.local/state/frametop/hands/profile; 0: none, as HANDS_PROFILE=0)\n"
+                        "          0: none, the default; HANDS_PROFILE=1 keeps it in ~/.local/state/frametop/hands/profile)\n"
                         "          [--flag-buffer 0|1] (1: keep the last seconds for `ft-handsctl flag`; HANDS_FLAG_BUFFER)\n"
                         "          [--cams auto|mono|color|all] (auto) [--bright all|color] (all) [--bright-on L] (40) [--bright-off L] (25)\n"
                         "          [--color-left color_video0|color_video3] [--color-crop subtract|none]\n"

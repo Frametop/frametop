@@ -62,7 +62,7 @@ case ${1:-status} in
           cat "$file"
           echo "# in $file, last written $(date -r "$file" '+%Y-%m-%d %H:%M')"
         else
-          echo "no hand profile yet ($file): ft-hands writes one after a few minutes of tracking"
+          echo "no hand profile ($file): with HANDS_PROFILE=1 in ~/.config/frametop.conf, ft-hands writes one after a few minutes of tracking"
         fi ;;
       forget)
         # ft-hands writes what it knows as it stops, so it stops first, and learns afresh when it starts

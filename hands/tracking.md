@@ -47,7 +47,9 @@ ft-hands learns the size and shape of the wearer's hands as it tracks, and used 
 
 - **Second wearer.** Once a session settles its own stereo measurements (finger bone lengths on either side, or both sides' hand scale past 150 stereo frames), ft-hands compares them against the saved profile (`profile::wearer_mismatch`). If finger bone lengths differ by more than 10% (or both-sides mean scale by more than 14%), it drops the saved priors, resets pinch thresholds to their defaults, stops saving for the rest of that run, and logs a note so another wearer never overwrites the saved profile.
 
-It's written when it has changed, every 5 minutes while ft-hands tracks and as it stops. `HANDS_PROFILE=0` turns it all off. `ft-handsctl profile` shows the file and `ft-handsctl profile forget` deletes it.
+It's written when it has changed, every 5 minutes while ft-hands tracks and as it stops. The 5 minute write runs on a thread of its own (`profile::Saver`), so the tracking loop doesn't wait for the disk; the last one is waited for.
+
+**Off by default (2026-11-29).** `HANDS_PROFILE=1` in `~/.config/frametop.conf` turns it on; without it ft-hands reads and writes no profile and tracks as before. What the profile changes in the palm search and the pinch hasn't been measured in replays yet, and a recording doesn't carry the profile's numbers, so a replay can't yet repeat a run that used them (`ft-handreplay --profile FILE` takes the hand size, shape and search counts, not the learned pinch distances). It stays off until both are done. `ft-handsctl profile` shows the file and `ft-handsctl profile forget` deletes it.
 
 ## Pinch
 

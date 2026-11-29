@@ -2674,6 +2674,11 @@ void SetFloat(Screen &s, double mpp, int x, int y, int w, int h, int title) {
     }
     const bool first = !s.floatOn || s.cropW <= 0;
     const double oldW = s.metres, oldH = s.heightMetres();
+    // A tile keeps the density its cell gives it (RetileDash): ft-floatd's is the window's in the room,
+    // and taking it made the panel that wide until the strip was laid out again, a jump on letting go
+    // of a tile's resize (user, 2026-11-29: "I still see a flash on letting go resizing windows while
+    // in tiled mode").
+    if (!first && s.mpp > 0 && TileTiled(ScreenIndexOf(s))) mpp = s.mpp;
     s.floatOn = true;
     s.mpp = mpp;
     s.cropX = x, s.cropY = y, s.cropW = w, s.cropH = h, s.titleH = title;
@@ -2681,23 +2686,28 @@ void SetFloat(Screen &s, double mpp, int x, int y, int w, int h, int title) {
         s.stretchW = s.stretchH = 0;
     s.metres = (s.stretchW > 0 ? s.stretchW : w) * mpp;
     vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
-    ApplyTexelAspect(s);
     ApplyCurve(s);
-    ApplyCrop(s);
     if (first) PlaceChrome(s);
     else KeepCorner(s, oldW, oldH);
+    // Last, next to the picture they're for: after a hold ft_vr_screen_present sets it right after
+    // these, so the old picture shows in the new crop for as short as it can.
+    ApplyTexelAspect(s);
+    ApplyCrop(s);
 }
 
 // The hold is over: the crop that waited goes up (with the buffer the compositor gives now, if any).
-void ReleaseHold(Screen &s) {
+// True when it's a tile to lay out again at its new size, as the "float" answer that wasn't held
+// does: SetFloat grew it from its kept corner, over its neighbour till a move retiled it (user,
+// 2026-11-21: "when resizing there is a bit of overlap in the displays until you manually move the
+// display you resized"). The caller does that (RetileDash) once the picture is up: laid out here,
+// every tile was placed between the new crop and its picture, and the old one showed in the new crop
+// that long.
+bool ReleaseHold(Screen &s) {
     s.holdUntilMs = s.holdCapMs = 0;
-    if (!s.heldFloat) return;
+    if (!s.heldFloat) return false;
     s.heldFloat = false;
     SetFloat(s, s.heldMpp, s.heldX, s.heldY, s.heldW, s.heldH, s.heldTitle);
-    // A tile laid out again at its new size, as the "float" answer that wasn't held does: SetFloat
-    // grew it from its kept corner, over its neighbour till a move retiled it (user, 2026-11-21: "when
-    // resizing there is a bit of overlap in the displays until you manually move the display you resized")
-    if (TileAnchored(ScreenIndexOf(s))) RetileDash();
+    return TileAnchored(ScreenIndexOf(s));
 }
 
 void Unfloat(Screen &s) {
@@ -6543,7 +6553,9 @@ bool ft_vr_screen_present(int index, const void *key, const struct ft_dmabuf *b)
         const double oldW = s.metres, oldH = s.heightMetres();   // (a PC window's panel keeps its corner)
         s.width = b->width, s.height = b->height;
         if (s.floating) {
-            ApplyCrop(s);
+            // (not with a crop waiting for this buffer: ReleaseHold below puts that one up, and the
+            // old crop over the new size showed the wrong part of the picture till then)
+            if (!s.heldFloat) ApplyCrop(s);
         } else {
             vr::HmdVector2_t scale = {float(s.width), float(s.height)};
             vr::VROverlay()->SetOverlayMouseScale(s.overlay, &scale);
@@ -6597,7 +6609,7 @@ bool ft_vr_screen_present(int index, const void *key, const struct ft_dmabuf *b)
         // neighbours closed up for a tick and came back
         retile = TileAnchored(index);
     }
-    if (s.heldFloat) ReleaseHold(s);   // the crop that waited for this buffer
+    if (s.heldFloat && ReleaseHold(s)) retile = true;   // the crop that waited for this buffer
     s.key = key, s.buf = *b, s.plain = it->second, ++s.frames;
     // While cutting, the next tick draws the new buffer with the cutouts (never floating).
     if (!s.cutting) SetScreenTexture(s, it->second);
@@ -7061,7 +7073,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             Stretch(s, 0, 0);
             if (TileAnchored(index)) RetileDash();   // (the strip made room for the stretch: TileInfo)
         }
-        if (s.heldFloat && NowMs() >= s.holdUntilMs) ReleaseHold(s);   // (no new buffer came)
+        if (s.heldFloat && NowMs() >= s.holdUntilMs && ReleaseHold(s)) RetileDash();   // (no new buffer came)
     }
     // A press or release on the catcher (up under any laser holding a screen press or a bar press: UpdateCatcher),
     // or the pointer helper's word that left came up (see "up").
@@ -7451,7 +7463,7 @@ void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *r
         if (!s || !s->floating) return (void)std::snprintf(reply, size, "error no floating window panel %d", n);
         if (ms < 0 || ms > 2000) return (void)std::snprintf(reply, size, "error bad hold");
         if (ms == 0) {
-            ReleaseHold(*s);
+            if (ReleaseHold(*s)) RetileDash();
         } else {
             s->holdCapMs = NowMs() + ms;
             s->holdUntilMs = std::max(s->holdUntilMs, s->holdCapMs);

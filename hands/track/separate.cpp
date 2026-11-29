@@ -31,22 +31,29 @@ int separate(const Shape &s, int side, const Rot &R, V3 t, const double qf[kPara
     int spread = 0;
     V3 pts[21];
     Rot frames[21];
-    // q: qf with each finger's held turn, times keep
-    auto turned = [&](double keep) {
+    if (dt <= 0) held = {};
+    // q: qf with each finger's held turn, eased by `ease` but for the fingers in `whole`
+    bool whole[5] = {};
+    auto turned = [&](double ease) {
         std::copy(qf, qf + kParams, q);
         for (int c = 1; c < 5; ++c) {
             int n;
             const Dof *dofs = chain_dofs(c, &n);
-            q[kChainQ[c]] = std::clamp(qf[kChainQ[c]] + held.turn[c] * keep, dofs[0].lo * limits, dofs[0].hi * limits);
+            q[kChainQ[c]] = std::clamp(qf[kChainQ[c]] + held.turn[c] * (whole[c] ? 1 : ease), dofs[0].lo * limits, dofs[0].hi * limits);
         }
     };
-    if (dt <= 0) held = {};
-    if (std::any_of(held.turn, held.turn + 5, [](double v) { return v != 0; })) {
-        turned(std::exp(-dt / kLetGo));
+    // Each held turn eases off, but for the fingers that lie inside another with less: those keep
+    // theirs whole. Finger by finger, so two fingers that stay crossed don't hold a third's.
+    const double ease = std::exp(-dt / kLetGo);
+    const bool any = std::any_of(held.turn, held.turn + 5, [](double v) { return v != 0; });
+    turned(ease);
+    for (int tries = 0; any && tries < 4; ++tries) {
         Skeleton::pose(s, side, R, t, q, pts, frames);
-        if (handgeom::deepest_contact(pts, radius, false).depth >= kDeep) turned(1);   // not with less
-    } else {
-        turned(0);
+        const handgeom::Contact c = handgeom::deepest_contact(pts, radius, false);
+        const int a = handgeom::kBones[c.i].finger, b = handgeom::kBones[c.j].finger;
+        if (c.depth < kDeep || (whole[a] && whole[b])) break;
+        whole[a] = whole[b] = true;
+        turned(ease);
     }
     for (int pass = 0; pass < kPasses; ++pass) {
         Skeleton::pose(s, side, R, t, q, pts, frames);

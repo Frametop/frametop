@@ -67,7 +67,7 @@ How a skeleton is moving (`fh_hand_motion_t`, 160 bytes; zero but for `id` when 
 | 4 | 4 | `flags` | `FH_MOTION_VALID` (1): the record holds this frame's values |
 | 8 | 12 | `vel[3]` | m/s, head frame: the palm centre's velocity, followed from the published pose with a 40 ms time constant |
 | 20 | 12 | `angvel[3]` | rad/s, head frame: the palm's angular velocity, likewise |
-| 32 | 104 | `angle_rate[26]` | rad/s: how fast `fits[k].angles` are changing, likewise, in the same order |
+| 32 | 104 | `angle_rate[26]` | rad/s: how fast `fits[k].angles` are changing, likewise, in the same order. A knuckle's spread angle may also carry a turn that keeps fingers out of each other (`track/separate.h`); its rate leaves that turn out, since it isn't the hand moving |
 | 136 | 4 | `hidden` | bit j: joint j was behind another finger or the palm from a camera that saw the hand |
 | 140 | 4 | `doubted` | bit j: joint j's measurement was doubted this frame, so the joint carried on from the frame before |
 | 144 | 4 | `views` | cameras the hand was measured in this frame |

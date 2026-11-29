@@ -7,9 +7,11 @@
 //
 // The filter keeps its own angles: a spread written into them would read as the finger moving, and
 // the next frame's filter would follow the measurement less. And the spread is held from frame to
-// frame (Apart) and let go slowly, only while the fingers stay apart without it: found afresh each
-// frame, a millimetre of noise in the measurement changes how far the fingers are turned by many
-// degrees, and a still hand's crossed fingers flicker.
+// frame (Apart) and let go slowly, each finger's only while it stays out of the others with less:
+// found afresh each frame, a millimetre of noise in the measurement changes how far the fingers
+// are turned by many degrees, and a still hand's crossed fingers flicker. The price is paid when
+// fingers really part: the turn they were held at rides on the filter's own move for a moment
+// (hands/tracking.md, "Poses a hand can't make").
 //
 // The thumb is left alone: in a pinch its tip belongs against a fingertip, and what reads the
 // fitted thumb-to-finger distances must see them close.

@@ -238,6 +238,34 @@ int main() {
         }
     }
 
+    // two pairs: while the index and middle fingers stay crossed, the ring and little fingers
+    // are measured into each other for one frame. Their turn is let go though the other pair's stays.
+    {
+        const Shape hand = Skeleton::canonical(1.0);
+        double radius[21];
+        for (int i = 0; i < 21; ++i) radius[i] = i == 0 ? 0.020 : i % 4 == 1 ? 0.012 : 0.0085;
+        const Rot R0 = exp_rot({0.4, -0.3, 0.2});
+        const V3 t0{0.1, -0.2, -0.4};
+        double crossed[kParams] = {}, both[kParams], q[kParams];
+        crossed[kChainQ[1]] = -18 * M_PI / 180, crossed[kChainQ[2]] = 18 * M_PI / 180;
+        std::copy(crossed, crossed + kParams, both);
+        both[kChainQ[3]] = -18 * M_PI / 180, both[kChainQ[4]] = 18 * M_PI / 180;
+        Apart held;
+        separate(hand, 1, R0, t0, crossed, held, 0, radius, 1, q);
+        for (int k = 0; k < 30; ++k) separate(hand, 1, R0, t0, crossed, held, 1 / 58.0, radius, 1, q);
+        separate(hand, 1, R0, t0, both, held, 1 / 58.0, radius, 1, q);
+        const double ring = held.turn[3], little = held.turn[4];
+        for (int k = 0; k < 116; ++k) separate(hand, 1, R0, t0, crossed, held, 1 / 58.0, radius, 1, q);
+        std::printf("ring and little spread %+.1f and %+.1f deg for a frame, index and middle still crossed: %+.1f and %+.1f 2 s on (index %+.1f)\n",
+                    ring * 180 / M_PI, little * 180 / M_PI, held.turn[3] * 180 / M_PI, held.turn[4] * 180 / M_PI, held.turn[1] * 180 / M_PI);
+        CHECK((ring != 0 || little != 0) && held.turn[3] == 0 && held.turn[4] == 0);
+        CHECK(held.turn[1] != 0 || held.turn[2] != 0);
+        V3 pts[21];
+        Rot fr[21];
+        Skeleton::pose(hand, 1, R0, t0, q, pts, fr);
+        CHECK(handgeom::deepest_contact(pts, radius, false).depth < 0.001);
+    }
+
     // a still hand measured with its index and middle fingers crossed, a millimetre of noise on
     // every landmark: spreading them leaves the fingertip as steady as not spreading them, and
     // the fit's own angles and speeds are the same either way

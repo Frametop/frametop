@@ -177,7 +177,8 @@ typedef struct {
                                    one. Like it, this includes the head's own motion           */
     float    angvel[3];         /* rad/s, head frame: the palm's angular velocity, likewise    */
     float    angle_rate[26];    /* rad/s: how fast fits[k].angles are changing, likewise, in
-                                   the same order                                              */
+                                   the same order. Without the turn fingers are spread apart
+                                   by (a knuckle's spread angle): that isn't the hand moving   */
     uint32_t hidden;            /* bit j: joint j was behind another finger or the palm from a
                                    camera that saw the hand (the tracker's own geometry)       */
     uint32_t doubted;           /* bit j: joint j's measurement was doubted this frame (a
@@ -191,7 +192,7 @@ typedef struct {
     fh_hands_t       v1;        /* version 1, unchanged; v1.version is 4                       */
     fh_hand_fit_t    fits[FH_HANDS_MAX_HANDS];   /* version 2, unchanged                       */
     fh_hands_src_t   src;       /* version 3, unchanged                                        */
-    fh_hand_motion_t motion[FH_HANDS_MAX_HANDS];   /* zero but its id with no skeleton        */
+    fh_hand_motion_t motion[FH_HANDS_MAX_HANDS];   /* zero but its id with no skeleton         */
 } fh_hands_v4_t;
 
 static_assert(sizeof(fh_hand_t) == 272, "fh_hand_t layout");

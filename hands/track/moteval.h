@@ -341,7 +341,7 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
 
     // 3. Poses a hand can't make, in the published pose.
     {
-        Stat pen, pen_in, pen_ref, couple, ang_speed, tip_speed, limit;
+        Stat pen, pen_fingers, pen_in, pen_ref, couple, ang_speed, tip_speed, limit;
         int n = 0, palm_jumps = 0, depth_steps = 0, steps = 0;
         std::map<int, const Sample *> prev;
         for (const Sample &s : samples) {
@@ -349,6 +349,7 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
             ++n;
             const skel::Fit &f = s.fit;
             pen.add(handgeom::deepest_contact(f.pts, f.radius).depth * 1000);
+            pen_fingers.add(handgeom::deepest_contact(f.pts, f.radius, false).depth * 1000);
             pen_in.add(handgeom::deepest_contact(s.obs.pts, f.radius).depth * 1000);
             if (V3 ref[21]; ref_at(s.ref, s.obs.t_ns, ref)) pen_ref.add(handgeom::deepest_contact(ref, f.radius).depth * 1000);
             for (int ch = 1; ch < 5; ++ch) couple.add(std::fabs(f.qf[skel::dip_q(ch)] - 0.67 * f.qf[skel::pip_q(ch)]) / skel::D);
@@ -379,8 +380,8 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
             prev[s.id] = &s;
         }
         std::fprintf(out, "poses a hand can't make (published pose, %d frames, %d steps between frames):\n", n, steps);
-        std::fprintf(out, "    fingers inside each other (handgeom.h): %.2f%% of frames, by over 2 mm %.2f%% (p99 %.1f mm); measured %.2f%%, %.2f%%; the reference %.2f%%, %.2f%%\n",
-                     pen.over(0), pen.over(2), pen.q(.99), pen_in.over(0), pen_in.over(2), pen_ref.over(0), pen_ref.over(2));
+        std::fprintf(out, "    fingers inside each other (handgeom.h): %.2f%% of frames, by over 2 mm %.2f%% (p99 %.1f mm), without the thumb's %.2f%%, %.2f%%; measured %.2f%%, %.2f%%; the reference %.2f%%, %.2f%%\n",
+                     pen.over(0), pen.over(2), pen.q(.99), pen_fingers.over(0), pen_fingers.over(2), pen_in.over(0), pen_in.over(2), pen_ref.over(0), pen_ref.over(2));
         std::fprintf(out, "    fingertip joint against 2/3 of the middle joint: off by a median %.1f deg, p90 %.1f, over 35 deg %.2f%% of fingers\n",
                      couple.q(.5), couple.q(.9), couple.over(35));
         std::fprintf(out, "    angles at a limit: %.2f a frame, any %.1f%% of frames\n", limit.mean(), limit.over(0.5));

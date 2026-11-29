@@ -1,6 +1,9 @@
 // Unit tests for the skeleton fit (track/skeleton.h) on made-up hands: poses within the
 // joint limits are posed with the forward kinematics, noise is added, and the fit has to give
 // them back. No models, no recordings. make check (in the dev container) builds and runs it.
+#include "../track/handgeom.h"
+#include "../track/handmodel.h"
+#include "../track/separate.h"
 #include "../track/skeleton.h"
 
 #include <chrono>
@@ -32,8 +35,6 @@ void random_pose(std::mt19937 &rng, Rot &R, V3 &t, double q[kParams]) {
         a[3] = lo_hi(rng, 0, 90) * D, a[4] = lo_hi(rng, 0, 60) * D;
     }
 }
-
-V3 cross(V3 a, V3 b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 
 }  // namespace
 
@@ -190,6 +191,66 @@ int main() {
         std::printf("elbow for a right hand in front: %+.3f %+.3f %+.3f\n", e[0], e[1], e[2]);
         CHECK(std::fabs(norm(e - wrist) - 0.23) < 1e-6);
         CHECK(e[1] < wrist[1] && e[2] > wrist[2]);
+    }
+
+    // fingers turned into each other at the knuckles (-18: the index across the middle finger;
+    // +18: the middle finger into the ring finger) are spread apart; an open hand is left alone
+    {
+        const Shape hand = Skeleton::canonical(1.0);
+        double radius[21];
+        for (int i = 0; i < 21; ++i) radius[i] = i == 0 ? 0.020 : i % 4 == 1 ? 0.012 : 0.0085;
+        const Rot R0 = exp_rot({0.4, -0.3, 0.2});
+        const V3 t0{0.1, -0.2, -0.4};
+        for (double turn : {-18 * M_PI / 180, 0.0, 18 * M_PI / 180}) {
+            double q0[kParams] = {};
+            q0[kChainQ[1]] = turn, q0[kChainQ[2]] = -turn;   // the index and middle fingers' spread
+            V3 pts[21];
+            Rot fr[21];
+            Skeleton::pose(hand, 1, R0, t0, q0, pts, fr);
+            const double before = handgeom::deepest_contact(pts, radius, false).depth;
+            double q1[kParams];
+            std::copy(q0, q0 + kParams, q1);
+            const int n = separate(hand, 1, R0, t0, q1, radius, 1);
+            Skeleton::pose(hand, 1, R0, t0, q1, pts, fr);
+            const double after = handgeom::deepest_contact(pts, radius, false).depth;
+            std::printf("index and middle turned %+.0f deg: %.1f mm inside each other, %.1f after %d spreads\n", turn * 180 / M_PI,
+                        before * 1000, after * 1000, n);
+            if (turn != 0) CHECK(before > 0.002 && n > 0 && after < 0.001);
+            else CHECK(before == 0 && n == 0 && std::equal(q0, q0 + kParams, q1));
+        }
+    }
+
+    // a finger's fingertip joint follows its middle joint: fingertips measured 15 mm (sd) off in
+    // depth leave the split of the bend to the prior
+    {
+        const Shape hand = Skeleton::canonical(1.0);
+        const double D = M_PI / 180;
+        const double sigma = 0.15, lambda = 0.25 / (sigma * sigma);
+        const double couple[5] = {0, lambda, lambda, lambda, lambda};
+        double off[2] = {};
+        for (int trial = 0; trial < 200; ++trial) {
+            Rot R0 = exp_rot({lo_hi(rng, -0.5, 0.5), lo_hi(rng, -0.5, 0.5), lo_hi(rng, -0.5, 0.5)}), fr[21];
+            const V3 t0{lo_hi(rng, -0.2, 0.2), lo_hi(rng, -0.3, 0.0), lo_hi(rng, -0.5, -0.3)};
+            double q0[kParams] = {};
+            for (int c = 1; c < 5; ++c) {
+                const double bend = lo_hi(rng, 10, 80) * D;
+                q0[kChainQ[c] + 1] = lo_hi(rng, 0, 60) * D, q0[pip_q(c)] = bend, q0[dip_q(c)] = kCouple * bend;
+            }
+            V3 pts[21];
+            Skeleton::pose(hand, 1, R0, t0, q0, pts, fr);
+            double sl[21], sd[21];
+            for (int i = 0; i < 21; ++i) sl[i] = 0.003, sd[i] = 0.015;
+            for (int tip : {8, 12, 16, 20}) pts[tip] = pts[tip] + unit(pts[tip]) * (0.015 * noise(rng));
+            for (int v = 0; v < 2; ++v) {
+                Rot R;
+                V3 t;
+                double q[kParams] = {}, rms;
+                CHECK(Skeleton::solve(hand, 1, pts, sl, sd, {0, 0, 0}, nullptr, 4, R, t, q, &rms, 1, nullptr, true, v ? couple : nullptr) >= 0);
+                for (int c = 1; c < 5; ++c) off[v] += std::fabs(q[dip_q(c)] - q0[dip_q(c)]) / (4 * 200);
+            }
+        }
+        std::printf("fingertips 15 mm off in depth: the fingertip joint off by a mean %.1f deg, %.1f with the prior\n", off[0] / D, off[1] / D);
+        CHECK(off[1] < 0.6 * off[0]);
     }
 
     std::printf(failures ? "%d FAILED\n" : "skeleton tests passed\n", failures);

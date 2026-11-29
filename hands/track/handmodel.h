@@ -45,6 +45,9 @@ inline const Dof *chain_dofs(int c, int *n) {
     return c == 0 ? kThumb : kFinger[c - 1];
 }
 
+// How far a finger's fingertip joint bends for its middle joint's bend.
+inline constexpr double kCouple = 2.0 / 3;
+
 // A finger's (chain 1-4) middle and fingertip joints' flexion in Fit::q, and the thumb's last two.
 inline int pip_q(int c) { return kChainQ[c] + (c == 0 ? 4 : 3); }
 inline int dip_q(int c) { return kChainQ[c] + (c == 0 ? 5 : 4); }

@@ -1,6 +1,7 @@
 #include "skeleton.h"
 
 #include "handmodel.h"
+#include "separate.h"
 #include "trust.h"
 
 #include <algorithm>
@@ -340,7 +341,7 @@ void Skeleton::pose(const Shape &s, int side, const Rot &R, V3 t, const double *
 
 double Skeleton::solve(const Shape &s, int side, const V3 pts[21], const double sigma_l[21], const double sigma_d[21],
                        V3 eye, const double *prev, int iterations, Rot &R, V3 &t, double *q, double *rms, double limits,
-                       double chain_rms[5], bool warm) {
+                       double chain_rms[5], bool warm, const double *couple) {
     Weight w[21];
     for (int i = 0; i < 21; ++i) w[i] = weight(pts[i], eye, sigma_l[i], sigma_d[i]);
 
@@ -440,6 +441,10 @@ double Skeleton::solve(const Shape &s, int side, const V3 pts[21], const double 
             target[d] = dofs[d].axis == 2 ? 0 : pc ? pc[d] : qc[d];
         }
         for (int j = 0; j < 3; ++j) lambda[n + j] = 1 / (kBaseSigma * kBaseSigma), target[n + j] = 0;
+        // a finger's fingertip joint bends with its middle joint, about 2/3 as far (one tendon
+        // bends both): what places a fingertip the cameras see badly
+        const double lc = c > 0 && couple ? couple[c] : 0;
+        const int kp = pip_q(c) - kChainQ[c], kd = dip_q(c) - kChainQ[c];
         // Gauss-Newton from (qa, oa), in place; returns the chain's cost, and its plain rms in *crms
         auto run = [&](double *qa, double *oa, double *crms) {
             auto params = [&](int k) -> double & { return k < n ? qa[k] : oa[k - n]; };
@@ -466,6 +471,11 @@ double Skeleton::solve(const Shape &s, int side, const V3 pts[21], const double 
                     H[a2][a2] = H[a2][a2] * (1 + 1e-3) + lambda[a2];
                     g[a2] += lambda[a2] * (params(a2) - target[a2]);
                 }
+                if (lc > 0) {
+                    const double e = qa[kd] - kCouple * qa[kp];
+                    H[kd][kd] += lc, H[kp][kp] += lc * kCouple * kCouple, H[kd][kp] -= lc * kCouple, H[kp][kd] -= lc * kCouple;
+                    g[kd] += lc * e, g[kp] -= lc * kCouple * e;
+                }
                 if (!solve_spd(H, g, x, np)) break;
                 double step = 0;
                 for (int d = 0; d < n; ++d) {
@@ -486,6 +496,7 @@ double Skeleton::solve(const Shape &s, int side, const V3 pts[21], const double 
                 sq += dot(r, r);
             }
             for (int d = 0; d < np; ++d) cc += lambda[d] * (params(d) - target[d]) * (params(d) - target[d]);
+            cc += lc * (qa[kd] - kCouple * qa[kp]) * (qa[kd] - kCouple * qa[kp]);
             *crms = std::sqrt(sq / 4);
             return cc;
         };
@@ -644,7 +655,10 @@ void Skeleton::update(Fit &f, const Obs &measured) {
     double q[kParams] = {}, rms = 0;
     const double *prev = continuing && f.side == side ? f.q : nullptr;
     double crms[5] = {};
-    double cost = solve(s, side, pts, sl, sd, eye, prev, p_.iterations, R, t, q, &rms, p_.limits, crms, p_.warm > 0);
+    // how hard each finger's fingertip joint is held to its middle joint
+    double couple[5] = {};
+    for (int c = 1; c < 5 && p_.couple > 0; ++c) couple[c] = 0.25 / (p_.couple * p_.couple);   // as solve's other priors
+    double cost = solve(s, side, pts, sl, sd, eye, prev, p_.iterations, R, t, q, &rms, p_.limits, crms, p_.warm > 0, couple);
     if (cost < 0) return;
     // A mirror image follows fingers that bend toward the palm only by bending its own backward
     // (the knuckles allow -35 degrees): a fit as the other side than the model's call that does,
@@ -661,7 +675,7 @@ void Skeleton::update(Fit &f, const Obs &measured) {
         double q2[kParams] = {}, rms2 = 0, crms2[5] = {};
         const Shape s2 = shape(model_side, scale);
         const double cost2 = solve(s2, model_side, pts, sl, sd, eye, nullptr, p_.iterations, R2, t2, q2, &rms2, p_.limits,
-                                   crms2, p_.warm > 0);
+                                   crms2, p_.warm > 0, couple);
         if (cost2 >= 0) {
             side = model_side, s = s2, R = R2, t = t2, rms = rms2, cost = cost2;
             std::copy(q2, q2 + kParams, q);
@@ -677,7 +691,7 @@ void Skeleton::update(Fit &f, const Obs &measured) {
         const Shape s2 = shape(-side, scale);
         double crms2[5] = {};
         const double cost2 = solve(s2, -side, pts, sl, sd, eye, continuing && f.side == -side ? f.q : nullptr,
-                                   p_.iterations, R2, t2, q2, &rms2, p_.limits, crms2, p_.warm > 0);
+                                   p_.iterations, R2, t2, q2, &rms2, p_.limits, crms2, p_.warm > 0, couple);
         better = cost2 >= 0 && cost2 < 0.5 * cost && !(-side != model_side && backward(q2));
         if (better && ++f.votes >= kFlipFrames) {
             side = -side, s = s2, R = R2, t = t2, rms = rms2, cost = cost2;
@@ -752,11 +766,12 @@ void Skeleton::update(Fit &f, const Obs &measured) {
         pose(s, side, R, t, q, f.raw, fr);
     }
     const V3 tf = f.cf - f.Rf * Tc;
-    pose(s, side, f.Rf, tf, f.qf, f.pts, f.frames);
-    std::copy(s.len, s.len + 20, f.len);
     // rough radii, from the capsules' (io.cpp) at this hand's size
     const double k = norm(s.palm[9]) / 0.0815;
     for (int i = 0; i < 21; ++i) f.radius[i] = k * (i == 0 ? 0.020 : i == 1 || i % 4 == 1 ? 0.012 : i <= 4 ? 0.0095 : 0.0085);
+    f.spread = p_.separate > 0 ? separate(s, side, f.Rf, tf, f.qf, f.radius, p_.limits) : 0;
+    pose(s, side, f.Rf, tf, f.qf, f.pts, f.frames);
+    std::copy(s.len, s.len + 20, f.len);
     f.elbow = elbow(tf, f.pts[9], side, p_.forearm_ratio * norm(s.palm[9]), up_);
     f.settled = cal_[side > 0].settled();
     f.us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();

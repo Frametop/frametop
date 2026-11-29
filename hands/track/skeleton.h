@@ -98,6 +98,7 @@ struct Fit {
     uint32_t hidden = 0, hidden_all = 0, doubted = 0;
     double doubt_s[21]{};     // how long each landmark has been doubted for a jump, s
     MonoDepth mono;           // one view's distance, held to the two views' it followed
+    int spread = 0;           // fingers spread apart this frame for lying inside each other (separate.h)
     double us = 0;            // fit time, microseconds
     bool flipped = false;     // fitted as the other side than the model's call (it fitted much better)
     int votes = 0;            // frames in a row the other side fitted much better
@@ -137,6 +138,14 @@ struct Params {
     // pose as near the labels as before; doubting hidden landmarks too put the ones the labels
     // call hidden 1-2 mm further from the labels, so that stays off and only marks them (Fit::hidden).
     double doubt_hidden = 0, doubt_collided = 1, doubt_depth = 1;
+    // How near a finger's fingertip joint is held to 2/3 of its middle joint's bend, rad (as the
+    // other priors: 1 rad off weighs like 1 mm at 2 mm). 0: not at all. The three landmarks of a
+    // finger leave the split of its bend between the two joints loose: at 0.15 the fingertip joint
+    // is a median 2-5 degrees off 2/3 of the middle one where it was 12-16, with the fingertips
+    // as near the labels as before (lit and probe-moves).
+    double couple = 0.15;
+    // Fingers that lie inside each other in the filtered pose are spread apart (separate.h). 0: left.
+    double separate = 1;
 };
 
 // Sets a setting by its name (ft-handreplay's and ft-fitreplay's --skel NAME=VALUE). False: no such name.
@@ -146,7 +155,8 @@ inline bool set_param(Params &p, const std::string &name, double v) {
               : name == "ang_min" ? &p.ang_min : name == "ang_beta" ? &p.ang_beta
               : name == "d_cutoff" ? &p.d_cutoff : name == "limits" ? &p.limits
               : name == "depth_ratio" ? &p.depth_ratio : name == "glitch" ? &p.glitch
-              : name == "warm" ? &p.warm : name == "mono_hold" ? &p.mono_hold : name == "doubt_hidden" ? &p.doubt_hidden
+              : name == "warm" ? &p.warm : name == "mono_hold" ? &p.mono_hold : name == "couple" ? &p.couple
+              : name == "separate" ? &p.separate : name == "doubt_hidden" ? &p.doubt_hidden
               : name == "doubt_collided" ? &p.doubt_collided : name == "doubt_depth" ? &p.doubt_depth : nullptr;
     if (name == "iterations") p.iterations = int(v);
     else if (f && v == v) *f = v;
@@ -180,9 +190,10 @@ public:
     static void pose(const Shape &s, int side, const Rot &R, V3 t, const double *q, V3 out[21], Rot frames[21]);
     // Fits (R, t, q) to pts; weights from views and residual (see skeleton.cpp). Returns the
     // weighted cost; rms gets the plain rms distance. prev: last frame's angles for the prior, or null.
+    // couple: per chain, the weight of a finger's fingertip joint against kCouple of its middle one (null: none).
     static double solve(const Shape &s, int side, const V3 pts[21], const double sigma_l[21], const double sigma_d[21],
                         V3 eye, const double *prev, int iterations, Rot &R, V3 &t, double *q, double *rms,
-                        double limits = 1, double chain_rms[5] = nullptr, bool warm = true);
+                        double limits = 1, double chain_rms[5] = nullptr, bool warm = true, const double *couple = nullptr);
     // The arm model: an elbow for a wrist pose, side, palm length (m) and the up direction.
     static V3 elbow(V3 wrist, V3 mid_knuckle, int side, double forearm, V3 up);
 

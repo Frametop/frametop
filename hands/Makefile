@@ -18,7 +18,7 @@ LDLIBS    = $(NCNN)/lib/libncnn.a -ljsoncpp -fopenmp -lpthread
 LDFLAGS  ?=
 
 CAMD  = camd/camd.c camd/camstart.c camd/tp.c camd/xrcams.c
-TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/record.cpp track/pinch.cpp track/sides.cpp track/skeleton.cpp track/trust.cpp track/flagbuf.cpp track/calibfile.cpp \
+TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/record.cpp track/pinch.cpp track/sides.cpp track/skeleton.cpp track/trust.cpp track/separate.cpp track/flagbuf.cpp track/calibfile.cpp \
         track/npuheads.cpp track/npuclient.cpp track/npuserver.cpp track/npusession.cpp track/npulandmarks.cpp track/npurequests.cpp track/npudetector.cpp track/detrounds.cpp track/park.cpp track/pidfile.cpp
 HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestures.h include/fh_calib.h ../conf/ft_conf.h
 
@@ -38,8 +38,8 @@ build/ft-handreplay: track/replay.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ track/replay.cpp $(TRACK) $(LDLIBS)
 
 # the skeleton fit alone, from a fit dump: no ncnn
-SKEL = track/skeleton.cpp track/trust.cpp
-SKEL_HDR = track/skeleton.h track/trust.h track/monodepth.h track/handmodel.h track/handgeom.h track/geom.h
+SKEL = track/skeleton.cpp track/trust.cpp track/separate.cpp
+SKEL_HDR = track/skeleton.h track/trust.h track/separate.h track/monodepth.h track/handmodel.h track/handgeom.h track/geom.h
 build/ft-fitreplay: track/fitreplay.cpp $(SKEL) $(SKEL_HDR) track/fitdump.h track/moteval.h track/glitch.h track/handgeom.h
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ track/fitreplay.cpp $(SKEL) -ljsoncpp

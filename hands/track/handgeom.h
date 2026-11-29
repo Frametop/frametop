@@ -65,10 +65,11 @@ struct Contact {
     double depth = 0;      // m nearer than nearest_allowed
 };
 
-// The pair furthest inside each other (depth 0 and i < 0 when none is).
-inline Contact deepest_contact(const V3 pts[21], const double radius[21]) {
+// The pair furthest inside each other (depth 0 and i < 0 when none is). thumb: pairs with the
+// thumb count too.
+inline Contact deepest_contact(const V3 pts[21], const double radius[21], bool thumb = true) {
     Contact best;
-    for (int i = 0; i < 14; ++i)
+    for (int i = thumb ? 0 : 2; i < 14; ++i)
         for (int j = i + 1; j < 14; ++j) {
             const Bone &a = kBones[i], &b = kBones[j];
             if (a.finger == b.finger) continue;

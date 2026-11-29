@@ -105,7 +105,9 @@ class Named(unittest.TestCase):
 
     def test_save_keeps_the_spatial_keys_and_uses_it(self):
         self.assertEqual(self.m.save_named(self.lay, "  Work   desk "), "Work desk")
-        self.assertEqual(self.lay["layouts"]["Work desk"][0], {"pos": [1, 0, -1], "face": [30, 0], "roll": 0})
+        # (and the screen's resolution: an edge of it changes that live, ft_screensize.py)
+        self.assertEqual(self.lay["layouts"]["Work desk"][0],
+                         {"pos": [1, 0, -1], "face": [30, 0], "roll": 0, "size": [1920, 1080], "curve_radius": 0.0})
         self.assertEqual((self.lay["mode"], self.lay["active"]), ("custom", "Work desk"))
 
     def test_names(self):
@@ -132,6 +134,32 @@ class Named(unittest.TestCase):
         self.assertEqual(lay["screens"][0]["size"], [1920, 1080])  # what isn't spatial stays
         with self.assertRaisesRegex(RuntimeError, "no layout called"):
             self.m.use_named(lay, "gone")
+
+    def test_use_brings_back_the_resolution_it_was_saved_with(self):
+        self.lay["screens"][0].update(size=[2560, 1080], metres=3.2)
+        self.m.save_named(self.lay, "wide")
+        self.lay["screens"][0].update(size=[7000, 1080], metres=8.75, scale=1.5)   # an edge dragged since
+        self.m.use_named(self.lay, "wide")
+        self.assertEqual((self.lay["screens"][0]["size"], self.lay["screens"][0]["metres"]), ([2560, 1080], 3.2))
+        self.assertEqual(self.lay["screens"][0]["scale"], 1.5)   # (KWin's scale isn't the profile's)
+        # one saved before layouts kept a resolution leaves it alone
+        self.lay["layouts"]["old"] = [{"pos": [1, 0, -1], "face": [30, 0], "roll": 0}]
+        self.lay["screens"][0]["size"] = [7000, 1080]
+        self.m.use_named(self.lay, "old")
+        self.assertEqual(self.lay["screens"][0]["size"], [7000, 1080])
+
+    def test_use_brings_back_the_curve_radius_it_was_saved_with(self):
+        self.lay["screens"][0]["curve_radius"] = 1.5
+        self.m.save_named(self.lay, "close")
+        self.assertEqual([s["curve_radius"] for s in self.lay["layouts"]["close"]], [1.5, 0.0])
+        self.lay["screens"][0]["curve_radius"] = 4
+        self.lay["screens"][1]["curve_radius"] = 2   # set by hand since: the profile's was automatic
+        self.m.use_named(self.lay, "close")
+        self.assertEqual([s["curve_radius"] for s in self.lay["screens"]], [1.5, 0.0])
+        # one saved before layouts kept it leaves it alone
+        self.lay["layouts"]["old"] = [{"pos": [1, 0, -1], "face": [30, 0], "roll": 0}]
+        self.m.use_named(self.lay, "old")
+        self.assertEqual(self.lay["screens"][0]["curve_radius"], 1.5)
 
     def test_rename_and_delete_follow_the_profile(self):
         self.m.save_named(self.lay, "a")

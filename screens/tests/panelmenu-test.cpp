@@ -119,6 +119,18 @@ int main() {
           !panelmenu::Held(Item::Curve) && !panelmenu::Held(Item::Reset) && !panelmenu::Held(Item::BarPosition));
     check("the toggles", panelmenu::Toggle(Item::Curve) && panelmenu::Toggle(Item::StayShown) && panelmenu::Toggle(Item::CentreDisplay) && !panelmenu::Toggle(Item::MoveAll) &&
           !panelmenu::Toggle(Item::Reset));
+    // Lock Size (user, 2026-11-29): every panel's, a checked row under Bar Position, above Reset's rule.
+    {
+        bool every = true;
+        for (const auto &rows : {d, f, g, st}) {
+            const auto bar = std::find(rows.begin(), rows.end(), panelmenu::Row{Item::BarPosition});
+            every = every && bar != rows.end() && bar + 1 != rows.end() && (bar + 1)->item == Item::LockSize;
+        }
+        check("lock size: under bar position on every panel's main page", every);
+        check("lock size: a toggle that opens nothing and isn't held", panelmenu::Toggle(Item::LockSize) && !panelmenu::Opens(Item::LockSize) &&
+              !panelmenu::Held(Item::LockSize) && !panelmenu::Choice(Item::LockSize) && !panelmenu::Tile(Item::LockSize) &&
+              panelmenu::Label({Item::LockSize}) == "Lock Size");
+    }
     check("the choices", panelmenu::Choice(Item::InRoom) && panelmenu::Choice(Item::KeepInView) && panelmenu::Choice(Item::OnDashboard) &&
           panelmenu::Choice(Item::Edge) && !panelmenu::Choice(Item::Curve) && !panelmenu::Choice(Item::StayShown));
     // A PC app window whose PC takes a scale: the row under Placement, and its page.

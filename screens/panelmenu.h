@@ -36,6 +36,7 @@ enum class Item {
     Outside,       // the bar past the panel's edge
     Scale,         // a PC app window's scale page (its value: the scale)
     ScaleStep,     // that scale (Row::percent)
+    LockSize,      // its size locked: no resize handle, corner or edge (checked when on; vrsizelock.cpp)
 };
 
 struct Row {
@@ -62,7 +63,7 @@ struct Kind {
 inline bool LayoutRows(const Kind &k) { return !k.floating && !k.gsapp; }
 
 // The pages (user, 2026-11-19: the Option C design): Main's quick tiles on top, then its list (Placement,
-// View in Theater, Move All Windows, Bar Position, Reset Layout); Placement's and the edges' choices;
+// View in Theater, Move All Windows, Bar Position, Lock Size, Reset Layout); Placement's and the edges' choices;
 // a PC app window's scales.
 enum class Page { Main, Placement, Edges, Scale };
 
@@ -71,7 +72,7 @@ inline bool Tile(Item i) { return i == Item::Curve || i == Item::Rotate || i == 
 
 inline std::vector<Row> Main(const Kind &k) {
     std::vector<Row> r;  // (reserved, then pushed: GCC 16's -O2 -Warray-bounds misreads growing an initializer list)
-    r.reserve(11);
+    r.reserve(12);
     r.push_back({Item::Curve}), r.push_back({Item::Rotate});
     if (k.floating) r.push_back({Item::Dock}), r.push_back({Item::Close});
     r.push_back({Item::Placement});
@@ -79,6 +80,8 @@ inline std::vector<Row> Main(const Kind &k) {
     if (k.theater) r.push_back({Item::Theater});
     if (!k.rides) r.push_back({Item::MoveAll});
     r.push_back({Item::BarPosition});
+    // (user, 2026-11-29: "an option to disable the window resizing ui ... so they can't be accidentally resized")
+    r.push_back({Item::LockSize});
     if (LayoutRows(k)) r.push_back({Item::Reset});
     return r;
 }
@@ -146,6 +149,7 @@ inline std::string Label(const Row &r) {
         case Item::Outside: return "Outside the Edge";
         case Item::Scale: return "Scale";
         case Item::ScaleStep: return appscale::Label(r.percent);
+        case Item::LockSize: return "Lock Size";
     }
     return "";
 }
@@ -155,9 +159,9 @@ inline bool Choice(Item i) {
     return i == Item::InRoom || i == Item::KeepInView || i == Item::OnDashboard || i == Item::Tiled || i == Item::Edge || i == Item::Inside ||
            i == Item::Outside || i == Item::ScaleStep;
 }
-// On or off (Curved's tile blue, Stay Shown and Centre Display checked; Centre Display once on is
-// turned off only by choosing another).
-inline bool Toggle(Item i) { return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay; }
+// On or off (Curved's tile blue, Stay Shown, Centre Display and Lock Size checked; Centre Display once
+// on is turned off only by choosing another).
+inline bool Toggle(Item i) { return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay || i == Item::LockSize; }
 // It opens a page (a chevron at its right).
 inline bool Opens(Item i) { return i == Item::Placement || i == Item::BarPosition || i == Item::Scale; }
 

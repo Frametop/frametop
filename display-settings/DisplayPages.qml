@@ -330,6 +330,32 @@ Item {
                                     checked: card.modelData.curved
                                     onToggled: backend.setCurved(card.modelData.index, checked)
                                 }
+                                RowLayout {
+                                    // the radius it's curved at, set by hand in place of your distance to it
+                                    // when you curve it (curve_radius in the layout, ft-screens' curveset)
+                                    Kirigami.FormData.label: "Curve radius:"
+                                    Controls.Switch {
+                                        id: radiusOwn
+                                        text: "Custom"
+                                        checked: card.modelData.curveRadius > 0
+                                        onToggled: backend.setCurveRadius(card.modelData.index, checked ? ownRadius.value : 0)
+                                    }
+                                    Controls.Slider {
+                                        id: ownRadius
+                                        visible: radiusOwn.checked
+                                        from: 0.3; to: 10; stepSize: 0.05
+                                        value: card.modelData.curveRadius > 0 ? card.modelData.curveRadius
+                                               : card.modelData.curve > 0 ? card.modelData.curve : 2
+                                        Layout.preferredWidth: Kirigami.Units.gridUnit * 10
+                                        onMoved: backend.setCurveRadius(card.modelData.index, value)
+                                    }
+                                    Controls.Label {
+                                        text: radiusOwn.checked
+                                              ? ownRadius.value.toFixed(2) + " m, "
+                                                + Math.min(360, metres.value / ownRadius.value * 180 / Math.PI).toFixed(0) + "° round"
+                                              : "Automatic: your distance to it when you curve it"
+                                    }
+                                }
                             }
                         }
                     }

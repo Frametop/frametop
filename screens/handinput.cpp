@@ -317,11 +317,13 @@ Zone GrabZone(const Panel &p, const Hit &h, const Params &k, int *sx, int *sy, d
     const double W = p.width / 2, H = p.height / 2, depth = std::fabs(h.d) - k.bandDepth;
     struct Cand { Zone z; double e; int sx, sy; };
     std::vector<Cand> c;   // in priority order
+    // (a panel whose size is locked has no resize zones: its corners are its border's, which moves it)
     for (const Spot &s : p.controls)   // (the resize handle: at whichever corner vr.cpp has it now)
-        if (s.kind == Control::Tab)
+        if (s.kind == Control::Tab && !p.fixed)
             c.push_back({Zone::Tab, std::max(std::hypot(h.u - s.u, h.v - s.v) - k.cornerReach, depth), s.u >= 0 ? 1 : -1, s.v >= 0 ? 1 : -1});
     for (int cx : {1, -1})
         for (int cy : {-1, 1}) {
+            if (p.fixed) continue;
             c.push_back({Zone::Corner, std::max(std::hypot(h.u - cx * W, h.v - cy * H) - k.cornerReach, depth), cx, cy});
         }
     for (const Spot &s : p.controls)
@@ -2224,17 +2226,17 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
             if (p_.fistResizeOnly && (side_[0].byGrip || side_[1].byGrip)) {
                 // a fist among them: scale only, about the panel's centre where it was (Params::fistResizeOnly)
                 StretchPose(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, p_.stretchDead, p_.minWidth,
-                            p_.maxWidth, true, &c.width);
+                            p_.maxWidth, !P->fixed, &c.width);
                 c.pose = stretch_.start;
             } else if (p_.stretchTurn) {
                 const double v[3] = {r[0] - l[0], r[1] - l[1], r[2] - l[2]}, n = std::sqrt(Dot(v, v));
                 const double u[3] = {n > 1e-6 ? v[0] / n : 1, n > 1e-6 ? v[1] / n : 0, n > 1e-6 ? v[2] / n : 0};
                 const double twist = p_.grabRotate ? StretchTwist(in, u) : 0;
                 c.pose = StretchTurn(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, twist, p_.stretchDead,
-                                     p_.minWidth, p_.maxWidth, !P->floating, p_.grabRotate ? p_.rollSnap : 0, &c.width);
+                                     p_.minWidth, p_.maxWidth, !P->floating && !P->fixed, p_.grabRotate ? p_.rollSnap : 0, &c.width);
             } else {
                 c.pose = StretchPose(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, p_.stretchDead,
-                                     p_.minWidth, p_.maxWidth, !P->floating, &c.width);
+                                     p_.minWidth, p_.maxWidth, !P->floating && !P->fixed, &c.width);
             }
             if (p_.maxTurn > 0 && stretch_.haveLast) {   // (about the hands' midpoint)
                 const double mid[3] = {(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2};

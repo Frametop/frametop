@@ -67,6 +67,7 @@ FT_POWERD = "\0ft_powerd"
 # nothing was saved.
 STEAM_SLEEP_AC_DEFAULT = 3600
 SCALES = [0.75, 1.0, 1.25, 4 / 3, 1.5, 1.75, 2.0]
+CURVE_RADIUS = (0.25, 20.0)  # metres: a screen's curve radius set by hand (ft-screens' curveset takes no other)
 NOTIFY_FORWARD = ("auto", "on", "off")  # session/ft-notifyfwd; frametop.conf's NOTIFY_FORWARD
 DASHBOARD_APPS = ("steamvr", "frametop")  # float/ft-dashroute; frametop.conf's DASHBOARD_APPS
 NOTIFYFWD_LOG = "/tmp/frametop-notifyfwd.log"  # its last line is its state (/tmp is the host's)
@@ -264,9 +265,10 @@ class Backend(QObject):
             for i in range(ft_layout.screen_count(layout)):
                 w, h = ft_layout.screen_pixels(layout, i)
                 s = ft_layout.screen_scale(layout, i)
+                curve = float(ft_layout.screen_entry(layout, i).get("curve", 0) or 0)
                 out.append({"index": i, "width": w, "height": h, "metres": ft_layout.screen_metres(layout, i),
                             "scale": round(s, 4), "primary": i == primary,
-                            "curved": float(ft_layout.screen_entry(layout, i).get("curve", 0)) > 0,
+                            "curved": curve > 0, "curve": curve, "curveRadius": ft_layout.curve_radius(layout, i),
                             "effective": f"{round(w / s)} × {round(h / s)}"})
             return out
         for i in range(c["screens"]):
@@ -443,9 +445,11 @@ class Backend(QObject):
 
     @Slot(int, bool)
     def setCurved(self, i, on):
-        """Curve a screen into a cylinder around you (radius: your distance to it now, from
-        ft-screens; the layout's distance if the desktop isn't running)."""
-        radius = float(ft_layout.load_layout()["preset"].get("distance", 2.0)) if on else 0.0
+        """Curve a screen into a cylinder around you (radius: the one set by hand, setCurveRadius,
+        else your distance to it now, from ft-screens; the layout's distance if the desktop isn't
+        running)."""
+        layout = ft_layout.load_layout()
+        radius = (ft_layout.curve_radius(layout, i) or float(layout["preset"].get("distance", 2.0))) if on else 0.0
         def curve(reply=None):
             r = float(reply.split()[1]) if reply and reply.startswith("ok") else radius
             self._edit_screen(i, lambda s: s.__setitem__("curve", round(r, 3)))
@@ -453,6 +457,34 @@ class Backend(QObject):
             self._ask_screens(f"curve {i + 1} {'on' if on else 'off'}", then=curve)
         else:
             curve()
+
+    @Slot(int, float)
+    def setCurveRadius(self, i, radius):
+        """A screen's curve radius set by hand, in metres, in place of your distance to it when
+        it's curved (user, 2026-11-29: "manually define the curvature angle/strength in the
+        settings panel instead of using the automated curvature"); 0: automatic again. Kept in
+        the layout ("curve_radius") and sent to ft-screens, whose answer is the curve the screen
+        has now."""
+        radius = 0.0 if radius <= 0 else min(max(float(radius), CURVE_RADIUS[0]), CURVE_RADIUS[1])
+        def keep(reply=None):
+            f = reply.split() if reply and reply.startswith("ok") else []
+            layout = ft_layout.load_layout()
+            screens = layout.get("screens", [])
+            if i >= len(screens):
+                return
+            was = ft_layout.curve_radius(layout, i)
+            screens[i]["curve_radius"] = round(radius, 3)
+            if len(f) > 1:
+                screens[i]["curve"] = round(float(f[1]), 3)
+            elif radius > 0 and float(screens[i].get("curve", 0) or 0) > 0:
+                screens[i]["curve"] = round(radius, 3)
+            # (the cards are made again on a change: not for each step of the slider)
+            if self._save(layout) and (was > 0) != (radius > 0):
+                self.changed.emit()
+        if self._running and i < self._running_count:
+            self._ask_screens(f"curveset {i + 1} {radius:.3f}", then=keep)
+        else:
+            keep()
 
     @Slot(int)
     def setPrimary(self, i):

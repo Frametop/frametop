@@ -887,6 +887,7 @@ const overlayregion::Region &ResizeRegion(int sx, int sy) {
 }
 void PaintResizeMask(Screen &s) {
     if (s.handle == vr::k_ulOverlayHandleInvalid) return;
+    if (s.sizeLocked) return QuietResizeHandle(s);   // (its size is locked: no handle to aim at, vrsizelock.cpp)
     const bool same = s.resizePaintedVersion == g_resizeVersion && s.resizePaintedX == s.cornerX && s.resizePaintedY == s.cornerY;
     overlayregion::Region region;
     const double arm = GlowArm(s), out = GlowOut(s), along = s.cornerX ? s.heightMetres() : s.metres;
@@ -1194,6 +1195,7 @@ void AttachDashWaits() {
 double g_curveMaxArc = 100 * M_PI / 180;
 double g_wideCurveMaxArc = 150 * M_PI / 180;   // an ultrawide's (grabthat::kWideAspect): SCREEN_SPIN_MAX_WIDE_DEG, so it fits round you
 void CapCurve(Screen &s) {
+    if (s.curveSet > 0) return;   // (a radius set by hand is the user's, however far round it bends)
     const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
     const double cap = pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
     if (s.curve > 0 && s.metres / s.curve > cap) s.curve = s.metres / cap;
@@ -1207,11 +1209,35 @@ void SetWidth(Screen &s, double metres) {
     PlaceChrome(s);
 }
 
-// Curve toward the head: the radius is the head's distance to the screen now.
+// A screen's curve radius set by hand (`curveset`, Frametop Settings' Curve radius; user, 2026-11-29:
+// "manually define the curvature ... instead of using the automated curvature. Particularly a struggle
+// for me when trying to pixel-perfect screens by going close to them"): curved, it has that radius
+// wherever it is and however wide, where the automatic one is its distance from the head each time it's
+// moved (FitCurve) and bends no farther than CapCurve's arc. 0: automatic again.
+constexpr double kCurveSetMin = 0.25, kCurveSetMax = 20;   // metres
+
+double CurveFor(const Screen &s, double automatic) {
+    return automatic > 0 && s.curveSet > 0 ? s.curveSet : automatic;
+}
+
+void SetCurveRadius(Screen &s, double radius) {
+    s.curveSet = radius > 0 ? std::clamp(radius, kCurveSetMin, kCurveSetMax) : 0;
+    if (s.curve <= 0) return;   // flat: the radius it gets when it's curved
+    if (s.curveSet <= 0) return FitCurve(s);
+    s.curve = s.curveSet;
+    ApplyCurve(s);
+    PlaceChrome(s);
+}
+
+// Curve toward the head: the radius is the head's distance to the screen now, or the one set by hand.
 void ToggleCurve(Screen &s) {
     if (TileCurveToggle(s)) return;   // (the centre dashboard tile: round the tiles' arc)
     Mat head, p;
-    if (s.curve > 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) {
+    if (s.curve > 0) {
+        s.curve = 0;
+    } else if (s.curveSet > 0) {
+        s.curve = s.curveSet;
+    } else if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) {
         s.curve = 0;
     } else {
         const double dx = p.m[0][3] - head.m[0][3], dy = p.m[1][3] - head.m[1][3], dz = p.m[2][3] - head.m[2][3];
@@ -1223,10 +1249,11 @@ void ToggleCurve(Screen &s) {
 }
 
 // After a curved screen moved (a drag or a carry ended, grab that or a throw put it somewhere): its
-// radius becomes its distance from the head again, so it stays curved round you wherever it went.
+// radius becomes its distance from the head again, so it stays curved round you wherever it went. One
+// with a radius set by hand keeps it.
 void FitCurve(Screen &s) {
     Mat head, p;
-    if (s.curve <= 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) return;
+    if (s.curve <= 0 || s.curveSet > 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) return;
     const double was = s.curve;
     s.curve = std::max(0.5, double(std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3])));
     CapCurve(s);
@@ -1489,9 +1516,10 @@ bool HasGlued(int index) {
 }
 // No resize corner on a glued panel (it's sized by what it's glued to), nor on the side of a panel
 // something is glued to: their reach lay over Steam's menu, so aiming at its icons lit a corner and a
-// press resized Steam's tile (user, 2026-11-18: "the sidebar should not be resizable manually").
+// press resized Steam's tile (user, 2026-11-18: "the sidebar should not be resizable manually"). None on
+// a panel whose size is locked either (vrsizelock.cpp): no corner or edge lights up.
 void UpdateCorner(Screen &s, const Mat &p, const std::vector<Mat> &lasers) {
-    if (s.glueTo >= 0) return;
+    if (s.glueTo >= 0 || s.sizeLocked) return;
     const bool gluedLeft = HasGlued(ScreenIndexOf(s));
     const double W = s.metres, H = s.heightMetres();
     const double zone = g_resizeCorner.sharp ? std::max(g_resizeCorner.reachCm / 100, HandleSize(s) * 1.42)
@@ -1644,7 +1672,7 @@ void UpdateControls() {
         // not wanted: SteamVR's laser still hits them, and the hover event keeps them in.
         if (s.visible && !s.controlsUp && s.bar != vr::k_ulOverlayHandleInvalid) {
             for (auto o : s.Controls())
-                if (o != vr::k_ulOverlayHandleInvalid) PinShow(o);
+                if (o != vr::k_ulOverlayHandleInvalid && !(o == s.handle && s.sizeLocked)) PinShow(o);   // (a locked one's handle stays away)
             s.controlsUp = true;
             ApplyAlpha(s);
         }
@@ -1827,7 +1855,7 @@ void BeginResizeFacing(Screen &s, const Mat &p) {
 
 bool HandRay(uint32_t d);
 void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
-    if (mode == Drag::Resize && s.glueTo >= 0) return;   // (sized by what it's glued to: UpdateCorner)
+    if (mode == Drag::Resize && (s.glueTo >= 0 || s.sizeLocked)) return;   // (sized by what it's glued to, or its size locked: UpdateCorner)
     if (s.layoutHeld) return;   // (Move All Windows has it till it's let go: another laser on its corner or bar)
     Mat d, p;
     if (dev == kNone || !DevicePose(dev, &d) || !ScreenPose(s, &p)) {
@@ -3548,11 +3576,12 @@ handinput::Panel InputPanel(const Screen &s, int index, const Mat &p) {
     P.cropX = s.cropX, P.cropY = s.cropY, P.cropW = s.cropW, P.cropH = s.cropH, P.titleH = s.titleH;
     P.glows = !s.floating;
     P.held = s.drag != Drag::None && !IsHandHolder(s.dragDevice);
+    P.fixed = s.sizeLocked;
     double u[kControls], v[kControls];
     ControlUV(s, u, v);
     for (const auto &[k, kind] : kHandControls) {
         if (s.glueTo >= 0) break;   // (a glued one has no controls; any other gets a set once a hand is near, StepChromePool)
-        if (k == kResizePart && g_resizeCorner.sharp) continue;  // legacy retains its original near-hand tab
+        if (k == kResizePart && (g_resizeCorner.sharp || s.sizeLocked)) continue;  // legacy retains its original near-hand tab
         // (that tab: LegacySize, centred on the corner. Not the laser's bigger glow tab, HandleSize: a full
         // square of that would take a poke 8 cm inside the panel's corner, and its mask isn't a hand's)
         const double c = k == kResizePart ? resizecorner::LegacySize(s.grip) : s.grip;
@@ -3576,7 +3605,8 @@ void StartHandDrag(Screen &s, int side, handinput::Zone zone) {
     if (s.drag != Drag::None) return;
     Mat p;
     if (!ScreenPose(s, &p)) return;
-    const Drag mode = zone == handinput::Zone::Tab || zone == handinput::Zone::Corner ? Drag::Resize : Drag::Move;
+    // (a locked panel has no resize zones, handinput's Panel::fixed: one would move it)
+    const Drag mode = !s.sizeLocked && (zone == handinput::Zone::Tab || zone == handinput::Zone::Corner) ? Drag::Resize : Drag::Move;
     s.pinTarget = kNone;
     if (s.pinned != kNone && mode == Drag::Move) {
         s.pinTarget = s.pinned;
@@ -4110,7 +4140,8 @@ grabthat::Readable FrontSize(int i, const Screen &s, double d) {
     const auto deg = g_frontDeg.find(i);
     if (deg != g_frontDeg.end() && deg->second > 1) k.ppd = pxW / deg->second, k.minW = 1, k.maxW = 170, k.maxH = 170;
     grabthat::Readable r = grabthat::ReadableSize(pxW, pxH, d, k);
-    if (r.width <= 0 || s.floating) r.width = s.metres, r.curve = s.curve;   // (floating windows keep their size)
+    // (floating windows keep their size, and so does a panel whose size is locked)
+    if (r.width <= 0 || s.floating || s.sizeLocked) r.width = s.metres, r.curve = s.curve;
     return r;
 }
 
@@ -4162,7 +4193,7 @@ void BringReadable(int i, const Mat &to, bool slot, const char *why) {
     if (DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &hp)) head[0] = hp.m[0][3], head[1] = hp.m[1][3], head[2] = hp.m[2][3];
     const double d = std::max(0.2, std::hypot(to.m[0][3] - head[0], to.m[2][3] - head[2]));
     const grabthat::Readable r = FrontSize(i, s, d);
-    if (!s.floating) s.curve = r.curve;
+    if (!s.floating) s.curve = CurveFor(s, r.curve);
     if (slot) g_front.to = to, g_front.width = r.width, g_front.awaySinceMs = -1;
     StartGrabMove(i, s, to, r.width);
     std::printf("%s: screen %d %s (%s), %.2f m out, %.2f m wide%s (%.0fx%.0f deg, %.0f px/deg)\n", slot ? "front" : "grab that", i + 1,
@@ -4495,6 +4526,7 @@ void UpdateFarStretch(int64_t t) {
             const auto it = g_screens.find(i);
             if (it == g_screens.end() || !it->second.visible) why = "the panel went";
             else if (it->second.drag != Drag::None || (it->second.pinned != kNone && !FarTile(it->second, i))) why = "the panel is held or pinned";
+            else if (it->second.sizeLocked) why = "its size is locked";
             else if (sep < 0) { if (NsToMs(t - last) < 200) return; why = "a hand not seen"; }
             else if (sep < 0.05) why = "the fists together";
             else s = &it->second;
@@ -5697,6 +5729,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
         Screen &s = it->second;
         if (s.drag == Drag::None || !IsHandHolder(s.dragDevice)) continue;   // a laser took it, or it was let go
         if (c.kind == handinput::Carry::Resize) {
+            if (s.sizeLocked) continue;   // (locked meanwhile)
             if (s.floating) {
                 ResizeFloat(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
             } else if (IsWindowPanel(s)) {   // (new pixels, as the laser's resize: a tile keeps its scale, TileResized)
@@ -5713,7 +5746,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
             }
             continue;
         }
-        if (c.width > 0 && !s.floating) {
+        if (c.width > 0 && !s.floating && !s.sizeLocked) {
             s.metres = std::clamp(c.width, kMinWidth, 12.0);
             vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
             ApplyCurve(s);
@@ -5933,6 +5966,7 @@ bool ft_vr_init(void) {
     SetNewWindowsTiled(handcut::Setting("NEW_WINDOWS_TILED", "1") != "0");   // a new window: on the tiles, or in the room
     LoadTileMemory();
     LoadBarSides();
+    LoadSizeLocks();
     // the gamescope apps as panels of ours, and Steam's dashboard window as one (Display Settings); never
     // for Quick Access alone, with no desktop to put them on: they stay gamescope's and Steam's own.
     // Nor while a PC streams through Steam (vrpcstream.cpp): asked first, so a stream already running
@@ -6542,13 +6576,18 @@ bool ft_vr_screen_present(int index, const void *key, const struct ft_dmabuf *b)
                            std::to_string(s.width) + "x" + std::to_string(s.height), m});
             } else if (s.Desktop() && s.stretchW > 0 && s.drag != Drag::Resize) {
                 // A desktop screen's edge resize answered (vrdeskedge.cpp): its new pixels at the
-                // density it had, the opposite edge kept, and KWin's outputs laid out for the new size.
+                // density it had, the opposite edge kept.
                 s.keepUntil = std::max(s.keepUntil, g_tick + 1);
                 Stretch(s, 0, 0);
-                ArrangeDesktopSoon();
             } else {
                 ApplyTexelAspect(s);
             }
+            // KWin's outputs laid out for a desktop screen's new size, whatever resized it: KWin leaves
+            // the others where they were, so one grown wider lies over its neighbours, which then show
+            // the same part of the desktop (2026-11-29). Not only as a stretch's answer: a picture that
+            // comes during the next resize, after the stretch gave up, or for a size a profile set
+            // (`ft-layout use`) needs it as much.
+            if (s.Desktop() && oldPx > 0) ArrangeDesktopSoon();
         }
         PlaceChrome(s);  // the height changed
         std::printf("screen %d: %dx%d\n", index + 1, s.width, s.height);
@@ -6985,6 +7024,8 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         // The corner: resize. A floating window's: scroll for its density too (user, 2026-10-30): up,
         // its panel bigger at the same pixels, down, smaller (ft-floatd, 5% a notch); not while it's resized.
         while (PollOverlay(s.handle, &ev)) {
+            // (a locked panel's handle is put away: what was still queued for it, but a release)
+            if (s.sizeLocked && ev.eventType != vr::VREvent_MouseButtonUp) continue;
             if ((ev.eventType == vr::VREvent_MouseMove || ev.eventType == vr::VREvent_MouseButtonDown) &&
                 !overlayregion::Contains(s.resizeRegion, ev.data.mouse.x / HandlePixels(), ev.data.mouse.y / HandlePixels())) {
                 if (s.hover[kResizePart]) s.hover[kResizePart] = false, ApplyAlpha(s);

@@ -22,6 +22,7 @@
 # vrtiles.cpp is the dashboard tiles' glue (the anchor, the grid's places, the focus, the memory, the tiles commands),
 # vrtilecentre.cpp the centre display's glow (centreglow.h). vrlayoutgrab.cpp is Move All Windows (layoutgrab.h).
 # vrrecentre.cpp is the quick reset (recentre.h). vrdeskedge.cpp: a desktop screen's edge sets its resolution.
+# vrsizelock.cpp is a panel's size lock (Lock Size in its bar's menu).
 # vrcarry.cpp is carry and carry-all (the carry toggle and its keys); vrcommand.cpp is ft_vr_command, the control
 # socket's commands (vrcmd.h), and their panel, readout and visibility groups.
 # vr.cpp needs OpenVR's IVRIPCResourceManagerClient (ImportDmabuf), which the header
@@ -63,6 +64,7 @@ obj $cxx -c -o build/vrlayoutgrab.o vrlayoutgrab.cpp
 obj $cxx -c -o build/vrrecentre.o vrrecentre.cpp
 obj $cxx -c -o build/vrbarside.o vrbarside.cpp
 obj $cxx -c -o build/vrdeskedge.o vrdeskedge.cpp
+obj $cxx -c -o build/vrsizelock.o vrsizelock.cpp
 obj $cxx -c -o build/vrresetask.o vrresetask.cpp
 obj $cxx -c -o build/vrvoice.o vrvoice.cpp
 obj $cxx -c -o build/vrgamepad.o vrgamepad.cpp
@@ -114,7 +116,7 @@ for f in micear ownface; do   # the face of the avatar you wear: its mouth from 
 done
 objs_done
 vrlibs="$(pkg-config --libs egl glesv2 gbm) $OPENVR_LIBS"
-g++ -o build/ft-screens build/compositor.o build/remote.o build/share.o build/child.o build/vr.o build/vrgsapps.o build/vrpcstream.o build/vrtiles.o build/vrcarry.o build/vrcommand.o build/vrtilecentre.o build/vrbarmenu.o build/vrappscale.o build/vrbarhold.o build/vrturn.o build/vrlayoutgrab.o build/vrrecentre.o build/vrbarside.o build/vrdeskedge.o build/vrresetask.o build/vrvoice.o build/vrgamepad.o build/vrquick.o build/vrgazemode.o build/vrstats.o build/vrsteamwin.o build/vrsteamfollow.o build/vrsteamhit.o build/vrkbspot.o build/label.o build/overlaytex.o build/handcut.o build/handrender.o build/rendernode.o build/handinput.o build/palmmenu.o build/grabthat.o build/steampanels.o build/gsforward.o build/gslink.o build/gamecores.o build/steamcdp.o \
+g++ -o build/ft-screens build/compositor.o build/remote.o build/share.o build/child.o build/vr.o build/vrgsapps.o build/vrpcstream.o build/vrtiles.o build/vrcarry.o build/vrcommand.o build/vrtilecentre.o build/vrbarmenu.o build/vrappscale.o build/vrbarhold.o build/vrturn.o build/vrlayoutgrab.o build/vrrecentre.o build/vrbarside.o build/vrdeskedge.o build/vrsizelock.o build/vrresetask.o build/vrvoice.o build/vrgamepad.o build/vrquick.o build/vrgazemode.o build/vrstats.o build/vrsteamwin.o build/vrsteamfollow.o build/vrsteamhit.o build/vrkbspot.o build/label.o build/overlaytex.o build/handcut.o build/handrender.o build/rendernode.o build/handinput.o build/palmmenu.o build/grabthat.o build/steampanels.o build/gsforward.o build/gslink.o build/gamecores.o build/steamcdp.o \
   $(pkg-config --libs wlroots-0.20 wayland-server xkbcommon pixman-1 xcb xcb-xtest xcb-icccm) $vrlibs -pthread
 g++ -o build/ft-handtest build/handtest.o build/handcut.o build/handrender.o build/rendernode.o $vrlibs
 g++ -o build/ft-handview build/handview.o build/vroutput.o build/handmesh.o build/handskin.o build/handmodels.o build/modelfile.o build/handasset.o build/handrobot.o build/handcut.o build/handrender.o build/rendernode.o $vrlibs

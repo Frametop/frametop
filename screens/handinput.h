@@ -90,6 +90,7 @@ struct Panel {
     int cropX = 0, cropY = 0, cropW = 0, cropH = 0, titleH = 0;
     bool glows = false;       // its cutout buffer can show glows (screens, not floating windows)
     bool held = false;        // a laser is carrying it: hands don't grab it
+    bool fixed = false;       // its size is locked (vrsizelock.cpp): no resize tab or corners, two hands don't stretch it
     // One of SteamVR's own panels (vr.cpp's SteamPanels: the dashboard, the Steam menu, Steam's keyboard,
     // other apps' overlays), clicked and carried through the pointer helper's laser: pokes, pinch clicks,
     // the border's move and a corner's resize, and the glows. No fist grabs, two-hand stretch, throws,

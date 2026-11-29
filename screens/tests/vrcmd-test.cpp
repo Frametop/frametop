@@ -45,7 +45,8 @@ int main() {
         {"shift 0.25 -1.5 30", Shift}, {"shift back", ShiftBack}, {"recentre 1 0.00", Recentre},
         {"anchor focused toggle", Anchor}, {"stay 2 on", Stay}, {"tile left", Tile}, {"tiles", Tiles},
         {"tiles set 1 tile 0 0 0 1 1 1 0", Tiles}, {"floatapp 5 org.kde.dolphin", FloatApp},
-        {"barside 2 left", BarSide}, {"barside 2 menu", BarSide},
+        {"barside 2 left", BarSide}, {"barside 2 menu", BarSide}, {"curveset 1 1.5", CurveSet}, {"curveset 1 0", CurveSet},
+        {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock},
         {"front 2", Front}, {"debug", Debug}, {"state", State},
     };
     bool all = true;
@@ -157,6 +158,12 @@ int main() {
     { Cmd t; check("floatapp: another word isn't asked", Parse("floatapp 7 org.kde.konsole later", t) == FloatApp && !t.on); }
     { Cmd t; check("barside: panel and edge", Parse("barside 3 right", t) == BarSide && t.n == 3 && !std::strcmp(t.word, "right")); }
     check("barside: an edge is needed", V("barside 3") == Unknown);
+    { Cmd t; check("curveset: panel and radius, not curve's", Parse("curveset 2 1.25", t) == CurveSet && t.n == 2 && near(t.w, 1.25)); }
+    check("curveset: a radius is needed", V("curveset 2") == Unknown && V("curveset 2 wide") == Unknown);
+    { Cmd t; check("sizelock: panel and on or off", Parse("sizelock 3 on", t) == SizeLock && t.n == 3 && !std::strcmp(t.word, "on") &&
+                                                       Parse("sizelock 3 off", t) == SizeLock && !std::strcmp(t.word, "off")); }
+    check("sizelock: on or off is needed", V("sizelock 3") == Unknown && V("sizelock 3 maybe") == Unknown);
+    check("groups: a hand-set curve and the size lock are panels'", GroupOf(CurveSet) == PanelGroup && GroupOf(SizeLock) == PanelGroup);
     check("groups: tiles", GroupOf(Anchor) == TileGroup && GroupOf(Tiles) == TileGroup && GroupOf(FloatApp) == TileGroup);
 
     // Which handler runs each verb (ft_vr_command's dispatch): every verb has one, Unknown none.

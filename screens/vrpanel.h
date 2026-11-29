@@ -86,6 +86,7 @@ struct Sub {
 // row of the bar's menu (panelmenu.h, vrbarmenu.cpp): a tap on the bar opens it (Option C, 2026-11-18).
 // Hand input knows both, by their index there (handinput::Control).
 constexpr int kBarPart = 0, kResizePart = 1, kControls = 2;
+constexpr uint64_t kResizeQuiet = ~uint64_t(0);   // Screen::resizePaintedVersion of a handle that's put away
 constexpr std::pair<int, handinput::Control> kHandControls[] = {{kBarPart, handinput::Control::Bar},
                                                                 {kResizePart, handinput::Control::Tab}};
 
@@ -95,6 +96,8 @@ struct Screen {
     int width = 0, height = 0;    // current buffer size (mouse scale)
     double metres = 1;
     double curve = 0;             // cylinder radius in metres; 0 = flat
+    double curveSet = 0;          // the radius it's curved at, set by hand (`curveset`); 0 = automatic, its distance
+    bool sizeLocked = false;      // nothing resizes it by hand: no resize handle, corner or edge (vrsizelock.cpp)
     double tileCurve = 0;         // its own curve while it's tiled flat (tiling::FlatWhileTiled)
     const void *shown = nullptr;  // a frame arrived
     bool visible = false;         // shown in VR right now
@@ -157,7 +160,7 @@ struct Screen {
     bool barPaintedLit = false;
     barhit::Raster barPaintedRaster{};
     hoverhaptics::Gate barBuzz;
-    uint64_t resizePaintedVersion = 0;
+    uint64_t resizePaintedVersion = 0;        // (kResizeQuiet: its handle's put away, QuietResizeHandle)
     int resizePaintedX = 0, resizePaintedY = 0;
     double resizePaintedArm = 0, resizePaintedOut = 0, resizePaintedAlong = 0;   // (the glow style's hit area: PaintResizeMask)
     int64_t resizeAnnouncedMs = 0;
@@ -308,6 +311,9 @@ bool MakePanel(Screen &s, const char *prefix, const char *label);
 void SetAbsolute(Screen &s, const Mat &pose, uint64_t universe = 0);
 void ApplyCurve(const Screen &s);
 void CapCurve(Screen &s);
+void FitCurve(Screen &s);
+void SetCurveRadius(Screen &s, double radius);        // a radius set by hand, 0 = automatic (`curveset`)
+double CurveFor(const Screen &s, double automatic);   // the radius a curve of `automatic` gets: the one set by hand, if any
 void KeepCorner(Screen &s, double oldW, double oldH);
 void PlaceChrome(Screen &s);
 void ApplyAlpha(const Screen &s);   // its overlays' alpha now (the bar lit while hovered, held or its menu's open)
@@ -447,6 +453,15 @@ void BarSideKnown(int i, const std::string &key);   // its key now: its remember
 void BarSideGone(int i);
 bool SetBarSide(int i, barside::Side side, const char *by);   // false: no such panel
 bool SetBarInset(int i, barside::Inset inset, const char *by);   // inside its edge, past it, or as the setting says
+
+// ---------------------------------------------------------------- vrsizelock.cpp's
+
+// Each panel's size lock, remembered by its key (TileKnown's) in ~/.config/frametop-sizelock.txt.
+void LoadSizeLocks();
+void SizeLockKnown(int i, const std::string &key);   // its key now: locked, if it's remembered so
+void SizeLockGone(int i);
+bool SetSizeLock(int i, bool on, const char *by);   // false: no such panel
+void QuietResizeHandle(Screen &s);   // a locked panel's resize handle: hidden, with nothing to aim at
 
 // ---------------------------------------------------------------- vrlayoutgrab.cpp's
 

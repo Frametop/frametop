@@ -82,7 +82,7 @@ int main() {
 
     // Icons: each one inks its box, inside it, and the rasterizer's fills are right.
     using barmenuicons::Icon;
-    for (int i = int(Icon::Curved); i <= int(Icon::Check); ++i) {
+    for (int i = int(Icon::Curved); i <= int(Icon::Lock); ++i) {
         const auto c = iconpath::Coverage(barmenuicons::Shapes(Icon(i)), 48);
         const double ink = Ink(c);
         char what[64];

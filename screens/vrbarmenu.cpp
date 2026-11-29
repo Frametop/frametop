@@ -138,6 +138,7 @@ bool On(const panelmenu::Row &r, const Screen &s, int i) {
         case panelmenu::Item::Inside: return BarInside(s);
         case panelmenu::Item::Outside: return !BarInside(s);
         case panelmenu::Item::ScaleStep: return appscale::Same(AppScale(i), r.percent / 100.0);
+        case panelmenu::Item::LockSize: return s.sizeLocked;
         default: return false;
     }
 }
@@ -183,6 +184,7 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
         case Item::Outside: break;
         case Item::Scale: l.icon = Icon::Scale, l.value = appscale::Label(appscale::Percent(AppScale(i))); break;
         case Item::ScaleStep: break;
+        case Item::LockSize: l.icon = Icon::Lock; break;
     }
     l.chevron = panelmenu::Opens(r.item);
     const bool on = On(r, s, i);
@@ -285,6 +287,7 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
         case Item::Reset: DoReset(i, "its bar's menu"); break;   // (ft-layout's reset counts 3-2-1 in front of you first)
         case Item::ScaleStep: SetAppScale(i, r.percent / 100.0); break;
         case Item::Edge: SetBarSide(i, r.side, "its bar's menu"); break;
+        case Item::LockSize: SetSizeLock(i, !s.sizeLocked, "its bar's menu"); break;
         case Item::Inside: SetBarInset(i, barside::Inset::Inside, "its bar's menu"); break;
         case Item::Outside: SetBarInset(i, barside::Inset::Outside, "its bar's menu"); break;
         default: break;

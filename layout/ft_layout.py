@@ -16,7 +16,9 @@ you face (yaw only), like a recenter. It lives in ~/.config/frametop-layout.json
    "preset": {"kind": "arc" | "flat", "rows": 1, "distance": 2.0, "gap": 0.05, "height": 0},
    "primary": 2,                      the screen with the taskbar (1-based; default: the biggest)
    "layouts": {"Work": [{"pos": ..., "face": ..., "roll": ..., "metres": ..., "curve": ...,
-                         "pin": ...}, ...]},   named layouts: each screen's place (SPATIAL)
+                         "pin": ..., "size": [w, h], "curve_radius": 0}, ...]},   named layouts:
+                                      each screen's place (SPATIAL) and, with ft-screens, its
+                                      resolution and the curve radius set by hand
    "active": "Work",                  the named layout the custom arrangement came from
    "profiles": {"Work": {"hidden": [3], "windows": [...]}},   what a named layout opens too
                                       (docs/profiles.md): screens hidden on their own, and the
@@ -29,6 +31,9 @@ you face (yaw only), like a recenter. It lives in ~/.config/frametop-layout.json
                                       within this many degrees
    "screens": [{"size": [w, h], "metres": 3.6,        ft-screens: pixels, and width in VR
                 "curve": 0,                           ft-screens: cylinder radius in metres, 0 = flat
+                "curve_radius": 1.5,                  ft-screens: the radius it's curved at, set by
+                                                      hand (metres); 0 or absent: its distance
+                                                      from your head when it's curved
                 "pin": {"hand": "left", "rel": [12]},  ft-screens: riding on that controller
                                                       (left | right), or on the headset (head)
                 "scale": 1.0,                         KWin output scale (1.0 = 100%)
@@ -206,6 +211,10 @@ SCREENS = "\0ft_screens"
 # One ft-layout at a time (and one pending reset: LOCK_PATH + ".reset-delay"). In the runtime
 # directory, not /tmp, where another user could put a link there first.
 LOCK_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "ft-layout.lock")
+# `scale` waits this long for another ft-layout to finish, where the others give way at once: it's
+# what ft-screens runs after the screens moved or one changed its resolution, and one dropped left
+# KWin's outputs where they were, a wider screen lying over its neighbours (2026-11-29).
+SCALE_LOCK_WAIT = 20.0
 FLOAT = "\0frametop_float"  # ft-floatd: the apps' windows (profiles)
 # Streams only (FT_STREAMS_ONLY=1 in the session): ft-screens runs without KWin and Plasma, so
 # it shows the remote displays and no screens of the desktop. The session script keeps this
@@ -254,6 +263,11 @@ PIXELS_PER_METRE = 800         # ft-screens: a new screen's default size in VR (
 VISIBILITY = {"mode": "always", "wrist_angle": 60, "gesture_hand": "left", "gesture_angle": 20,
               "controllers": "outside_games", "in_games": "hide"}
 SPATIAL = ("pos", "face", "roll", "metres", "curve", "pin")  # what a named layout keeps of a screen
+# ... and of a desktop screen with ft-screens, its resolution too: an edge of it sets that live
+# (ft_screensize.py), so opening the profile has to bring it back with the width it goes with.
+# Its curve's radius set by hand too ("curve_radius"; 0, automatic, is kept as well, so a profile
+# saved with an automatic curve brings that back).
+SCREEN_KEPT = SPATIAL + ("size", "curve_radius")
 DEFAULTS = {"auto": True, "mode": "preset",
             "preset": {"kind": "arc", "rows": 1, "distance": 2.0, "gap": 0.05, "height": 0.0},
             "screens": [], "panel_size": list(DEFAULT_PANEL), "hosts": []}
@@ -650,6 +664,26 @@ def send_visibility(sock, layout):
     sock.ask(f"ingames {v['in_games']}")
 
 
+def curve_radius(layout, i):
+    """Screen i's curve radius set by hand, in metres (Frametop Settings); 0: automatic, its
+    distance from the head when it's curved."""
+    try:
+        return max(0.0, float(screen_entry(layout, i).get("curve_radius", 0) or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def send_curve_radii(sock, layout):
+    """Each desktop screen's curve radius set by hand to ft-screens ("curveset"), which keeps
+    it only while it runs. Before a "curve": that curves a screen at the radius set."""
+    for i in range(screen_count(layout)):
+        try:
+            sock.ask(f"curveset {i + 1} {curve_radius(layout, i):.3f}")
+        except RuntimeError as e:
+            log(f"curve radius: {e}")  # an ft-screens from before curveset
+            return
+
+
 def send_hidden(sock, layout):
     """Screens hidden on their own (ft-screens' conceal/reveal)."""
     for i in range(screen_count(layout)):
@@ -741,6 +775,10 @@ def apply_screens(wait=0):
         raise
     eye, heading = tuple(map(float, f[1:4])), float(f[4])
     send_visibility(sock, layout)
+    if count:
+        import ft_screensize   # (a profile's resolutions, if the screens have others now)
+        ft_screensize.send_sizes(sock, [screen_pixels(layout, i) for i in range(count)])
+        send_curve_radii(sock, layout)
     results = []
     for i, t in enumerate(plan(layout, count)):
         world = turn_yaw(t["pos"], heading)
@@ -1795,7 +1833,12 @@ def save_named(layout, name):
     screens = [s for s in layout.get("screens", [])[:screen_count(layout)] if "pos" in s]
     if not screens:
         raise RuntimeError("nothing to save: no arrangement captured")
-    layout.setdefault("layouts", {})[name] = [{k: s[k] for k in SPATIAL if k in s} for s in screens]
+    named = [{k: s[k] for k in SPATIAL if k in s} for s in screens]
+    if backend() == "screens":
+        for i, (entry, s) in enumerate(zip(named, screens)):
+            entry["size"] = list(screen_pixels(layout, i))
+            entry["curve_radius"] = round(max(0.0, float(s.get("curve_radius", 0) or 0)), 3)
+    layout.setdefault("layouts", {})[name] = named
     # The remote displays connected now, like the apps open now.
     remote = {d["id"]: {k: d[k] for k in SPATIAL if k in d} for _, _, d in remote_displays(layout)
               if not d.get("off") and "pos" in d}
@@ -1811,7 +1854,9 @@ def save_named(layout, name):
 def use_named(layout, name):
     """Make a named layout the custom arrangement (not arranged yet). A layout saved with
     fewer screens leaves the others where the preset would put them, or where they were
-    saved last; one saved with more keeps its extra screens for later."""
+    saved last; one saved with more keeps its extra screens for later. A screen's resolution
+    and its curve radius set by hand become the ones the layout was saved with (apply_screens
+    sends them); a layout saved before they kept them leaves them as they are."""
     saved = layout.get("layouts", {}).get(name)
     if saved is None:
         raise RuntimeError(f"no layout called {name!r}")
@@ -1824,7 +1869,7 @@ def use_named(layout, name):
         if i < len(saved):
             for k in SPATIAL:
                 screens[i].pop(k, None)
-            screens[i].update(json.loads(json.dumps(saved[i])))
+            screens[i].update(json.loads(json.dumps({k: v for k, v in saved[i].items() if k in SCREEN_KEPT})))
         elif "pos" not in screens[i]:
             screens[i].update({"pos": list(preset[i]["pos"]), "face": list(preset[i]["face"]),
                                "roll": preset[i]["roll"]})
@@ -2266,6 +2311,20 @@ def apply_scales():
     return args
 
 
+def take_lock(lock, wait=0):
+    """The one-ft-layout-at-a-time lock on the open file `lock`, waiting up to `wait` seconds for
+    another to finish. False: it's still held."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.25)
+
+
 def kwin_follow():
     """KWin's outputs after the screens moved, if the desktop is up."""
     try:
@@ -2446,9 +2505,7 @@ def main(argv):
             kwin_follow()  # pinned screens go last
         elif cmd in ("apply", "capture", "scale") or (cmd in ("save", "use") and len(argv) == 3):
             with open(LOCK_PATH, "w") as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
+                if not take_lock(lock, SCALE_LOCK_WAIT if cmd == "scale" else 0):
                     log("another ft-layout is already running")
                     return 1
                 if cmd == "apply":
@@ -2464,6 +2521,7 @@ def main(argv):
                                 send_visibility(sock, load_layout())
                                 if native_count():
                                     send_hidden(sock, load_layout())
+                                    send_curve_radii(sock, load_layout())  # (a setting, not the arrangement)
                                 layout = load_layout()
                                 if start_remotes(sock, layout):  # streams start, arranged or not
                                     save_layout(layout)

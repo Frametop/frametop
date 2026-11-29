@@ -417,6 +417,15 @@ void TestZones() {
     CHECK(GrabZone(f, {-0.4, 0.27, 0.0}, k, &sx, &sy, &e) == Zone::Title);   // the title bar next to it
     f.controls.clear();
     CHECK(GrabZone(f, {0.5, -0.28, 0.0}, k, &sx, &sy, &e) == Zone::Corner && sx == 1 && sy == -1);
+    // a panel whose size is locked (vrsizelock.cpp): no resize tab, no corners; a corner is its border's
+    Panel fixed = TestPanel();
+    fixed.fixed = true;
+    CHECK(GrabZone(fixed, {-0.5, 0.28, 0.01}, k, &sx, &sy, &e) == Zone::Edge && e <= 0);
+    for (const Hit h : {Hit{0.52, -0.30, 0}, Hit{-0.5, 0.28, 0.01}, Hit{0.5, -0.28, 0.0}, Hit{0.53, 0.30, 0.01}}) {
+        const Zone z = GrabZone(fixed, h, k, &sx, &sy, &e);
+        CHECK(z != Zone::Tab && z != Zone::Corner);
+    }
+    CHECK(GrabZone(fixed, {0.05, barY, 0.01}, k, &sx, &sy, &e) == Zone::Bar && e <= 0);   // (its bar still moves it)
 }
 
 void TestCarry() {
@@ -4225,6 +4234,16 @@ void TestFistPair() {
     }
     CHECK(r.carries.size() == 1 && r.carries[0].kind == Carry::Stretch && r.carries[0].width > 1.15);
     if (r.carries.size() == 1) NEAR(r.carries[0].pose.m[0][3], start.m[0][3], 1e-4);
+    {   // a panel whose size is locked: the same fists stretch nothing (no width in the carry)
+        Rig locked;
+        locked.panels[0].fixed = true;
+        for (int k = 0; k < 6; ++k) locked.Frame({FistAt(-0.3, 0, 0.20, false, 1), FistAt(0.3, 0, 0.20, true, 2)});
+        for (int k = 1; k <= 30; ++k) {
+            const double f = k / 30.0;
+            locked.Frame({FistAt(-0.3 - 0.1 * f, 0, 0.20, false, 1), FistAt(0.3 + 0.1 * f, 0, 0.20, true, 2)});
+        }
+        CHECK(locked.carries.size() == 1 && locked.carries[0].kind == Carry::Stretch && locked.carries[0].width < 0);
+    }
     // the right hand opens: let go
     SynthHand o = FistAt(0.4, 0, 0.20, true, 2);
     o.curl = o.curlIndex = 0;

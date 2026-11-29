@@ -94,9 +94,21 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     case vrcmd::Curve: {
         Screen *s = Find(n);
         if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
-        s->curve = w > 0 ? std::max(0.5, w) : 0;
+        s->curve = CurveFor(*s, w > 0 ? std::max(0.5, w) : 0);   // (curved: at the radius set by hand, if one is)
         ApplyCurve(*s);
         PlaceChrome(*s);
+        std::snprintf(reply, size, "ok");
+        return;
+    }
+    case vrcmd::CurveSet: {
+        Screen *s = Find(n);
+        if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
+        SetCurveRadius(*s, w);
+        std::snprintf(reply, size, "ok %.3f %.3f", s->curve, s->curveSet);
+        return;
+    }
+    case vrcmd::SizeLock: {
+        if (!SetSizeLock(n - 1, word[1] == 'n', "command")) return (void)std::snprintf(reply, size, "error no screen %d", n);
         std::snprintf(reply, size, "ok");
         return;
     }
@@ -409,6 +421,10 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   width <screen> <metres>
 //   curve <screen> <radius>   cylinder radius in metres; 0 = flat
 //   curve <screen> on|off     on: the radius is the head's distance to it now -> "ok <radius>"
+//   curveset <screen> <radius>   the radius it has whenever it's curved, set by hand (0.25 to 20 m), in place
+//                             of its distance from the head; 0: its distance again -> "ok <curve> <set>"
+//   sizelock <screen> on|off  its size locked: no resize handle, corner or edge, by laser or by hand
+//                             (remembered by the panel's key; Lock Size in its bar's menu, vrsizelock.cpp)
 //   barside <screen> bottom|top|left|right|menu   the edge its grab bar and buttons are on (remembered
 //                             by the panel's key), or open the bar's right-click menu at its middle
 //   pin <screen|all> <left|right|head|dashboard> [12 numbers]   pin to that hand's controller,

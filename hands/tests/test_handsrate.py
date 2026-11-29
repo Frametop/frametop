@@ -2,7 +2,9 @@
 """Tests for hands/handsrate.py, the 60 fps hand tracking switch: the camera mode it writes into
 XRService's settings (other keys kept, a file that doesn't read left alone, nothing left next to
 it), the two ft-hands settings in frametop.conf, what the state says when they don't match,
-applying it with a made-up host, what its Host says when systemctl, pgrep or kill fail (with a
+applying it with a made-up host (and what it leaves stopped when SteamVR, the desktop or the mode
+went while hand tracking was stopped, or starts again when it is cut short), what its Host says
+when systemctl, pgrep or kill fail (with a
 made-up user: nothing here runs them, or waits), and what it reads of the cameras in ft-camd's
 status lines for scripts/update-check.py. hands/tools/slam-rate.py writes through the same code.
 
@@ -39,10 +41,15 @@ STATUS = ("[{t} s]  og01a1b_4-0036_video9 {a:.1f} fps (dark {d} at 3.6 stale 0 t
 
 class FakeHost:
     """XRService and tracking units as a test sets them up: the process ids each look finds,
-    the last one from then on, plus which tracking units are running and when cam-ring is live."""
+    the last one from then on, plus which tracking units are running and when cam-ring is live.
+    steamvr and desktop are what each look finds, the last one from then on (the first look is
+    before hand tracking stops); waiting runs `meanwhile`, if given, and `told` counts the times
+    the input relay heard that hand tracking started."""
 
     def __init__(self, *looks, hands="", stopping="", running=hr.TRACKING_UNITS, querying="",
-                 stop_units="", start_units="", ring=(True,)):
+                 stop_units="", start_units="", ring=(True,), steamvr=(True,), desktop=(True,),
+                 meanwhile=None):
+        self.steamvr_looks, self.desktop_looks, self.meanwhile, self.told = list(steamvr), list(desktop), meanwhile, 0
         self.looks = [set(look) for look in looks]
         self.hands, self.stopping = hands, stopping
         self.running, self.querying = tuple(running), querying
@@ -82,6 +89,17 @@ class FakeHost:
 
     def wait(self, seconds):
         self.calls.append("wait")
+        if self.meanwhile:
+            self.meanwhile()
+
+    def steamvr(self):
+        return self.steamvr_looks.pop(0) if len(self.steamvr_looks) > 1 else self.steamvr_looks[0]
+
+    def desktop(self):
+        return self.desktop_looks.pop(0) if len(self.desktop_looks) > 1 else self.desktop_looks[0]
+
+    def enforce_pause(self):
+        self.told += 1
 
 
 def make_ring_header(magic=hr.RING_MAGIC, version=hr.RING_VERSION, writer_pid=1234, heartbeat_ns=10_000_000_000):
@@ -421,7 +439,122 @@ class Switch(Files):
         self.assertIn("ring_alive", host.calls)
 
 
+class WhileStopped(Files):
+    """--now has hand tracking stopped for 17 s or more: what ends meanwhile isn't undone by its
+    start, a game pause that began meanwhile hears of the start, and a way out that wasn't planned
+    starts hand tracking again."""
+
+    STARTS = [("start_tracking", [hr.CAMD_UNIT]), ("start_tracking", [hr.HANDS_UNIT])]
+
+    def starts(self, host):
+        return [c for c in host.calls if c[0] == "start_tracking"]
+
+    def test_what_keeps_it_stopped(self):
+        up = {"steamvr": True, "mode": "frametop", "desktop": True}
+        for was, now, why in (
+                (up, up, ""),
+                (up, dict(up, steamvr=False), "SteamVR stopped"),
+                (up, dict(up, desktop=False), "desktop closed"),
+                (up, dict(up, mode="off"), "turned off"),
+                (up, dict(up, mode="always", desktop=False), ""),            # always doesn't need the desktop
+                (dict(up, mode="off"), dict(up, mode="off"), ""),            # started by hand (ft-handsctl on)
+                (dict(up, mode="off", desktop=False), dict(up, mode="frametop", desktop=False), ""),
+                (dict(up, desktop=False), dict(up, desktop=False), ""),      # by hand, with no desktop: as it was
+                (dict(up, steamvr=False), dict(up, steamvr=False), "")):     # SteamVR not a unit here: as it was
+            with self.subTest(was=was, now=now):
+                said = hr.stays_stopped(was, now)
+                self.assertEqual(bool(said), bool(why))
+                self.assertIn(why, said)
+
+    def test_a_planned_start_tells_the_input_relay(self):
+        host = FakeHost({41}, {52})
+        self.switch(True, host)
+        self.assertEqual((self.starts(host), host.told), (self.STARTS, 1))
+        down = FakeHost({41}, set())   # XRService not back: started as it was, and the relay hears too
+        with mock.patch.object(hr, "RESTART_WAIT", 0.4):
+            self.switch(True, down)
+        self.assertEqual((self.starts(down), down.told), ([("start_tracking", list(hr.TRACKING_UNITS))], 1))
+
+    def test_steamvr_that_stopped_meanwhile_leaves_it_stopped(self):
+        host = FakeHost({41}, set(), steamvr=(True, False))
+        with mock.patch.object(hr, "RESTART_WAIT", 0.4):
+            said = self.switch(True, host)
+        self.assertEqual((self.starts(host), host.told), ([], 0))
+        self.assertIn("Hand tracking stays stopped: SteamVR stopped meanwhile", said)
+        self.assertTrue(self.state()["on"])
+
+    def test_a_desktop_that_closed_meanwhile_leaves_it_stopped_with_the_desktops_mode(self):
+        hr.handsmode.write_value("HANDS_MODE", "frametop", self.conf_path)
+        host = FakeHost({41}, {52}, desktop=(True, False))
+        self.assertIn("stays stopped: the Frametop desktop closed", self.switch(True, host))
+        self.assertEqual((self.starts(host), host.told), ([], 0))
+        hr.handsmode.write_value("HANDS_MODE", "always", self.conf_path)
+        always = FakeHost({41}, {52}, desktop=(True, False))
+        self.assertNotIn("stays stopped", self.switch(False, always))
+        self.assertEqual(self.starts(always), self.STARTS)
+
+    def test_the_mode_set_to_off_meanwhile_leaves_it_stopped(self):
+        hr.handsmode.write_value("HANDS_MODE", "frametop", self.conf_path)
+        host = FakeHost({41}, {52}, meanwhile=lambda: hr.handsmode.write_value("HANDS_MODE", "off", self.conf_path))
+        self.assertIn("stays stopped: it was turned off meanwhile", self.switch(True, host))
+        self.assertEqual(self.starts(host), [])
+        self.assertTrue(self.state()["on"])   # the mode's write kept the switch's own settings
+
+    def test_cut_short_while_xrservice_restarts_it_starts_again(self):
+        for leaving in (KeyboardInterrupt, SystemExit(143), OSError("pgrep: no more processes")):
+            with self.subTest(leaving=leaving):
+                def leave(leaving=leaving):
+                    raise leaving
+                host = FakeHost({41}, set(), meanwhile=leave)
+                with self.assertRaises(type(leaving) if not isinstance(leaving, type) else leaving):
+                    self.switch(True, host)
+                self.assertEqual(self.starts(host), [("start_tracking", list(hr.TRACKING_UNITS))])
+
+    def test_cut_short_while_waiting_for_the_ring_ft_hands_starts_too(self):
+        waits = []
+
+        def leave():
+            waits.append(1)
+            if len(waits) == 2:   # the first wait finds the new XRService, the second is for the ring
+                raise SystemExit(143)
+        host = FakeHost({41}, {52}, ring=(False,), meanwhile=leave)
+        with self.assertRaises(SystemExit):
+            self.switch(True, host)
+        self.assertEqual(self.starts(host), [("start_tracking", [hr.CAMD_UNIT]),
+                                             ("start_tracking", list(hr.TRACKING_UNITS))])
+
+    def test_cut_short_it_still_stays_stopped_without_steamvr(self):
+        def leave():
+            raise SystemExit(143)
+        host = FakeHost({41}, set(), steamvr=(True, False), meanwhile=leave)
+        with self.assertRaises(SystemExit):
+            self.switch(True, host)
+        self.assertEqual(self.starts(host), [])
+
+    def test_a_start_that_failed_is_not_tried_twice(self):
+        host = FakeHost({41}, {52}, start_units={(hr.CAMD_UNIT,): "bus gone"})
+        with self.assertRaisesRegex(hr.RateError, "couldn't be started"):
+            self.switch(True, host)
+        self.assertEqual((self.starts(host), host.told), ([("start_tracking", [hr.CAMD_UNIT])], 0))
+
+
 class TheHost(unittest.TestCase):
+    def test_what_hand_tracking_hangs_on_is_looked_up(self):
+        user = FakeUser(stdout="active\n")
+        host = hr.Host(user)
+        self.assertTrue(host.steamvr())
+        self.assertTrue(host.desktop())
+        self.assertEqual(user.ran, [["systemctl", "--user", "is-active", "steamvr.service"], ["pgrep", "-x", "ft-screens"]])
+        self.assertTrue(hr.Host(FakeUser(3, stdout="activating\n")).steamvr())   # is-active's exit says no to it
+        self.assertFalse(hr.Host(FakeUser(3, stdout="inactive\n")).steamvr())
+        self.assertFalse(hr.Host(FakeUser(1)).desktop())
+
+    def test_the_input_relay_hears_through_ft_pause(self):
+        user = FakeUser(1, stderr="the input relay isn't running")   # nothing to say about it
+        self.assertIsNone(hr.Host(user).enforce_pause())
+        self.assertEqual(user.ran, [["python3", hr.FT_PAUSE, "enforce"]])
+        self.assertTrue(os.path.exists(hr.FT_PAUSE))
+
     def test_every_xrservice_is_found(self):
         user = FakeUser(stdout="41\n52\n")
         self.assertEqual(hr.Host(user).xrservice(), {41, 52})

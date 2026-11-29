@@ -20,7 +20,11 @@ stops XRService so SteamVR starts a new one, and starts ft-camd and ft-hands aga
 (waiting for ft-camd's ring before starting ft-hands so neither sits in systemd's RestartSec=5
 backoff while XRService restarts): head tracking drops for about 15 seconds (SteamVR waits that
 long without tracking before it starts XRService again), and with the headset off SteamVR starts
-it when the headset is next worn. The new XRService tracks in a new world, turned from the old
+it when the headset is next worn. Hand tracking is stopped for 17 to 42 seconds then, so before
+starting it again --now looks whether it should still run (stays_stopped: SteamVR stopped, the
+desktop closed with HANDS_MODE=frametop, or the mode went to off meanwhile), and tells the input
+relay once it has, which stops it again when Frametop was paused for a VR game meanwhile
+(input/ft-pause enforce). An error or a signal on the way starts it again too. The new XRService tracks in a new world, turned from the old
 one, so ft-screens moves what you had open with it (screens/universefix.h). Without --now the
 cameras change when SteamVR next starts. SteamVR gives up on an XRService that stops more than
 five times in a minute, so Frametop Settings holds the switch for a while after each use.
@@ -45,6 +49,7 @@ distrobox-host-exec and imports it to read the state; uninstall.sh runs `off`).
 import json
 import os
 import re
+import signal
 import struct
 import sys
 import time
@@ -63,6 +68,7 @@ HIGH = {"streamingMode": 0, "slamFrameFPSMode": 3}  # 60 Hz, no dark frames
 CONF_ON = {"HANDS_MAX_HZ": "60", "HANDS_FULL_RATE": "1"}
 CONF_OFF = {"HANDS_MAX_HZ": "30", "HANDS_FULL_RATE": "0"}  # ft-hands' defaults
 TRACKING_UNITS = handsmode.TRACKING
+FT_PAUSE = os.path.join(os.path.dirname(HERE), "input", "ft-pause")
 CAMD_UNIT = TRACKING_UNITS[0]
 HANDS_UNIT = TRACKING_UNITS[1]
 # By its command line, as scripts/update-check.py finds it: XRService renames its main thread.
@@ -244,6 +250,23 @@ class Host:
         r = self.user.systemctl("start", "--no-block", *units)
         return "" if r.returncode in (0, 5) else (r.stderr.strip() or f"systemctl exit {r.returncode}")
 
+    def steamvr(self):
+        """Whether steamvr.service runs (the tracking units have no Requisite on it: started
+        without it, ft-camd would start again every few seconds until SteamVR came back)."""
+        r = self.user.systemctl("is-active", handsmode.STEAMVR)
+        return r.stdout.strip() in ("active", "activating", "reloading")
+
+    def desktop(self):
+        """Whether the Frametop desktop is up (ft-screens runs), as handsmode looks."""
+        return self.user.run(["pgrep", "-x", "ft-screens"]).returncode == 0
+
+    def enforce_pause(self):
+        """Tell the input relay hand tracking started, as frametop-session.sh does once a desktop
+        starts it: while Frametop is paused for a VR game the relay stops it again and starts it
+        with the resume (input/game_pause.py enforce; parked or HANDS_MODE=always, it leaves it).
+        ft-pause gives a relay 2 s to answer; one that doesn't, or isn't there, changes nothing."""
+        self.user.run(["python3", FT_PAUSE, "enforce"], timeout=5)
+
     def ring_alive(self, ring_path=None):
         """Whether ft-camd's shared-memory ring has a fresh heartbeat (hands/camd/fhring.md)."""
         if ring_path is None:
@@ -306,6 +329,45 @@ def wait_for_ring(host, wait=CAMD_WAIT, step=0.2):
     return False
 
 
+def tracking_wanted(host, conf_path=CONF_PATH):
+    """What hand tracking's running hangs on, to compare across --now's restart: whether SteamVR
+    runs, HANDS_MODE, and whether the desktop is up."""
+    return {"steamvr": host.steamvr(), "mode": handsmode.mode_of(ft_conf.read(conf_path)),
+            "desktop": host.desktop()}
+
+
+def stays_stopped(was, now):
+    """Why hand tracking that ran before --now stopped it isn't started again: "" to start it.
+    WAS and NOW are tracking_wanted's, from before the stop and from just before the start. What
+    ended meanwhile would have stopped it had it still run, so starting it would undo that."""
+    if was["steamvr"] and not now["steamvr"]:
+        return "SteamVR stopped meanwhile, so it starts with SteamVR"
+    if now["mode"] == "off" and was["mode"] != "off":
+        return "it was turned off meanwhile"
+    if now["mode"] == "frametop" and was["desktop"] and not now["desktop"]:
+        return "the Frametop desktop closed meanwhile, so it starts with the desktop"
+    return ""
+
+
+def start_again(host, units, was, conf_path=CONF_PATH, ring=False):
+    """Start the tracking UNITS --now stopped, unless they should no longer run (stays_stopped).
+    With RING, ft-camd first and ft-hands once its ring is live. Then the input relay hears of it
+    (Host.enforce_pause). (why they stay stopped, what went wrong): both "" when they started."""
+    why = stays_stopped(was, tracking_wanted(host, conf_path))
+    if why:
+        return why, ""
+    if ring:
+        problem = host.start_tracking((CAMD_UNIT,))
+        if not problem:
+            wait_for_ring(host)
+            problem = host.start_tracking((HANDS_UNIT,))
+    else:
+        problem = host.start_tracking(units)
+    if not problem:
+        host.enforce_pause()
+    return "", problem
+
+
 def switch(on, host=None, conf_path=CONF_PATH, xr_path=XR_PATH):
     """Write the three settings for ON or off; a setting that already reads so is left as it is.
     The cameras go first (a file that doesn't read stops it there, with nothing changed). If
@@ -348,31 +410,32 @@ def switch(on, host=None, conf_path=CONF_PATH, xr_path=XR_PATH):
                 raise RateError(f"The settings are written, but ft-hands couldn't be restarted ({problem}): "
                                 "restart SteamVR to apply them")
         return said + " The cameras change when SteamVR next starts."
+    was = tracking_wanted(host, conf_path) if running else None
     if running:
         problem = host.stop_tracking(running)
         if problem:
             raise RateError(f"The settings are written, but hand tracking couldn't be stopped ({problem}): "
                             "restart SteamVR to apply them")
+    # Stopped here, and started again on every way out: an error or a signal on the way (the
+    # program's own handlers leave through here) mustn't leave hand tracking off.
+    pending = running
     try:
-        restarted, tracking_said = restart_tracking(host, old=old)
-    except RateError as e:
-        if running:
-            host.start_tracking(running)
-        raise RateError(f"The settings are written, but {e}") from None
-    if running:
-        if restarted and CAMD_UNIT in running and HANDS_UNIT in running:
-            problem = host.start_tracking((CAMD_UNIT,))
-            if problem:
-                raise RateError(f"The settings are written, but hand tracking couldn't be started ({problem}): "
-                                "restart SteamVR to apply them")
-            wait_for_ring(host)
-            problem = host.start_tracking((HANDS_UNIT,))
-        else:
-            problem = host.start_tracking(running)
+        try:
+            restarted, tracking_said = restart_tracking(host, old=old)
+        except RateError as e:
+            raise RateError(f"The settings are written, but {e}") from None
+        if not running:
+            return said + " " + tracking_said
+        both = CAMD_UNIT in running and HANDS_UNIT in running
+        why, problem = start_again(host, running, was, conf_path, ring=bool(restarted) and both)
+        pending = ()
         if problem:
             raise RateError(f"The settings are written, but hand tracking couldn't be started ({problem}): "
                             "restart SteamVR to apply them")
-    return said + " " + tracking_said
+        return said + " " + tracking_said + (f" Hand tracking stays stopped: {why}." if why else "")
+    finally:
+        if pending:
+            start_again(host, pending, was, conf_path)
 
 
 def main(argv, conf_path=CONF_PATH, xr_path=XR_PATH):
@@ -398,4 +461,8 @@ def main(argv, conf_path=CONF_PATH, xr_path=XR_PATH):
 
 
 if __name__ == "__main__":
+    # A signal while --now waits (Frametop Settings closing, a terminal hanging up) leaves through
+    # switch's finally, which starts hand tracking again. Nothing can be done about a SIGKILL.
+    for _sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(_sig, lambda n, _frame: sys.exit(128 + n))
     sys.exit(main(sys.argv[1:]))

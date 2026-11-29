@@ -263,6 +263,45 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
                          hid[0].n(), hid[0].q(.5), hid[0].q(.9), hid[1].q(.5), hid[1].q(.9), vis[0].n(), vis[0].q(.5), vis[0].q(.9),
                          vis[1].q(.5), vis[1].q(.9));
     }
+    // One view's distance comes from the hand's size in the image: how far the palm is from the
+    // reference in the frames one camera saw, and in the first ones after a view goes.
+    {
+        Stat one[2], first[2], two[2];   // [measured, published]
+        std::map<int, int> run;          // per hand: frames in a row in one view
+        for (const Sample &s : samples) {
+            int &r = run[s.id];
+            r = s.fit.valid && s.obs.nviews == 1 ? r + 1 : 0;
+            V3 ref[21];
+            if (!s.fit.valid || !ref_at(s.ref, s.obs.t_ns, ref)) continue;
+            const double e[2] = {norm(palm(s.obs.pts) - palm(ref)) * 1000, norm(palm(s.fit.pts) - palm(ref)) * 1000};
+            for (int v = 0; v < 2; ++v) {
+                (s.obs.nviews == 1 ? one : two)[v].add(e[v]);
+                if (r >= 1 && r <= 3) first[v].add(e[v]);
+            }
+        }
+        if (one[0].n())
+            std::fprintf(out,
+                         "    the palm in one view (%zu): measured %.1f / %.1f, published %.1f / %.1f; its first 3 frames (%zu): %.1f / %.1f, "
+                         "%.1f / %.1f; in two views: %.1f / %.1f, %.1f / %.1f\n",
+                         one[0].n(), one[0].q(.5), one[0].q(.9), one[1].q(.5), one[1].q(.9), first[0].n(), first[0].q(.5), first[0].q(.9),
+                         first[1].q(.5), first[1].q(.9), two[0].q(.5), two[0].q(.9), two[1].q(.5), two[1].q(.9));
+    }
+
+    // The fit's own call of which landmarks are hidden (trust.h), against the labels'.
+    {
+        long tp = 0, fp = 0, fn = 0, doubted = 0, n = 0;
+        for (const Sample &s : samples) {
+            if (!s.fit.valid || !s.has_hidden) continue;
+            for (int i = 1; i < 21; ++i) {
+                const bool ours = s.fit.hidden >> i & 1, theirs = s.hidden >> i & 1;
+                tp += ours && theirs, fp += ours && !theirs, fn += !ours && theirs, doubted += s.fit.doubted >> i & 1, ++n;
+            }
+        }
+        if (tp + fp)
+            std::fprintf(out, "occlusion: of the landmarks the fit calls hidden, %.0f%% are in the labels; of the labels', the fit calls %.0f%%; "
+                              "doubted for a jump: %.2f%% of landmarks\n",
+                         100.0 * tp / std::max(tp + fp, 1L), 100.0 * tp / std::max(tp + fn, 1L), 100.0 * doubted / std::max(n, 1L));
+    }
 
     // 2. Prediction: each predictor's pose for t + ahead against the reference then. The palm's
     // centre and the fingertips, over every sample and over the ones where the hand moves; at

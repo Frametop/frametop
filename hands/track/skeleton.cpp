@@ -1,6 +1,7 @@
 #include "skeleton.h"
 
 #include "handmodel.h"
+#include "trust.h"
 
 #include <algorithm>
 #include <chrono>
@@ -557,6 +558,22 @@ V3 Skeleton::elbow(V3 wrist, V3 mid_knuckle, int side, double forearm, V3 up) {
     return wrist + dir * F;
 }
 
+void Skeleton::expected(const Fit &f, const Shape &s, double dt, V3 out[21]) {
+    const double h = std::min(dt, 0.07);   // a frame or two: past that the speeds are stale
+    V3 Tc{};
+    for (int k : {0, 5, 9, 13, 17}) Tc = Tc + mirror(s.palm[k], f.side) * 0.2;
+    const Rot R = exp_rot(f.angvel * h) * f.Rf;
+    double q[kParams];
+    std::copy(f.qf, f.qf + kParams, q);
+    for (int c = 0; c < 5; ++c) {
+        int n;
+        const Dof *dofs = chain_dofs(c, &n);
+        for (int d = 0; d < n; ++d) q[kChainQ[c] + d] = std::clamp(q[kChainQ[c] + d] + f.dq[kChainQ[c] + d] * h, dofs[d].lo, dofs[d].hi);
+    }
+    Rot frames[21];
+    pose(s, f.side, R, f.cf + f.vel * h - R * Tc, q, out, frames);
+}
+
 void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, int nviews, double residual,
                       const double *res_pt, V3 eye, double scale, int64_t t_ns) {
     Obs o;
@@ -567,7 +584,18 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
     update(f, o);
 }
 
-void Skeleton::update(Fit &f, const Obs &o) {
+void Skeleton::update(Fit &f, const Obs &measured) {
+    Obs o = measured;
+    {
+        // one view's distance, held to the two views' it follows (monodepth.h)
+        const bool tracked = f.valid && o.t_ns > f.ns && o.t_ns - f.ns < 300'000'000;
+        V3 was{};
+        for (int k : kPalmIds) was = was + (f.raw[k] + f.vel * ((o.t_ns - f.ns) / 1e9)) * (1.0 / 6);
+        if (p_.mono_hold > 0 && o.nviews > 0)
+            hold_depth(f.mono, o.pts, o.nviews, o.cams[0], tracked ? &was : nullptr, (o.t_ns - f.ns) / 1e9, p_.mono_hold);
+        else
+            f.mono = {};
+    }
     const V3 *pts = o.pts;
     const double *res_pt = o.res_pt;
     const bool right = o.right != 0;
@@ -598,6 +626,19 @@ void Skeleton::update(Fit &f, const Obs &o) {
     if (continuing && f.side != model_side && (f.flipped || std::fabs(right_score - 0.5) < 0.25)) side = f.side;
     if (!continuing) f.votes = 0;
     Shape s = shape(side, scale);
+    // what to believe of the measurement, from where the hand was a frame ago
+    Trust trust;
+    const Doubt doubt{p_.doubt_hidden, p_.doubt_collided, p_.doubt_depth};
+    if (continuing && f.side == side) {
+        V3 exp_pts[21];
+        const double dt = (t_ns - f.ns) / 1e9;
+        expected(f, s, dt, exp_pts);
+        trust = judge(o, exp_pts, f.radius, f.doubt_s, dt, doubt);
+        for (int i = 0; i < 21; ++i) sl[i] = std::hypot(sl[i], trust.grow_l[i]), sd[i] = std::hypot(sd[i], trust.grow_d[i]);
+    } else {
+        std::fill(f.doubt_s, f.doubt_s + 21, 0.0);
+    }
+    f.hidden = trust.hidden, f.hidden_all = trust.hidden_all, f.doubted = trust.doubted;
     Rot R;
     V3 t;
     double q[kParams] = {}, rms = 0;
@@ -671,6 +712,7 @@ void Skeleton::update(Fit &f, const Obs &o) {
     }
 
     // filter the pose: the palm centre, the palm's rotation, each chain's angles
+    const double *trust_chain = trust.chain;
     V3 Tc{};
     for (int k : {0, 5, 9, 13, 17}) Tc = Tc + mirror(s.palm[k], side) * 0.2;
     const V3 c = R * Tc + t;
@@ -691,7 +733,7 @@ void Skeleton::update(Fit &f, const Obs &o) {
             const int a = kChainQ[ch], b = ch + 1 < 5 ? kChainQ[ch + 1] : kAngles;
             // a chain that fits its landmarks badly this frame is mostly a misplaced landmark (a
             // finger hidden behind another): it moves the filter, and its speed, less
-            const double trust = std::min(1.0, std::pow(p_.glitch / std::max(crms[ch], 1e-6), 2));
+            const double trust = std::min(1.0, std::pow(p_.glitch / std::max(crms[ch], 1e-6), 2)) * trust_chain[ch];
             double speed = 0;
             for (int d = a; d < b; ++d) {
                 f.dq[d] += trust * ad * ((q[d] - f.qf[d]) / dt - f.dq[d]);

@@ -13,6 +13,7 @@
 #pragma once
 
 #include "geom.h"
+#include "monodepth.h"
 
 #include <string>
 
@@ -93,6 +94,10 @@ struct Fit {
     double q[kParams]{};       // angles (rad), then each chain base's offset (m)
     double rms = 0;           // fitted landmarks against measured, m (all 21)
     double chain_rms[5]{};    // each chain's (thumb, index, ...: its base and 3 landmarks)
+    // what the fit made of the measurement (trust.h): bit per landmark
+    uint32_t hidden = 0, hidden_all = 0, doubted = 0;
+    double doubt_s[21]{};     // how long each landmark has been doubted for a jump, s
+    MonoDepth mono;           // one view's distance, held to the two views' it followed
     double us = 0;            // fit time, microseconds
     bool flipped = false;     // fitted as the other side than the model's call (it fitted much better)
     int votes = 0;            // frames in a row the other side fitted much better
@@ -122,6 +127,16 @@ struct Params {
     double depth_ratio = 3.5;                // stereo: how much less sure depth is than across the view
     double limits = 1;                       // scales the joint limits (for tests: 10 is about none)
     double forearm_ratio = 2.8;              // forearm / palm length (notes/forearm.md)
+    // One view's distance is held to the two views' it follows, and let go over this many
+    // seconds (monodepth.h). 0: taken as measured.
+    double mono_hold = 3;
+    // How much a landmark that is hidden from a camera, inside another finger or stepped in depth
+    // is doubted (trust.h), 0 (not at all) to 1. On the lit and probe-moves recordings
+    // (ft-fitreplay --glitch) doubting the last two cut what an injected finger-on-its-neighbour
+    // and fingertip depth error left in the pose from 15-19 and 6-10 mm to 7 and 3-4 mm, with the
+    // pose as near the labels as before; doubting hidden landmarks too put the ones the labels
+    // call hidden 1-2 mm further from the labels, so that stays off and only marks them (Fit::hidden).
+    double doubt_hidden = 0, doubt_collided = 1, doubt_depth = 1;
 };
 
 // Sets a setting by its name (ft-handreplay's and ft-fitreplay's --skel NAME=VALUE). False: no such name.
@@ -131,7 +146,8 @@ inline bool set_param(Params &p, const std::string &name, double v) {
               : name == "ang_min" ? &p.ang_min : name == "ang_beta" ? &p.ang_beta
               : name == "d_cutoff" ? &p.d_cutoff : name == "limits" ? &p.limits
               : name == "depth_ratio" ? &p.depth_ratio : name == "glitch" ? &p.glitch
-              : name == "warm" ? &p.warm : nullptr;
+              : name == "warm" ? &p.warm : name == "mono_hold" ? &p.mono_hold : name == "doubt_hidden" ? &p.doubt_hidden
+              : name == "doubt_collided" ? &p.doubt_collided : name == "doubt_depth" ? &p.doubt_depth : nullptr;
     if (name == "iterations") p.iterations = int(v);
     else if (f && v == v) *f = v;
     else return false;
@@ -142,7 +158,7 @@ class Skeleton {
 public:
     explicit Skeleton(const Params &p = {}) : p_(p) {}
     // After the tracker's 3D: fits this frame's measurement and filters the pose.
-    void update(Fit &f, const Obs &o);
+    void update(Fit &f, const Obs &measured);
     // The same from loose values (the tests, and callers with no camera centres): res_pt may be
     // null (every landmark gets residual), and the one camera is at eye.
     void update(Fit &f, const V3 pts[21], bool right, double right_score, int nviews, double residual,
@@ -174,6 +190,8 @@ private:
     Params p_;
     Calibration cal_[2];   // left, right
     V3 up_{0, 1, 0};
+    // Where a tracked hand's filtered pose should be dt s on: its speeds carried on.
+    static void expected(const Fit &f, const Shape &s, double dt, V3 out[21]);
 };
 
 }  // namespace skel

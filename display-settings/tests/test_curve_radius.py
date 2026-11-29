@@ -14,6 +14,7 @@ from pathlib import Path
 os.environ["HOME"] = tempfile.mkdtemp(prefix="ft-display-settings-curve-")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ft_display_settings as fds  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 
@@ -91,6 +92,18 @@ class CurveRadius(unittest.TestCase):
         text = (Path(fds.HERE) / "DisplayPages.qml").read_text()
         self.assertIn("backend.setCurveRadius(card.modelData.index, value)", text)
         self.assertIn("backend.setCurveRadius(card.modelData.index, checked ? ownRadius.value : 0)", text)
+
+    def test_the_screens_page_loads_with_it(self):
+        from test_grab_bar import page_errors
+        self.b.setCurveRadius(0, 1.5)   # (one screen's own, one automatic: both states of the row)
+        errors = page_errors(self.b, "screens", "DisplayPages.qml")
+        if errors is None:
+            self.skipTest("Frametop Settings didn't load here (no Kirigami?)")
+        lines = (Path(fds.HERE) / "DisplayPages.qml").read_text().split("\n")
+        first = next(i for i, t in enumerate(lines) if 'label: "Curve radius:"' in t) - 2
+        last = next(i for i in range(first, len(lines)) if "Automatic: your distance" in lines[i]) + 2
+        mine = [e for e in errors if any(f"DisplayPages.qml:{n}:" in e for n in range(first, last + 1))]
+        self.assertEqual(mine, [])
 
 
 if __name__ == "__main__":

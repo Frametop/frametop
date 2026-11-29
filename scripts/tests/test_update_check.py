@@ -394,5 +394,34 @@ class EyeRate(unittest.TestCase):
         self.assertIn(self.SETTING + " is off", detail)
 
 
+class RemotePlay(unittest.TestCase):
+    """Steam's Remote Play client keeps the program name ft-screens knows it by (screens/pcstream.h)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def test_the_client_there_is_ok(self):
+        with tempfile.TemporaryDirectory() as steam:
+            os.makedirs(os.path.join(steam, "steamrtarm64"))
+            Path(steam, "steamrtarm64/streaming_client").write_bytes(b"")
+            self.assertEqual(self.m.remote_play_verdict(steam)[0], "ok")
+
+    def test_the_client_renamed_warns(self):
+        with tempfile.TemporaryDirectory() as steam:
+            os.makedirs(os.path.join(steam, "steamrtarm64"))
+            state, detail = self.m.remote_play_verdict(steam)
+            self.assertEqual(state, "warn")
+            self.assertIn("kRemotePlayKey", detail)
+
+    def test_no_steam_folder_skips(self):
+        with tempfile.TemporaryDirectory() as steam:
+            self.assertEqual(self.m.remote_play_verdict(os.path.join(steam, "none"))[0], "skip")
+
+    def test_the_key_names_that_program(self):
+        text = (ROOT / "screens/pcstream.h").read_text()
+        self.assertIn('kRemotePlayKey = "system.generated.streaming_client"', text)
+
+
 if __name__ == "__main__":
     unittest.main()

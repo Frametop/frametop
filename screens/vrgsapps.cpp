@@ -271,8 +271,9 @@ void GsResize(int index, int w, int h) {
     if (g_gsControl) g_gsControl->Resize(index, w, h);
 }
 
-// GSAPP_PANELS: off, every window back to gamescope's own panel (keys and buttons held let go of).
-void GsSwitch(bool on) {
+// GSAPP_PANELS, unless a PC streams (vrpcstream.cpp): off, every window back to gamescope's own
+// panel (keys and buttons held let go of).
+void GsSwitch(bool on, const char *why) {
     if (on == g_gsOn) return;
     g_gsOn = on;
     if (!g_gsLink) {
@@ -280,7 +281,7 @@ void GsSwitch(bool on) {
         g_gsLink = std::make_unique<gsforward::AsyncLink>(gsforward::AppDisplays, true);
         g_gsControl = std::make_unique<gsapps::Control>(*g_gsLink, g_gsPanels);
     }
-    if (!on) g_gsControl->Off(), g_gsTheater.Clear(), std::printf("gamescope apps: off (GSAPP_PANELS)\n");
+    if (!on) g_gsControl->Off(), g_gsTheater.Clear(), std::printf("gamescope apps: off (%s)\n", why);
     g_gsLink->SetOn(on);   // (off: closed after the untags)
 }
 

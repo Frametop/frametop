@@ -441,9 +441,9 @@ void Apply(const char *why) {
 }
 }  // namespace
 
-// STEAM_DASH_PANEL: on, Steam's windows become ours when they map (or now, if they are); off,
-// they're Steam's again.
-void SteamDashSwitch(bool on) {
+// STEAM_DASH_PANEL, unless a PC streams (vrpcstream.cpp): on, Steam's windows become ours when they
+// map (or now, if they are); off, they're Steam's again.
+void SteamDashSwitch(bool on, const char *why) {
     static bool swept = false;   // (at start, switched on or not)
     if (!swept) {
         swept = true, steamhit::Sweep();
@@ -453,7 +453,7 @@ void SteamDashSwitch(bool on) {
         Watch();
     }
     g_on = on;
-    Apply("STEAM_DASH_PANEL");
+    Apply(why);
 }
 
 void SteamDashTheater(bool on) {

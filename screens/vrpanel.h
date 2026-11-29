@@ -529,7 +529,7 @@ void GsGeometry(Screen &s, int index, const gsforward::Window &w);
 void GsStep();
 void GsPanelEvents(Screen &s, int index);
 void GsResize(int index, int w, int h);
-void GsSwitch(bool on);
+void GsSwitch(bool on, const char *why);   // (why: the setting, or the stream that holds it off)
 void GsShutdown();
 bool GsTyping();
 int GsTypingPanel();   // (the app panel with the typing, -1: none)
@@ -549,12 +549,21 @@ int SteamDashIndex();   // Steam's window's panel index while Steam's windows ar
 int GluedPx(int index);
 void SteamDashStep();
 void SteamDashEvents(Screen &s, int index);
-void SteamDashSwitch(bool on);
+void SteamDashSwitch(bool on, const char *why);
 // Steam's page in SteamVR's theater or not (ft-dashpatch's "steamvrmode", its fourth number).
 void SteamDashTheater(bool on);
 void SteamDashToTheater();   // Steam's page into SteamVR's theater (its tile's grab bar menu)
 bool SteamDashInTheater();   // SteamVR's theater shows Steam's page (the tiles hide then)
 void SteamDashShutdown();
+
+// ---------------------------------------------------------------- vrpcstream.cpp's
+
+// gamescope's windows as panels of ours: each setting as read, held off while a PC streams through
+// Steam (pcstream.h). They switch GsSwitch and SteamDashSwitch; nothing else does.
+void ForwardApps(bool on);    // GSAPP_PANELS
+void ForwardSteam(bool on);   // STEAM_DASH_PANEL
+void PcStreamStep(bool linkIsScene);   // twice a second: a stream begun or ended (linkIsScene: Steam Link's client)
+const char *PcStreamName();   // what streams, for the readout ("none")
 
 // ---------------------------------------------------------------- vr.cpp's, for the bar's menu
 

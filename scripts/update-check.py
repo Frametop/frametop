@@ -92,7 +92,10 @@ PACKAGES = {
                            "input/steamactions.py finds such a game by Steam's libraryfolders.vdf, its "
                            "appmanifest and the game's controller_config/game_actions file), and both grips "
                            "squeezed bring the lasers back within a second (SteamVR's "
-                           "inputFocusStore.ForceActivateLaserMouse, LASER there; screens/padmode.h)",
+                           "inputFocusStore.ForceActivateLaserMouse, LASER there; screens/padmode.h); "
+                           "a Remote Play stream from a PC, and a PC's SteamVR over Steam Link: screens.log says "
+                           "\"PC stream: ...\" as each starts and ends, and meanwhile dashboard apps and Steam's "
+                           "windows are gamescope's and Steam's own panels (screens/pcstream.h)",
     "kwin": "clicks near the far edge of a screen whose scale isn't 1, and that screen still has "
             "its scale a minute after the desktop starts (KWin's support information shows it; "
             "kscreen-doctor shows 1 from 6.6); every screen comes back "
@@ -673,6 +676,20 @@ def check_root_files():
                    f"reinstall with {install}, which keeps it")
         else:
             report("ok", label, "installed, and kept through SteamOS updates")
+
+
+def remote_play_verdict(steam):
+    """ft-screens knows a Remote Play stream by the name SteamVR gives Steam's client for it,
+    system.generated.streaming_client, which is its program's (screens/pcstream.h). A Steam client
+    update that renames the program leaves gamescope's and Steam's windows Frametop's panels during
+    a stream. Steam updates itself, so this isn't only a SteamOS update's."""
+    if not os.path.isdir(steam):
+        return "skip", f"no Steam folder at {steam}"
+    if os.path.exists(os.path.join(steam, "steamrtarm64/streaming_client")):
+        return "ok", "Steam's Remote Play client is still steamrtarm64/streaming_client"
+    return "warn", ("Steam has no steamrtarm64/streaming_client: its Remote Play client has another name now, so "
+                    "during a Remote Play stream dashboard apps and Steam's windows stay Frametop's panels; find "
+                    "its new app key in vrserver.txt and update kRemotePlayKey in screens/pcstream.h")
 
 
 CHAPERONE = os.path.join(HOME, ".config/openvr/config/chaperone_info.vrchap")
@@ -1322,6 +1339,8 @@ def main():
     check_root_files()
     check_npu()
     check_chaperone()
+    state, detail = remote_play_verdict(os.path.join(HOME, ".steam/steam"))
+    report(state, "Remote Play streams", detail)
     steamvr_up = run("pgrep", "-x", "vrserver")[0] == 0
     if not steamvr_up:
         report("skip", "SteamVR checks", "SteamVR isn't running")

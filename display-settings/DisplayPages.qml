@@ -1231,6 +1231,7 @@ Item {
                         checked: backend.dashTiles.steamWindows
                         onToggled: backend.dashTiles.setSteamWindows(checked)
                     }
+                    Ft.Hint { text: "Both pause while a PC streams through Steam (Remote Play, or SteamVR over Steam Link): the windows are Steam's own until the stream ends." }
                     Controls.Switch {
                         Kirigami.FormData.label: "Align with Steam bar:"
                         text: "Place the center tile right above Steam's dashboard bar"

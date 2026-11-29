@@ -82,8 +82,9 @@ inline std::vector<Row> Main(const Kind &k) {
     r.push_back({Item::Curve}), r.push_back({Item::Rotate});
     if (k.floating) r.push_back({Item::Dock}), r.push_back({Item::Close});
     // (user, 2026-11-29: "if the user selectes curve on the display it should display the curve radius
-    // as a slider on the menu and hide it when curve is not selected"; a display's: the layout keeps it)
-    if (k.curved && LayoutRows(k)) r.push_back({Item::CurveRadius}), r.push_back({Item::CurveAuto});
+    // as a slider on the menu and hide it when curve is not selected"; any panel's, an app window's too:
+    // the first one hid it there, and Curved "closed the menu and re-opening it doesn't show the slider")
+    if (k.curved) r.push_back({Item::CurveRadius}), r.push_back({Item::CurveAuto});
     r.push_back({Item::Placement});
     if (k.scales) r.push_back({Item::Scale});
     if (k.theater) r.push_back({Item::Theater});
@@ -194,10 +195,10 @@ inline bool RuleAbove(const std::vector<Row> &rows, size_t at) {
 // A slider row (drawn taller, with a track: menulayout.h, barmenuart.h): a press on it sets its value at
 // the point pressed and a drag follows; the menu stays open.
 inline bool Slider(Item i) { return i == Item::CurveRadius; }
-// These rows change what the menu shows and leave it open: the radius's rows, and Curved on a display
+// These rows change what the menu shows and leave it open: the radius's rows, and Curved on a panel
 // that isn't a tile (its radius rows come or go under it; a tile's curve is the grid's).
 inline bool StaysOpen(Item i, const Kind &k) {
-    return Slider(i) || i == Item::CurveAuto || (i == Item::Curve && LayoutRows(k) && !k.centres);
+    return Slider(i) || i == Item::CurveAuto || (i == Item::Curve && !k.centres);
 }
 
 // The slider's ends, as Frametop Settings' Curve radius has them (0.3 to 10 m), on a log scale: the

@@ -376,7 +376,7 @@ main() {
   [ "$from_installer" = 1 ] || run rm -rf "$HOME/.cache/frametop-installer"
 
   local settings=("$HOME"/.config/frametop.conf* "$HOME"/.config/frametop-*.json* "$HOME/.config/frametop-tiles.txt" "$HOME"/.config/frametop-palm.txt* "$HOME/.config/frametop-remote"
-                  "$HOME"/.config/frametop-bars.txt* "$HOME"/.config/frametop-sizelock.txt*
+                  "$HOME"/.config/frametop-bars.txt* "$HOME"/.config/frametop-sizelock.txt* "$HOME"/.config/frametop-curveradius.txt*
                   "$HOME/.config/frametop-keyboard" "$HOME/.config/frametop" "$HOME/.local/state/frametop" "$HOME/.local/share/frametop-stream"
                   "$HOME/.local/state/frametop-trial" "$HOME/.local/share/frametop/wallpaper")
   local kept=()

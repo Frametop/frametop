@@ -463,6 +463,15 @@ void SizeLockGone(int i);
 bool SetSizeLock(int i, bool on, const char *by);   // false: no such panel
 void QuietResizeHandle(Screen &s);   // a locked panel's resize handle: hidden, with nothing to aim at
 
+// ---------------------------------------------------------------- vrcurveradius.cpp's
+
+// Each panel's curve radius set by hand, kept: the layout's (a desktop screen, a remote display), or
+// remembered by its key (TileKnown's) in ~/.config/frametop-curveradius.txt (an app's or a game's panel).
+void LoadCurveRadii();
+void CurveRadiusKnown(int i, const std::string &key);   // its key now: its remembered radius, if any
+void CurveRadiusGone(int i);
+void KeepCurveRadius(int i);   // the radius it has now (Screen::curveSet), kept
+
 // ---------------------------------------------------------------- vrlayoutgrab.cpp's
 
 void LayoutGrabStart(Screen &s, int index, vr::TrackedDeviceIndex_t dev);   // Move All Windows held from panel `index`

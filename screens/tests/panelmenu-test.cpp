@@ -54,15 +54,20 @@ int main() {
         check("a curved display: the radius slider and Automatic Radius, right under the tiles",
               c.size() == d.size() + 2 && c[2].item == Item::CurveRadius && c[3].item == Item::CurveAuto && c[4].item == Item::Placement);
         check("...a rule between them and the rest", panelmenu::RuleAbove(c, 4) && !panelmenu::RuleAbove(c, 3) && !panelmenu::RuleAbove(d, 2));
-        check("a curved floating window: none (the layout keeps a display's)", !has(panelmenu::Main(curvedWindow), Item::CurveRadius));
+        {   // (an app window too: the first slider was a display's only, and Curved there closed the menu)
+            const auto w = panelmenu::Main(curvedWindow);
+            check("a curved floating window: the same rows, under its four tiles",
+                  w.size() == f.size() + 2 && w[4].item == Item::CurveRadius && w[5].item == Item::CurveAuto && panelmenu::RuleAbove(w, 6));
+        }
         check("the slider is a slider, Automatic a toggle; neither opens a page or is held",
               panelmenu::Slider(Item::CurveRadius) && !panelmenu::Slider(Item::CurveAuto) && panelmenu::Toggle(Item::CurveAuto) &&
                   !panelmenu::Toggle(Item::CurveRadius) && !panelmenu::Opens(Item::CurveRadius) && !panelmenu::Held(Item::CurveRadius) &&
                   !panelmenu::Tile(Item::CurveRadius) && panelmenu::Label({Item::CurveRadius}) == "Curve Radius");
         check("they leave the menu open, and so does Curved on a display", panelmenu::StaysOpen(Item::CurveRadius, curved) &&
-              panelmenu::StaysOpen(Item::CurveAuto, curved) && panelmenu::StaysOpen(Item::Curve, desktop) && panelmenu::StaysOpen(Item::Curve, curved));
-        check("Curved on a window or a tile closes it as before, and so does every other row",
-              !panelmenu::StaysOpen(Item::Curve, floating) && !panelmenu::StaysOpen(Item::Curve, curvedTile) &&
+              panelmenu::StaysOpen(Item::CurveAuto, curved) && panelmenu::StaysOpen(Item::Curve, desktop) && panelmenu::StaysOpen(Item::Curve, curved) &&
+              panelmenu::StaysOpen(Item::Curve, floating) && panelmenu::StaysOpen(Item::Curve, curvedWindow));
+        check("Curved on a tile closes it as before, and so does every other row",
+              !panelmenu::StaysOpen(Item::Curve, curvedTile) &&
                   !panelmenu::StaysOpen(Item::LockSize, desktop) && !panelmenu::StaysOpen(Item::Placement, desktop));
         check("the track's ends are 0.3 and 10 m", panelmenu::RadiusAt(0) == 0.3 && panelmenu::RadiusAt(1) == 10 &&
               panelmenu::RadiusAt(-1) == 0.3 && panelmenu::RadiusAt(2) == 10);

@@ -5977,6 +5977,7 @@ bool ft_vr_init(void) {
     LoadTileMemory();
     LoadBarSides();
     LoadSizeLocks();
+    LoadCurveRadii();
     // the gamescope apps as panels of ours, and Steam's dashboard window as one (Display Settings); never
     // for Quick Access alone, with no desktop to put them on: they stay gamescope's and Steam's own.
     // Nor while a PC streams through Steam (vrpcstream.cpp): asked first, so a stream already running

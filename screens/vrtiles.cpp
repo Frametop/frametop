@@ -522,6 +522,7 @@ void TileKnown(int i, const std::string &key, bool floated) {
     g_tileKey[i] = k;
     BarSideKnown(i, k);   // (its bar's edge is remembered by the same key)
     SizeLockKnown(i, k);  // (and whether its size is locked)
+    CurveRadiusKnown(i, k);   // (and an app window's curve radius set by hand)
     if (g_tileMemory.Used(k)) SaveTileMemory();   // (its use kept over a restart: the last to go when it's full)
     const std::string line = g_tileMemory.Get(k);
     switch (dashtiles::TileWhenKnown(k, line, g_newWindowsTiled, floated)) {
@@ -557,6 +558,7 @@ void SetTileLookFocus(bool on) { g_tileLook = on; }
 void TileGone(int i) {
     BarSideGone(i);
     SizeLockGone(i);
+    CurveRadiusGone(i);
     g_tileArcOn.erase(i);
     const auto k = g_tileKey.find(i);
     const std::string key = k != g_tileKey.end() ? k->second : "";

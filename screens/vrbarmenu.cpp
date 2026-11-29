@@ -98,18 +98,10 @@ void UpdateHandsOff() {
                     there ? it->second.heightMetres() / 2 : 0, NowMs(), there);
 }
 
-// The panel's curve radius as it is now kept by the layout, for this display and the profiles saved after.
-void KeepRadius(const Screen &s, int i) {
-    char m[16];
-    std::snprintf(m, sizeof m, "%.3f", s.curveSet);
-    RunLayout({"curve-radius", std::to_string(i + 1), m});
-    std::printf("screen %d: curve radius %s, kept\n", i + 1, s.curveSet > 0 ? m : "automatic");
-}
-
 // The slider let go (or its menu closing under it): the radius it was dragged to is kept.
 void EndSlide() {
     const auto it = g_screens.find(g_menu.panel);
-    if (g_menu.slid && it != g_screens.end()) KeepRadius(it->second, g_menu.panel);
+    if (g_menu.slid && it != g_screens.end()) KeepCurveRadius(g_menu.panel);   // (vrcurveradius.cpp)
     g_menu.sliding = kNone, g_menu.slid = false;
 }
 
@@ -301,7 +293,7 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
             // by hand at the radius it has now, or automatic again (its distance from the head)
             SetCurveRadius(s, s.curveSet > 0 ? 0 : s.curve);
             g_menu.usedMs = NowMs();
-            return KeepRadius(s, i);
+            return KeepCurveRadius(i);
         case Item::Curve:
             if (!panelmenu::StaysOpen(r.item, KindOf(s, i))) break;
             ToggleCurve(s);

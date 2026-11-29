@@ -140,7 +140,7 @@ show() {
   # (not frametop-float.json or frametop-frunner.json: they name the web apps and sites used; the
   # input relay's command: actions are hidden by the mask, and the user's own commands go in by name)
   for f in frametop-input.json frametop-layout.json frametop-voice.json frametop-palm.txt frametop-tiles.txt \
-    frametop-bars.txt frametop-sizelock.txt; do
+    frametop-bars.txt frametop-sizelock.txt frametop-curveradius.txt; do
     show "$HOME/.config/$f" 20000
   done
   f=$HOME/.config/frametop-commands.json

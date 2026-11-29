@@ -3,6 +3,7 @@
 #include "handcut.h"
 
 #include "../conf/ft_conf.h"
+#include "../hands/include/fh_predict.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,8 +23,9 @@ constexpr int64_t kStaleNs = 300'000'000;      // hands older than this are gone
 constexpr int64_t kHistoryNs = 1'000'000'000;
 constexpr double kNear = 0.12;   // metres: nothing closer to an eye than this is cut
 constexpr double kMaxSpeed = 2.5;     // m/s: faster is a tracking jump, not a hand
-constexpr double kStillSpeed = 0.05;  // m/s: below this, a hand's velocity is noise
-constexpr double kMaxAhead = 0.12;    // s: never predict further than this
+// How far ahead a hand is moved, and how its velocity is believed: the prediction every reader of
+// the hands file shares (hands/include/fh_predict.h), as it comes.
+const fhpredict::Params kPredict;
 constexpr double kPalmLen = 0.0815;   // wrist to middle knuckle of the skeleton's average hand
 
 void Apply(const Mat &m, const float p[3], float out[3]) {
@@ -236,7 +238,7 @@ void Hands::Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_ges
         if (m.ns && dt > 0.005 && dt < 0.2) {
             double speed = 0;
             for (int i = 0; i < 3; ++i) {
-                m.v[i] += 0.5 * ((palm[i] - m.palm[i]) / dt - m.v[i]);
+                m.v[i] += fhpredict::Blend(dt) * ((palm[i] - m.palm[i]) / dt - m.v[i]);   // as ft-hands follows its own
                 speed += m.v[i] * m.v[i];
             }
             speed = std::sqrt(speed);
@@ -315,18 +317,17 @@ void Hands::Advance(int64_t nowNs) {
         base_.clear(), owner_.clear(), seen_.clear();
         for (Gesture *g : {&pinch_[0], &pinch_[1], &grip_[0], &grip_[1]}) g->down = g->tracked = false;   // ft-hands stopped
     }
-    // move each hand ahead to when this frame will be on the displays; a slow hand's
-    // velocity is mostly tracking noise, so it fades out below kStillSpeed
-    const double ahead = std::clamp((nowNs + leadNs_ - captureNs_) / 1e9, 0.0, kMaxAhead);
-    auto gain = [](const float v[3]) {
-        const double speed = std::sqrt(double(v[0]) * v[0] + double(v[1]) * v[1] + double(v[2]) * v[2]);
-        return std::clamp((speed - kStillSpeed) / kStillSpeed, 0.0, 1.0);
+    // move each hand ahead to when this frame will be on the displays: by so many seconds of its
+    // palm's velocity (a slow hand's is mostly tracking noise and fades out; a fast one's dies away)
+    const double ahead = (nowNs + leadNs_ - captureNs_) / 1e9;
+    auto carry = [ahead](const float v[3]) {
+        return fhpredict::Carry(std::sqrt(double(v[0]) * v[0] + double(v[1]) * v[1] + double(v[2]) * v[2]), ahead, kPredict);
     };
     shown_ = seen_;
     world_ = base_;
     if (predict_) {
         for (Hand &h : shown_) {
-            const double k = gain(h.v) * ahead;
+            const double k = carry(h.v);
             auto move = [&](float p[3]) {
                 for (int i = 0; i < 3; ++i) p[i] += float(h.v[i] * k);
             };
@@ -336,7 +337,7 @@ void Hands::Advance(int64_t nowNs) {
         for (size_t k = 0; k < world_.size(); ++k) {
             if (owner_[k] < 0) continue;
             const Hand &h = seen_[owner_[k]];
-            const double a = gain(h.v) * ahead;
+            const double a = carry(h.v);
             for (int i = 0; i < 3; ++i) world_[k].a[i] += float(h.v[i] * a), world_[k].b[i] += float(h.v[i] * a);
         }
     }
@@ -372,14 +373,13 @@ void Hands::Advance(int64_t nowNs) {
 
 void Hands::Points(int64_t nowNs, bool predict, double leadMs, std::vector<HandPoints> &out) const {
     out.clear();
-    const double ahead = std::clamp((nowNs + leadMs * 1e6 - captureNs_) / 1e9, 0.0, kMaxAhead);
+    const double ahead = (nowNs + leadMs * 1e6 - captureNs_) / 1e9;
     for (const Hand &h : seen_) {
         HandPoints hp{h.id, h.right, {}};
         std::memcpy(hp.p, h.p, sizeof hp.p);
-        const double speed = h.speed();
-        const double gain = predict ? std::clamp((speed - kStillSpeed) / kStillSpeed, 0.0, 1.0) : 0.0;   // as Advance
+        const double k = predict ? fhpredict::Carry(h.speed(), ahead, kPredict) : 0.0;   // as Advance
         for (auto &p : hp.p)
-            for (int i = 0; i < 3; ++i) p[i] += float(h.v[i] * gain * ahead);
+            for (int i = 0; i < 3; ++i) p[i] += float(h.v[i] * k);
         out.push_back(hp);
     }
 }

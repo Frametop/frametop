@@ -731,7 +731,12 @@ void Skeleton::update(Fit &f, const Obs &measured) {
     for (int k : {0, 5, 9, 13, 17}) Tc = Tc + mirror(s.palm[k], side) * 0.2;
     const V3 c = R * Tc + t;
     const double dt = continuing ? (t_ns - f.ns) / 1e9 : 0;
-    if (!continuing || f.side != side || dt <= 0) {
+    const bool restart = !continuing || f.side != side || dt <= 0;
+    const V3 c_was = f.cf;
+    const Rot R_was = f.Rf;
+    double q_was[kAngles];
+    std::copy(f.qf, f.qf + kAngles, q_was);
+    if (restart) {
         f.Rf = R, f.cf = c, f.vel = f.angvel = {0, 0, 0};
         std::copy(q, q + kParams, f.qf);
         std::fill(f.dq, f.dq + kParams, 0.0);
@@ -770,6 +775,8 @@ void Skeleton::update(Fit &f, const Obs &measured) {
     const double k = norm(s.palm[9]) / 0.0815;
     for (int i = 0; i < 21; ++i) f.radius[i] = k * (i == 0 ? 0.020 : i == 1 || i % 4 == 1 ? 0.012 : i <= 4 ? 0.0095 : 0.0085);
     f.spread = p_.separate > 0 ? separate(s, side, f.Rf, tf, f.qf, f.radius, p_.limits) : 0;
+    if (restart) f.fast = {};
+    else follow(f.fast, f.cf - c_was, log_rot(f.Rf * R_was.t()), q_was, f.qf, dt, p_.rate_tau);
     pose(s, side, f.Rf, tf, f.qf, f.pts, f.frames);
     std::copy(s.len, s.len + 20, f.len);
     f.elbow = elbow(tf, f.pts[9], side, p_.forearm_ratio * norm(s.palm[9]), up_);

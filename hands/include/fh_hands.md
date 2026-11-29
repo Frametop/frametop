@@ -29,8 +29,8 @@ Little-endian, natural alignment, no padding beyond what is listed. Offsets in b
 | Offset | Size | Field | |
 | --- | --- | --- | --- |
 | 0 | 8 | `magic` | `FHHANDS1` |
-| 8 | 4 | `version` | 3 (see "Versions") |
-| 12 | 4 | `size` | bytes of the structure the writer wrote: 4832 for version 3 |
+| 8 | 4 | `version` | 4 (see "Versions") |
+| 12 | 4 | `size` | bytes of the structure the writer wrote: 5152 for version 4 |
 | 16 | 8 | `seq` | the sequence lock |
 | 24 | 8 | `capture_ns` | `CLOCK_MONOTONIC` time the cameras took the frames these hands come from |
 | 32 | 8 | `publish_ns` | `CLOCK_MONOTONIC` time this publish was written |
@@ -41,6 +41,7 @@ Little-endian, natural alignment, no padding beyond what is listed. Offsets in b
 | 608 | 64 × 32 | `capsules[64]` | `fh_capsule_t`: segment ends `a`, `b`, radii `ra`, `rb` |
 | 2656 | 2 × 1024 | `fits[2]` | version 2: `fh_hand_fit_t`, the skeleton of `hands[k]` |
 | 4704 | 128 | `src` | version 3: `fh_hands_src_t`, the producer and the head pose |
+| 4832 | 2 × 160 | `motion[2]` | version 4: `fh_hand_motion_t`, how the skeleton `fits[k]` is moving and how far its joints were seen |
 
 A hand (`fh_hand_t`, 272 bytes): `id` (stays the same while the hand is tracked), `flags` (`FH_HAND_RIGHT` 1, else left; `FH_HAND_STEREO` 2, triangulated from two or more cameras), `confidence`, 4 reserved bytes, `pts[21][3]`, and `ncapsules`, this hand's share of `capsules[]` (they follow the previous hands').
 
@@ -58,6 +59,22 @@ The producer and head pose (`fh_hands_src_t`, 128 bytes):
 | 44 | 16 | `head_q[4]` | x, y, z, w |
 | 60 | 68 | reserved | zero |
 
+How a skeleton is moving (`fh_hand_motion_t`, 160 bytes; zero when `fits[k]` holds no skeleton):
+
+| Offset in `motion[k]` | Size | Field | |
+| --- | --- | --- | --- |
+| 0 | 4 | `id` | `fits[k].id` |
+| 4 | 4 | `flags` | `FH_MOTION_VALID` (1): the record holds this frame's values |
+| 8 | 12 | `vel[3]` | m/s, head frame: the palm centre's velocity, followed from the published pose with a 40 ms time constant |
+| 20 | 12 | `angvel[3]` | rad/s, head frame: the palm's angular velocity, likewise |
+| 32 | 104 | `angle_rate[26]` | rad/s: how fast `fits[k].angles` are changing, likewise, in the same order |
+| 136 | 4 | `hidden` | bit j: joint j was behind another finger or the palm from a camera that saw the hand |
+| 140 | 4 | `doubted` | bit j: joint j's measurement was doubted this frame, so the joint carried on from the frame before |
+| 144 | 4 | `views` | cameras the hand was measured in this frame |
+| 148 | 12 | reserved | zero |
+
+`vel` and `angvel` are the ones to predict with: `fits[k].vel_head` and `angvel_head` are the skeleton filter's own speeds, smoothed at 1.5 Hz, and trail a hand that starts or stops. All four include the head's own motion. `include/fh_predict.h` turns a skeleton and its motion into the pose a given time later.
+
 ## Units and frames
 
 - Lengths are metres, angles radians, times `CLOCK_MONOTONIC` nanoseconds.
@@ -73,6 +90,7 @@ The producer and head pose (`fh_hands_src_t`, 128 bytes):
 | 1 | 2656 | hands, landmarks, capsules |
 | 2 | 4704 | a skeleton per hand, after version 1 |
 | 3 | 4832 | the producer and the head pose, after version 2 |
+| 4 | 5152 | how each skeleton is moving and how far its joints were seen, after version 3 |
 
 The file only grows at the end; a field, once given a meaning, keeps it and its offset. So:
 
@@ -89,7 +107,7 @@ Only one program writes at a time. To take over from ft-hands:
 
 1. touch `/run/user/UID/frametop-hands/held` at least once a second for as long as it publishes, with its name as the file's content (for people reading the folder). ft-hands parks while the file is less than 3 s old: it stops tracking, writes no hands, and ends any gesture down, as lost. A producer that dies lets go by itself 3 s later. The one exception is a recording (`ft-hands --record`, or SIGUSR1 for a take): it never parks while it records, for `held` or anything else, so the take keeps every frame. It parks for `held` once the recording ends, after `--record-for` seconds at most (120 by default).
 2. wait about 0.6 s after the first touch, so ft-hands' last publish is over (it looks every 0.25 s, then finishes the frame it is on). Then check that `seq` has stopped moving. If it still moves, ft-hands is recording and still publishes: keep touching `held` and wait until it stops.
-3. open the existing file and write in place: map it, carry `seq` on from its value, and write the full version 3 structure. Never unlink, replace or truncate it; readers keep their mapping.
+3. open the existing file and write in place: map it, carry `seq` on from its value, and write the full structure of the version it stamps. Never unlink, replace or truncate it; readers keep their mapping.
 4. on exit, stop touching `held` (removing it is fine). ft-hands tracks again within a few frames of the file going stale and restamps the header as its own.
 
 The gestures file (`include/fh_gestures.md`) goes with it: a producer that writes hands but not gestures leaves the gestures file as ft-hands left it, with nothing down. While ft-hands is parked for `held`, ft-camd keeps filling the ring (`camd/fhring.md`), so the other producer can track from it.

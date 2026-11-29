@@ -85,8 +85,8 @@ struct Predictor {
 // No prediction: the published pose as it is.
 inline void predict_hold(const Sample &s, double, V3 out[21]) { std::copy(s.fit.pts, s.fit.pts + 21, out); }
 
-// The drawn hands' prediction before fh_predict.h (screens/handcut.cpp): every joint moved by the
-// palm's velocity, fading out under 5-10 cm/s.
+// Every joint moved by the skeleton filter's own palm velocity (Fit::vel, smoothed at 1.5 Hz),
+// fading out under 5-10 cm/s: what a reader of the hands file's version 2 can do.
 inline void predict_palm(const Sample &s, double ahead, V3 out[21]) {
     const double gain = std::clamp((norm(s.fit.vel) - 0.05) / 0.05, 0.0, 1.0);
     for (int i = 0; i < 21; ++i) out[i] = s.fit.pts[i] + s.fit.vel * (gain * std::min(ahead, 0.12));
@@ -307,13 +307,19 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
     // centre and the fingertips, over every sample and over the ones where the hand moves; at
     // rest, how much the predicted index tip jumps from one frame to the next.
     std::fprintf(out, "predicted ahead against the reference then, mm (median / p90): palm, fingertips; moving: palm, fingertips; "
-                      "at rest: the index tip's step rms\n");
+                      "at rest: the index tip's step rms; moving, the reference's motion left unpredicted: the palm's, the fingertips' against the palm; moving slowly: how rough the index tip's path is, rms\n");
     for (const double ahead_ms : {0.0, 30.0, 60.0, 100.0}) {
         const int64_t ahead_ns = int64_t(ahead_ms * 1e6);
         for (const Predictor &p : predictors) {
             if (ahead_ms == 0 && p.fn != predict_hold) continue;
-            Stat pe, te, pm, tm, step;
+            Stat pe, te, pm, tm, step, left_palm, left_fingers, rough;
             std::map<int, std::pair<int64_t, V3>> last;   // per hand id: the last resting prediction
+            struct Slow {
+                int64_t t = 0;
+                int n = 0;
+                V3 a{}, b{};   // the index tip's last two predictions
+            };
+            std::map<int, Slow> slow;   // per hand id, while it moves slowly
             for (const Sample &s : samples) {
                 if (!s.fit.valid) continue;
                 V3 pred[21];
@@ -326,16 +332,39 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
                 } else {
                     last.erase(s.id);
                 }
+                // A hand moving slowly (neither at rest nor moving) is where a prediction's noise
+                // shows: how far the predicted index tip is from the middle of its neighbours in time.
+                Slow &sl = slow[s.id];
+                if (m != 1 || s.obs.t_ns - sl.t > kGapNs) sl.n = 0;
+                if (m == 1) {
+                    if (sl.n >= 2) rough.add(norm(sl.b - (sl.a + pred[8]) * 0.5) * 1000);
+                    sl.a = sl.b, sl.b = pred[8], sl.t = s.obs.t_ns, ++sl.n;
+                }
                 V3 ref[21];
                 if (!ref_at(s.ref, s.obs.t_ns + ahead_ns, ref)) continue;
                 const double e = norm(palm(pred) - palm(ref)) * 1000;
                 double et = 0;
                 for (int tip : kTips) et += norm(pred[tip] - ref[tip]) / 5 * 1000;
                 pe.add(e), te.add(et);
-                if (m == 2) pm.add(e), tm.add(et);
+                if (m != 2) continue;
+                pm.add(e), tm.add(et);
+                // The reference's own motion over the time ahead, and how much of it the prediction
+                // did not make: where the reference sits against the published pose drops out. The
+                // fingers' is the fingertips' motion against the palm (bending, and the palm's turn).
+                V3 now[21];
+                if (!ref_at(s.ref, s.obs.t_ns, now)) continue;
+                const V3 pp = palm(pred) - palm(s.fit.pts), rp = palm(ref) - palm(now);
+                left_palm.add(norm(pp - rp) * 1000);
+                double lf = 0;
+                for (int tip : kTips) lf += norm((pred[tip] - s.fit.pts[tip] - pp) - (ref[tip] - now[tip] - rp)) / 5 * 1000;
+                left_fingers.add(lf);
             }
-            std::fprintf(out, "    +%3.0f ms %-6s %5.1f /%5.1f  %5.1f /%5.1f   moving (%zu) %5.1f /%5.1f  %5.1f /%5.1f   step %.2f\n", ahead_ms,
+            std::fprintf(out, "    +%3.0f ms %-6s %5.1f /%5.1f  %5.1f /%5.1f   moving (%zu) %5.1f /%5.1f  %5.1f /%5.1f   step %.2f", ahead_ms,
                          p.name, pe.q(.5), pe.q(.9), te.q(.5), te.q(.9), pm.n(), pm.q(.5), pm.q(.9), tm.q(.5), tm.q(.9), step.rms());
+            if (ahead_ms > 0)
+                std::fprintf(out, "   left %5.1f /%5.1f  %5.1f /%5.1f   rough %.2f", left_palm.q(.5), left_palm.q(.9), left_fingers.q(.5),
+                             left_fingers.q(.9), rough.rms());
+            std::fprintf(out, "\n");
         }
     }
 

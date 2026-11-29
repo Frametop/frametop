@@ -12,8 +12,9 @@
  * unchanged: a version 1 reader that maps sizeof(fh_hands_t) and checks the magic keeps
  * working. Readers of the skeleton check version >= 2 and the file's size >= sizeof(fh_hands_v2_t).
  * Version 3 appends who wrote the file and the head's pose at capture time (fh_hands_src_t)
- * after version 2's, which is unchanged. The whole format, for other producers and readers:
- * include/fh_hands.md.
+ * after version 2's, which is unchanged. Version 4 appends how each skeleton is moving and how
+ * far its joints were seen (fh_hand_motion_t) after version 3's, which is unchanged. The whole
+ * format, for other producers and readers: include/fh_hands.md.
  */
 
 #pragma once
@@ -23,7 +24,7 @@
 #include <stdint.h>
 
 #define FH_HANDS_MAGIC        "FHHANDS1"
-#define FH_HANDS_VERSION      3
+#define FH_HANDS_VERSION      4
 #define FH_HANDS_MAX_HANDS    2
 #define FH_HANDS_MAX_CAPSULES 64
 
@@ -157,6 +158,42 @@ typedef struct {
     fh_hands_src_t src;
 } fh_hands_v3_t;
 
+/* ---- version 4: how each skeleton is moving, and how far its joints were seen ----
+ *
+ * For saying where a hand will be when a frame is shown (include/fh_predict.h) and for leaning
+ * less on joints the cameras didn't see. motion[k] goes with fits[k]. */
+
+enum {
+    FH_MOTION_VALID = 1u << 0,  /* the record holds this frame's values                        */
+};
+
+typedef struct {
+    uint32_t id;                /* fits[k].id                                                  */
+    uint32_t flags;             /* FH_MOTION_*                                                 */
+    float    vel[3];            /* m/s, head frame: the palm centre's velocity, followed from
+                                   the published pose with a 40 ms time constant. vel_head
+                                   (version 2) is the filter's own speed, smoothed at 1.5 Hz:
+                                   it trails a hand that starts or stops, so predict with this
+                                   one. Like it, this includes the head's own motion           */
+    float    angvel[3];         /* rad/s, head frame: the palm's angular velocity, likewise    */
+    float    angle_rate[26];    /* rad/s: how fast fits[k].angles are changing, likewise, in
+                                   the same order                                              */
+    uint32_t hidden;            /* bit j: joint j was behind another finger or the palm from a
+                                   camera that saw the hand (the tracker's own geometry)       */
+    uint32_t doubted;           /* bit j: joint j's measurement was doubted this frame (a
+                                   finger measured inside another, a step in depth alone), so
+                                   the joint carried on from the frame before                  */
+    uint32_t views;             /* cameras the hand was measured in this frame                 */
+    uint32_t reserved[3];
+} fh_hand_motion_t;             /* 160 bytes */
+
+typedef struct {
+    fh_hands_t       v1;        /* version 1, unchanged; v1.version is 4                       */
+    fh_hand_fit_t    fits[FH_HANDS_MAX_HANDS];   /* version 2, unchanged                       */
+    fh_hands_src_t   src;       /* version 3, unchanged                                        */
+    fh_hand_motion_t motion[FH_HANDS_MAX_HANDS];   /* zero when the hand has no skeleton       */
+} fh_hands_v4_t;
+
 static_assert(sizeof(fh_hand_t) == 272, "fh_hand_t layout");
 static_assert(sizeof(fh_joint_t) == 32, "fh_joint_t layout");
 static_assert(sizeof(fh_hand_fit_t) == 1024, "fh_hand_fit_t layout");
@@ -166,3 +203,6 @@ static_assert(sizeof(fh_hands_v2_t) == sizeof(fh_hands_t) + 2 * 1024, "fh_hands_
 static_assert(sizeof(fh_hands_src_t) == 128, "fh_hands_src_t layout");
 static_assert(sizeof(fh_hands_v3_t) == sizeof(fh_hands_v2_t) + 128 && offsetof(fh_hands_v3_t, src) == sizeof(fh_hands_v2_t),
               "fh_hands_v3_t layout");
+static_assert(sizeof(fh_hand_motion_t) == 160, "fh_hand_motion_t layout");
+static_assert(sizeof(fh_hands_v4_t) == sizeof(fh_hands_v3_t) + 2 * 160 && offsetof(fh_hands_v4_t, motion) == sizeof(fh_hands_v3_t),
+              "fh_hands_v4_t layout");

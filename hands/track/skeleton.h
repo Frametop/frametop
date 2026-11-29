@@ -14,6 +14,7 @@
 
 #include "geom.h"
 #include "monodepth.h"
+#include "rates.h"
 
 #include <string>
 
@@ -106,6 +107,7 @@ struct Fit {
     Rot Rf;
     V3 cf{}, vel{}, angvel{}; // palm centre, its velocity (m/s), the palm's angular velocity (rad/s)
     double qf[kParams]{}, dq[kParams]{};
+    Rates fast;               // how fast the filtered pose is moving, for predicting it (rates.h)
     // results, from the filtered pose
     V3 raw[21]{};             // this frame's fit, unfiltered
     V3 pts[21]{};             // fitted landmarks
@@ -146,6 +148,8 @@ struct Params {
     double couple = 0.15;
     // Fingers that lie inside each other in the filtered pose are spread apart (separate.h). 0: left.
     double separate = 1;
+    // The time constant of the published pose's rates (rates.h), s.
+    double rate_tau = 0.04;
 };
 
 // Sets a setting by its name (ft-handreplay's and ft-fitreplay's --skel NAME=VALUE). False: no such name.
@@ -156,7 +160,7 @@ inline bool set_param(Params &p, const std::string &name, double v) {
               : name == "d_cutoff" ? &p.d_cutoff : name == "limits" ? &p.limits
               : name == "depth_ratio" ? &p.depth_ratio : name == "glitch" ? &p.glitch
               : name == "warm" ? &p.warm : name == "mono_hold" ? &p.mono_hold : name == "couple" ? &p.couple
-              : name == "separate" ? &p.separate : name == "doubt_hidden" ? &p.doubt_hidden
+              : name == "separate" ? &p.separate : name == "rate_tau" ? &p.rate_tau : name == "doubt_hidden" ? &p.doubt_hidden
               : name == "doubt_collided" ? &p.doubt_collided : name == "doubt_depth" ? &p.doubt_depth : nullptr;
     if (name == "iterations") p.iterations = int(v);
     else if (f && v == v) *f = v;

@@ -238,6 +238,8 @@ def items(root, env=os.environ):
           "hands/track/separate.cpp", flags=f"{CXX2} -Wno-unused-parameter -Wno-psabi"),
         P("trust-test", "hands/tests/trust_test.cpp", "hands/track/skeleton.cpp", "hands/track/trust.cpp",
           "hands/track/separate.cpp", flags=f"{CXX2} -Wno-unused-parameter -Wno-psabi"),
+        P("predict-test", "hands/tests/predict_test.cpp", "hands/track/skeleton.cpp", "hands/track/trust.cpp",
+          "hands/track/separate.cpp", flags=f"{CXX2} -Wno-unused-parameter -Wno-psabi"),
         single("hands/tests/shm_test.cpp", CXX2, out="shm-test"),
         P("calibfile-test", "hands/tests/calibfile_test.cpp", "hands/track/calibfile.cpp",
           flags=f"{CXX2} -Wno-unused-parameter"),

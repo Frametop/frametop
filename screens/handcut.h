@@ -19,7 +19,7 @@
 //
 // The hands arrive some 30-60 ms after the cameras saw them, and show up on the displays
 // later still, so Hands moves each hand ahead along its velocity in the room to where it
-// will be when the frame reaches the eyes.
+// will be when the frame reaches the eyes (how far: hands/include/fh_predict.h).
 //
 // This file and handcut.cpp have no GPU or SteamVR calls (tests use them); the Renderer and
 // EyePositions are in handrender.cpp.

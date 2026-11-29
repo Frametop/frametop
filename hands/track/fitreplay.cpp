@@ -1,4 +1,4 @@
-// ft-fitreplay DUMP [--labels FILE]... [--skel NAME=VALUE]... [--glitch] [--seed N]
+// ft-fitreplay DUMP [--labels FILE]... [--skel NAME=VALUE]... [--predict NAME=VALUE]... [--glitch] [--seed N]
 // Runs the skeleton fit over a recording's measurements again (a fit dump: ft-handreplay
 // --fit-dump, track/fitdump.h) and reports the motion measures (track/moteval.h): the published
 // pose against a reference, poses predicted 30, 60 and 100 ms ahead against where the hand then
@@ -9,9 +9,12 @@
 //                  the measured landmarks smoothed both ways in time). Repeatable, for a recording
 //                  labelled in cuts.
 //   --skel NAME=VALUE: a skeleton setting, as ft-handreplay's.
+//   --predict NAME=VALUE: a setting of the prediction (include/fh_predict.h's Params).
 //   --glitch:      also run with glitches put into the measurements (track/glitch.h) and report
 //                  how much of each gets into the published pose. --seed N picks other glitches.
+#include "../include/fh_predict.h"
 #include "fitdump.h"
+#include "fitpub.h"
 #include "glitch.h"
 #include "moteval.h"
 #include "skeleton.h"
@@ -23,6 +26,34 @@
 #include <vector>
 
 namespace {
+
+// include/fh_predict.h's prediction, from the records ft-hands would publish for the sample
+// (track/fitpub.h): what a reader of the hands file gets. --predict NAME=VALUE sets its Params.
+fhpredict::Params g_predict;
+
+void predict_with(const moteval::Sample &s, double ahead, bool turn, bool bend, V3 out[21]) {
+    fh_hand_fit_t fit;
+    fh_hand_motion_t motion;
+    fitpub::fill_fit(s.fit, uint32_t(s.id), uint64_t(s.obs.t_ns), fit);
+    fitpub::fill_motion(s.fit, uint32_t(s.id), s.obs.nviews, motion);
+    fhpredict::Params pr = g_predict;
+    pr.turn = turn, pr.bend = bend;
+    double p[21][3];
+    fhpredict::Ahead(fhpredict::FromFit(fit, &motion), ahead, pr, p);
+    for (int i = 0; i < 21; ++i) out[i] = {p[i][0], p[i][1], p[i][2]};
+}
+void predict_move(const moteval::Sample &s, double ahead, V3 out[21]) { predict_with(s, ahead, false, false, out); }
+void predict_turn(const moteval::Sample &s, double ahead, V3 out[21]) { predict_with(s, ahead, true, false, out); }
+void predict_bend(const moteval::Sample &s, double ahead, V3 out[21]) { predict_with(s, ahead, false, true, out); }
+void predict_all(const moteval::Sample &s, double ahead, V3 out[21]) { predict_with(s, ahead, true, true, out); }
+
+bool set_predict(const std::string &name, double v) {
+    double *f = name == "maxAhead" ? &g_predict.maxAhead : name == "stillSpeed" ? &g_predict.stillSpeed
+              : name == "stillTurn" ? &g_predict.stillTurn : name == "stillRate" ? &g_predict.stillRate
+              : name == "maxBend" ? &g_predict.maxBend : name == "settle" ? &g_predict.settle : nullptr;
+    if (f) *f = v;
+    return f;
+}
 
 // The fit over the dump's records in order, as the tracker ran it: one skeleton, a Fit per hand id.
 void run(const fitdump::File &dump, const skel::Params &params, glitch::Injector *inj, moteval::Eval &eval) {
@@ -55,10 +86,15 @@ int main(int argc, char **argv) {
             const size_t eq = kv.find('=');
             if (eq == std::string::npos || !skel::set_param(params, kv.substr(0, eq), std::atof(kv.c_str() + eq + 1)))
                 return std::fprintf(stderr, "--skel NAME=VALUE: %s?\n", kv.c_str()), 1;
+        } else if (a == "--predict" && more) {
+            const std::string kv = argv[++i];
+            const size_t eq = kv.find('=');
+            if (eq == std::string::npos || !set_predict(kv.substr(0, eq), std::atof(kv.c_str() + eq + 1)))
+                return std::fprintf(stderr, "--predict NAME=VALUE: %s?\n", kv.c_str()), 1;
         } else if (a[0] != '-' && path.empty()) path = a;
-        else return std::fprintf(stderr, "usage: ft-fitreplay DUMP [--labels FILE] [--skel NAME=VALUE]... [--glitch] [--seed N]\n"), 1;
+        else return std::fprintf(stderr, "usage: ft-fitreplay DUMP [--labels FILE] [--skel NAME=VALUE]... [--predict NAME=VALUE]... [--glitch] [--seed N]\n"), 1;
     }
-    if (path.empty()) return std::fprintf(stderr, "usage: ft-fitreplay DUMP [--labels FILE] [--skel NAME=VALUE]... [--glitch] [--seed N]\n"), 1;
+    if (path.empty()) return std::fprintf(stderr, "usage: ft-fitreplay DUMP [--labels FILE] [--skel NAME=VALUE]... [--predict NAME=VALUE]... [--glitch] [--seed N]\n"), 1;
     fitdump::File dump;
     std::string err;
     if (!dump.load(path, err)) return std::fprintf(stderr, "%s: %s\n", path.c_str(), err.c_str()), 1;
@@ -69,7 +105,12 @@ int main(int argc, char **argv) {
     run(dump, params, nullptr, eval);
     eval.self_reference();
     std::printf("%s: %zu records\n", path.c_str(), dump.recs.size());
-    eval.report({{"hold", moteval::predict_hold}, {"palm", moteval::predict_palm}});
+    eval.report({{"hold", moteval::predict_hold},
+                 {"palm", moteval::predict_palm},
+                 {"move", predict_move},
+                 {"turn", predict_turn},
+                 {"bend", predict_bend},
+                 {"all", predict_all}});
     if (glitches) {
         glitch::Injector inj(seed);
         moteval::Eval dirty;

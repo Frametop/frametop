@@ -1232,6 +1232,13 @@ def start_remote(sock, n, host, d):
         # Back as it was, hidden or not as it was then: one shown or hidden while disconnected
         # (only saved, with no panel to tell) gets that now. utrack's fix (issue 81's branch).
         sock.ask(f"{'conceal' if d.get('hidden') else 'reveal'} {n}")
+        # ...and its curve radius set by hand: ft-screens parks a panel's curve, not that it was set
+        # (found live, 2026-11-29: back automatic, so its next move fitted the radius to the head again).
+        import ft_curveradius
+        try:
+            sock.ask(ft_curveradius.told(n, d))
+        except RuntimeError as e:
+            log(f"remote display {d['id']}: {e}")  # an ft-screens from before curveset
     if d.get("window"):
         try:
             sock.ask(ft_windowscale.told(n, d))

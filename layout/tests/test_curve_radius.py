@@ -106,6 +106,22 @@ class BarMenuRadius(unittest.TestCase):
         self.assertEqual(ft_curveradius.told(101, {"curve_radius": "wide"}), "curveset 101 0.000")
         self.assertEqual(ft_curveradius.told(102, {}), "curveset 102 0.000")   # automatic is told too
 
+    def test_a_display_connected_again_where_it_was_is_told_its_radius(self):
+        # ft-screens parks a disconnected panel's curve but not that its radius was set by hand, and
+        # a panel that comes back where it was isn't placed again (found live, 2026-11-29).
+        class Restored(Sock):
+            def ask(self, cmd):
+                super().ask(cmd)
+                return "ok restored" if cmd.startswith("remote 101 start ") else "ok"
+        sock = Restored()
+        lay = remote_layout(curve=1.5, curve_radius=1.5, client="frametop-pc-main", app="monitor")
+        host = lay["hosts"][0]
+        self.assertEqual(L.start_remote(sock, 101, host, host["displays"][0]), "ok restored")
+        self.assertIn("curveset 101 1.500", sock.asked)
+        fresh = Sock()   # ("ok": a new panel, which place_remote tells)
+        L.start_remote(fresh, 101, host, host["displays"][0])
+        self.assertFalse([c for c in fresh.asked if c.startswith("curveset")])
+
     def test_a_profile_keeps_a_remote_displays_radius(self):
         lay = remote_layout(curve=1.5, curve_radius=1.5, pos=[0, 0, -2], face=[0, 0], roll=0, metres=1.2)
         lay["screens"] = [dict(s, pos=[0, 0, -2], face=[0, 0], roll=0) for s in lay["screens"]]

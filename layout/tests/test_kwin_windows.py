@@ -161,7 +161,7 @@ class RestoredVisibility(unittest.TestCase):
 
             d = {"id": "kde-desktop", "client": "c", "app": "Desktop", "size": [1920, 1080], "hidden": hidden}
             self.assertEqual(m.start_remote(Screens(), 101, {"name": "KDE", "address": "192.0.2.40"}, d), "ok restored")
-            self.assertEqual(asked[1:], ["conceal 101" if hidden else "reveal 101"])
+            self.assertEqual(asked[1:], ["conceal 101" if hidden else "reveal 101", "curveset 101 0.000"])   # (and its radius)
 
     def test_a_new_panel_is_left_to_its_placing(self):
         m, _ = load_modules(pathlib.Path(tempfile.mkdtemp(prefix="ft-kwin-test-")))

@@ -56,9 +56,22 @@ struct Hand {
     double side_evidence = 0;   // log-odds of a right hand, from every reading, fading (Tracker::set_pair_sides)
     int side = -1;              // the side the pairing settled this step (0 left, 1 right), or -1: by right_score
     V3 eye{};                   // the centre of the cameras it was seen with this frame (depth is along eye -> point)
+    V3 cams[skel::kMaxCams]{};  // each of those cameras' centres (ncams of them)
+    int ncams = 0;
     skel::Fit fit;              // the skeleton fitted to pts (track/skeleton.h); fit.valid when it fitted this frame
     bool right() const { return side >= 0 ? side == 1 : right_score > 0.5; }
 };
+
+// A hand's measurement this frame, as the skeleton fit takes it (and ft-handreplay --fit-dump writes it).
+inline skel::Obs observation(const Hand &h, int64_t t_ns) {
+    skel::Obs o;
+    std::copy(h.pts, h.pts + 21, o.pts);
+    std::copy(h.res_pt, h.res_pt + 21, o.res_pt);
+    o.right = h.right(), o.right_score = h.right_score, o.nviews = h.nviews, o.residual = h.residual;
+    o.eye = h.eye, o.scale = h.scale, o.t_ns = t_ns, o.ncams = h.ncams;
+    std::copy(h.cams, h.cams + skel::kMaxCams, o.cams);
+    return o;
+}
 
 struct Stats {
     int palm_calls = 0, hand_calls = 0, sets = 0;

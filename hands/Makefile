@@ -1,6 +1,6 @@
 # Hand tracking, built into build/ (hands/build.sh runs this in the dev container):
 #   make          ft-camd (camd/: runs on the host, so linked statically) and ft-hands (track/)
-#   make tools    ft-handreplay and ft-ringplay, for recordings
+#   make tools    ft-handreplay, ft-fitreplay and ft-ringplay, for recordings
 #   make check    builds and runs the C++ unit tests (tests/sides_test.cpp, tests/skeleton_test.cpp,
 #                 tests/pinch_test.cpp, tests/flagbuf_test.cpp)
 # The first build fetches ncnn's source (release NCNN_TAG, commit e54f7b1f88434e1d844ea0551b880a1cfb079ce1)
@@ -23,7 +23,7 @@ TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/reco
 HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestures.h include/fh_calib.h ../conf/ft_conf.h
 
 all: build/ft-camd build/ft-hands
-tools: build/ft-handreplay build/ft-ringplay
+tools: build/ft-handreplay build/ft-fitreplay build/ft-ringplay
 
 build/ft-camd: $(CAMD) camd/camstart.h camd/tp.h camd/xrcams.h camd/fhring.h ../conf/ft_conf.h
 	@mkdir -p build
@@ -37,13 +37,20 @@ build/ft-handreplay: track/replay.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ track/replay.cpp $(TRACK) $(LDLIBS)
 
+# the skeleton fit alone, from a fit dump: no ncnn
+SKEL = track/skeleton.cpp
+SKEL_HDR = track/skeleton.h track/handmodel.h track/geom.h
+build/ft-fitreplay: track/fitreplay.cpp $(SKEL) $(SKEL_HDR) track/fitdump.h track/moteval.h track/glitch.h track/handgeom.h
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ track/fitreplay.cpp $(SKEL) -ljsoncpp
+
 build/sides-test: tests/sides_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/sides_test.cpp $(TRACK) $(LDLIBS)
 
-build/skeleton-test: tests/skeleton_test.cpp track/skeleton.cpp track/skeleton.h track/geom.h
+build/skeleton-test: tests/skeleton_test.cpp $(SKEL) $(SKEL_HDR)
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/skeleton_test.cpp track/skeleton.cpp
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/skeleton_test.cpp $(SKEL)
 
 build/pinch-test: tests/pinch_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build

@@ -316,6 +316,8 @@ bool Tracker::hand_3d(Hand &hand, std::vector<View *> views, int64_t t_ns) {
         std::copy(res_pt, res_pt + 21, hand.res_pt);
         hand.eye = {0, 0, 0};
         for (View *v : views) hand.eye = hand.eye + v->cam->origin * (1.0 / views.size());
+        hand.ncams = std::min(int(views.size()), skel::kMaxCams);
+        for (int v = 0; v < hand.ncams; ++v) hand.cams[v] = views[v]->cam->origin;
         for (View *v : views) {
             V3 mono[21];
             if (!single_view(*v->cam, v->lm, hand.scale, mono)) continue;
@@ -335,6 +337,7 @@ bool Tracker::hand_3d(Hand &hand, std::vector<View *> views, int64_t t_ns) {
         hand.residual = -1;
         std::fill(hand.res_pt, hand.res_pt + 21, -1.0);
         hand.eye = cam.origin;
+        hand.cams[0] = cam.origin, hand.ncams = 1;
     }
     hand.has_pts = true;
     hand.nviews = int(views.size());
@@ -784,7 +787,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     for (const Hand *p : out) {
         Hand &h = hands_[p->id];
         if (skeleton_on_)
-            skel_.update(h.fit, h.pts, h.right(), h.right_score, h.nviews, h.residual, h.res_pt, h.eye, h.scale, t_ns);
+            skel_.update(h.fit, observation(h, t_ns));
         else
             h.fit.valid = false;
     }

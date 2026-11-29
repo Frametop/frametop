@@ -14,6 +14,8 @@
 
 #include "geom.h"
 
+#include <string>
+
 #include <cstdint>
 #include <vector>
 
@@ -30,6 +32,24 @@ struct Rot {
 Rot exp_rot(V3 w);        // rotation vector -> rotation
 V3 log_rot(const Rot &r); // rotation -> rotation vector
 void to_quat(const Rot &r, double q[4]);   // x, y, z, w
+
+constexpr int kMaxCams = 4;   // the cameras a hand's landmarks come from in one frame, at most
+
+// What the tracker measured of one hand in one frame: Skeleton::update's input. Plain data, so
+// ft-handreplay --fit-dump writes it as it is (track/fitdump.h) and ft-fitreplay runs the fit
+// again from it, without the models.
+struct Obs {
+    V3 pts[21]{};             // triangulated (or one view's) landmarks, head frame, m
+    double res_pt[21]{};      // each landmark's ray miss, m (-1: one view)
+    double right_score = 0.5; // the model's running left/right call
+    double residual = -1;     // the landmarks' median ray miss, m (-1: one view)
+    double scale = 1;         // the hand's size against the model's (Hand::scale)
+    V3 eye{};                 // the views' camera centre: which way depth is
+    V3 cams[kMaxCams]{};      // each view's camera centre (ncams of them)
+    int64_t t_ns = 0;         // capture time
+    int32_t nviews = 0, ncams = 0;
+    int32_t right = 0, reserved = 0;   // right: the side the tracker publishes (1 right, 0 left)
+};
 
 constexpr int kAngles = 26;   // thumb 6, each finger 5
 constexpr int kParams = kAngles + 15;   // and each chain's base offset from the rigid palm (m)
@@ -104,12 +124,27 @@ struct Params {
     double forearm_ratio = 2.8;              // forearm / palm length (notes/forearm.md)
 };
 
+// Sets a setting by its name (ft-handreplay's and ft-fitreplay's --skel NAME=VALUE). False: no such name.
+inline bool set_param(Params &p, const std::string &name, double v) {
+    double *f = name == "pos_min" ? &p.pos_min : name == "pos_beta" ? &p.pos_beta
+              : name == "rot_min" ? &p.rot_min : name == "rot_beta" ? &p.rot_beta
+              : name == "ang_min" ? &p.ang_min : name == "ang_beta" ? &p.ang_beta
+              : name == "d_cutoff" ? &p.d_cutoff : name == "limits" ? &p.limits
+              : name == "depth_ratio" ? &p.depth_ratio : name == "glitch" ? &p.glitch
+              : name == "warm" ? &p.warm : nullptr;
+    if (name == "iterations") p.iterations = int(v);
+    else if (f && v == v) *f = v;
+    else return false;
+    return true;
+}
+
 class Skeleton {
 public:
     explicit Skeleton(const Params &p = {}) : p_(p) {}
-    // After the tracker's 3D: pts (raw, this frame), the model's side, views (1: one camera),
-    // residual (m, stereo: the landmarks' median) and res_pt (each landmark's, or null), eye (the views' camera centre, for which way depth is), the
-    // hand's size against the model's (Hand::scale).
+    // After the tracker's 3D: fits this frame's measurement and filters the pose.
+    void update(Fit &f, const Obs &o);
+    // The same from loose values (the tests, and callers with no camera centres): res_pt may be
+    // null (every landmark gets residual), and the one camera is at eye.
     void update(Fit &f, const V3 pts[21], bool right, double right_score, int nviews, double residual,
                 const double *res_pt, V3 eye, double scale, int64_t t_ns);
     // The head's up direction, for the arm model (default: the head frame's +y).

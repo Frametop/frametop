@@ -1,5 +1,7 @@
 #include "skeleton.h"
 
+#include "handmodel.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -76,7 +78,6 @@ void to_quat(const Rot &r, double q[4]) {
 
 namespace {
 
-V3 cross(V3 a, V3 b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 V3 mirror(V3 v, int side) { return {side * v[0], v[1], v[2]}; }
 
 Rot from_cols(V3 x, V3 y, V3 z) {
@@ -94,43 +95,11 @@ Rot axis_rot(int axis, double a) {
     return r;
 }
 
-// ---------------------------------------------------------------- the hand model's tables
+// ------------------------------------------------- the hand model (tables: handmodel.h)
 
-// The palm's landmarks (rigid), and each chain: the thumb from its CMC (1), the fingers from
-// their knuckles.
-const int kPalmIds[6] = {0, 1, 5, 9, 13, 17};
-const int kChainBase[5] = {1, 5, 9, 13, 17};
-const int kChainQ[5] = {0, 6, 11, 16, 21};   // first angle in Fit::q
-
-struct Dof {
-    int joint;   // 0, 1, 2 along the chain
-    int axis;    // 0 x: flexion (positive toward the palm); 1 y: abduction (positive toward the
-                 // thumb's side); 2 z: twist about the bone
-    double lo, hi;
-};
-// Angles in radians. Abduction is applied before flexion at a joint, so a bent finger keeps
-// its spread.
-constexpr double D = M_PI / 180;
 // How far a chain's base (a knuckle, the thumb's CMC) may sit off the rigid palm: a prior's
 // sigma and a hard limit, m.
 constexpr double kBaseSigma = 0.004, kBaseMax = 0.015;
-const Dof kThumb[6] = {{0, 1, -50 * D, 50 * D}, {0, 0, -50 * D, 50 * D}, {0, 2, -35 * D, 35 * D},   // CMC
-                       {1, 1, -20 * D, 20 * D}, {1, 0, -30 * D, 80 * D},                            // MCP
-                       {2, 0, -30 * D, 90 * D}};                                                    // IP
-// Fingers get a little twist at the knuckle too: their flexion planes don't quite follow the
-// palm's normal (in the 2026-10-03 gestures take, without it the fitted index tip sat a median
-// 8 mm across the finger from the measured one).
-const Dof kFinger[4][5] = {
-    {{0, 1, -25 * D, 25 * D}, {0, 0, -35 * D, 95 * D}, {0, 2, -25 * D, 25 * D}, {1, 0, -10 * D, 110 * D}, {2, 0, -20 * D, 90 * D}},
-    {{0, 1, -25 * D, 25 * D}, {0, 0, -35 * D, 95 * D}, {0, 2, -25 * D, 25 * D}, {1, 0, -10 * D, 110 * D}, {2, 0, -20 * D, 90 * D}},
-    {{0, 1, -25 * D, 25 * D}, {0, 0, -35 * D, 95 * D}, {0, 2, -25 * D, 25 * D}, {1, 0, -10 * D, 110 * D}, {2, 0, -20 * D, 90 * D}},
-    {{0, 1, -30 * D, 30 * D}, {0, 0, -35 * D, 95 * D}, {0, 2, -25 * D, 25 * D}, {1, 0, -10 * D, 110 * D}, {2, 0, -20 * D, 90 * D}},
-};
-
-const Dof *chain_dofs(int c, int *n) {
-    *n = c == 0 ? 6 : 5;
-    return c == 0 ? kThumb : kFinger[c - 1];
-}
 
 // The rotation a dof's angle makes about its axis: flexion turns the bone from -Z toward -Y,
 // and abduction and twist are mirrored on a left hand so the same angles mean the same motion.
@@ -590,6 +559,22 @@ V3 Skeleton::elbow(V3 wrist, V3 mid_knuckle, int side, double forearm, V3 up) {
 
 void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, int nviews, double residual,
                       const double *res_pt, V3 eye, double scale, int64_t t_ns) {
+    Obs o;
+    std::copy(pts, pts + 21, o.pts);
+    for (int i = 0; i < 21; ++i) o.res_pt[i] = res_pt ? res_pt[i] : residual;
+    o.right = right, o.right_score = right_score, o.nviews = nviews, o.residual = residual, o.eye = eye, o.scale = scale;
+    o.cams[0] = eye, o.ncams = 1, o.t_ns = t_ns;
+    update(f, o);
+}
+
+void Skeleton::update(Fit &f, const Obs &o) {
+    const V3 *pts = o.pts;
+    const double *res_pt = o.res_pt;
+    const bool right = o.right != 0;
+    const double right_score = o.right_score, residual = o.residual, scale = o.scale;
+    const int nviews = o.nviews;
+    const V3 eye = o.eye;
+    const int64_t t_ns = o.t_ns;
     const auto t0 = std::chrono::steady_clock::now();
     const bool continuing = f.valid && t_ns > f.ns && t_ns - f.ns < 300'000'000;
     f.valid = false;
@@ -598,7 +583,7 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
     double sl[21], sd[21];
     for (int i = 0; i < 21; ++i) {
         // stereo: a landmark whose rays miss each other is less sure
-        const double r = res_pt && res_pt[i] >= 0 ? res_pt[i] : residual;
+        const double r = res_pt[i] >= 0 ? res_pt[i] : residual;
         sl[i] = nviews >= 2 ? std::hypot(0.002, std::max(0.0, r)) : 0.003;
         sd[i] = nviews >= 2 ? p_.depth_ratio * sl[i] : 0.015;
     }
@@ -667,7 +652,7 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
     // learn the bone lengths from clean stereo frames, in the hand's own palm frame
     if (nviews >= 2 && residual >= 0 && residual <= 0.004 && side == model_side && std::fabs(right_score - 0.5) > 0.3) {
         bool pt_ok[21];
-        for (int i = 0; i < 21; ++i) pt_ok[i] = !res_pt || (res_pt[i] >= 0 && res_pt[i] <= 0.004);
+        for (int i = 0; i < 21; ++i) pt_ok[i] = res_pt[i] >= 0 && res_pt[i] <= 0.004;
         Rot M;
         if (measured_frame(pts, side, M)) {
             V3 local[21];

@@ -74,6 +74,8 @@
 //             publish_ns is the set's time plus the step's busy time.
 // --skeleton-dump FILE: with --labels, a line per hand matched to a label: time, id, stereo, then
 //             the measured, fitted (unfiltered) and labelled landmarks.
+// --fit-dump FILE: what the skeleton fit was given, a record per hand per processed set
+//             (track/fitdump.h), for ft-fitreplay: the fit and its measures again in seconds.
 // --pinch-fitted: also run a second pinch detector on the fitted tips, and report its count.
 // The middle pinch (thumb to middle fingertip) runs beside the pinch as in ft-hands; the timeline
 // gets its events as "pinch2".
@@ -107,6 +109,7 @@
 //             each view's one-view palm (Tracker::single_view at the hand's scale). The
 //             header has each camera's centre and focal length.
 #include "cpus.h"
+#include "fitdump.h"
 #include "flagbuf.h"
 #include "io.h"
 #include "npudetector.h"
@@ -177,7 +180,7 @@ int main(int argc, char **argv) {
     int search_budget1 = 2, max_views = 2, hand_budget = 4;
     bool skeleton = true, pinch_fitted = false;
     skel::Params skel_params;
-    std::string labels, hmd_poses, skeleton_dump, publish_dump;
+    std::string labels, hmd_poses, skeleton_dump, publish_dump, fit_dump;
     PinchParams pinch_params;
     GripParams grip_params;
     std::string use = "mono", color_left = "color_video0", color_crop = "subtract", sides = "file";
@@ -240,21 +243,13 @@ int main(int argc, char **argv) {
         else if (a == "--hmd-poses" && more) hmd_poses = argv[++i];
         else if (a == "--skeleton-dump" && more) skeleton_dump = argv[++i];
         else if (a == "--publish-dump" && more) publish_dump = argv[++i];
+        else if (a == "--fit-dump" && more) fit_dump = argv[++i];
         else if (a == "--skel" && more) {
             const std::string kv = argv[++i];
             const size_t eq = kv.find('=');
             const std::string k = kv.substr(0, eq);
             const double v = eq == std::string::npos ? NAN : std::atof(kv.c_str() + eq + 1);
-            double *f = k == "pos_min" ? &skel_params.pos_min : k == "pos_beta" ? &skel_params.pos_beta
-                      : k == "rot_min" ? &skel_params.rot_min : k == "rot_beta" ? &skel_params.rot_beta
-                      : k == "ang_min" ? &skel_params.ang_min : k == "ang_beta" ? &skel_params.ang_beta
-                      : k == "d_cutoff" ? &skel_params.d_cutoff : k == "limits" ? &skel_params.limits
-                      : k == "depth_ratio" ? &skel_params.depth_ratio
-                      : k == "glitch" ? &skel_params.glitch
-                      : k == "warm" ? &skel_params.warm : nullptr;
-            if (k == "iterations") skel_params.iterations = int(v);
-            else if (f && v == v) *f = v;
-            else return std::fprintf(stderr, "--skel NAME=VALUE: %s?\n", kv.c_str()), 1;
+            if (!skel::set_param(skel_params, k, v)) return std::fprintf(stderr, "--skel NAME=VALUE: %s?\n", kv.c_str()), 1;
         }
         else if (a == "--cams" && more) use = argv[++i];
         else if (a == "--sides" && more) sides = argv[++i];
@@ -390,6 +385,17 @@ int main(int argc, char **argv) {
     eval.dump = skeleton_dump;
     if (!labels.empty() && !eval.load_labels(labels)) return std::fprintf(stderr, "%s: can't read it\n", labels.c_str()), 1;
     std::vector<std::pair<int64_t, int>> label_hits;   // processed sets' times
+    fitdump::Writer fitw;
+    if (!fit_dump.empty()) {
+        std::vector<fitdump::Cam> fc;
+        for (auto &[name, cam] : used) {
+            fitdump::Cam c{};
+            std::snprintf(c.name, sizeof c.name, "%s", name.c_str());
+            for (int k = 0; k < 3; ++k) c.origin[k] = cam.origin[k];
+            fc.push_back(c);
+        }
+        if (!fitw.open(fit_dump, fc)) return std::fprintf(stderr, "%s: can't write it\n", fit_dump.c_str()), 1;
+    }
     std::vector<std::pair<int64_t, V3>> ups;            // the head's up (head frame) by CLOCK_MONOTONIC
     if (!hmd_poses.empty()) {
         std::ifstream f(hmd_poses);
@@ -621,6 +627,8 @@ int main(int argc, char **argv) {
                     if (it != ups.end() && std::llabs(it->first - int64_t(dq)) < 50'000'000) up = it->second;
                 }
                 for (const Hand *h : out) eval.add(*h, ts, up);
+                if (fitw)
+                    for (const Hand *h : out) fitw.add(h->id, observation(*h, int64_t(t)));
                 eval.calibration(tracker.skeleton(), ts);
                 label_hits.push_back({int64_t(t), int(out.size())});
             }

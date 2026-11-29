@@ -419,6 +419,31 @@ int main() {
         CHECK(!profile::load(path, q, err) && q.empty() && !err.empty());
         CHECK(!profile::save(std::string(dir) + "/missing/profile", p, err));
         unlink(path.c_str());
+
+        // ...and written off the caller's thread (profile::Saver): the answer comes once, when
+        // the write has ended, and a failed one says why
+        {
+            profile::Saver saver;
+            bool ok = false;
+            CHECK(!saver.finished(ok, err));   // nothing written yet
+            saver.wait();                      // nothing to wait for
+            CHECK(saver.start(path, p));
+            saver.wait();
+            CHECK(saver.finished(ok, err) && ok && err.empty());
+            CHECK(!saver.finished(ok, err));   // once
+            CHECK(profile::load(path, q, err) && profile::text(q) == body);
+            CHECK(stat(path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+            CHECK(saver.start(std::string(dir) + "/missing/profile", p));
+            saver.wait();
+            CHECK(saver.finished(ok, err) && !ok && !err.empty());
+            for (int i = 0; i < 20; ++i) {     // one at a time: a start is refused or it writes whole
+                saver.start(path, p);
+                CHECK(access(path.c_str(), F_OK) == 0);
+            }
+        }   // its end waits for the write under way
+        CHECK(access((path + ".tmp").c_str(), F_OK) != 0);
+        CHECK(profile::load(path, q, err) && profile::text(q) == body);
+        unlink(path.c_str());
         rmdir(dir);
     }
 

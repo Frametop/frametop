@@ -785,9 +785,20 @@ int main(int argc, char **argv) {
                     ratio, profile_path.c_str());
         std::fflush(stdout);
     };
-    // Writes the profile when what the tracker knows has changed: every few minutes, and as it stops.
-    auto save_profile = [&] {
+    // Writes the profile when what the tracker knows has changed: every few minutes, and as it stops
+    // (last). The file is written on a thread of its own (profile::Saver: the disk can make it
+    // wait, and this is the tracking loop), but for the last one, which is waited for.
+    profile::Saver saver;
+    std::string writing_text;   // what the write under way holds
+    auto save_profile = [&](bool last) {
         if (!profiling) return;
+        if (last) saver.wait();
+        bool wrote = false;
+        std::string werr;
+        if (saver.finished(wrote, werr)) {
+            if (wrote) prof_text = writing_text, ++prof_saves;
+            else std::printf("hand profile: not saved: %s\n", werr.c_str());
+        }
         check_wearer();
         if (guest_wearer) return;
         for (int s = 0; s < 2; ++s) {
@@ -808,6 +819,10 @@ int main(int argc, char **argv) {
         if (prof.empty()) return;
         const std::string now_text = profile::text(prof);
         if (now_text == prof_text) return;
+        if (!last) {
+            if (saver.start(profile_path, prof)) writing_text = now_text;   // else: with the next one
+            return;
+        }
         std::string perr;
         if (profile::save(profile_path, prof, perr)) prof_text = now_text, ++prof_saves;
         else std::printf("hand profile: not saved: %s\n", perr.c_str());
@@ -1391,7 +1406,7 @@ int main(int argc, char **argv) {
 
         const uint64_t now = mono_ns();
         if ((now - t_guest) / 1e9 >= kGuestCheckS) check_wearer(), t_guest = now;
-        if ((now - t_profile) / 1e9 >= kProfileSaveS) save_profile(), t_profile = now;
+        if ((now - t_profile) / 1e9 >= kProfileSaveS) save_profile(false), t_profile = now;
         if (status > 0 && (now - t_status) / 1e9 >= status) {
             const double dt = (now - t_status) / 1e9, cpu1 = cpu_seconds();
             const Stats &s = tracker.stats;
@@ -1480,7 +1495,7 @@ int main(int argc, char **argv) {
             color_steps = 0;
         }
     }
-    save_profile();   // before the exec below too: the next ft-hands starts from it
+    save_profile(true);   // before the exec below too: the next ft-hands starts from it
     if (flags) flags->finish(), flags->wait();
     if (!color.empty()) unlink(want_file.c_str());
     if (parked) unlink(hands_want_file.c_str());

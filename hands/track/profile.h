@@ -21,10 +21,12 @@
 
 #include "skeleton.h"
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace profile {
@@ -173,7 +175,27 @@ std::string text(const Profile &p);  // the file's contents
 int parse(const std::string &text, Profile &out);
 // True with an empty profile when there's no file; false and err when one can't be read.
 bool load(const std::string &path, Profile &out, std::string &err);
-// Through a temporary file beside it, then a rename, so a reader never sees half of one.
+// Through a temporary file beside it, then a rename, so a reader never sees half of one. It waits
+// for the disk (fsync), which can take a while on a busy one.
 bool save(const std::string &path, const Profile &p, std::string &err);
+
+// save() on a thread of its own, for a caller that mustn't wait for the disk: ft-hands saves from
+// its tracking loop, where a wait is a hitch in the hands. One write at a time.
+class Saver {
+  public:
+    ~Saver() { wait(); }
+    // Starts writing p to path. False, with nothing started, while the last write is under way.
+    bool start(const std::string &path, const Profile &p);
+    // True once for each write, after it has ended, with what save() answered.
+    bool finished(bool &ok, std::string &err);
+    // Until the write under way has ended (as ft-hands stops, before its own last save).
+    void wait();
+
+  private:
+    std::thread thread_;
+    std::atomic<bool> running_{false};
+    bool unreported_ = false, ok_ = true;   // ok_ and err_ are the thread's until running_ is false
+    std::string err_;
+};
 
 }  // namespace profile

@@ -400,4 +400,27 @@ bool save(const std::string &path, const Profile &p, std::string &err) {
     return true;
 }
 
+bool Saver::start(const std::string &path, const Profile &p) {
+    if (running_) return false;
+    wait();
+    running_ = true, unreported_ = true;
+    thread_ = std::thread([this, path, p] {
+        err_.clear();
+        ok_ = save(path, p, err_);
+        running_ = false;
+    });
+    return true;
+}
+
+bool Saver::finished(bool &ok, std::string &err) {
+    if (!unreported_ || running_) return false;
+    wait();
+    unreported_ = false, ok = ok_, err = err_;
+    return true;
+}
+
+void Saver::wait() {
+    if (thread_.joinable()) thread_.join();
+}
+
 }  // namespace profile

@@ -73,6 +73,7 @@ import ftipc  # noqa: E402  (questions to the datagram sockets)
 from fthost import host_command  # noqa: E402  (commands on the SteamOS host)
 from kwin_windows import KwinWindows  # noqa: E402  (a KDE PC's windows: Add windows)
 from host_monitors import HostMonitors  # noqa: E402  (a PC's monitors: the switch, the modes)
+import ft_routestream  # noqa: E402  (a display's stream by the dongle and by the network)
 
 FT_LAYOUT = os.path.join(LAYOUT_DIR, "ft-layout")
 FT_SCREENS = "\0ft_screens"
@@ -261,20 +262,12 @@ class Backend(QObject):
                     # forgotten; its size is the window's).
                     continue
                 n = numbers.get(d.get("id"), 0)
-                w, hh = d.get("size", [2560, 1440])
                 if d.get("off"):
                     state = "disconnected"
                 elif not self._running:
                     state = "desktop off"
                 else:
                     state = self._states.get(n, "not running")
-                raw_routes = d.get("routes") if isinstance(d.get("routes"), dict) else {}
-
-                def route_val(route_name, key, default, _routes=raw_routes):
-                    r = _routes.get(route_name)
-                    v = r.get(key) if isinstance(r, dict) else None
-                    return int(v) if isinstance(v, int) and not isinstance(v, bool) else default
-
                 displays.append({"id": d["id"], "number": n, "label": d.get("label") or d["id"], "app": d["app"],
                                  # Its monitor follows it (the host's switch) in the mode picked here.
                                  "host": h.get("name", ""),
@@ -285,14 +278,8 @@ class Backend(QObject):
                                  "kwin": str(d["app"]).startswith("kwin:"),
                                  "key": f"{d['app']}@{d['port']}" if d.get("port") else d["app"],
                                  "virtual": d["app"] == "monitor" or str(d["app"]).startswith("apple:virtual"),
-                                 "width": int(w), "height": int(hh),
-                                 "fps": int(d.get("fps", 60)), "bitrate": int(d.get("bitrate", 0)),
-                                 "directFps": route_val("direct", "fps", 0),
-                                 "directBitrate": route_val("direct", "bitrate", -1),
-                                 "networkFps": route_val("network", "fps", 0),
-                                 "networkBitrate": route_val("network", "bitrate", -1),
-                                 "hasRoutes": any(isinstance(raw_routes.get(r), dict) and raw_routes[r]
-                                                  for r in ft_layout.ROUTE_NAMES),
+                                 # Its stream by the dongle and by the network (ft_routestream)
+                                 **ft_routestream.model(d),
                                  "metres": ft_layout.remote_size(d)[0], "shown": not d.get("hidden"),
                                  "connected": not d.get("off"), "state": state})
             address = h.get("address", "")
@@ -676,27 +663,19 @@ class Backend(QObject):
 
     @Slot(str, int, int, int, int)
     def setStream(self, display_id, width, height, fps, bitrate):
-        """Its stream's resolution, frame rate and bitrate (it starts over)."""
-        self._run("Changing the stream", "remote", "set", display_id, f"size={width}x{height}", f"fps={fps}",
-                  f"bitrate={bitrate}", then=lambda: self._monitors.refresh_of(display_id))
+        """Its stream's resolution, frame rate and bitrate (it starts over): the dongle's, and the
+        network's too unless it has its own."""
+        _, _, d = ft_layout.find_display(ft_layout.load_layout(), display_id)
+        self._run("Changing the stream", "remote", "set", display_id,
+                  *ft_routestream.dongle_args(d, width, height, fps, bitrate),
+                  then=lambda: self._monitors.refresh_of(display_id))
 
-    @Slot(str, int, int, int, int)
-    def setRouteStream(self, display_id, direct_fps, direct_bitrate, network_fps, network_bitrate):
-        """Per-route frame rate and bitrate overrides (direct/dongle vs network).
-        fps: <0 unchanged, 0 reset to display default, >0 explicit fps.
-        bitrate: <=-2 unchanged, -1 reset to display default, >=0 explicit kbit/s."""
-        pairs = []
-        for route, fps, bitrate in (("direct", direct_fps, direct_bitrate), ("network", network_fps, network_bitrate)):
-            if fps == 0:
-                pairs.append(f"{route}.fps=")
-            elif fps > 0:
-                pairs.append(f"{route}.fps={fps}")
-            if bitrate == -1:
-                pairs.append(f"{route}.bitrate=")
-            elif bitrate >= 0:
-                pairs.append(f"{route}.bitrate={bitrate}")
-        if pairs:
-            self._run("Changing route settings", "remote", "set", display_id, *pairs)
+    @Slot(str, bool, int, int, int, int)
+    def setNetworkStream(self, display_id, own, width, height, fps, bitrate):
+        """Its stream over the network: its own resolution, frame rate and bitrate, or (own false)
+        the dongle's. A size of 0 or a bitrate under 0 stays the dongle's."""
+        self._run("Changing the stream over the network", "remote", "set", display_id,
+                  *ft_routestream.network_args(own, width, height, fps, bitrate))
 
     def _save(self, layout):
         """Save the layout; False, said in the window, when it can't be (a frametop-layout.json

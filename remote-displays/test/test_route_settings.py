@@ -1,7 +1,7 @@
-"""Remote Displays' per-route stream settings (direct/dongle vs network): what the backend
-exposes, what setRouteStream sends to ft-layout, and the Kirigami controls on each display's
-settings form. HOME is a temp folder and ft-layout/ft-screens are never run. Needs PySide6 and
-Kirigami (the image's python3).
+"""Remote Displays' stream settings per route (the dongle or a direct link, and the network): what
+the backend's model says, what its slots ask ft-layout, and the rows on each display's settings
+form, with the host's Connection list. HOME is a temp folder and ft-layout/ft-screens are never
+run. Needs PySide6 and Kirigami (the image's python3).
 
   python3 remote-displays/test/test_route_settings.py
 """
@@ -16,7 +16,7 @@ from PySide6.QtCore import QMetaObject  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
 
-def make_host(*, kind="vibepollo", direct=None, routes=None):
+def make_host(*, kind="vibepollo", direct=None, routes=None, route=None):
     disp = {
         "id": "pc-main",
         "client": "frametop-pc-main",
@@ -31,35 +31,55 @@ def make_host(*, kind="vibepollo", direct=None, routes=None):
     entry = {"name": "PC", "address": ADDRESS, "kind": kind, "displays": [disp]}
     if direct is not None:
         entry["direct"] = direct
+    if route is not None:
+        entry["route"] = route
     return entry
 
 
+NETWORK_KEYS = ("networkOwn", "networkWidth", "networkHeight", "networkFps", "networkBitrate")
+
+
 class BackendTest(Base):
-    def test_hosts_exposes_route_overrides_and_defaults(self):
+    def test_the_network_has_the_dongles_settings_until_it_has_its_own(self):
         set_hosts(make_host(direct=["10.0.0.9"]))
         d = self.b.hosts[0]["displays"][0]
-        self.assertEqual((d["directFps"], d["directBitrate"], d["networkFps"], d["networkBitrate"], d["hasRoutes"]),
-                         (0, -1, 0, -1, False))
+        self.assertEqual([d[k] for k in NETWORK_KEYS], [False, 2560, 1440, 60, 20000])
+        self.assertFalse(d["hasRoutes"])
 
-        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 90, "bitrate": 35000},
-                                                         "network": {"bitrate": 0}}))
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"network": {"size": [1920, 1080], "bitrate": 0}}))
         d = self.b.hosts[0]["displays"][0]
-        self.assertEqual((d["directFps"], d["directBitrate"], d["networkFps"], d["networkBitrate"], d["hasRoutes"]),
-                         (90, 35000, 0, 0, True))
+        self.assertEqual([d[k] for k in NETWORK_KEYS], [True, 1920, 1080, 60, 0])  # the fps it left out: the dongle's
+        self.assertEqual((d["width"], d["height"], d["fps"], d["bitrate"]), (2560, 1440, 60, 20000))
+        self.assertTrue(d["hasRoutes"])
 
-    def test_set_route_stream_sends_only_changed_and_reset_keys(self):
-        self.b.setRouteStream("pc-main", 90, 35000, -1, 4000)
-        self.assertEqual(self.ran, [("remote", "set", "pc-main",
-                                     "direct.fps=90", "direct.bitrate=35000", "network.bitrate=4000")])
+    def test_a_direct_routes_own_settings_show_in_the_dongle_row(self):
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 90, "bitrate": 35000}}))
+        d = self.b.hosts[0]["displays"][0]
+        self.assertEqual((d["directWidth"], d["directHeight"], d["directFps"], d["directBitrate"]),
+                         (2560, 1440, 90, 35000))
+        self.assertEqual([d[k] for k in NETWORK_KEYS], [False, 2560, 1440, 90, 35000])
+
+    def test_the_dongle_rows_apply_sets_the_displays_own_and_clears_a_direct_routes(self):
+        set_hosts(make_host(direct=["10.0.0.9"]))
+        self.b.setStream("pc-main", 3840, 2160, 90, 35000)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=3840x2160", "fps=90", "bitrate=35000")])
 
         self.ran.clear()
-        self.b.setRouteStream("pc-main", 0, -1, 0, -1)
-        self.assertEqual(self.ran, [("remote", "set", "pc-main",
-                                     "direct.fps=", "direct.bitrate=", "network.fps=", "network.bitrate=")])
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 90}, "network": {"fps": 30}}))
+        self.b.setStream("pc-main", 2560, 1440, 90, 20000)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=2560x1440", "fps=90", "bitrate=20000",
+                                     "direct.fps=")])
 
+    def test_the_network_rows_apply_sets_all_of_its_own_or_none(self):
+        self.b.setNetworkStream("pc-main", True, 1920, 1080, 30, 8000)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main",
+                                     "network.size=1920x1080", "network.fps=30", "network.bitrate=8000")])
         self.ran.clear()
-        self.b.setRouteStream("pc-main", -1, -2, -1, -2)
-        self.assertEqual(self.ran, [])
+        self.b.setNetworkStream("pc-main", False, 1920, 1080, 30, 8000)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "network.size=", "network.fps=", "network.bitrate=")])
+        self.ran.clear()
+        self.b.setNetworkStream("pc-main", True, 0, 0, 30, -1)  # a Mac's main display: one size, its own bitrate
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "network.size=", "network.fps=30", "network.bitrate=")])
 
 
 class PageTest(Base):
@@ -92,57 +112,103 @@ class PageTest(Base):
         QMetaObject.invokeMethod(btn, "clicked")
         spin(self.app, seconds=0.1)
 
-    def test_route_rows_hidden_without_direct_or_saved_routes(self):
+    def no_warnings(self):
+        self.assertEqual([w for w in self.warnings if "not placed in the graphics scene" not in w], [])
+
+    def test_a_host_without_a_dongle_has_one_row_the_networks(self):
         self.load_page(make_host())
         self.expand_first_display()
-        self.assertFalse(self.one("routeRow-direct").property("visible"))
-        self.assertFalse(self.one("routeRow-network").property("visible"))
-        self.assertEqual([w for w in self.warnings if "not placed in the graphics scene" not in w], [])
-
-    def test_route_rows_apply_and_reset_for_host_with_direct(self):
-        self.load_page(make_host(direct=["10.0.0.9"], routes={"network": {"bitrate": 0}}))
-        self.expand_first_display()
         self.assertTrue(self.one("routeRow-direct").property("visible"))
-        self.assertTrue(self.one("routeRow-network").property("visible"))
-        self.assertTrue(self.one("routeBitrate-direct").property("visible"))
-        self.assertFalse(self.one("routeApply").property("enabled"))
-        self.assertTrue(self.one("routeReset").property("visible"))
+        self.assertFalse(self.one("routeRow-network").property("visible"))
+        self.assertEqual([i.property("text") for i in items(self.root.contentItem())
+                          if i.property("text") in ("Stream:", "Dongle / direct:")], [])
+        self.no_warnings()
 
-        # Edit direct bitrate (35 Mbps) and network fps (30 fps), leaving untouched network.bitrate=0 intact.
+    def test_the_dongle_row_applies_the_displays_own_settings(self):
+        self.load_page(make_host(direct=["10.0.0.9"]))
+        self.expand_first_display()
+        self.assertTrue(self.one("routeRow-network").property("visible"))
+        self.assertTrue(self.one("networkSame").property("checked"))
+        self.assertFalse(self.one("routeFps-network").property("visible"))  # hidden while it's the dongle's
+        self.assertFalse(self.one("routeApply-direct").property("enabled"))
+        self.assertFalse(self.one("routeApply-network").property("enabled"))
+
+        self.one("streamWidth").setProperty("value", 3840)
+        self.one("streamHeight").setProperty("value", 2160)
         self.one("routeBitrate-direct").setProperty("value", 35)
-        net_fps = self.one("routeFps-network")
-        net_fps.setProperty("currentIndex", 1)  # 30 fps (index 0 is Default)
         spin(self.app, seconds=0.1)
-        apply_btn = self.one("routeApply")
+        apply_btn = self.one("routeApply-direct")
         self.assertTrue(apply_btn.property("enabled"))
         QMetaObject.invokeMethod(apply_btn, "clicked")
         spin(self.app, seconds=0.1)
-        self.assertEqual(self.ran, [("remote", "set", "pc-main", "direct.bitrate=35000", "network.fps=30")])
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=3840x2160", "fps=60", "bitrate=35000")])
+        self.no_warnings()
 
-        # Clear button resets all four per-route keys.
-        self.ran.clear()
-        QMetaObject.invokeMethod(self.one("routeReset"), "clicked")
+    def test_the_network_row_takes_its_own_size_and_goes_back_to_the_dongles(self):
+        self.load_page(make_host(direct=["10.0.0.9"]))
+        self.expand_first_display()
+        same = self.one("networkSame")
+        same.setProperty("checked", False)
+        spin(self.app, seconds=0.1)
+        self.assertTrue(self.one("routeFps-network").property("visible"))
+        self.assertEqual(self.one("networkWidth").property("value"), 2560)  # it starts from the dongle's
+        self.one("networkWidth").setProperty("value", 1920)
+        self.one("networkHeight").setProperty("value", 1080)
+        self.one("routeBitrate-network").setProperty("value", 10)
+        spin(self.app, seconds=0.1)
+        apply_btn = self.one("routeApply-network")
+        self.assertTrue(apply_btn.property("enabled"))
+        QMetaObject.invokeMethod(apply_btn, "clicked")
         spin(self.app, seconds=0.1)
         self.assertEqual(self.ran, [("remote", "set", "pc-main",
-                                     "direct.fps=", "direct.bitrate=", "network.fps=", "network.bitrate=")])
-        self.assertEqual([w for w in self.warnings if "not placed in the graphics scene" not in w], [])
+                                     "network.size=1920x1080", "network.fps=60", "network.bitrate=10000")])
+        self.no_warnings()
 
-    def test_apple_host_hides_route_bitrate_spinboxes(self):
-        self.load_page(make_host(kind="apple", direct=["10.0.0.9"]))
+    def test_a_network_with_its_own_settings_shows_them_and_the_switch_clears_them(self):
+        self.load_page(make_host(direct=["10.0.0.9"], routes={"network": {"size": [1920, 1080], "fps": 30,
+                                                                          "bitrate": 8000}}))
         self.expand_first_display()
-        self.assertTrue(self.one("routeRow-direct").property("visible"))
-        self.assertFalse(self.one("routeBitrate-direct").property("visible"))
-        self.assertFalse(self.one("routeBitrate-network").property("visible"))
-
-        direct_fps = self.one("routeFps-direct")
-        direct_fps.setProperty("currentIndex", 2)  # 60 fps
+        same = self.one("networkSame")
+        self.assertFalse(same.property("checked"))
+        self.assertEqual((self.one("networkWidth").property("value"),
+                          self.one("networkHeight").property("value"),
+                          self.one("routeFps-network").property("currentValue"),
+                          self.one("routeBitrate-network").property("value")), (1920, 1080, 30, 8))
+        self.assertFalse(self.one("routeApply-network").property("enabled"))
+        same.setProperty("checked", True)
         spin(self.app, seconds=0.1)
-        apply_btn = self.one("routeApply")
+        apply_btn = self.one("routeApply-network")
         self.assertTrue(apply_btn.property("enabled"))
         QMetaObject.invokeMethod(apply_btn, "clicked")
         spin(self.app, seconds=0.1)
-        self.assertEqual(self.ran, [("remote", "set", "pc-main", "direct.fps=60")])
-        self.assertEqual([w for w in self.warnings if "not placed in the graphics scene" not in w], [])
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "network.size=", "network.fps=", "network.bitrate=")])
+        self.no_warnings()
+
+    def test_a_macs_main_display_has_no_size_or_bitrate_of_its_own_over_the_network(self):
+        self.load_page(make_host(kind="apple", direct=["10.0.0.9"]))
+        self.expand_first_display()
+        self.one("networkSame").setProperty("checked", False)
+        spin(self.app, seconds=0.1)
+        self.assertFalse(self.one("networkPicker").property("visible"))
+        self.assertFalse(self.one("routeBitrate-network").property("visible"))
+        self.one("routeFps-network").setProperty("currentIndex", 0)
+        spin(self.app, seconds=0.1)
+        fps = self.one("routeFps-network").property("currentValue")
+        QMetaObject.invokeMethod(self.one("routeApply-network"), "clicked")
+        spin(self.app, seconds=0.1)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "network.size=", f"network.fps={fps}",
+                                     "network.bitrate=")])
+        self.no_warnings()
+
+    def test_the_connection_list_shows_the_hosts_saved_route(self):
+        # It showed "Auto (dongle when it's up)" whatever was saved (user, 2026-11-29).
+        for route, text in (("network", "Network only"), ("dongle", "Dongle only"), (None, "Auto (dongle when it's up)")):
+            with self.subTest(route=route):
+                self.load_page(make_host(direct=["10.0.0.9"], route=route))
+                box = self.one("hostRoute")
+                self.assertEqual(box.property("currentValue"), route or "auto")
+                self.assertEqual(box.property("currentText"), text)
+                self._close_engine()
 
 
 if __name__ == "__main__":

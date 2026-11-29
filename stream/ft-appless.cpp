@@ -813,8 +813,8 @@ int main(int argc, char **argv) {
             return 1;
         }
         const char *via = route != host ? "direct" : "network";
-        const bool routed = RouteSettings(Layout(), host, id, via, &fps, &bitrate);
-        if (routed) std::printf("stream: the %s route's settings, %d fps, %d kbit/s\n", via, fps, bitrate);
+        const bool routed = RouteSettings(Layout(), host, id, via, &width, &height, &fps, &bitrate);
+        if (routed) std::printf("stream: the %s route's settings, %dx%d, %d fps, %d kbit/s\n", via, width, height, fps, bitrate);
         if (route == host && WatchesDirect(HostRouteOf(Layout(), host))) std::thread(WatchDirect, host, port).detach();
         return RunStream(host, route, port, id, app, fd, width, height, fps, bitrate);
     }

@@ -1271,10 +1271,10 @@ int main(int argc, char **argv) {
         if (fd < 0) return std::fprintf(stderr, "stream needs --fd: ft-screens starts it\n"), 2;
         // The display's own settings for the way this stream goes, if it has them.
         const char *via = route != host ? "direct" : "network";
-        const bool routed = RouteSettings(Layout(), host, id, via, &fps, &bitrate);
+        const bool routed = RouteSettings(Layout(), host, id, via, &width, &height, &fps, &bitrate);
         // Moonlight's rule of thumb, about 20 Mbit/s for 1080p60, scaled by pixels and fps.
         if (!bitrate) bitrate = int(std::min(150000.0, 20000.0 * width * height * fps / (1920.0 * 1080 * 60)));
-        if (routed) std::printf("stream: the %s route's settings, %d fps, %d kbit/s\n", via, fps, bitrate);
+        if (routed) std::printf("stream: the %s route's settings, %dx%d, %d fps, %d kbit/s\n", via, width, height, fps, bitrate);
         if (app.rfind("kwin:", 0) == 0) return StreamKwinWindow(client, app.substr(5), fd, width, height, fps, bitrate);
         if (app.rfind("window:", 0) == 0) {
             if (!haveToken || login) return std::fprintf(stderr, "no token in %s\n", tokenFile.c_str()), 1;

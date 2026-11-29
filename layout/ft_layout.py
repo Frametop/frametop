@@ -282,6 +282,7 @@ APPLE_PORT = 5900  # macOS High Performance Screen Sharing (screensharingd, TCP/
 # A display's own settings per route, the way ft-stream / ft-appless reaches its host
 # (stream/route_settings.h): "direct" through a direct address, "network" through its own address.
 ROUTE_LIMITS = {"fps": (1, 240), "bitrate": (0, 500000)}
+ROUTE_SIZE = (64, 8192)  # a route's own stream size, pixels a side (kRouteSizeMin/Max there)
 ROUTE_NAMES = ("direct", "network")
 STREAM = os.path.join(REPO, "stream", "build", "ft-stream")
 APPLESS = os.path.join(REPO, "stream", "build", "ft-appless")
@@ -1176,10 +1177,21 @@ def display_target(host, d):
 
 def route_settings(d):
     """A remote display's stream settings for each route it has its own for, as ft-stream takes
-    them: {route: (fps, kbit/s)}, what a route leaves out being the display's own."""
+    them: {route: (size or None, fps, kbit/s)}, what a route leaves out being the display's own
+    (a size left out is None, so remote list says it only when the route has one)."""
     routes = d.get("routes") if isinstance(d.get("routes"), dict) else {}
-    return {r: (int(routes[r].get("fps", d.get("fps", 60))), int(routes[r].get("bitrate", d.get("bitrate", 0))))
+    return {r: (route_size(routes[r]), int(routes[r].get("fps", d.get("fps", 60))),
+                int(routes[r].get("bitrate", d.get("bitrate", 0))))
             for r in ROUTE_NAMES if isinstance(routes.get(r), dict)}
+
+
+def route_size(route):
+    """A route's own stream size (w, h), or None: without one, or with one ft-stream won't take."""
+    size = route.get("size")
+    if (isinstance(size, list) and len(size) == 2 and all(type(x) is int for x in size)
+            and all(ROUTE_SIZE[0] <= x <= ROUTE_SIZE[1] for x in size)):
+        return stream_size(*size)
+    return None
 
 
 def set_route_setting(d, route, key, value):
@@ -1197,9 +1209,11 @@ def set_route_setting(d, route, key, value):
         del d["routes"]
 
 
-def stream_settings(fps, bitrate):
-    """For remote list: "@60 4000 kbit/s" (0 kbit/s is ft-stream's default for the size and fps)."""
-    return f"@{fps} {bitrate} kbit/s" if bitrate else f"@{fps} default bitrate"
+def stream_settings(fps, bitrate, size=None):
+    """For remote list: "@60 4000 kbit/s" (0 kbit/s is ft-stream's default for the size and fps),
+    after a route's own size if it has one ("1920x1080@60 4000 kbit/s")."""
+    at = f"{size[0]}x{size[1]}@{fps}" if size else f"@{fps}"
+    return f"{at} {bitrate} kbit/s" if bitrate else f"{at} default bitrate"
 
 
 def start_remote(sock, n, host, d):
@@ -1488,7 +1502,8 @@ def remote_command(args):
                 state += f" kb {kb}"
             if km:
                 state += " keymap " + ",".join(f"{src}:{dst}" for src, dst in km.items())
-            routes = "".join(f", {r} {stream_settings(*s)}" for r, s in route_settings(d).items())
+            routes = "".join(f", {r} {stream_settings(fps, kbps, size)}"
+                             for r, (size, fps, kbps) in route_settings(d).items())
             print(f"{n} {d['id']} {host.get('name')} {display_target(host, d)} {d['app']} {w}x{h}"
                   f"{stream_settings(d.get('fps', 60), d.get('bitrate', 0))}{routes} "
                   f"{state}{' hidden' if d.get('hidden') else ''}  {d.get('label', '')}")
@@ -1789,12 +1804,19 @@ def remote_command(args):
                     not v or (v.isdigit() and ROUTE_LIMITS[key][0] <= int(v) <= ROUTE_LIMITS[key][1])):
                 set_route_setting(d, route, key, int(v) if v else None)
                 rerouted = True
+            elif dot and route in ROUTE_NAMES and key == "size" and (not v or (
+                    re.fullmatch(r"\d+x\d+", v.lower())
+                    and all(ROUTE_SIZE[0] <= int(x) <= ROUTE_SIZE[1] for x in v.lower().split("x")))):
+                # The stream's size through that route alone: the panel stays as wide as it is.
+                size = list(stream_size(*(int(x) for x in v.lower().split("x")))) if v else None
+                set_route_setting(d, route, "size", size)
+                rerouted = True
             elif ft_remotekeys.apply_keyboard_kv(d, k, v):
                 pass  # ft-appless reloads kb_layout and keymap within 2 s
             else:
                 raise RuntimeError(f"remote set: {kv!r}? (size=WxH fps=F bitrate=KBPS label=TEXT app=APP metres=M "
                                    "mode=WxH@MHZ|own scale=0.5..4|own "
-                                   "direct.fps=F direct.bitrate=KBPS network.fps=F network.bitrate=KBPS "
+                                   "direct.size=WxH direct.fps=F direct.bitrate=KBPS network.size=WxH network.fps=F network.bitrate=KBPS "
                                    "kb_layout=qwerty|dvorak|dvorak-qwerty-cmd|colemak|none keymap=FROM:TO[,...]|none)")
         save_layout(layout)
         keys = {kv.partition("=")[0] for kv in args[2:]}

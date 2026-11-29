@@ -103,7 +103,8 @@ class RouteSettingsTest(unittest.TestCase):
 
     def test_bad_values_are_refused_and_nothing_is_saved(self):
         for kv in ("direct.fps=0", "direct.fps=241", "direct.bitrate=500001", "direct.bitrate=-1",
-                   "direct.bitrate=fast", "wifi.bitrate=4000", "direct.size=1920x1080", "direct=15000",
+                   "direct.bitrate=fast", "wifi.bitrate=4000", "direct.size=1920", "network.size=32x1080",
+                   "network.size=8194x1080", "network.size=big", "direct=15000",
                    ".bitrate=15000"):
             with self.subTest(kv=kv):
                 h = Harness()
@@ -118,6 +119,26 @@ class RouteSettingsTest(unittest.TestCase):
                             "network.bitrate=500000"])
         self.assertEqual(h.display()["routes"], {"direct": {"fps": 1, "bitrate": 0},
                                                  "network": {"fps": 240, "bitrate": 500000}})
+
+    def test_a_route_can_have_its_own_size(self):
+        h = Harness()
+        h.m.remote_command(["set", "mac-desktop", "network.size=1921x1081", "network.bitrate=4000"])
+        d = h.display()
+        self.assertEqual(d["routes"], {"network": {"size": [1920, 1080], "bitrate": 4000}})  # made even
+        self.assertEqual(d["size"], [2560, 1440])  # the display's own, the dongle's, stays
+        starts = h.starts()  # and the running stream starts over, ft-stream taking the route's size itself
+        self.assertEqual(starts[0], "remote 101 stop")
+        self.assertIn(" 2560x1440 60 4000 ", starts[1])
+        h.layout = h.saved[-1]
+        h.m.remote_command(["set", "mac-desktop", "network.size=", "network.bitrate="])
+        self.assertNotIn("routes", h.display())
+
+    def test_list_shows_a_routes_size(self):
+        h = Harness(routes={"network": {"size": [1920, 1080], "fps": 30}})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            h.m.remote_command(["list"])
+        self.assertIn("2560x1440@60 4000 kbit/s, network 1920x1080@30 4000 kbit/s live", out.getvalue())
 
     def test_a_broken_routes_entry_is_replaced(self):
         h = Harness(routes="fast")

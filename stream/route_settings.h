@@ -1,12 +1,15 @@
 // The ways to a host and a remote display's stream settings for each (Route, WatchDirect and main
 // in ft-stream.cpp and ft-appless.cpp). A host's entry in ~/.config/frametop-layout.json has its
-// "route" (auto, network or dongle) and its "direct" addresses; a display's entry can give fps and
-// bitrate per route:
-//   "routes": {"direct": {"fps": 60, "bitrate": 15000}, "network": {"bitrate": 4000}}
+// "route" (auto, network or dongle) and its "direct" addresses; a display's entry can give a size,
+// fps and bitrate per route:
+//   "routes": {"direct": {"fps": 60, "bitrate": 15000}, "network": {"size": [1920, 1080], "bitrate": 4000}}
 // "direct" is a stream through one of the host's direct addresses (its dongle, or a second link
 // such as its Ethernet), "network" one through its own address. What a route leaves out stays as
 // ft-screens passed it, and bitrate 0 is the default for the size and fps (main). A value out of
-// range is ignored. ft-layout's "remote set ID direct.bitrate=KBPS" writes them.
+// range is ignored. ft-layout's "remote set ID direct.bitrate=KBPS network.size=WxH" writes them.
+// A route's size is the stream's in pixels (user, 2026-11-29: "so you can also have a different
+// resolution per stream type"): the host scales its monitor's picture to it, or makes a virtual
+// display that size, and the panel stays as wide as it was.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -19,6 +22,7 @@
 #include <vector>
 
 constexpr int kRouteFpsMax = 240, kRouteBitrateMax = 500000;  // kbit/s; ft-layout checks the same
+constexpr int kRouteSizeMin = 64, kRouteSizeMax = 8192;        // pixels a side, as main takes for --size
 
 // A host's route (auto when it has none) and its direct addresses; known is false without an entry.
 struct HostRoute {
@@ -110,9 +114,10 @@ inline void WriteRerouteHistory(const std::string &path, const RerouteHistory &h
     std::fclose(f);
 }
 
-// Applies the route's settings to *fps and *bitrate. True if the display has settings for it.
+// Applies the route's settings to *width, *height, *fps and *bitrate. True if the display has
+// settings for it. A size takes both numbers, even ones (an encoder sends nothing for an odd one).
 inline bool RouteSettings(const nlohmann::json &layout, const std::string &host, const std::string &id,
-                          const std::string &via, int *fps, int *bitrate) {
+                          const std::string &via, int *width, int *height, int *fps, int *bitrate) {
     if (!layout.is_object() || !layout.contains("hosts") || !layout["hosts"].is_array()) return false;
     for (const auto &h : layout["hosts"]) {
         if (!h.is_object() || h.value("address", "") != host || !h.contains("displays") || !h["displays"].is_array())
@@ -129,6 +134,12 @@ inline bool RouteSettings(const nlohmann::json &layout, const std::string &host,
             };
             take("fps", 1, kRouteFpsMax, fps);
             take("bitrate", 0, kRouteBitrateMax, bitrate);
+            if (r.contains("size") && r["size"].is_array() && r["size"].size() == 2 && r["size"][0].is_number_integer() &&
+                r["size"][1].is_number_integer()) {
+                const long long w = r["size"][0].get<long long>(), hh = r["size"][1].get<long long>();
+                if (w >= kRouteSizeMin && w <= kRouteSizeMax && hh >= kRouteSizeMin && hh <= kRouteSizeMax)
+                    *width = int(w) & ~1, *height = int(hh) & ~1;
+            }
             return true;
         }
     }

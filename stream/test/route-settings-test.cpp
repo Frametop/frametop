@@ -25,7 +25,11 @@ const nlohmann::json kLayout = nlohmann::json::parse(R"({
                   "dongle": {"bitrate": 9000}}},
       {"id": "mac-wrong", "client": "frametop-mac-wrong",
        "routes": {"direct": {"fps": "60", "bitrate": 1.5e4}, "network": [1, 2]}},
-      {"id": "mac-default", "client": "frametop-mac-default", "routes": {"direct": {"bitrate": 0}}}
+      {"id": "mac-default", "client": "frametop-mac-default", "routes": {"direct": {"bitrate": 0}}},
+      {"id": "mac-sized", "client": "frametop-mac-sized",
+       "routes": {"network": {"size": [1921, 1081], "bitrate": 9000}, "direct": {"size": [32, 9000]}}},
+      {"id": "mac-missized", "client": "frametop-mac-missized",
+       "routes": {"network": {"size": [1920]}, "direct": {"size": "1920x1080"}}}
     ]},
     {"address": "pc.local", "displays": [
       {"id": "pc-desktop", "client": "frametop-mac-desktop", "routes": {"direct": {"bitrate": 50000}}}
@@ -36,11 +40,12 @@ const nlohmann::json kLayout = nlohmann::json::parse(R"({
 struct Got {
     bool routed;
     int fps, bitrate;
+    int width = 2560, height = 1440;
 };
 
 Got Resolve(const nlohmann::json &layout, const char *host, const char *id, const char *via) {
     Got g{false, 60, 4000};
-    g.routed = RouteSettings(layout, host, id, via, &g.fps, &g.bitrate);
+    g.routed = RouteSettings(layout, host, id, via, &g.width, &g.height, &g.fps, &g.bitrate);
     return g;
 }
 
@@ -84,6 +89,19 @@ int main() {
     // 0 kbit/s is kept: ft-stream then works out the default for the size and fps.
     g = Resolve(kLayout, "mac.local", "frametop-mac-default", "direct");
     CHECK(g.routed), CHECK(g.bitrate == 0);
+
+    // A route's own size is the stream's, made even; without one the size passed stays.
+    g = Resolve(kLayout, "mac.local", "frametop-mac-sized", "network");
+    CHECK(g.routed), CHECK(g.width == 1920), CHECK(g.height == 1080), CHECK(g.bitrate == 9000), CHECK(g.fps == 60);
+    g = Resolve(kLayout, "mac.local", "frametop-mac-desktop", "network");
+    CHECK(g.routed), CHECK(g.width == 2560), CHECK(g.height == 1440);
+    // A size out of range, with one number, or not a pair of whole numbers is ignored.
+    g = Resolve(kLayout, "mac.local", "frametop-mac-sized", "direct");
+    CHECK(g.routed), CHECK(g.width == 2560), CHECK(g.height == 1440);
+    g = Resolve(kLayout, "mac.local", "frametop-mac-missized", "network");
+    CHECK(g.routed), CHECK(g.width == 2560), CHECK(g.height == 1440);
+    g = Resolve(kLayout, "mac.local", "frametop-mac-missized", "direct");
+    CHECK(g.routed), CHECK(g.width == 2560), CHECK(g.height == 1440);
 
     // A missing or broken layout changes nothing.
     g = Resolve(nlohmann::json(), "mac.local", "frametop-mac-desktop", "direct");

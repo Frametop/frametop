@@ -622,9 +622,12 @@ Item {
                                     model: [{ text: "Auto (dongle when it's up)", value: "auto" },
                                             { text: "Network only", value: "network" },
                                             { text: "Dongle only", value: "dongle" }]
+                                    objectName: "hostRoute"
                                     textRole: "text"
                                     valueRole: "value"
-                                    currentIndex: Math.max(0, indexOfValue(hostCard.modelData.route))
+                                    // Once it's complete: before that indexOfValue finds nothing, and
+                                    // as a binding it showed Auto whatever was saved.
+                                    Component.onCompleted: currentIndex = Math.max(0, indexOfValue(hostCard.modelData.route))
                                     onActivated: if (currentValue !== hostCard.modelData.route) backend.setRoute(hostCard.modelData.name, currentValue)
                                     Controls.ToolTip.text: "Switching connection restarts this computer's active display streams (virtual displays reconnect fresh)"
                                     Controls.ToolTip.visible: hovered
@@ -846,25 +849,14 @@ Item {
                                     property bool expanded: root.openDisplays[modelData.id] === true
                                     onExpandedChanged: root.openDisplays[modelData.id] = expanded
                                     readonly property bool showRoutes: !modelData.kwin && (hostCard.modelData.direct !== "" || modelData.hasRoutes)
-                                    property bool directBitrateEdited: false
-                                    property bool networkBitrateEdited: false
-                                    function routeRateModel(currentFps) {
-                                        const list = [{ text: "Default (" + modelData.fps + " fps)", value: 0 }]
+                                    // The frame rates in a row's list, with the saved one if it isn't a usual one
+                                    function rateModel(saved) {
                                         const rates = backend.streamRates.slice()
-                                        if (currentFps > 0 && !rates.includes(currentFps)) {
-                                            rates.push(currentFps)
+                                        if (saved > 0 && !rates.includes(saved)) {
+                                            rates.push(saved)
                                             rates.sort((a, b) => a - b)
                                         }
-                                        for (const r of rates) list.push({ text: r + " fps", value: r })
-                                        return list
-                                    }
-                                    function routeBitrateChanged(mbps, savedKbps, edited) {
-                                        if (mbps === 0) return savedKbps > 0 || (savedKbps === 0 && edited)
-                                        return mbps * 1000 !== savedKbps
-                                    }
-                                    function routeBitrateArg(mbps, savedKbps, edited) {
-                                        if (!routeBitrateChanged(mbps, savedKbps, edited)) return -2
-                                        return mbps === 0 ? -1 : mbps * 1000
+                                        return rates.map(r => ({ text: r + " fps", value: r }))
                                     }
                                     Layout.fillWidth: true
                                     Kirigami.Separator { Layout.fillWidth: true }
@@ -922,16 +914,19 @@ Item {
                                     Kirigami.FormLayout {
                                         Layout.fillWidth: true
                                         visible: disp.expanded
+                                        // Its stream by the host's dongle (a direct link), which is the
+                                        // display's own settings; a host without one has only the network.
                                         RowLayout {
+                                            objectName: "routeRow-direct"
                                             visible: !disp.modelData.kwin  // the window sets its size
-                                            Kirigami.FormData.label: "Stream:"
+                                            Kirigami.FormData.label: disp.showRoutes ? "Dongle / direct:" : "Network:"
                                             StreamSizePicker {
                                                 id: ss
                                                 visible: disp.ownSize
                                                 sizes: disp.monitor && disp.monitor.sizes ? disp.monitor.sizes : []
                                                 largest: disp.largest
-                                                currentWidth: disp.modelData.width
-                                                currentHeight: disp.modelData.height
+                                                currentWidth: disp.modelData.directWidth
+                                                currentHeight: disp.modelData.directHeight
                                                 custom: disp.customSize
                                                 onCustomPicked: (on) => {
                                                     root.customSizes[disp.modelData.id] = on
@@ -940,20 +935,26 @@ Item {
                                             }
                                             Controls.ComboBox {
                                                 id: sr
-                                                model: backend.streamRates.map(r => ({ text: r + " fps", value: r }))
+                                                objectName: "routeFps-direct"
+                                                model: disp.rateModel(disp.modelData.directFps)
                                                 textRole: "text"
                                                 valueRole: "value"
-                                                Component.onCompleted: currentIndex = Math.max(0, indexOfValue(disp.modelData.fps))
+                                                Component.onCompleted: currentIndex = Math.max(0, indexOfValue(disp.modelData.directFps))
                                             }
                                             Controls.SpinBox {
                                                 id: sb
+                                                objectName: "routeBitrate-direct"
                                                 from: 0; to: 150; stepSize: 5; editable: true
-                                                value: Math.round(disp.modelData.bitrate / 1000)
+                                                value: Math.round(disp.modelData.directBitrate / 1000)
                                             }
-                                            Controls.Label { text: sb.value === 0 ? "Mbps (auto)" : "Mbps" }
+                                            Controls.Label { visible: sb.visible; text: sb.value === 0 ? "Mbps (auto)" : "Mbps" }
                                             Controls.Button {
+                                                objectName: "routeApply-direct"
                                                 text: "Apply"
-                                                enabled: (disp.ownSize && ss.changed)
+                                                // Against the display's own: a direct route's settings from
+                                                // before this row had them are saved as its own by Apply.
+                                                enabled: (disp.ownSize && (ss.pickedWidth !== disp.modelData.width
+                                                                           || ss.pickedHeight !== disp.modelData.height))
                                                          || sr.currentValue !== disp.modelData.fps || sb.value * 1000 !== disp.modelData.bitrate
                                                 onClicked: backend.setStream(disp.modelData.id,
                                                                              disp.ownSize ? ss.pickedWidth : disp.modelData.width,
@@ -961,41 +962,31 @@ Item {
                                                                              sr.currentValue, sb.value * 1000)
                                             }
                                         }
-                                        RowLayout {
-                                            objectName: "routeRow-direct"
-                                            visible: disp.showRoutes
-                                            Kirigami.FormData.label: "Dongle / direct:"
-                                            Controls.ComboBox {
-                                                id: directRate
-                                                objectName: "routeFps-direct"
-                                                model: disp.routeRateModel(disp.modelData.directFps)
-                                                textRole: "text"
-                                                valueRole: "value"
-                                                Component.onCompleted: currentIndex = Math.max(0, indexOfValue(disp.modelData.directFps))
-                                            }
-                                            Controls.SpinBox {
-                                                id: directBitrate
-                                                objectName: "routeBitrate-direct"
-                                                visible: !hostCard.apple
-                                                from: 0; to: 150; stepSize: 5; editable: true
-                                                value: disp.modelData.directBitrate >= 0 ? Math.round(disp.modelData.directBitrate / 1000) : 0
-                                                onValueModified: disp.directBitrateEdited = true
-                                            }
-                                            Controls.Label {
-                                                visible: !hostCard.apple
-                                                text: directBitrate.value === 0
-                                                      ? (disp.modelData.directBitrate === 0 && !disp.directBitrateEdited ? "Mbps (auto)" : "Mbps (default)")
-                                                      : "Mbps"
-                                            }
-                                        }
+                                        // Over the network: the dongle's settings unless it has its own.
                                         RowLayout {
                                             objectName: "routeRow-network"
                                             visible: disp.showRoutes
                                             Kirigami.FormData.label: "Network:"
+                                            Controls.Switch {
+                                                id: networkSame
+                                                objectName: "networkSame"
+                                                text: "Same as dongle"
+                                                checked: !disp.modelData.networkOwn
+                                            }
+                                            StreamSizePicker {
+                                                id: ns
+                                                objectName: "networkPicker"
+                                                names: "network"
+                                                visible: !networkSame.checked && disp.ownSize
+                                                largest: disp.largest
+                                                currentWidth: disp.modelData.networkWidth
+                                                currentHeight: disp.modelData.networkHeight
+                                            }
                                             Controls.ComboBox {
                                                 id: networkRate
                                                 objectName: "routeFps-network"
-                                                model: disp.routeRateModel(disp.modelData.networkFps)
+                                                visible: !networkSame.checked
+                                                model: disp.rateModel(disp.modelData.networkFps)
                                                 textRole: "text"
                                                 valueRole: "value"
                                                 Component.onCompleted: currentIndex = Math.max(0, indexOfValue(disp.modelData.networkFps))
@@ -1003,40 +994,26 @@ Item {
                                             Controls.SpinBox {
                                                 id: networkBitrate
                                                 objectName: "routeBitrate-network"
-                                                visible: !hostCard.apple
+                                                visible: !networkSame.checked && !hostCard.apple
                                                 from: 0; to: 150; stepSize: 5; editable: true
-                                                value: disp.modelData.networkBitrate >= 0 ? Math.round(disp.modelData.networkBitrate / 1000) : 0
-                                                onValueModified: disp.networkBitrateEdited = true
+                                                value: Math.round(disp.modelData.networkBitrate / 1000)
                                             }
                                             Controls.Label {
-                                                visible: !hostCard.apple
-                                                text: networkBitrate.value === 0
-                                                      ? (disp.modelData.networkBitrate === 0 && !disp.networkBitrateEdited ? "Mbps (auto)" : "Mbps (default)")
-                                                      : "Mbps"
+                                                visible: networkBitrate.visible
+                                                text: networkBitrate.value === 0 ? "Mbps (auto)" : "Mbps"
                                             }
                                             Controls.Button {
-                                                objectName: "routeApply"
+                                                objectName: "routeApply-network"
                                                 text: "Apply"
-                                                enabled: directRate.currentValue !== disp.modelData.directFps
-                                                         || networkRate.currentValue !== disp.modelData.networkFps
-                                                         || (!hostCard.apple && disp.routeBitrateChanged(directBitrate.value, disp.modelData.directBitrate, disp.directBitrateEdited))
-                                                         || (!hostCard.apple && disp.routeBitrateChanged(networkBitrate.value, disp.modelData.networkBitrate, disp.networkBitrateEdited))
-                                                onClicked: backend.setRouteStream(
-                                                    disp.modelData.id,
-                                                    directRate.currentValue !== disp.modelData.directFps ? directRate.currentValue : -1,
-                                                    hostCard.apple ? -2 : disp.routeBitrateArg(directBitrate.value, disp.modelData.directBitrate, disp.directBitrateEdited),
-                                                    networkRate.currentValue !== disp.modelData.networkFps ? networkRate.currentValue : -1,
-                                                    hostCard.apple ? -2 : disp.routeBitrateArg(networkBitrate.value, disp.modelData.networkBitrate, disp.networkBitrateEdited))
-                                            }
-                                            Controls.ToolButton {
-                                                objectName: "routeReset"
-                                                icon.name: "edit-clear"
-                                                display: Controls.AbstractButton.IconOnly
-                                                visible: disp.modelData.hasRoutes
-                                                text: "Clear per-route settings"
-                                                Controls.ToolTip.text: text
-                                                Controls.ToolTip.visible: hovered
-                                                onClicked: backend.setRouteStream(disp.modelData.id, 0, -1, 0, -1)
+                                                enabled: networkSame.checked === disp.modelData.networkOwn
+                                                         || (!networkSame.checked
+                                                             && ((disp.ownSize && ns.changed)
+                                                                 || networkRate.currentValue !== disp.modelData.networkFps
+                                                                 || (!hostCard.apple && networkBitrate.value * 1000 !== disp.modelData.networkBitrate)))
+                                                onClicked: backend.setNetworkStream(
+                                                    disp.modelData.id, !networkSame.checked,
+                                                    disp.ownSize ? ns.pickedWidth : 0, disp.ownSize ? ns.pickedHeight : 0,
+                                                    networkRate.currentValue, hostCard.apple ? -1 : networkBitrate.value * 1000)
                                             }
                                         }
                                         Controls.Label {
@@ -1045,8 +1022,8 @@ Item {
                                             Layout.fillWidth: true
                                             wrapMode: Text.Wrap
                                             opacity: 0.7
-                                            text: "Optional frame rate" + (hostCard.apple ? "" : " and bitrate")
-                                                  + " overrides for the direct/dongle link versus the network. With Connection set to Auto, a stream on the network switches to the direct link automatically once it answers."
+                                            text: "The stream's size, frame rate" + (hostCard.apple ? "" : " and bitrate")
+                                                  + " by the dongle or a direct link, and over the network, which uses the same unless it has its own. With Connection set to Auto, a stream on the network moves to the direct link once it answers."
                                         }
                                         MonitorScalePicker {
                                             // A PC that can set it (Hyprland, KDE; not Windows), or one picked before.

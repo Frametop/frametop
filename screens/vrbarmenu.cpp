@@ -15,6 +15,12 @@
 // as the roll button's click did). A fingertip coming through a row presses it (tiptap.h): Rotate levels.
 // It closes on its own after kMenuIdleMs with nothing on it, when its panel hides, or on another tap on
 // the same bar. Its panel's controls stay shown while it's open. One overlay for every panel.
+//   A curved desktop screen or remote display has two rows more under the tiles (user, 2026-11-29: "it
+// should display the curve radius as a slider on the menu and hide it when curve is not selected as
+// well as memorize per display"): Curve Radius, a slider a press sets and a drag follows (a fingertip's
+// tap sets it at the point tapped), and Automatic Radius. Neither closes the menu, nor does Curved on
+// such a panel, so the rows come as it's curved. Let go, the radius goes to the layout (`ft-layout
+// curve-radius`), which keeps it for that display and in the profiles saved after.
 //   Each panel's edge, and its memory, are vrbarside.cpp's.
 //   View in Theater: Steam's window in SteamVR's theater, SteamVR's own way (vrsteamwin.cpp:
 // SteamDashToTheater); Steam's page hides SteamVR's own button for that while it is a tile
@@ -58,6 +64,8 @@ struct {
     int handHover = -1;        // ...under a fingertip near it
     int64_t openedMs = -1, usedMs = -1;   // opened; opened, or a laser moved on it, then
     vr::TrackedDeviceIndex_t holding = kNone;   // a held row's device (Rotate, Move All Windows) till it's let go
+    vr::TrackedDeviceIndex_t sliding = kNone;   // the device dragging the radius slider till it's let go
+    bool slid = false;         // ...and it changed the radius (kept as it's let go: EndSlide)
     tiptap::Tap tip[2];        // each index tip's way through it
     tiptap::Tap beside[2];     // ...and through its panel beside it (a tap there closes it)
     std::string drawn;         // what its texture shows
@@ -90,8 +98,37 @@ void UpdateHandsOff() {
                     there ? it->second.heightMetres() / 2 : 0, NowMs(), there);
 }
 
+// The panel's curve radius as it is now kept by the layout, for this display and the profiles saved after.
+void KeepRadius(const Screen &s, int i) {
+    char m[16];
+    std::snprintf(m, sizeof m, "%.3f", s.curveSet);
+    RunLayout({"curve-radius", std::to_string(i + 1), m});
+    std::printf("screen %d: curve radius %s, kept\n", i + 1, s.curveSet > 0 ? m : "automatic");
+}
+
+// The slider let go (or its menu closing under it): the radius it was dragged to is kept.
+void EndSlide() {
+    const auto it = g_screens.find(g_menu.panel);
+    if (g_menu.slid && it != g_screens.end()) KeepRadius(it->second, g_menu.panel);
+    g_menu.sliding = kNone, g_menu.slid = false;
+}
+
+// The slider at a texture x: the panel curved at the radius there, now.
+void SlideTo(Screen &s, double x) {
+    const double r = panelmenu::RadiusAt(menulayout::SliderShare(x));
+    g_menu.usedMs = NowMs();
+    if (std::fabs(r - s.curveSet) < 0.005) return;
+    SetCurveRadius(s, r);
+    g_menu.slid = true;
+}
+
+bool SliderRow(int row) {
+    return row >= 0 && row < int(g_menu.rows.size()) && panelmenu::Slider(g_menu.rows[size_t(row)].item);
+}
+
 void CloseMenu(const char *why) {
     if (g_menu.panel < 0) return;
+    EndSlide();
     std::printf("screen %d: grab bar menu closed (%s)\n", g_menu.panel + 1, why);
     std::fflush(stdout);
     PinHide(g_menu.overlay);
@@ -111,6 +148,7 @@ panelmenu::Kind KindOf(const Screen &s, int i) {
     k.scales = AppScale(i) > 0;
     k.rides = s.pinned != kNone && !TileAnchored(i);   // (a dashboard pin of its own too: it stays on it, as a wrist's does)
     k.centres = TileTiled(i) && i != SteamDashIndex();
+    k.curved = s.curve > 0 && !TileTiled(i);
     return k;
 }
 
@@ -139,6 +177,7 @@ bool On(const panelmenu::Row &r, const Screen &s, int i) {
         case panelmenu::Item::Outside: return !BarInside(s);
         case panelmenu::Item::ScaleStep: return appscale::Same(AppScale(i), r.percent / 100.0);
         case panelmenu::Item::LockSize: return s.sizeLocked;
+        case panelmenu::Item::CurveAuto: return s.curveSet <= 0;
         default: return false;
     }
 }
@@ -185,6 +224,11 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
         case Item::Scale: l.icon = Icon::Scale, l.value = appscale::Label(appscale::Percent(AppScale(i))); break;
         case Item::ScaleStep: break;
         case Item::LockSize: l.icon = Icon::Lock; break;
+        case Item::CurveRadius:
+            l.icon = Icon::Curved, l.value = panelmenu::RadiusLabel(s.curve), l.slider = panelmenu::RadiusShare(s.curve);
+            l.valueBlue = s.curveSet > 0;   // (one set by hand, as a placement that isn't the room's)
+            break;
+        case Item::CurveAuto: l.icon = Icon::InView; break;   // (round the head: its distance from it)
     }
     l.chevron = panelmenu::Opens(r.item);
     const bool on = On(r, s, i);
@@ -197,7 +241,8 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
 std::vector<menulayout::Spec> Specs(const std::vector<panelmenu::Row> &rows) {
     std::vector<menulayout::Spec> specs;
     for (size_t r = 0; r < rows.size(); ++r)
-        specs.push_back({panelmenu::Tile(rows[r].item), panelmenu::RuleAbove(rows, r), panelmenu::Caption(rows, r) != nullptr});
+        specs.push_back({panelmenu::Tile(rows[r].item), panelmenu::RuleAbove(rows, r), panelmenu::Caption(rows, r) != nullptr,
+                         panelmenu::Slider(rows[r].item)});
     return specs;
 }
 
@@ -208,7 +253,7 @@ void DrawMenu(const Screen &s, int i) {
     const int n = int(g_menu.rows.size()), lit = g_menu.hover >= 0 ? g_menu.hover : g_menu.handHover;
     const bool pressed = g_menu.holding != kNone;
     std::string page = std::to_string(int(s.barSide)) + "/" + std::to_string(int(Placed(s, i))) + "/" +
-                       std::to_string(appscale::Percent(AppScale(i))) + "/";
+                       std::to_string(appscale::Percent(AppScale(i))) + "/" + std::to_string(std::lround(s.curve * 100)) + "/";
     for (const auto &r : g_menu.rows) page += char('a' + int(r.item)), page += On(r, s, i) ? '1' : '0';
     const std::string what = std::to_string(lit) + "/" + (pressed ? "p" : "") + page;
     if (what == g_menu.drawn) return;
@@ -250,6 +295,18 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
         case Item::Scale: return ToPage(s, i, panelmenu::Page::Scale);
         case Item::BarPosition: return ToPage(s, i, panelmenu::Page::Edges);
         case Item::Back: return ToPage(s, i, panelmenu::Page::Main);
+        // (these leave it open: panelmenu::StaysOpen. Its rows follow the panel each tick, UpdateBarMenu)
+        case Item::CurveRadius: return;   // (a slider: PollBarMenu's press and drag, a fingertip's tap in HandsOnMenu)
+        case Item::CurveAuto:
+            // by hand at the radius it has now, or automatic again (its distance from the head)
+            SetCurveRadius(s, s.curveSet > 0 ? 0 : s.curve);
+            g_menu.usedMs = NowMs();
+            return KeepRadius(s, i);
+        case Item::Curve:
+            if (!panelmenu::StaysOpen(r.item, KindOf(s, i))) break;
+            ToggleCurve(s);
+            g_menu.usedMs = NowMs();
+            return;
         case Item::Rotate:
             if (dev == kNone) break;   // (a fingertip's tap levels it)
             StartDrag(s, Drag::Roll, dev);
@@ -320,7 +377,15 @@ void HandsOnMenu(const Screen &s, const Mat &panel) {
         if (through) {
             g_menu.usedMs = NowMs();
             g_handsOff.Start(i, k, s.curve, NowMs(), g_menu.lift);
-            return PressRow(RowAtFace(l[0], l[1]), kNone, by);
+            const int row = RowAtFace(l[0], l[1]);
+            if (SliderRow(row)) {   // (a tap along the slider: the radius at the point tapped)
+                const auto it = g_screens.find(i);
+                if (it == g_screens.end()) return;
+                std::printf("screen %d: grab bar menu: Curve Radius (%s)\n", i + 1, by);
+                SlideTo(it->second, (l[0] / g_menu.w + 0.5) * g_menu.layout.w);
+                return EndSlide();
+            }
+            return PressRow(row, kNone, by);
         }
         if (beside) {
             g_handsOff.Start(i, k, s.curve, NowMs());
@@ -358,6 +423,7 @@ void OpenBarMenu(int i, double along, bool edges) {
     if (g_menu.panel >= 0) CloseMenu("another bar's opened");
     g_menu.panel = i, g_menu.along = along, g_menu.page = page, g_menu.back = false;
     g_menu.hover = g_menu.handHover = -1, g_menu.holding = kNone;
+    g_menu.sliding = kNone, g_menu.slid = false;
     g_menu.openedMs = g_menu.usedMs = NowMs(), g_menu.drawn.clear(), g_menu.basePage.clear();
     for (tiptap::Tap &t : g_menu.tip) t.Reset();
     for (tiptap::Tap &t : g_menu.beside) t.Reset();
@@ -388,6 +454,7 @@ void UpdateBarMenu() {
     if (!ScreenPose(s, &p)) return CloseMenu("its panel isn't placed");
     Rows(s, i);
     if (g_menu.hover >= int(g_menu.rows.size())) g_menu.hover = -1;
+    if (g_menu.sliding != kNone && !SliderRow(g_menu.hover)) EndSlide();   // (its row went: the panel flat, or a tile now)
     if (g_menu.lasers != s.lasers) {
         g_menu.lasers = s.lasers;
         vr::VROverlay()->SetOverlayFlag(g_menu.overlay, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, s.lasers);
@@ -414,16 +481,31 @@ void PollBarMenu(void (*handle)(const struct ft_event *, void *), void *data) {
     while (PollOverlay(g_menu.overlay, &ev)) {
         // (FocusEnter's data isn't a point: the row lights on the move that follows it)
         if (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove) {
-            if (ev.eventType == vr::VREvent_MouseMove && g_menu.holding == kNone)
+            const auto sl = g_screens.find(g_menu.panel);
+            if (ev.eventType == vr::VREvent_MouseMove && g_menu.sliding != kNone) {
+                // (the slider follows its laser along, above or below its row too; its row stays lit)
+                if (ev.trackedDeviceIndex == g_menu.sliding && sl != g_screens.end()) SlideTo(sl->second, ev.data.mouse.x);
+            } else if (ev.eventType == vr::VREvent_MouseMove && g_menu.holding == kNone) {
                 g_menu.hover = menulayout::At(g_menu.layout, ev.data.mouse.x, ev.data.mouse.y);
+            }
             g_menu.usedMs = NowMs();
         } else if (ev.eventType == vr::VREvent_FocusLeave) {
+            EndSlide();   // (off the card: the radius it had there)
             if (g_menu.holding == kNone) g_menu.hover = -1;
         } else if (ev.eventType == vr::VREvent_MouseButtonDown && g_menu.holding == kNone &&
                    (ev.data.mouse.button == vr::VRMouseButton_Left || ev.data.mouse.button == vr::VRMouseButton_Right)) {
             if (g_menu.panel < 0) continue;
             g_menu.usedMs = NowMs();
             const int row = menulayout::At(g_menu.layout, ev.data.mouse.x, ev.data.mouse.y);
+            if (SliderRow(row)) {
+                // The slider pressed: the radius at the point pressed, then it follows the laser till it's let go.
+                const auto sl = g_screens.find(g_menu.panel);
+                if (ev.data.mouse.button != vr::VRMouseButton_Left || g_menu.sliding != kNone || sl == g_screens.end()) continue;
+                std::printf("screen %d: grab bar menu: Curve Radius (%s)\n", g_menu.panel + 1, DeviceLabel(ev.trackedDeviceIndex).c_str());
+                g_menu.sliding = ev.trackedDeviceIndex, g_menu.hover = row;
+                SlideTo(sl->second, ev.data.mouse.x);
+                continue;
+            }
             const bool moveAll = row >= 0 && row < int(g_menu.rows.size()) && g_menu.rows[size_t(row)].item == panelmenu::Item::MoveAll;
             if (moveAll) {
                 if (ev.data.mouse.button != vr::VRMouseButton_Left) continue;   // (the release catcher's is the left one)
@@ -434,6 +516,7 @@ void PollBarMenu(void (*handle)(const struct ft_event *, void *), void *data) {
             PressRow(row, ev.trackedDeviceIndex, DeviceLabel(ev.trackedDeviceIndex).c_str());
         } else if (ev.eventType == vr::VREvent_MouseButtonUp) {
             const vr::TrackedDeviceIndex_t dev = ev.trackedDeviceIndex;
+            if (g_menu.sliding == dev) EndSlide();
             const int panel = g_menu.panel;
             const auto it = g_screens.find(panel);
             // Rotate pressed and let go without turning: a click, which levels it (as the roll button did)

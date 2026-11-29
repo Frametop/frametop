@@ -36,6 +36,7 @@ struct RowLook {
     bool chosen = false;      // the choice picked (or Stay Shown on): a blue check at its right
     bool red = false;         // red under a laser (Reset Layout, the Close tile)
     std::string caption;      // grey capitals above it
+    double slider = -1;       // a slider's row: where its knob is, 0..1 (menulayout::SliderX); under 0: not one
 };
 
 constexpr uint8_t kCard[4] = {23, 29, 37, 250}, kTile[4] = {35, 38, 46, 255}, kHot[4] = {61, 68, 80, 255},
@@ -76,6 +77,18 @@ inline void Item(std::vector<uint8_t> &px, int W, int H, const RowLook &r, const
     }
     if (hot) ftvr::FillRect(px, W, H, b.x0, b.y0, b.x1, b.y1, held ? kPressed : r.red ? kRedHot : kHot);
     const uint8_t *ink = hot ? kWhite : kText;
+    if (r.slider >= 0) {
+        // Its label and value on the first line, as a row's; under them its track, blue up to a white knob.
+        const int ly = b.y0 + menulayout::kSliderLabelY, ty = b.y0 + menulayout::kSliderTrackY, kx = menulayout::SliderX(r.slider);
+        IconAt(px, W, H, r.icon, 40, ly, 40, ink);
+        Text(px, W, H, r.text, 32, r.icon == Icon::None ? 40 : 112, ly, ink);
+        if (!r.value.empty())
+            Text(px, W, H, r.value, 28, W - 40 - label::Width(r.value.c_str(), 28), ly, r.valueBlue ? kValueBlue : kGrey);
+        ftvr::FillRound(px, W, H, menulayout::kSliderX0 - 5, ty - 5, menulayout::kSliderX1 + 5, ty + 5, 5, hot ? kPressed : kHot);
+        ftvr::FillRound(px, W, H, menulayout::kSliderX0 - 5, ty - 5, kx + 5, ty + 5, 5, kBlueOn);
+        ftvr::FillRound(px, W, H, kx - 16, ty - 16, kx + 16, ty + 16, 16, kWhiteBg);
+        return;
+    }
     IconAt(px, W, H, r.icon, 40, cy, 40, ink);
     Text(px, W, H, r.text, 32, r.icon == Icon::None ? 40 : 112, cy, ink);   // (an edge has no icon: the design's text at the padding)
     int right = W - 40;

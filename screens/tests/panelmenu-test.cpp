@@ -44,6 +44,39 @@ int main() {
     check("a Steam game: View in Theater and move all, no reset or window rows",
           has(g, Item::Theater) && has(g, Item::MoveAll) && !has(g, Item::Dock) && !has(g, Item::Reset) && !has(gp, Item::KeepInView));
     check("Steam's tile: View in Theater and the layout's rows", has(st, Item::Theater) && has(st, Item::MoveAll) && has(st, Item::Reset));
+    // A curved display's radius: a slider and its Automatic row under the tiles, only while it's curved.
+    {
+        panelmenu::Kind curved, curvedWindow = floating, curvedTile;
+        curved.curved = curvedWindow.curved = true;
+        curvedTile.centres = curvedTile.anchored = true;
+        const auto c = panelmenu::Main(curved);
+        check("a flat display: no radius rows", !has(d, Item::CurveRadius) && !has(d, Item::CurveAuto));
+        check("a curved display: the radius slider and Automatic Radius, right under the tiles",
+              c.size() == d.size() + 2 && c[2].item == Item::CurveRadius && c[3].item == Item::CurveAuto && c[4].item == Item::Placement);
+        check("...a rule between them and the rest", panelmenu::RuleAbove(c, 4) && !panelmenu::RuleAbove(c, 3) && !panelmenu::RuleAbove(d, 2));
+        check("a curved floating window: none (the layout keeps a display's)", !has(panelmenu::Main(curvedWindow), Item::CurveRadius));
+        check("the slider is a slider, Automatic a toggle; neither opens a page or is held",
+              panelmenu::Slider(Item::CurveRadius) && !panelmenu::Slider(Item::CurveAuto) && panelmenu::Toggle(Item::CurveAuto) &&
+                  !panelmenu::Toggle(Item::CurveRadius) && !panelmenu::Opens(Item::CurveRadius) && !panelmenu::Held(Item::CurveRadius) &&
+                  !panelmenu::Tile(Item::CurveRadius) && panelmenu::Label({Item::CurveRadius}) == "Curve Radius");
+        check("they leave the menu open, and so does Curved on a display", panelmenu::StaysOpen(Item::CurveRadius, curved) &&
+              panelmenu::StaysOpen(Item::CurveAuto, curved) && panelmenu::StaysOpen(Item::Curve, desktop) && panelmenu::StaysOpen(Item::Curve, curved));
+        check("Curved on a window or a tile closes it as before, and so does every other row",
+              !panelmenu::StaysOpen(Item::Curve, floating) && !panelmenu::StaysOpen(Item::Curve, curvedTile) &&
+                  !panelmenu::StaysOpen(Item::LockSize, desktop) && !panelmenu::StaysOpen(Item::Placement, desktop));
+        check("the track's ends are 0.3 and 10 m", panelmenu::RadiusAt(0) == 0.3 && panelmenu::RadiusAt(1) == 10 &&
+              panelmenu::RadiusAt(-1) == 0.3 && panelmenu::RadiusAt(2) == 10);
+        bool rises = true, back = true;
+        for (int i = 1; i <= 100; ++i) rises = rises && panelmenu::RadiusAt(i / 100.0) > panelmenu::RadiusAt((i - 1) / 100.0);
+        for (double r : {0.3, 0.5, 1.0, 1.5, 2.0, 5.0, 10.0})
+            back = back && std::fabs(panelmenu::RadiusAt(panelmenu::RadiusShare(r)) - r) < 0.011;
+        check("a radius rises along the track", rises);
+        check("a radius's place on the track gives it back, to the centimetre", back);
+        check("half the track is below 1.8 m (a log scale: the radii up close get the room)", panelmenu::RadiusAt(0.5) < 1.8);
+        check("a radius past an end sits at that end", panelmenu::RadiusShare(0.1) == 0 && panelmenu::RadiusShare(0) == 0 &&
+              panelmenu::RadiusShare(20) == 1);
+        check("the value reads in metres", panelmenu::RadiusLabel(1.5) == "1.50 m");
+    }
     panelmenu::Kind onHead, tile = floating;
     onHead.rides = true, tile.anchored = true;
     check("pinned to the head or a wrist: no move all, the rest as ever",

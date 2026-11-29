@@ -162,6 +162,9 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      (ft-screens) the PC resized panel N's window: keep its size
   ft-layout screen-size N WxH METRES (ft-screens) desktop screen N's edge set its resolution:
                                      KWin's output gets it, and the layout keeps it and the width
+  ft-layout curve-radius N RADIUS    (ft-screens) panel N's bar menu set its curve radius (metres,
+                                     0: automatic): kept for that screen or remote display
+                                     (ft_curveradius)
   ft-layout window list HOST         a PC's app windows (its Frametop windows instance: the host's
                                      "windows" port, docs/remote-displays.md)
   ft-layout window apps HOST         the desktop apps it can start
@@ -270,6 +273,8 @@ SPATIAL = ("pos", "face", "roll", "metres", "curve", "pin")  # what a named layo
 # Its curve's radius set by hand too ("curve_radius"; 0, automatic, is kept as well, so a profile
 # saved with an automatic curve brings that back).
 SCREEN_KEPT = SPATIAL + ("size", "curve_radius")
+# ... and of a remote display, its curve's radius set by hand (its bar menu's slider, ft_curveradius).
+REMOTE_KEPT = SPATIAL + ("curve_radius",)
 DEFAULTS = {"auto": True, "mode": "preset",
             "preset": {"kind": "arc", "rows": 1, "distance": 2.0, "gap": 0.05, "height": 0.0},
             "screens": [], "panel_size": list(DEFAULT_PANEL), "hosts": []}
@@ -1247,6 +1252,11 @@ def tile_key(d):
 def place_remote(sock, n, d, t, eye, heading):
     center = tuple(e + v for e, v in zip(eye, turn_yaw(t["pos"], heading)))
     sock.ask(f"width {n} {remote_size(d)[0]:.4f}")
+    import ft_curveradius   # (its radius set by hand, before the curve that takes it)
+    try:
+        sock.ask(ft_curveradius.told(n, d))
+    except RuntimeError as e:
+        log(f"remote display {d['id']}: {e}")  # an ft-screens from before curveset
     sock.ask(f"curve {n} {float(d.get('curve', 0)):.3f}")
     sock.ask("place %d %.4f %.4f %.4f %.3f %.3f %.3f" % (n, *center, t["face"][0] + heading, t["face"][1], t["roll"]))
     pin = d.get("pin")
@@ -1286,7 +1296,8 @@ def profile_remotes(layout, name):
         if d.get("id") in remote:
             for k in SPATIAL:
                 d.pop(k, None)
-            d.update(json.loads(json.dumps({k: v for k, v in remote[d["id"]].items() if k in SPATIAL})))
+            # (a profile from before it kept the radius leaves the display's as it is)
+            d.update(json.loads(json.dumps({k: v for k, v in remote[d["id"]].items() if k in REMOTE_KEPT})))
 
 
 def open_remotes(layout, name):
@@ -1910,8 +1921,10 @@ def save_named(layout, name):
             entry["curve_radius"] = round(max(0.0, float(s.get("curve_radius", 0) or 0)), 3)
     layout.setdefault("layouts", {})[name] = named
     # The remote displays connected now, like the apps open now.
-    remote = {d["id"]: {k: d[k] for k in SPATIAL if k in d} for _, _, d in remote_displays(layout)
-              if not d.get("off") and "pos" in d}
+    # (their radius set by hand too, 0 for automatic, as a desktop screen's above)
+    import ft_curveradius
+    remote = {d["id"]: dict({k: d[k] for k in SPATIAL if k in d}, curve_radius=round(ft_curveradius.of(d), 3))
+              for _, _, d in remote_displays(layout) if not d.get("off") and "pos" in d}
     profile = layout.setdefault("profiles", {}).setdefault(name, {})
     if remote:
         profile["remote"] = remote
@@ -2565,6 +2578,9 @@ def main(argv):
         elif cmd == "screen-size":
             import ft_screensize   # (its own module: a desktop screen's edge set its resolution)
             ft_screensize.command(argv[2:])
+        elif cmd == "curve-radius":
+            import ft_curveradius   # (its own module: a display's curve radius set in its bar's menu)
+            ft_curveradius.command(argv[2:])
         elif cmd == "window":
             import ft_windows   # (its own module: the host's windows API)
             ft_windows.window_command(argv[2:])

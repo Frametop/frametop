@@ -14,7 +14,8 @@ namespace {
 std::vector<menulayout::Spec> Specs(const std::vector<panelmenu::Row> &rows) {
     std::vector<menulayout::Spec> s;
     for (size_t r = 0; r < rows.size(); ++r)
-        s.push_back({panelmenu::Tile(rows[r].item), panelmenu::RuleAbove(rows, r), panelmenu::Caption(rows, r) != nullptr});
+        s.push_back({panelmenu::Tile(rows[r].item), panelmenu::RuleAbove(rows, r), panelmenu::Caption(rows, r) != nullptr,
+                     panelmenu::Slider(rows[r].item)});
     return s;
 }
 double Ink(const std::vector<float> &c) {
@@ -55,6 +56,23 @@ int main() {
     check("the rule's band is no row", At(L, 100, L.h - L.rules[0]) == -1);
     check("off the card is no row", At(L, -1, up(L, L.rows[2])) == -1 && At(L, menulayout::kW + 1, up(L, L.rows[2])) == -1 &&
           At(L, 100, L.h + 1) == -1 && At(L, 100, -1) == -1);
+    // A curved display's radius slider: a taller row under the tiles, its track inside the card.
+    {
+        panelmenu::Kind curved;
+        curved.curved = true;
+        const auto c = panelmenu::Main(curved);
+        const auto C = menulayout::Lay(Specs(c));
+        check("the slider's row is taller than a row, the rows after it start under it",
+              C.rows[2].y1 - C.rows[2].y0 == menulayout::kSliderH && C.rows[3].y0 == C.rows[2].y1 &&
+                  C.rows[3].y1 - C.rows[3].y0 == menulayout::kRowH && C.h == L.h + menulayout::kSliderH + menulayout::kRowH + menulayout::kRuleGap);
+        check("its track is inside its row", menulayout::kSliderTrackY + 16 < menulayout::kSliderH && menulayout::kSliderX0 > 16 &&
+              menulayout::kSliderX1 < menulayout::kW - 16);
+        check("a point on its track is its row", At(C, 360, C.h - (C.rows[2].y0 + menulayout::kSliderTrackY)) == 2);
+        check("the track's ends are 0 and 1, a point past one that end", menulayout::SliderShare(menulayout::kSliderX0) == 0 &&
+              menulayout::SliderShare(menulayout::kSliderX1) == 1 && menulayout::SliderShare(0) == 0 && menulayout::SliderShare(menulayout::kW) == 1);
+        check("the knob is where its share is", menulayout::SliderX(0) == menulayout::kSliderX0 && menulayout::SliderX(1) == menulayout::kSliderX1 &&
+              std::fabs(menulayout::SliderShare(menulayout::SliderX(0.37)) - 0.37) < 0.002);
+    }
     bool apart = true;
     for (size_t i = 0; i < L.rows.size(); ++i)
         for (size_t j = i + 1; j < L.rows.size(); ++j) {

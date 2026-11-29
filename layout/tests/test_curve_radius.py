@@ -1,10 +1,17 @@
 """A screen's curve radius set by hand (screens[i]["curve_radius"], Frametop Settings): what
 ft-layout reads from the layout and sends ft-screens ("curveset"), which keeps it only while it
-runs. A made-up layout and a fake socket; nothing reaches ft-screens."""
+runs. And the one a panel's bar menu sets (ft-layout curve-radius, ft_curveradius): kept for a
+desktop screen or a remote display, sent as a remote display is placed, and saved with a profile.
+A made-up layout and a fake socket; nothing reaches ft-screens."""
 import importlib.util
 import pathlib
+import sys
 import tempfile
 import unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import ft_curveradius  # noqa: E402
 
 TMP = tempfile.TemporaryDirectory()
 
@@ -52,6 +59,67 @@ class CurveRadius(unittest.TestCase):
         sock = Sock(fail=True)
         L.send_curve_radii(sock, layout(1.5, 2))
         self.assertEqual(sock.asked, ["curveset 1 1.500"])
+
+
+def remote_layout(**display):
+    return {"screens": [{"size": [1920, 1080]}, {"size": [1920, 1080], "curve": 2.0}],
+            "hosts": [{"name": "PC", "address": "10.0.0.2",
+                       "displays": [dict({"id": "pc-main", "screen": 101, "size": [2560, 1440]}, **display)]}]}
+
+
+class BarMenuRadius(unittest.TestCase):
+    def keep(self, lay, n, radius):
+        with mock.patch.object(ft_curveradius.L, "screen_count", return_value=len(lay["screens"])):
+            return ft_curveradius.keep(lay, n, radius)
+
+    def test_what_it_takes(self):
+        self.assertEqual(ft_curveradius.parse(["101", "1.5004"]), (101, 1.5))
+        self.assertEqual(ft_curveradius.parse(["2", "0"]), (2, 0.0))
+        for args in (["1"], ["x", "1"], ["1", "0.1"], ["1", "25"], ["1", "nan"], ["1", "wide"], ["-1", "1"]):
+            with self.subTest(args=args), self.assertRaises(RuntimeError):
+                ft_curveradius.parse(args)
+
+    def test_a_desktop_screens_is_kept_in_its_entry(self):
+        lay = remote_layout()
+        self.assertEqual(self.keep(lay, 2, 1.2), "screen 2")
+        self.assertEqual(lay["screens"][1], {"size": [1920, 1080], "curve": 1.2, "curve_radius": 1.2})  # curved: at it
+        self.keep(lay, 1, 0.8)
+        self.assertEqual(lay["screens"][0], {"size": [1920, 1080], "curve_radius": 0.8})   # flat: for when it's curved
+        self.keep(lay, 2, 0)
+        self.assertEqual(lay["screens"][1], {"size": [1920, 1080], "curve": 1.2, "curve_radius": 0})   # automatic again
+
+    def test_a_remote_displays_is_kept_in_its_entry(self):
+        lay = remote_layout(curve=3.0)
+        self.assertEqual(self.keep(lay, 101, 1.5), "remote display pc-main")
+        d = lay["hosts"][0]["displays"][0]
+        self.assertEqual((d["curve_radius"], d["curve"]), (1.5, 1.5))
+        with self.assertRaises(RuntimeError):
+            self.keep(lay, 102, 1.5)   # no such panel
+        with self.assertRaises(RuntimeError):
+            self.keep(lay, 3, 1.5)     # nor a third desktop screen
+
+    def test_a_remote_display_is_told_its_radius_before_its_curve(self):
+        sock = Sock()
+        d = remote_layout(curve=1.5, curve_radius=1.5)["hosts"][0]["displays"][0]
+        L.place_remote(sock, 101, d, {"pos": [0, 0, -2], "face": [0, 0], "roll": 0}, (0, 1.6, 0), 0)
+        self.assertEqual(sock.asked[1:3], ["curveset 101 1.500", "curve 101 1.500"])
+        self.assertEqual(ft_curveradius.told(101, {"curve_radius": "wide"}), "curveset 101 0.000")
+        self.assertEqual(ft_curveradius.told(102, {}), "curveset 102 0.000")   # automatic is told too
+
+    def test_a_profile_keeps_a_remote_displays_radius(self):
+        lay = remote_layout(curve=1.5, curve_radius=1.5, pos=[0, 0, -2], face=[0, 0], roll=0, metres=1.2)
+        lay["screens"] = [dict(s, pos=[0, 0, -2], face=[0, 0], roll=0) for s in lay["screens"]]
+        L.save_named(lay, "Work")
+        self.assertEqual(lay["profiles"]["Work"]["remote"]["pc-main"]["curve_radius"], 1.5)
+        d = lay["hosts"][0]["displays"][0]
+        d.update(curve_radius=0, curve=0)
+        L.profile_remotes(lay, "Work")
+        self.assertEqual((d["curve_radius"], d["curve"]), (1.5, 1.5))
+        # A profile saved before it kept the radius leaves the display's as it is.
+        del lay["profiles"]["Work"]["remote"]["pc-main"]["curve_radius"]
+        d["curve_radius"] = 0.9
+        L.profile_remotes(lay, "Work")
+        self.assertEqual(d["curve_radius"], 0.9)
 
 
 if __name__ == "__main__":

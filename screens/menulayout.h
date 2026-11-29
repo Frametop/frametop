@@ -17,11 +17,15 @@ constexpr int kRowH = 76;          // a list row: 9 + 20 + 9
 constexpr int kTop = 16, kEnd = 20;   // the list's padding above (with no strip) and below
 constexpr int kRuleGap = 16;       // a rule's band in the list (the line in its middle)
 constexpr int kCaptionH = 56;
+constexpr int kSliderH = 124;      // a slider's row: its label and value as a row's, its track under them
+constexpr int kSliderX0 = 48, kSliderX1 = kW - 48;   // the track's ends
+constexpr int kSliderLabelY = 38, kSliderTrackY = 90;   // their middles, down from the row's top
 
 struct Spec {
     bool tile = false;      // a quick tile (only the first rows; a tile after a row is a row)
     bool rule = false;      // a rule above it
     bool caption = false;   // a caption above it
+    bool slider = false;    // a slider's row (kSliderH)
 };
 
 struct Box {
@@ -59,8 +63,9 @@ inline Layout Lay(const std::vector<Spec> &specs) {
         const Spec &s = specs[size_t(i)];
         if (s.rule && i > tiles) l.rules.push_back(y + kRuleGap / 2), y += kRuleGap;
         if (s.caption) l.captions[size_t(i)] = y, y += kCaptionH;
-        l.rows.push_back({0, y, kW, y + kRowH});
-        y += kRowH;
+        const int h = s.slider ? kSliderH : kRowH;
+        l.rows.push_back({0, y, kW, y + h});
+        y += h;
     }
     l.h = tiles == n ? kPad + kTileH + kPad : y + kEnd;
     return l;
@@ -73,5 +78,11 @@ inline int At(const Layout &l, double x, double yUp) {
         if (l.rows[i].Has(x, y)) return int(i);
     return -1;
 }
+
+// A slider's value at a texture x: the share of its track, 0 at its left end to 1 at its right
+// (a point past an end is that end, so a press anywhere on its row sets it).
+inline double SliderShare(double x) { return std::clamp((x - kSliderX0) / double(kSliderX1 - kSliderX0), 0.0, 1.0); }
+// ...and where a share's knob is.
+inline int SliderX(double share) { return kSliderX0 + int(std::clamp(share, 0.0, 1.0) * (kSliderX1 - kSliderX0) + 0.5); }
 
 }  // namespace menulayout

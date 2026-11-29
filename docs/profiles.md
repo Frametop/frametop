@@ -5,7 +5,7 @@ Profiles are built: Frametop Settings, `ft-layout`, each profile's launcher entr
 A profile is a named layout that also opens apps. It holds:
 
 - where each screen goes, with its size in metres, curve, roll, and pin (what a named layout held before profiles);
-- each desktop screen's resolution, and the curve radius set for it by hand (Frametop Settings), or that it had none. A profile saved before these were kept leaves both as they are;
+- each desktop screen's resolution, and the curve radius set for it by hand (its bar menu's slider, or Frametop Settings), or that it had none. A profile saved before these were kept leaves both as they are. A connected remote display's curve radius is kept the same way;
 - which screens show and which are hidden;
 - the apps, one entry per window: on a screen at a place and size, or floating at a pose, size, and scale;
 - which screens and remote displays are anchored to the dashboard, and where each sits on the tiles ([design.md](design.md#dashboard-tiles)), by what each panel is, so a remote display that comes back under another number keeps its tile. A remote display that connects later goes to its place in the profile too, and the profile's center display comes before one an app remembers. Floating windows aren't in it: each app remembers its own;

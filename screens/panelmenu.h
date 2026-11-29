@@ -8,7 +8,10 @@
 #include "appscale.h"
 #include "barside.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -37,6 +40,8 @@ enum class Item {
     Scale,         // a PC app window's scale page (its value: the scale)
     ScaleStep,     // that scale (Row::percent)
     LockSize,      // its size locked: no resize handle, corner or edge (checked when on; vrsizelock.cpp)
+    CurveRadius,   // a curved display's radius: a slider, dragged or tapped along (not a click: it stays open)
+    CurveAuto,     // ...automatic, its distance from the head each time it's moved (checked when it is)
 };
 
 struct Row {
@@ -57,6 +62,7 @@ struct Kind {
     bool scales = false;     // a PC app window's panel whose PC takes a scale for it
     bool rides = false;      // pinned to the head or a wrist: it goes with that, not with the others
     bool centres = false;    // a tile that can be the centre display (on the grid, not Steam's page)
+    bool curved = false;     // curved now with a curve of its own (not a tile's: tiles are flat, the centre the arc's)
 };
 
 // Desktop screens and remote displays have the layout's own rows (in view, reset).
@@ -75,6 +81,9 @@ inline std::vector<Row> Main(const Kind &k) {
     r.reserve(12);
     r.push_back({Item::Curve}), r.push_back({Item::Rotate});
     if (k.floating) r.push_back({Item::Dock}), r.push_back({Item::Close});
+    // (user, 2026-11-29: "if the user selectes curve on the display it should display the curve radius
+    // as a slider on the menu and hide it when curve is not selected"; a display's: the layout keeps it)
+    if (k.curved && LayoutRows(k)) r.push_back({Item::CurveRadius}), r.push_back({Item::CurveAuto});
     r.push_back({Item::Placement});
     if (k.scales) r.push_back({Item::Scale});
     if (k.theater) r.push_back({Item::Theater});
@@ -150,6 +159,8 @@ inline std::string Label(const Row &r) {
         case Item::Scale: return "Scale";
         case Item::ScaleStep: return appscale::Label(r.percent);
         case Item::LockSize: return "Lock Size";
+        case Item::CurveRadius: return "Curve Radius";
+        case Item::CurveAuto: return "Automatic Radius";
     }
     return "";
 }
@@ -161,7 +172,9 @@ inline bool Choice(Item i) {
 }
 // On or off (Curved's tile blue, Stay Shown, Centre Display and Lock Size checked; Centre Display once
 // on is turned off only by choosing another).
-inline bool Toggle(Item i) { return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay || i == Item::LockSize; }
+inline bool Toggle(Item i) {
+    return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay || i == Item::LockSize || i == Item::CurveAuto;
+}
 // It opens a page (a chevron at its right).
 inline bool Opens(Item i) { return i == Item::Placement || i == Item::BarPosition || i == Item::Scale; }
 
@@ -172,7 +185,38 @@ inline bool Held(Item i) { return i == Item::Rotate || i == Item::MoveAll; }
 inline bool RuleAbove(const std::vector<Row> &rows, size_t at) {
     if (at == 0 || at >= rows.size()) return false;
     const Item i = rows[at].item, before = rows[at - 1].item;
-    return i == Item::Reset || i == Item::StayShown || (i == Item::Theater && before == Item::Inside);
+    return i == Item::Reset || i == Item::StayShown || (i == Item::Theater && before == Item::Inside) ||
+           (i == Item::Placement && before == Item::CurveAuto);   // (the radius's two rows are a group)
+}
+
+// ---------------------------------------------------------------- the curve radius slider
+
+// A slider row (drawn taller, with a track: menulayout.h, barmenuart.h): a press on it sets its value at
+// the point pressed and a drag follows; the menu stays open.
+inline bool Slider(Item i) { return i == Item::CurveRadius; }
+// These rows change what the menu shows and leave it open: the radius's rows, and Curved on a display
+// that isn't a tile (its radius rows come or go under it; a tile's curve is the grid's).
+inline bool StaysOpen(Item i, const Kind &k) {
+    return Slider(i) || i == Item::CurveAuto || (i == Item::Curve && LayoutRows(k) && !k.centres);
+}
+
+// The slider's ends, as Frametop Settings' Curve radius has them (0.3 to 10 m), on a log scale: the
+// radii that matter up close (0.5 to 2 m) get most of the track.
+constexpr double kRadiusMin = 0.3, kRadiusMax = 10;
+// The radius at a share of the track (0 its left end, 1 its right), to the centimetre.
+inline double RadiusAt(double share) {
+    const double r = kRadiusMin * std::pow(kRadiusMax / kRadiusMin, std::clamp(share, 0.0, 1.0));
+    return std::clamp(std::round(r * 100) / 100, kRadiusMin, kRadiusMax);
+}
+// Where a radius is on the track, 0..1 (one past an end sits at that end).
+inline double RadiusShare(double metres) {
+    if (!(metres > kRadiusMin)) return 0;
+    return std::clamp(std::log(metres / kRadiusMin) / std::log(kRadiusMax / kRadiusMin), 0.0, 1.0);
+}
+inline std::string RadiusLabel(double metres) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%.2f m", metres);
+    return b;
 }
 
 // The grey capitals over a page's choices, or none.

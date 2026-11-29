@@ -5,6 +5,12 @@
 // step turns the two knuckles by how much that parts the bones; fingers that have crossed, where
 // no small turn parts them, are turned back toward their own sides instead.
 //
+// The filter keeps its own angles: a spread written into them would read as the finger moving, and
+// the next frame's filter would follow the measurement less. And the spread is held from frame to
+// frame (Apart) and let go slowly, only while the fingers stay apart without it: found afresh each
+// frame, a millimetre of noise in the measurement changes how far the fingers are turned by many
+// degrees, and a still hand's crossed fingers flicker.
+//
 // The thumb is left alone: in a pinch its tip belongs against a fingertip, and what reads the
 // fitted thumb-to-finger distances must see them close.
 #pragma once
@@ -13,8 +19,10 @@
 
 namespace skel {
 
-// q: the pose's parameters (Fit::qf), changed in place: the knuckles' spread angles only. R, t:
-// the palm's pose; radius: Fit::radius; limits: Params::limits. Returns how many pairs it spread.
-int separate(const Shape &s, int side, const Rot &R, V3 t, double q[kParams], const double radius[21], double limits);
+// qf: the filtered pose's parameters, left as they are; q: the same with the knuckles' spread
+// angles turned. held: the hand's Fit::apart; dt: s since its last frame (0: its first). R, t: the
+// palm's pose; radius: Fit::radius; limits: Params::limits. Returns how many pairs it spread.
+int separate(const Shape &s, int side, const Rot &R, V3 t, const double qf[kParams], Apart &held, double dt,
+             const double radius[21], double limits, double q[kParams]);
 
 }   // namespace skel

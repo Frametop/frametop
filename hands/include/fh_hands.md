@@ -59,7 +59,7 @@ The producer and head pose (`fh_hands_src_t`, 128 bytes):
 | 44 | 16 | `head_q[4]` | x, y, z, w |
 | 60 | 68 | reserved | zero |
 
-How a skeleton is moving (`fh_hand_motion_t`, 160 bytes; zero when `fits[k]` holds no skeleton):
+How a skeleton is moving (`fh_hand_motion_t`, 160 bytes; zero but for `id` when `fits[k]` holds no skeleton):
 
 | Offset in `motion[k]` | Size | Field | |
 | --- | --- | --- | --- |

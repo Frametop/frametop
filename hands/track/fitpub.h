@@ -36,7 +36,7 @@ inline void fill_fit(const skel::Fit &f, uint32_t id, uint64_t capture_ns, fh_ha
         for (int k = 0; k < 4; ++k) o.joints[i].q[k] = float(q[k]);
     }
     for (int b = 0; b < 20; ++b) o.bone_len[b] = float(f.len[b]);
-    for (int a = 0; a < skel::kAngles; ++a) o.angles[a] = float(f.qf[a]);
+    for (int a = 0; a < skel::kAngles; ++a) o.angles[a] = float(f.qp[a]);
     put(o.elbow, f.elbow);
     o.elbow_conf = 0;
     put(o.pinch_point, (f.pts[5] + f.pts[9]) * 0.5);

@@ -307,7 +307,7 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
     // centre and the fingertips, over every sample and over the ones where the hand moves; at
     // rest, how much the predicted index tip jumps from one frame to the next.
     std::fprintf(out, "predicted ahead against the reference then, mm (median / p90): palm, fingertips; moving: palm, fingertips; "
-                      "at rest: the index tip's step rms; moving, the reference's motion left unpredicted: the palm's, the fingertips' against the palm; moving slowly: how rough the index tip's path is, rms\n");
+                      "at rest: the index tip's step rms (-: no hand was); moving, the reference's motion left unpredicted: the palm's, the fingertips' against the palm; moving slowly: how rough the index tip's path is, rms\n");
     for (const double ahead_ms : {0.0, 30.0, 60.0, 100.0}) {
         const int64_t ahead_ns = int64_t(ahead_ms * 1e6);
         for (const Predictor &p : predictors) {
@@ -359,8 +359,10 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
                 for (int tip : kTips) lf += norm((pred[tip] - s.fit.pts[tip] - pp) - (ref[tip] - now[tip] - rp)) / 5 * 1000;
                 left_fingers.add(lf);
             }
-            std::fprintf(out, "    +%3.0f ms %-6s %5.1f /%5.1f  %5.1f /%5.1f   moving (%zu) %5.1f /%5.1f  %5.1f /%5.1f   step %.2f", ahead_ms,
-                         p.name, pe.q(.5), pe.q(.9), te.q(.5), te.q(.9), pm.n(), pm.q(.5), pm.q(.9), tm.q(.5), tm.q(.9), step.rms());
+            char rest[16] = "-";   // no hand at rest: no step to give
+            if (step.n()) std::snprintf(rest, sizeof rest, "%.2f", step.rms());
+            std::fprintf(out, "    +%3.0f ms %-6s %5.1f /%5.1f  %5.1f /%5.1f   moving (%zu) %5.1f /%5.1f  %5.1f /%5.1f   step %s", ahead_ms,
+                         p.name, pe.q(.5), pe.q(.9), te.q(.5), te.q(.9), pm.n(), pm.q(.5), pm.q(.9), tm.q(.5), tm.q(.9), rest);
             if (ahead_ms > 0)
                 std::fprintf(out, "   left %5.1f /%5.1f  %5.1f /%5.1f   rough %.2f", left_palm.q(.5), left_palm.q(.9), left_fingers.q(.5),
                              left_fingers.q(.9), rough.rms());
@@ -381,13 +383,13 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
             pen_fingers.add(handgeom::deepest_contact(f.pts, f.radius, false).depth * 1000);
             pen_in.add(handgeom::deepest_contact(s.obs.pts, f.radius).depth * 1000);
             if (V3 ref[21]; ref_at(s.ref, s.obs.t_ns, ref)) pen_ref.add(handgeom::deepest_contact(ref, f.radius).depth * 1000);
-            for (int ch = 1; ch < 5; ++ch) couple.add(std::fabs(f.qf[skel::dip_q(ch)] - 0.67 * f.qf[skel::pip_q(ch)]) / skel::D);
+            for (int ch = 1; ch < 5; ++ch) couple.add(std::fabs(f.qp[skel::dip_q(ch)] - 0.67 * f.qp[skel::pip_q(ch)]) / skel::D);
             int at_limit = 0;
             for (int ch = 0; ch < 5; ++ch) {
                 int nd;
                 const skel::Dof *dofs = skel::chain_dofs(ch, &nd);
                 for (int d = 0; d < nd; ++d) {
-                    const double q = f.qf[skel::kChainQ[ch] + d];
+                    const double q = f.qp[skel::kChainQ[ch] + d];
                     at_limit += q < dofs[d].lo + 0.5 * skel::D || q > dofs[d].hi - 0.5 * skel::D;
                 }
             }
@@ -398,7 +400,7 @@ inline void Eval::report(const std::vector<Predictor> &predictors, FILE *out) co
                 const double dt = (s.obs.t_ns - it->second->obs.t_ns) / 1e9;
                 ++steps;
                 double w = 0, v = 0;
-                for (int a = 0; a < skel::kAngles; ++a) w = std::max(w, std::fabs(f.qf[a] - g.qf[a]) / dt);
+                for (int a = 0; a < skel::kAngles; ++a) w = std::max(w, std::fabs(f.qp[a] - g.qp[a]) / dt);
                 for (int tip : kTips) v = std::max(v, norm(f.Rf.t() * (f.pts[tip] - f.cf) - g.Rf.t() * (g.pts[tip] - g.cf)) / dt);
                 ang_speed.add(w), tip_speed.add(v);
                 const V3 d = f.cf - g.cf, ray = unit(f.cf - s.obs.eye);

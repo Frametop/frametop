@@ -84,6 +84,12 @@ private:
     int n_[kQuantities]{};
 };
 
+// The turn each finger's knuckle spread is held at to keep the fingers out of each other
+// (separate.h), rad, thumb to little (the thumb's stays 0).
+struct Apart {
+    double turn[5]{};
+};
+
 // Per hand, kept with the tracker's Hand.
 struct Fit {
     bool valid = false;       // fitted this frame
@@ -107,6 +113,8 @@ struct Fit {
     Rot Rf;
     V3 cf{}, vel{}, angvel{}; // palm centre, its velocity (m/s), the palm's angular velocity (rad/s)
     double qf[kParams]{}, dq[kParams]{};
+    Apart apart;              // how far separate.h holds the fingers' knuckles spread
+    double qp[kParams]{};     // qf with that spread: the pose the results below are of
     Rates fast;               // how fast the filtered pose is moving, for predicting it (rates.h)
     // results, from the filtered pose
     V3 raw[21]{};             // this frame's fit, unfiltered
@@ -131,8 +139,11 @@ struct Params {
     double limits = 1;                       // scales the joint limits (for tests: 10 is about none)
     double forearm_ratio = 2.8;              // forearm / palm length (notes/forearm.md)
     // One view's distance is held to the two views' it follows, and let go over this many
-    // seconds (monodepth.h). 0: taken as measured.
-    double mono_hold = 3;
+    // seconds (monodepth.h). 0: taken as measured, which the tracker has already held to the
+    // distance it last had (tracker.cpp's kMonoDepthGain). Off: on the recordings' own view
+    // losses a second hold on top of that one helped one recording and hurt the other
+    // (tracking.md, "One view's distance").
+    double mono_hold = 0;
     // How much a landmark that is hidden from a camera, inside another finger or stepped in depth
     // is doubted (trust.h), 0 (not at all) to 1. On the lit and probe-moves recordings
     // (ft-fitreplay --glitch) doubting the last two cut what an injected finger-on-its-neighbour
@@ -146,7 +157,8 @@ struct Params {
     // is a median 2-5 degrees off 2/3 of the middle one where it was 12-16, with the fingertips
     // as near the labels as before (lit and probe-moves).
     double couple = 0.15;
-    // Fingers that lie inside each other in the filtered pose are spread apart (separate.h). 0: left.
+    // Fingers that lie inside each other in the filtered pose are spread apart in the pose that is
+    // published (separate.h); the filter's own angles stay as they are. 0: left.
     double separate = 1;
     // The time constant of the published pose's rates (rates.h), s.
     double rate_tau = 0.04;

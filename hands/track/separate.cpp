@@ -16,6 +16,8 @@ constexpr double kMaxTurn = 0.2;   // rad a knuckle is spread by in one pass, at
 constexpr double kFlat = 0.01;     // m/rad: under this a small turn parts nothing, as for fingers that cross
 constexpr double kCrossed = 0.1;   // rad a pass turns each of two fingers that cross
 constexpr int kPasses = 5;
+constexpr double kLetGo = 0.3;     // s: a held turn falls to 1/e in this long once the fingers stay apart without it
+constexpr double kNone = 1e-3;     // rad: a held turn under this is none
 
 double gap(const handgeom::Contact &c, const V3 pts[21]) {
     const handgeom::Bone &a = handgeom::kBones[c.i], &b = handgeom::kBones[c.j];
@@ -24,10 +26,28 @@ double gap(const handgeom::Contact &c, const V3 pts[21]) {
 
 }   // namespace
 
-int separate(const Shape &s, int side, const Rot &R, V3 t, double q[kParams], const double radius[21], double limits) {
+int separate(const Shape &s, int side, const Rot &R, V3 t, const double qf[kParams], Apart &held, double dt,
+             const double radius[21], double limits, double q[kParams]) {
     int spread = 0;
     V3 pts[21];
     Rot frames[21];
+    // q: qf with each finger's held turn, times keep
+    auto turned = [&](double keep) {
+        std::copy(qf, qf + kParams, q);
+        for (int c = 1; c < 5; ++c) {
+            int n;
+            const Dof *dofs = chain_dofs(c, &n);
+            q[kChainQ[c]] = std::clamp(qf[kChainQ[c]] + held.turn[c] * keep, dofs[0].lo * limits, dofs[0].hi * limits);
+        }
+    };
+    if (dt <= 0) held = {};
+    if (std::any_of(held.turn, held.turn + 5, [](double v) { return v != 0; })) {
+        turned(std::exp(-dt / kLetGo));
+        Skeleton::pose(s, side, R, t, q, pts, frames);
+        if (handgeom::deepest_contact(pts, radius, false).depth >= kDeep) turned(1);   // not with less
+    } else {
+        turned(0);
+    }
     for (int pass = 0; pass < kPasses; ++pass) {
         Skeleton::pose(s, side, R, t, q, pts, frames);
         const handgeom::Contact c = handgeom::deepest_contact(pts, radius, false);   // thumb pairs are left alone
@@ -55,6 +75,10 @@ int separate(const Shape &s, int side, const Rot &R, V3 t, double q[kParams], co
             a = std::clamp(a + turn, dofs[0].lo * limits, dofs[0].hi * limits);
         }
         ++spread;
+    }
+    for (int c = 1; c < 5; ++c) {
+        held.turn[c] = q[kChainQ[c]] - qf[kChainQ[c]];
+        if (std::fabs(held.turn[c]) < kNone) held.turn[c] = 0;
     }
     return spread;
 }

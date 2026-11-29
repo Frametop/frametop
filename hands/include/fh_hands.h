@@ -191,7 +191,7 @@ typedef struct {
     fh_hands_t       v1;        /* version 1, unchanged; v1.version is 4                       */
     fh_hand_fit_t    fits[FH_HANDS_MAX_HANDS];   /* version 2, unchanged                       */
     fh_hands_src_t   src;       /* version 3, unchanged                                        */
-    fh_hand_motion_t motion[FH_HANDS_MAX_HANDS];   /* zero when the hand has no skeleton       */
+    fh_hand_motion_t motion[FH_HANDS_MAX_HANDS];   /* zero but its id with no skeleton        */
 } fh_hands_v4_t;
 
 static_assert(sizeof(fh_hand_t) == 272, "fh_hand_t layout");

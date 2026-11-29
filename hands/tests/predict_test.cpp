@@ -67,7 +67,7 @@ Published publish(const Posed &p) {
     Fit f;
     f.valid = true, f.side = p.side;
     Skeleton::pose(Skeleton::canonical(1.0), p.side, p.R, p.t, p.q, f.pts, f.frames);
-    std::copy(p.q, p.q + kParams, f.qf);
+    std::copy(p.q, p.q + kParams, f.qp);
     std::copy(p.dq, p.dq + kAngles, f.fast.dq);
     f.fast.vel = p.vel, f.fast.angvel = p.angvel;
     Published out;

@@ -91,7 +91,7 @@ void Pinch::update(const std::vector<const Hand *> &hands, const std::vector<See
             continue;
         }
         seen_ns_[s] = t_ns;
-        while (!recent_[s].empty() && (t_ns - recent_[s].front().t_ns) / 1e9 > std::max(p_.dip_win_s, 0.15) + 1e-3)
+        while (!recent_[s].empty() && (t_ns - recent_[s].front().t_ns) / 1e9 > std::max({p_.dip_win_s, p_.early.win_s, 0.15}) + 1e-3)
             recent_[s].pop_front();
         tri_d[s] = norm(h->pts[kThumbTip] - h->pts[tip]);
         if (h->fit.valid) fit_d[s] = norm(h->fit.pts[kThumbTip] - h->fit.pts[tip]);

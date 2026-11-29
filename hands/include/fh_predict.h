@@ -134,7 +134,7 @@ inline double Gain(double speed, double still) { return still > 0 ? std::clamp((
 
 // The time a motion is carried on for the pose `ahead` seconds later: capped, and dying away.
 inline double Lead(double ahead, const Params &pr) {
-    const double a = std::clamp(ahead, 0.0, pr.maxAhead);
+    const double a = std::clamp(ahead, 0.0, std::max(pr.maxAhead, 0.0));
     return pr.settle > 0 ? pr.settle * (1 - std::exp(-a / pr.settle)) : a;
 }
 

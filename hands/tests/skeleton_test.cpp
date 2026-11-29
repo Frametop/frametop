@@ -209,15 +209,73 @@ int main() {
             Skeleton::pose(hand, 1, R0, t0, q0, pts, fr);
             const double before = handgeom::deepest_contact(pts, radius, false).depth;
             double q1[kParams];
-            std::copy(q0, q0 + kParams, q1);
-            const int n = separate(hand, 1, R0, t0, q1, radius, 1);
+            Apart held;
+            const int n = separate(hand, 1, R0, t0, q0, held, 0, radius, 1, q1);
             Skeleton::pose(hand, 1, R0, t0, q1, pts, fr);
             const double after = handgeom::deepest_contact(pts, radius, false).depth;
             std::printf("index and middle turned %+.0f deg: %.1f mm inside each other, %.1f after %d spreads\n", turn * 180 / M_PI,
                         before * 1000, after * 1000, n);
-            if (turn != 0) CHECK(before > 0.002 && n > 0 && after < 0.001);
-            else CHECK(before == 0 && n == 0 && std::equal(q0, q0 + kParams, q1));
+            if (turn != 0) CHECK(before > 0.002 && n > 0 && after < 0.001 && (held.turn[1] != 0 || held.turn[2] != 0));
+            else CHECK(before == 0 && n == 0 && std::equal(q0, q0 + kParams, q1) && held.turn[1] == 0 && held.turn[2] == 0);
+            // the spread is held: on later frames of the same pose it eases to the least that keeps
+            // the fingers apart, a little a frame, and stays there with nothing new to do
+            double q2[kParams], was[kParams], step = 0, deepest = 0;
+            int again = 0;
+            std::copy(q1, q1 + kParams, was);
+            for (int k = 0; k < 60; ++k) {
+                again += separate(hand, 1, R0, t0, q0, held, 1 / 58.0, radius, 1, q2);
+                Skeleton::pose(hand, 1, R0, t0, q2, pts, fr);
+                deepest = std::max(deepest, handgeom::deepest_contact(pts, radius, false).depth);
+                for (int c = 1; c < 5; ++c) step = std::max(step, std::fabs(q2[kChainQ[c]] - was[kChainQ[c]]));
+                if (k == 59) CHECK(std::equal(was, was + kParams, q2));
+                std::copy(q2, q2 + kParams, was);
+            }
+            CHECK(again == 0 && deepest < 0.001 && step < 1 * M_PI / 180);
+            // and let go once the fingers are apart without it
+            double open[kParams] = {}, q3[kParams];
+            for (int k = 0; k < 120; ++k) separate(hand, 1, R0, t0, open, held, 1 / 58.0, radius, 1, q3);
+            CHECK(held.turn[1] == 0 && held.turn[2] == 0 && std::equal(open, open + kParams, q3));
         }
+    }
+
+    // a still hand measured with its index and middle fingers crossed, a millimetre of noise on
+    // every landmark: spreading them leaves the fingertip as steady as not spreading them, and
+    // the fit's own angles and speeds are the same either way
+    {
+        const Shape hand = Skeleton::canonical(1.0);
+        const Rot R0 = exp_rot({0.4, -0.3, 0.2});
+        const V3 t0{0.1, -0.2, -0.4};
+        double q0[kParams] = {};
+        q0[kChainQ[1]] = -18 * M_PI / 180, q0[kChainQ[2]] = 18 * M_PI / 180;
+        V3 truth[21];
+        Rot fr[21];
+        Skeleton::pose(hand, 1, R0, t0, q0, truth, fr);
+        double jitter[2], inside[2] = {0, 0};
+        Fit fits[2];
+        for (int on = 0; on < 2; ++on) {
+            Params p;
+            p.separate = on;
+            Skeleton sk(p);
+            Fit &f = fits[on];
+            std::mt19937 rng(3);
+            std::normal_distribution<double> noise(0, 0.001);
+            double moved = 0;
+            V3 last{};
+            int64_t ns = 1'000'000'000;
+            for (int k = 0; k < 200; ++k, ns += 17'241'379) {
+                V3 pts[21];
+                for (int i = 0; i < 21; ++i) pts[i] = truth[i] + V3{noise(rng), noise(rng), noise(rng)};
+                sk.update(f, pts, true, 0.95, 2, 0.0015, nullptr, {0, 0, 0}, 1.0, ns);
+                if (k > 100) moved += norm(f.pts[8] - last) / 99, inside[on] = std::max(inside[on], handgeom::deepest_contact(f.pts, f.radius, false).depth);
+                last = f.pts[8];
+            }
+            jitter[on] = moved;
+        }
+        std::printf("crossed fingers, 1 mm of noise: the index tip moves %.2f mm a frame left, %.2f spread; inside each other by up to %.1f, %.1f mm\n",
+                    jitter[0] * 1000, jitter[1] * 1000, inside[0] * 1000, inside[1] * 1000);
+        CHECK(jitter[1] < 1.25 * jitter[0]);
+        CHECK(inside[0] > 0.003 && inside[1] < 0.0015);
+        CHECK(std::equal(fits[0].qf, fits[0].qf + kParams, fits[1].qf) && std::equal(fits[0].dq, fits[0].dq + kParams, fits[1].dq));
     }
 
     // a finger's fingertip joint follows its middle joint: fingertips measured 15 mm (sd) off in

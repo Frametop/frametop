@@ -82,15 +82,18 @@ int main() {
         CHECK(above == 0 && below == 0);
     }
 
-    // a view goes for three frames and the one left puts the hand 15% further off: held
+    // a view goes for three frames and the one left puts the hand 15% further off: held, with
+    // the hold on (it is off as shipped: Params::mono_hold)
     {
+        Params hold;
+        hold.mono_hold = 3;
         const auto one_view = [](int i, Obs &o) {
             if (i < 20 || i >= 23) return;
             for (V3 &p : o.pts) p = kCamL + (p - kCamL) * 1.15;
             for (double &r : o.res_pt) r = -1;
             o.nviews = 1, o.residual = -1, o.eye = kCamL, o.ncams = 1;
         };
-        const double held = run({}, 30, 20, 9, steady, one_view), taken = run(off, 30, 20, 9, steady, one_view);
+        const double held = run(hold, 30, 20, 9, steady, one_view), taken = run(off, 30, 20, 9, steady, one_view);
         std::printf("a view lost for 3 frames, 15%% off in depth: the middle knuckle's worst %.1f mm (as measured: %.1f)\n",
                     held * 1000, taken * 1000);
         CHECK(held < 0.006 && taken > 0.03);

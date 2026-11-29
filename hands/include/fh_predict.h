@@ -158,9 +158,10 @@ inline void Ahead(const Hand &h, double ahead, const Params &pr, double out[21][
     // each finger bends on, from its fingertip joint inward: a joint turns what lies past it
     // about its own axis, and joints nearer the palm then carry the whole of it
     if (pr.bend) {
+        const double cap = std::max(pr.maxBend, 0.0);
         for (int k = 14; k >= 0; --k) {
             const Flex &fl = kFlex[k];
-            const double want = std::clamp(Gain(std::fabs(h.rate[k]), pr.stillRate) * h.rate[k] * a, -pr.maxBend, pr.maxBend);
+            const double want = std::clamp(Gain(std::fabs(h.rate[k]), pr.stillRate) * h.rate[k] * a, -cap, cap);
             // not past the joint's limits (a joint already past one stays where it is)
             const double now = std::clamp(h.angle[k], fl.lo, fl.hi), by = std::clamp(now + want, fl.lo, fl.hi) - now;
             if (by == 0) continue;

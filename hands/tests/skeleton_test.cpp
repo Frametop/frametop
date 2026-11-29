@@ -266,6 +266,40 @@ int main() {
         CHECK(handgeom::deepest_contact(pts, radius, false).depth < 0.001);
     }
 
+    // crossed at different bends: the index and middle fingers cross, the middle one bent 5
+    // degrees further, so their bones pass each other and the gap opens by turning them further
+    // across. They are turned back to their own sides, not on to their limits. And the ring and
+    // little fingers, spread before that, keep their turn while those two are parted.
+    {
+        const Shape hand = Skeleton::canonical(1.0);
+        double radius[21];
+        for (int i = 0; i < 21; ++i) radius[i] = i == 0 ? 0.020 : i % 4 == 1 ? 0.012 : 0.0085;
+        const Rot R0 = exp_rot({0.4, -0.3, 0.2});
+        const V3 t0{0.1, -0.2, -0.4};
+        const double deg = M_PI / 180;
+        double outer[kParams] = {}, both[kParams], q[kParams];
+        outer[kChainQ[3]] = -15 * deg, outer[kChainQ[4]] = 15 * deg;
+        std::copy(outer, outer + kParams, both);
+        both[kChainQ[1]] = -18 * deg, both[kChainQ[1] + 1] = both[pip_q(1)] = 20 * deg;
+        both[kChainQ[2]] = 18 * deg, both[kChainQ[2] + 1] = both[pip_q(2)] = 25 * deg;
+        V3 pts[21];
+        Rot fr[21];
+        Skeleton::pose(hand, 1, R0, t0, both, pts, fr);
+        const double before = handgeom::deepest_contact(pts, radius, false).depth;
+        Apart held;
+        separate(hand, 1, R0, t0, outer, held, 0, radius, 1, q);
+        for (int k = 0; k < 4; ++k) separate(hand, 1, R0, t0, outer, held, 1 / 58.0, radius, 1, q);
+        const double ring = held.turn[3], little = held.turn[4];
+        for (int k = 0; k < 65; ++k) separate(hand, 1, R0, t0, both, held, 1 / 58.0, radius, 1, q);
+        Skeleton::pose(hand, 1, R0, t0, q, pts, fr);
+        const double after = handgeom::deepest_contact(pts, radius, false).depth;
+        std::printf("index and middle crossed, 5 deg apart in bend: %.1f mm inside each other, %.1f after (spread %+.1f and %+.1f deg); ring and little held at %+.1f and %+.1f, then %+.1f and %+.1f\n",
+                    before * 1000, after * 1000, q[kChainQ[1]] / deg, q[kChainQ[2]] / deg, ring / deg, little / deg, held.turn[3] / deg, held.turn[4] / deg);
+        CHECK(before > 0.005 && after < 0.001);
+        CHECK(held.turn[1] > 0 && held.turn[2] < 0 && std::fabs(q[kChainQ[1]]) < 20 * deg && std::fabs(q[kChainQ[2]]) < 20 * deg);
+        CHECK(ring > 3 * deg && little < -3 * deg && held.turn[3] > 0.8 * ring && held.turn[4] < 0.8 * little);
+    }
+
     // a still hand measured with its index and middle fingers crossed, a millimetre of noise on
     // every landmark: spreading them leaves the fingertip as steady as not spreading them, and
     // the fit's own angles and speeds are the same either way

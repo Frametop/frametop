@@ -11,6 +11,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -51,6 +55,60 @@ struct RerouteWatch {
         return streak >= kRerouteAnswers;
     }
 };
+
+// Whether a stream through the host's own address watches at all: only with route auto and a
+// direct address to watch. ft-layout starts a host's streams again when its route or its direct
+// addresses change, so what the layout says as the stream starts holds for its whole run.
+inline bool WatchesDirect(const HostRoute &h) { return h.known && h.mode == "auto" && !h.direct.empty(); }
+
+// A direct link that answers but can't hold a stream (a dongle at the edge of its range) would
+// take the stream again half a minute after each loss, for good: ft-screens' own back-off never
+// counts it, as every run lasts longer than its 20 s. So the moves are remembered across a
+// host's ft-streams (RerouteHistory, a file in $XDG_RUNTIME_DIR), and a stream that starts
+// through the host's own address within kRerouteSettledSeconds of the last move waits before it
+// watches: kRerouteHoldFirstSeconds, then twice the last wait each time, up to
+// kRerouteHoldMaxSeconds. A direct stream that lasted longer than that clears it.
+constexpr int kRerouteSettledSeconds = 600, kRerouteHoldFirstSeconds = 60, kRerouteHoldMaxSeconds = 600;
+
+struct RerouteHistory {
+    int64_t moved_ns = 0;  // the last move to a direct address (CLOCK_MONOTONIC); 0: none
+    int hold_s = 0;        // how long the stream that moved had waited before it watched
+};
+
+// The seconds a stream starting through the host's own address at now_ns waits before it watches.
+inline int RerouteHold(const RerouteHistory &h, int64_t now_ns) {
+    const int64_t since = now_ns - h.moved_ns;
+    if (h.moved_ns <= 0 || since < 0 || since > kRerouteSettledSeconds * 1'000'000'000LL) return 0;
+    return std::min(kRerouteHoldMaxSeconds, std::max(kRerouteHoldFirstSeconds, 2 * std::max(0, h.hold_s)));
+}
+
+// Where a host's history is kept: "" without a runtime folder (then nothing is remembered). It
+// goes with the session, as the monotonic clock's times in it do with a reboot.
+inline std::string RerouteHistoryPath(const char *runtime_dir, const std::string &host) {
+    if (!runtime_dir || !*runtime_dir) return "";
+    std::string name = host;
+    for (char &c : name)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')) c = '_';
+    return std::string(runtime_dir) + "/frametop-reroute-" + name;
+}
+
+inline RerouteHistory ReadRerouteHistory(const std::string &path) {
+    RerouteHistory h;
+    std::FILE *f = path.empty() ? nullptr : std::fopen(path.c_str(), "re");
+    if (!f) return h;
+    long long moved = 0;
+    int hold = 0;
+    if (std::fscanf(f, "%lld %d", &moved, &hold) == 2 && moved > 0 && hold >= 0) h = {moved, hold};
+    std::fclose(f);
+    return h;
+}
+
+inline void WriteRerouteHistory(const std::string &path, const RerouteHistory &h) {
+    std::FILE *f = path.empty() ? nullptr : std::fopen(path.c_str(), "we");
+    if (!f) return;
+    std::fprintf(f, "%lld %d\n", static_cast<long long>(h.moved_ns), h.hold_s);
+    std::fclose(f);
+}
 
 // Applies the route's settings to *fps and *bitrate. True if the display has settings for it.
 inline bool RouteSettings(const nlohmann::json &layout, const std::string &host, const std::string &id,

@@ -818,13 +818,23 @@ std::string Route(const std::string &host, int port) {
 // While a stream goes through the host's own address with route auto, watch for a direct
 // address to come up (a plugged-in Ethernet cable, a dongle that started after the stream did).
 // Once one answers kRerouteAnswers checks in a row, end cleanly so ft-screens starts the stream
-// again (its panel stays where it is), when Route picks that address.
+// again (its panel stays where it is), when Route picks that address. Only a host with route auto
+// and a direct address has one (WatchesDirect, in main).
 // Its own thread, as a check can take a second.
 std::atomic<bool> g_rerouted{false};
 
 void WatchDirect(std::string host, int port) {
+    // A stream back here soon after the last move lost the direct address it moved to: it waits
+    // before it watches again, longer each time (RerouteHold).
+    const std::string history = RerouteHistoryPath(std::getenv("XDG_RUNTIME_DIR"), host);
+    const int hold = RerouteHold(ReadRerouteHistory(history), MonoNs());
+    if (hold) {
+        std::printf("route: back on %s soon after moving to a direct address, so it's watched again in %d s\n",
+                    host.c_str(), hold);
+        std::fflush(stdout);
+    }
     RerouteWatch watch;
-    for (int64_t next = MonoNs() + kRerouteCheckSeconds * 1'000'000'000LL; !g_stop; usleep(100'000)) {
+    for (int64_t next = MonoNs() + (hold + kRerouteCheckSeconds) * 1'000'000'000LL; !g_stop; usleep(100'000)) {
         if (MonoNs() < next) continue;
         next = MonoNs() + kRerouteCheckSeconds * 1'000'000'000LL;
         const HostRoute h = HostRouteOf(Layout(), host);
@@ -837,6 +847,7 @@ void WatchDirect(std::string host, int port) {
                 }
         if (watch.Check(!answered.empty()) && !g_stop) {
             std::printf("route: %s answers now, so the stream starts again through it\n", answered.c_str());
+            WriteRerouteHistory(history, {MonoNs(), hold});
             g_rerouted = true;
             g_stop = 1;
             return;
@@ -1286,7 +1297,7 @@ int main(int argc, char **argv) {
             if (route != host) api.base = "https://" + route + api.base.substr(api.base.rfind(':'));
             ReleaseMonitors(api, host);
         }
-        if (route == host) std::thread(WatchDirect, host, port).detach();
+        if (route == host && WatchesDirect(HostRouteOf(Layout(), host))) std::thread(WatchDirect, host, port).detach();
         return Stream(client, app, fd, width, height, fps, bitrate);
     }
     return std::fprintf(stderr, "unknown command %s\n", cmd.c_str()), 2;

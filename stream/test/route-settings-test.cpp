@@ -2,6 +2,8 @@
 #include "../route_settings.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
 
 namespace {
 
@@ -118,6 +120,65 @@ int main() {
     CHECK(w.Check(true));    // second in a row: move
     RerouteWatch quiet;
     for (int i = 0; i < 10; ++i) CHECK(!quiet.Check(false));
+
+    // Only a stream of a host with route auto and a direct address watches for one.
+    CHECK(WatchesDirect(HostRouteOf(kLayout, "mac.local")));
+    CHECK(!WatchesDirect(HostRouteOf(kLayout, "pc.local")));     // nothing to watch
+    CHECK(!WatchesDirect(HostRouteOf(kLayout, "other.local")));  // no entry
+    for (const char *mode : {"network", "dongle", "sideways"}) {
+        nlohmann::json one = {{"hosts", {{{"address", "mac.local"}, {"route", mode}, {"direct", {"192.168.0.2"}}}}}};
+        CHECK(!WatchesDirect(HostRouteOf(one, "mac.local")));
+    }
+
+    // A stream back on the host's own address soon after a move waits before it watches again,
+    // longer each time; a direct stream that lasted clears it.
+    const int64_t s = 1'000'000'000LL, moved = 5000 * s;
+    CHECK(RerouteHold({}, moved) == 0);                              // no move yet
+    CHECK(RerouteHold({moved, 0}, moved + 30 * s) == kRerouteHoldFirstSeconds);
+    CHECK(RerouteHold({moved, 60}, moved + 30 * s) == 120);
+    CHECK(RerouteHold({moved, 240}, moved + 30 * s) == 480);
+    CHECK(RerouteHold({moved, 480}, moved + 30 * s) == kRerouteHoldMaxSeconds);
+    CHECK(RerouteHold({moved, kRerouteHoldMaxSeconds}, moved + 30 * s) == kRerouteHoldMaxSeconds);
+    CHECK(RerouteHold({moved, 480}, moved + kRerouteSettledSeconds * s) == kRerouteHoldMaxSeconds);  // still soon
+    CHECK(RerouteHold({moved, 480}, moved + (kRerouteSettledSeconds + 1) * s) == 0);  // the direct stream lasted
+    CHECK(RerouteHold({moved, 480}, moved - s) == 0);                // a time from before a reboot
+    CHECK(RerouteHold({moved, -5}, moved + s) == kRerouteHoldFirstSeconds);
+    {   // a link lost within the minute each time: the moves thin out to one in ten minutes
+        RerouteHistory h;
+        int64_t now = moved, moves_at[6];
+        for (int64_t &at : moves_at) {
+            const int hold = RerouteHold(h, now);
+            at = now + (hold + 2 * kRerouteCheckSeconds) * s;  // waits, then two answers in a row
+            h = {at, hold};
+            now = at + 30 * s;                                 // lost half a minute on
+        }
+        CHECK(moves_at[1] - moves_at[0] == (30 + 60 + 20) * s);
+        CHECK(moves_at[5] - moves_at[4] == (30 + kRerouteHoldMaxSeconds + 20) * s);
+    }
+
+    // The history is a host's own file in the runtime folder, and nothing without one.
+    CHECK(RerouteHistoryPath(nullptr, "mac.local").empty()), CHECK(RerouteHistoryPath("", "mac.local").empty());
+    CHECK(RerouteHistoryPath("/run/user/1000", "mac.local") == "/run/user/1000/frametop-reroute-mac.local");
+    CHECK(RerouteHistoryPath("/run/user/1000", "fe80::1%wl/../x") == "/run/user/1000/frametop-reroute-fe80__1_wl_.._x");
+    CHECK(ReadRerouteHistory("").moved_ns == 0);
+    WriteRerouteHistory("", {moved, 60});  // nowhere: nothing happens
+    char dir[] = "/tmp/route-settings-test.XXXXXX";
+    const bool made = mkdtemp(dir) != nullptr;
+    CHECK(made);
+    if (made) {
+        const std::string path = RerouteHistoryPath(dir, "mac.local");
+        CHECK(ReadRerouteHistory(path).moved_ns == 0);  // no file yet
+        WriteRerouteHistory(path, {moved, 120});
+        RerouteHistory back = ReadRerouteHistory(path);
+        CHECK(back.moved_ns == moved), CHECK(back.hold_s == 120);
+        for (const char *bad : {"", "soon\n", "-5 60\n", "5000 -1\n", "5000\n"}) {
+            std::FILE *f = std::fopen(path.c_str(), "w");
+            std::fputs(bad, f), std::fclose(f);
+            back = ReadRerouteHistory(path);
+            CHECK(back.moved_ns == 0), CHECK(back.hold_s == 0);  // a file that doesn't read is no history
+        }
+        std::remove(path.c_str()), rmdir(dir);
+    }
 
     std::printf("route_settings_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

@@ -103,9 +103,18 @@ std::string Route(const std::string &host, int port) {
 
 std::atomic<bool> g_rerouted{false};
 
+// As ft-stream's (ft-stream.cpp WatchDirect): a stream back on the host's own address soon after
+// the last move waits before it watches again, longer each time (RerouteHold).
 void WatchDirect(std::string host, int port) {
+    const std::string history = RerouteHistoryPath(std::getenv("XDG_RUNTIME_DIR"), host);
+    const int hold = RerouteHold(ReadRerouteHistory(history), MonoNs());
+    if (hold) {
+        std::printf("route: back on %s soon after moving to a direct address, so it's watched again in %d s\n",
+                    host.c_str(), hold);
+        std::fflush(stdout);
+    }
     RerouteWatch watch;
-    for (int64_t next = MonoNs() + kRerouteCheckSeconds * 1'000'000'000LL; !g_stop; usleep(100'000)) {
+    for (int64_t next = MonoNs() + (hold + kRerouteCheckSeconds) * 1'000'000'000LL; !g_stop; usleep(100'000)) {
         if (MonoNs() < next) continue;
         next = MonoNs() + kRerouteCheckSeconds * 1'000'000'000LL;
         const HostRoute h = HostRouteOf(Layout(), host);
@@ -120,6 +129,7 @@ void WatchDirect(std::string host, int port) {
         }
         if (watch.Check(!answered.empty()) && !g_stop) {
             std::printf("route: %s answers now, so the stream starts again through it\n", answered.c_str());
+            WriteRerouteHistory(history, {MonoNs(), hold});
             g_rerouted = true;
             g_stop = 1;
             return;
@@ -805,7 +815,7 @@ int main(int argc, char **argv) {
         const char *via = route != host ? "direct" : "network";
         const bool routed = RouteSettings(Layout(), host, id, via, &fps, &bitrate);
         if (routed) std::printf("stream: the %s route's settings, %d fps, %d kbit/s\n", via, fps, bitrate);
-        if (route == host) std::thread(WatchDirect, host, port).detach();
+        if (route == host && WatchesDirect(HostRouteOf(Layout(), host))) std::thread(WatchDirect, host, port).detach();
         return RunStream(host, route, port, id, app, fd, width, height, fps, bitrate);
     }
     return std::fprintf(stderr, "unknown command %s\n", cmd.c_str()), 2;

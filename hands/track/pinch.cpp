@@ -148,15 +148,15 @@ void Pinch::update(const std::vector<const Hand *> &hands, const std::vector<See
         const V3 point = (h->smooth[5] + h->smooth[9]) * 0.5;
         const V3 palm = (h->smooth[0] + h->smooth[5] + h->smooth[9] + h->smooth[13] + h->smooth[17]) * 0.2;
         if (recent_id_[s] != h->id) recent_[s].clear(), recent_id_[s] = h->id;
-        auto begin = [&](bool dip) {
+        // unmet: the fingers haven't met yet (a dip, or begun early)
+        auto begin = [&](bool unmet) {
             o.flags = (o.flags | FH_PINCH_DOWN) & ~FH_PINCH_LOST;
             ++o.begins;
             o.begin_ns = uint64_t(t_ns);
             put3(o.begin_point, point);
             follow_[s] = h->id;
             open_frames_[s] = 0;
-            dip_[s] = dip, dip_min_[s] = d;
-            if (dip) ++dip_begins[s];
+            dip_[s] = unmet, dip_min_[s] = d;
             events.push_back({s, "begin", t_ns, d, point});
         };
         o.flags |= FH_PINCH_TRACKED;
@@ -167,7 +167,7 @@ void Pinch::update(const std::vector<const Hand *> &hands, const std::vector<See
         if (!down) {
             // a close held back (palm down) has to open again before a pinch can begin, so
             // turning the hand with the fingers still closed doesn't start one
-            if (d > p_.end_m) held_[s] = false;
+            if (d > p_.end_m) held_[s] = closed_[s] = false;
             if (grips(h->id) || other_down(h->id)) {
                 // closed, or the other pinch is down on it: no pinch until it opens
             } else if (d < p_.begin_m && !own) {
@@ -184,6 +184,11 @@ void Pinch::update(const std::vector<const Hand *> &hands, const std::vector<See
             } else if (p_.dip && own && !held_[s] && palm_down[s] <= p_.palm_down_max &&
                        dip_fires(s, t_ns, d, other_d[s], palm)) {
                 begin(true);
+                ++dip_begins[s];
+            } else if (own && !held_[s] && !closed_[s] && palm_down[s] <= p_.palm_down_max &&
+                       closing::meets(recent_[s], t_ns, d, p_.begin_m, p_.early)) {
+                begin(true);
+                ++early_begins[s];
             }
         } else {
             if (dip_[s]) {
@@ -208,7 +213,7 @@ void Pinch::update(const std::vector<const Hand *> &hands, const std::vector<See
                 open_frames_[s] = 0;   // closed again (a drag: firmly)
             }
         }
-        if (p_.dip) recent_[s].push_back({t_ns, d, palm});
+        if (p_.dip || p_.early.lead_s > 0) recent_[s].push_back({t_ns, d, palm});
     }
 }
 
@@ -234,6 +239,7 @@ void Pinch::end(int s, int64_t t_ns, bool lost) {
     follow_[s] = 0;
     recent_[s].clear();   // a new dip needs a fresh open reference
     dip_[s] = false;
+    closed_[s] = true;
     events.push_back({s, lost ? "lost" : "end", t_ns, o.distance, {o.point[0], o.point[1], o.point[2]}});
 }
 

@@ -33,9 +33,10 @@
 //             only the detector on the NPU, the landmarks on the CPU (to score the detector alone).
 // --cpus LIST: the cores the replay and its model threads run on (5,6,7: ft-hands' default, off ft-npud's 2-4).
 // --pinch-begin M, --pinch-end M, --pinch-triangulated, --pinch-palm-down MAX, --pinch-dip 0|1,
-//             --pinch-fist-curl R: the pinch detector (track/pinch.h; --pinch-dip 1: PinchParams::dip, as
-//             HANDS_PINCH_DIP=1; --pinch-fist-curl: PinchParams::fist_curl, 1.2 as ft-hands, 0 off, as
-//             HANDS_PINCH_FIST_CURL); the timeline gets its begin/end/lost events, both distance measures
+//             --pinch-fist-curl R, --pinch-early S[,MAX[,RATE[,WIN]]]: the pinch detector (track/pinch.h;
+//             --pinch-dip 1: PinchParams::dip, as HANDS_PINCH_DIP=1; --pinch-fist-curl: PinchParams::fist_curl,
+//             1.2 as ft-hands, 0 off, as HANDS_PINCH_FIST_CURL; --pinch-early: PinchParams::early's lead_s, as
+//             HANDS_PINCH_EARLY, then max_m, min_rate and win_s to try others); the timeline gets its begin/end/lost events, both distance measures
 //             and each side's finger curls (index, middle, ring, little) per set.
 // --grip-begin R, --grip-end R: the grip detector (a closed hand; track/pinch.h); the timeline
 //             gets its events and each side's finger curl per set.
@@ -258,6 +259,10 @@ int main(int argc, char **argv) {
         else if (a == "--pinch-triangulated") pinch_params.triangulated = true;
         else if (a == "--pinch-palm-down" && more) pinch_params.palm_down_max = std::atof(argv[++i]);
         else if (a == "--pinch-dip" && more) pinch_params.dip = std::atoi(argv[++i]) != 0;
+        else if (a == "--pinch-early" && more) {
+            closing::Params &e = pinch_params.early;
+            std::sscanf(argv[++i], "%lf,%lf,%lf,%lf", &e.lead_s, &e.max_m, &e.min_rate, &e.win_s);
+        }
         else if (a == "--pinch-fist-curl" && more) pinch_params.fist_curl = std::atof(argv[++i]);
         else if (a == "--grip-begin" && more) grip_params.begin = std::atof(argv[++i]);
         else if (a == "--grip-end" && more) grip_params.end = std::atof(argv[++i]);
@@ -451,6 +456,7 @@ int main(int argc, char **argv) {
     middle_params.finger = 12, middle_params.other_finger = 8, middle_params.other_margin = 0.01;
     middle_params.extended_finger = 8, middle_params.min_frames = 5;
     middle_params.dip = false;
+    middle_params.early.lead_s = 0;
     pinch_params.other_finger = 12;
     Pinch pinch(pinch_params);
     Pinch middle(middle_params);
@@ -912,6 +918,10 @@ int main(int argc, char **argv) {
                 pinch_params.fist_curl, pinch.fist_held[0], pinch.fist_held[1]);
     if (pinch_params.dip)
         std::printf("pinches begun on a dip (--pinch-dip): left %d, right %d\n", pinch.dip_begins[0], pinch.dip_begins[1]);
+    if (pinch_params.early.lead_s > 0)
+        std::printf("pinches begun early (--pinch-early %.3f s, from under %.3f m closing at %.2f m/s or faster): left %d, right %d\n",
+                    pinch_params.early.lead_s, pinch_params.early.max_m, pinch_params.early.min_rate, pinch.early_begins[0],
+                    pinch.early_begins[1]);
     for (int k = 0; k < 2; ++k) std::sort(grip_len[k].begin(), grip_len[k].end());
     std::printf("grips (curl under %.2f, open over %.2f): left %zu (median %.2f s), right %zu (median %.2f s)\n",
                 grip_params.begin, grip_params.end, grip_len[0].size(),

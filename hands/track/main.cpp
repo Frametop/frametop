@@ -66,7 +66,8 @@
 // the palm search aims at a lost hand, 0 off: Tracker::set_reacquire), HANDS_PAIR_SIDES (0 or 1: two
 // hands are one left and one right, Tracker::set_pair_sides), HANDS_PINCH_DIP (0 or 1: pinches also
 // begin on a sharp dip of the thumb-index distance, PinchParams::dip), HANDS_PINCH_FIST_CURL (1.2; 0 off:
-// no pinch begins while the index and middle are curled under this, PinchParams::fist_curl).
+// no pinch begins while the index and middle are curled under this, PinchParams::fist_curl),
+// HANDS_PINCH_EARLY (seconds, 0 off: a pinch begins that long before closing fingers meet, PinchParams::early).
 //
 // Flags (track/flagbuf.h; HANDS_FLAG_BUFFER, default 1): ft-hands keeps the last HANDS_FLAG_SECONDS
 // (12) of hand crops and its output in RAM (at most HANDS_FLAG_MB, 80, of crops HANDS_FLAG_CROP, 224
@@ -319,6 +320,7 @@ int main(int argc, char **argv) {
     num("HANDS_PINCH_DRAG_OPEN", pinch_params.drag_open_m, 0.03, 0.12);
     num("HANDS_PINCH_DRAG_OPEN_S", pinch_params.drag_open_s, 0.0, 1.0);
     num("HANDS_GRIP_TAKEOVER_S", pinch_params.grip_takeover_s, 0.0, 1.0);
+    num("HANDS_PINCH_EARLY", pinch_params.early.lead_s, 0.0, 0.1);
     // The fastest tracking rate (HANDS_MAX_HZ, --max-hz): 30 unless XRService runs the SLAM
     // cameras at 60 or 120 Hz with no controller frames (captureSessionSettings.trackingCameras).
     double max_hz = 30;
@@ -353,6 +355,7 @@ int main(int argc, char **argv) {
         else if (a == "--pinch-triangulated") pinch_params.triangulated = true;
         else if (a == "--pinch-palm-down" && more) pinch_params.palm_down_max = std::atof(argv[++i]);
         else if (a == "--pinch-dip" && more) pinch_params.dip = std::atoi(argv[++i]) != 0;
+        else if (a == "--pinch-early" && more) pinch_params.early.lead_s = std::clamp(std::atof(argv[++i]), 0.0, 0.1);
         else if (a == "--pinch-fist-curl" && more) pinch_params.fist_curl = std::atof(argv[++i]);
         else if (a == "--grip-begin" && more) grip_params.begin = std::atof(argv[++i]);
         else if (a == "--grip-end" && more) grip_params.end = std::atof(argv[++i]);
@@ -408,6 +411,8 @@ int main(int argc, char **argv) {
                         "          [--color-left color_video0|color_video3] [--color-crop subtract|none]\n"
                         "          [--pinch-begin M] (0.020) [--pinch-end M] (0.045) [--pinch-triangulated] [--pinch-palm-down MAX] (1: off)\n"
                         "          [--pinch-dip 0|1] (0; 1: also on a sharp dip, see PinchParams::dip; HANDS_PINCH_DIP)\n"
+                        "          [--pinch-early S] (0: off; a pinch begins S seconds before closing fingers meet, see\n"
+                        "          PinchParams::early; HANDS_PINCH_EARLY)\n"
                         "          [--pinch-fist-curl R] (1.2; 0: off: no pinch begins on a fist, see PinchParams::fist_curl;\n"
                         "          HANDS_PINCH_FIST_CURL)\n"
                         "          [--grip-begin R] (1.2) [--grip-end R] (1.45) [--gesture-log]\n"
@@ -460,7 +465,8 @@ int main(int argc, char **argv) {
     PinchParams middle_params = pinch_params;
     middle_params.finger = 12, middle_params.other_finger = 8, middle_params.other_margin = 0.01;
     middle_params.extended_finger = 8, middle_params.min_frames = 5;
-    middle_params.dip = false;   // the dip rule is tuned on the index pinch only
+    middle_params.dip = false;   // the dip rule and the early press are tuned on the index pinch only
+    middle_params.early.lead_s = 0;
     pinch_params.other_finger = 12;
     Pinch pinch(pinch_params);
     Pinch middle(middle_params);
@@ -735,13 +741,13 @@ int main(int argc, char **argv) {
         std::snprintf(cfg, sizeof cfg,
                       "{\"models\": %s, \"int8\": %s, \"threads\": %d, \"cpus\": \"%s\", \"cams\": \"%s\", \"bright\": \"%s\", "
                       "\"keep_presence\": %.2f, \"misread_guard\": %s, \"reacquire\": %.2f, \"pair_sides\": %s, \"hold\": %.2f, "
-                      "\"skeleton\": %s, \"gestures\": %s, \"pinch_begin\": %.3f, \"pinch_end\": %.3f, \"pinch_dip\": %s, "
+                      "\"skeleton\": %s, \"gestures\": %s, \"pinch_begin\": %.3f, \"pinch_end\": %.3f, \"pinch_dip\": %s, \"pinch_early\": %.3f, "
                       "\"pinch_fist_curl\": %.2f, \"grip_begin\": %.2f, "
                       "\"grip_end\": %.2f, \"sides\": \"%s\", \"flag_seconds\": %.1f, \"flag_crop\": %d, \"flag_mb\": %.0f}",
                       json_string(models).c_str(), int8 ? "true" : "false", threads, cpu_list.c_str(), cams_arg.c_str(),
                       bright_arg.c_str(), keep_presence, misread_guard ? "true" : "false", reacquire, pair_sides ? "true" : "false",
                       hold, skeleton ? "true" : "false", gestures_on ? "true" : "false", pinch_params.begin_m, pinch_params.end_m,
-                      pinch_params.dip ? "true" : "false", pinch_params.fist_curl, grip_params.begin, grip_params.end,
+                      pinch_params.dip ? "true" : "false", pinch_params.early.lead_s, pinch_params.fist_curl, grip_params.begin, grip_params.end,
                       sides_mode.c_str(), flag_cfg.before_s, flag_cfg.crop_px,
                       flag_cfg.max_bytes / 1048576.0);
         flags->set_static(cameras_json(used), cfg);

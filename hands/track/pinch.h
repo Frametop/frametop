@@ -3,6 +3,7 @@
 // tracker's hands after each step; published as fh_gestures.h.
 #pragma once
 
+#include "closing.h"
 #include "tracker.h"
 
 #include <deque>
@@ -94,6 +95,12 @@ struct PinchParams {
     bool dip = false;
     double dip_win_s = 0.15, dip_rel = 0.4, dip_drop_m = 0.004, dip_max_m = 0.032;
     double dip_speed_max = 0.3, dip_other_min_m = 0.04, dip_rebound_m = 0.006;
+    // The early press (HANDS_PINCH_EARLY, seconds; early.lead_s 0: off): a pinch also begins while
+    // the fingers are still closing, when they are near and closing fast enough to be under begin_m
+    // within early.lead_s (track/closing.h). Like a dip's pinch it ends once the distance is
+    // dip_rebound_m over the lowest it read, and is an ordinary pinch once it gets under begin_m;
+    // after one ends, the fingers have to open past end_m before another begins early.
+    closing::Params early;
 };
 
 class Pinch {
@@ -135,10 +142,11 @@ public:
     int fist_held[2] = {0, 0};          // closes the fist guard held back
     double curl[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};   // each side's hand: the fingers' curls, for logs
     int dip_begins[2] = {0, 0};         // pinches the dip rule began (PinchParams::dip)
+    int early_begins[2] = {0, 0};       // pinches begun early, on the fingers closing (PinchParams::early)
 
 private:
     void end(int s, int64_t t_ns, bool lost);
-    // the dip rule's recent distances on each side's hand (PinchParams::dip)
+    // the recent distances on each side's hand, for the dip rule and the early press
     struct Sample {
         int64_t t_ns;
         double d;
@@ -147,7 +155,7 @@ private:
     bool dip_fires(int s, int64_t t_ns, double d, double other, const V3 &palm) const;
     std::deque<Sample> recent_[2];
     int recent_id_[2] = {0, 0};
-    bool dip_[2] = {false, false};      // the pinch down began on a dip and hasn't reached begin_m
+    bool dip_[2] = {false, false};      // the pinch down began on a dip, or early, and hasn't reached begin_m
     double dip_min_[2] = {1, 1};        // its lowest distance so far
     PinchParams p_;
     fh_pinch_t side_[2]{};
@@ -156,6 +164,7 @@ private:
     int64_t open_since_[2] = {0, 0};   // the first frame of this run past end_m
     int64_t seen_ns_[2] = {0, 0};
     bool held_[2] = {false, false};  // a close held back (palm down, a fist) that hasn't opened yet
+    bool closed_[2] = {false, false};   // a pinch ended and the fingers haven't opened past end_m since: none begins early
 };
 
 struct GripParams {

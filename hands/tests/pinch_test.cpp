@@ -1,5 +1,6 @@
 // Unit tests for the pinch and grip detectors' hold on a drag (track/pinch.h: PinchParams' drag_*
-// and grip_takeover_s), the dip rule (PinchParams::dip) and the fist guard (fist_curl): made-up hands
+// and grip_takeover_s), the dip rule (PinchParams::dip), the early press (PinchParams::early,
+// track/closing.h) and the fist guard (fist_curl): made-up hands
 // at 30 Hz, the distances from their points (no views).
 // Build and run: make check (in the dev container; hands/build.sh's environment).
 #include "../track/pinch.h"
@@ -242,6 +243,81 @@ void TestDip() {
           settle.begins);
 }
 
+PinchParams EarlyParams() {
+    PinchParams p = Params();
+    p.early.lead_s = 0.05;
+    return p;
+}
+
+void TestEarly() {
+    // fingers closing fast, 6 to 4.5 to 2.8 to 1.2 cm: the pinch begins at 2.8 cm, a frame before
+    // the distance is under begin_m, and from contact on it is an ordinary pinch
+    Run off{Pinch(Params()), Grip()}, on{Pinch(EarlyParams()), Grip()};
+    for (Run *r : {&off, &on}) {
+        for (int k = 0; k < 10; ++k) r->Step(0.06);
+        r->Step(0.045), r->Step(0.028);
+    }
+    CHECK(!off.down() && on.down(), "closing fast at 2.8 cm: down only with the early press");
+    CHECK(on.pinch.early_begins[1] == 1, "counted as begun early");
+    off.Step(0.012), on.Step(0.012);
+    CHECK(off.down() && on.begins == 1, "at 1.2 cm both are down, once");
+    for (int k = 0; k < 30; ++k) on.Step(0.01);
+    on.Step(0.038), on.Step(0.038), on.Step(0.01);
+    CHECK(on.down() && on.ends == 0, "after contact it holds like any drag");
+    on.Step(0.06), on.Step(0.06);
+    CHECK(!on.down() && on.ends == 1 && on.lost == 0, "and ends as one");
+    // closing slowly (1 mm a frame) to 2.2 cm and staying: nothing early
+    Run slow{Pinch(EarlyParams()), Grip()};
+    for (int k = 0; k < 10; ++k) slow.Step(0.06);
+    for (double d = 0.06; d > 0.022; d -= 0.001) slow.Step(d);
+    for (int k = 0; k < 10; ++k) slow.Step(0.022);
+    CHECK(slow.begins == 0, "a slow close to 2.2 cm begins nothing (%d)", slow.begins);
+    // fast, but still 3.1 cm apart: not yet
+    Run far{Pinch(EarlyParams()), Grip()};
+    for (int k = 0; k < 10; ++k) far.Step(0.06);
+    far.Step(0.031);
+    CHECK(!far.down(), "closing fast at 3.1 cm: not yet");
+    // a fist closing fast: no pinch
+    Run fist{Pinch(EarlyParams()), Grip()};
+    for (int k = 0; k < 10; ++k) fist.Step(0.06);
+    fist.Step(0.045, true), fist.Step(0.028, true), fist.Step(0.027, true);
+    CHECK(fist.begins == 0, "a fist closing isn't begun early (%d)", fist.begins);
+    // the fingers stop short, at 2.7 cm: it began, and ends once they spring back 6 mm over the low
+    Run shy{Pinch(EarlyParams()), Grip()};
+    for (int k = 0; k < 10; ++k) shy.Step(0.06);
+    shy.Step(0.045), shy.Step(0.028);
+    for (int k = 0; k < 5; ++k) shy.Step(0.027);
+    CHECK(shy.down(), "stopped at 2.7 cm: still down");
+    shy.Step(0.034), shy.Step(0.034);
+    CHECK(!shy.down() && shy.ends == 1 && shy.lost == 0, "sprung back to 3.4 cm: released");
+    // closing fast again from there begins nothing early until the fingers have opened past end_m
+    shy.Step(0.024), shy.Step(0.034), shy.Step(0.024), shy.Step(0.034);
+    CHECK(shy.begins == 1, "not again before the fingers have opened (%d)", shy.begins);
+    shy.Step(0.06), shy.Step(0.045), shy.Step(0.028);
+    CHECK(shy.begins == 2 && shy.down(), "opened and closing fast again: begun early again (%d)", shy.begins);
+
+    // the rule itself at ft-hands' full rate (17 ms a frame): two steps inside the window
+    struct Sample {
+        int64_t t_ns;
+        double d;
+    };
+    const int64_t ms = 1'000'000;
+    closing::Params p;
+    p.lead_s = 0.05;
+    const std::vector<Sample> falling{{0, 0.040}, {17 * ms, 0.034}}, paused{{0, 0.034}, {17 * ms, 0.034}},
+        opening{{0, 0.030}, {17 * ms, 0.034}}, old{{0, 0.040}}, none;
+    CHECK(closing::meets(falling, 34 * ms, 0.028, 0.020, p), "4.0, 3.4, 2.8 cm in 34 ms: about to meet");
+    CHECK(!closing::meets(paused, 34 * ms, 0.028, 0.020, p), "paused inside the window: not one closing");
+    CHECK(!closing::meets(opening, 34 * ms, 0.028, 0.020, p), "opened inside the window: not one closing");
+    CHECK(!closing::meets(old, 100 * ms, 0.028, 0.020, p), "nothing inside the window: no speed to go by");
+    CHECK(!closing::meets(none, 34 * ms, 0.028, 0.020, p), "no earlier distance");
+    CHECK(!closing::meets(falling, 34 * ms, 0.031, 0.020, p), "still over max_m");
+    const std::vector<Sample> gentle{{0, 0.031}, {17 * ms, 0.030}};
+    CHECK(!closing::meets(gentle, 34 * ms, 0.029, 0.020, p), "closing at 6 cm/s: too slow to count");
+    p.lead_s = 0;
+    CHECK(!closing::meets(falling, 34 * ms, 0.028, 0.020, p), "off: never");
+}
+
 void TestFistGuard() {
     // a fist with the thumb tip 1.5 cm from the curled index tip: no pinch, counted as held back
     Run fist{Pinch(Params()), Grip()};
@@ -316,6 +392,7 @@ int main() {
     TestTapUnchanged();
     TestGripTakeover();
     TestDip();
+    TestEarly();
     TestFistGuard();
     TestDefaults();
     TestHandoverLeftDown();

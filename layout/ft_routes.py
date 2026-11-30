@@ -1,15 +1,17 @@
 """A remote display's own stream settings per route, the way ft-stream / ft-appless reaches its host
 (stream/route_settings.h): "direct" through a direct address, "network" through the host's own.
 The display's own size, frame rate and bitrate are the dongle's (a direct link's), and the network
-uses the dongle's unless it has its own (user, 2026-11-29): the display's own, then what a direct
-route still has of its own (from before the display's were the dongle's; `direct.KEY=` still sets
-one), then the network's. Pure: no layout file and no socket.
+uses the dongle's unless it has its own (user, 2026-11-29). A direct route can still have its own
+from before the display's were the dongle's (`direct.KEY=` still sets one): they're that route's
+alone, as ft-stream has always read them, and Remote Displays makes them the display's own when
+its rows are applied (remote-displays/ft_routestream.py). Pure: no layout file and no socket.
 """
 import re
 
 LIMITS = {"fps": (1, 240), "bitrate": (0, 500000)}  # kRouteFpsMax, kRouteBitrateMax there
 SIZE = (64, 8192)  # a route's own stream size, pixels a side (kRouteSizeMin/Max there)
 NAMES = ("direct", "network")
+KEYS = ("size", "fps", "bitrate")
 USAGE = "direct.size=WxH direct.fps=F direct.bitrate=KBPS network.size=WxH network.fps=F network.bitrate=KBPS"
 
 
@@ -36,52 +38,48 @@ def number(route, key):
 
 def stream(d, name):
     """What a display streams with through a route, as ft-stream works it out: (own, size, fps,
-    kbit/s). own: the route has settings of its own, or (the network) a direct route's stand under
-    it. size is None where neither says one: the display's own size then."""
-    under = [of(d, "direct")] if name == "network" else []
-    layers = [r for r in under + [of(d, name)] if r]
-    got = {"size": None, "fps": int(d.get("fps", 60)), "bitrate": int(d.get("bitrate", 0))}
-    for r in layers:
-        got["size"] = size(r) or got["size"]
-        for key in LIMITS:
-            got[key] = got[key] if number(r, key) is None else number(r, key)
-    return bool(layers), got["size"], got["fps"], got["bitrate"]
+    kbit/s). own: the route has a setting of its own (one ft-stream won't take counts: it's there
+    to clear). size is None when the route says none: the display's own size then."""
+    r = of(d, name)
+    fps, bitrate = (int(d.get(key, default)) if number(r, key) is None else number(r, key)
+                    for key, default in (("fps", 60), ("bitrate", 0)))
+    return any(key in r for key in KEYS), size(r), fps, bitrate
 
 
 def settings(d):
-    """For remote list: {route: (size or None, fps, kbit/s)} for each route that doesn't stream with
-    just the display's own."""
+    """For remote list: {route: (size or None, fps, kbit/s)} for each route with settings of its own."""
     return {name: s[1:] for name in NAMES for s in [stream(d, name)] if s[0]}
 
 
 def parsed(key, text):
     """A route's KEY=VALUE as remote set takes it: (True, value), the value None for an empty one
-    (back to what's under it); (False, None) for a key or value that isn't one."""
+    (back to the display's own); (False, None) for a key or value that isn't one."""
     if key == "size":
         if not text:
             return True, None
-        if re.fullmatch(r"\d+x\d+", text.lower()):
+        if re.fullmatch(r"[0-9]+x[0-9]+", text.lower()):
             w, h = (int(x) for x in text.lower().split("x"))
             if SIZE[0] <= w <= SIZE[1] and SIZE[0] <= h <= SIZE[1]:
                 return True, [w // 2 * 2, h // 2 * 2]
     elif key in LIMITS:
         if not text:
             return True, None
-        if text.isdigit() and LIMITS[key][0] <= int(text) <= LIMITS[key][1]:
+        if text.isascii() and text.isdigit() and LIMITS[key][0] <= int(text) <= LIMITS[key][1]:
             return True, int(text)
     return False, None
 
 
 def keep(d, name, key, value):
-    """One of a display's settings for a route (NAMES); None goes back to what's under it."""
+    """One of a display's settings for a route (NAMES); None goes back to the display's own. An
+    entry that isn't one (a layout written by hand) is replaced."""
     if not isinstance(d.get("routes"), dict):
         d["routes"] = {}
     routes = d["routes"]
+    if not isinstance(routes.get(name), dict):
+        routes[name] = {}
     if value is None:
-        routes.get(name, {}).pop(key, None)
+        routes[name].pop(key, None)
     else:
-        if not isinstance(routes.get(name), dict):
-            routes[name] = {}
         routes[name][key] = value
     for r in [r for r, s in routes.items() if not s]:
         del routes[r]

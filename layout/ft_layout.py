@@ -129,8 +129,9 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      apple:physical is a Mac's built-in Screen Sharing, with --login
                                      its macOS login) -> its id
   ft-layout remote set ID size=WxH|fps=F|bitrate=KBPS|label=TEXT|app=APP|metres=M|
-                          mode=WxH@MHZ|own|scale=0.5..4|own|direct.fps=F|direct.bitrate=KBPS|
-                          network.fps=F|network.bitrate=KBPS|kb_layout=...|keymap=... ...
+                          mode=WxH@MHZ|own|scale=0.5..4|own|direct.size=WxH|direct.fps=F|
+                          direct.bitrate=KBPS|network.size=WxH|network.fps=F|network.bitrate=KBPS|
+                          kb_layout=...|keymap=... ...
                                      mode: the resolution and refresh (mHz) its monitor is put in,
                                      on a host with monitors=on; scale: its monitor's scale there;
                                      direct.* / network.*: per-route stream settings (empty resets)

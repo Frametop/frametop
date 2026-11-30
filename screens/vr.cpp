@@ -1221,9 +1221,12 @@ double CurveFor(const Screen &s, double automatic) {
 }
 
 void SetCurveRadius(Screen &s, double radius) {
+    const bool was = s.curveSet > 0;
     s.curveSet = radius > 0 ? std::clamp(radius, kCurveSetMin, kCurveSetMax) : 0;
     if (s.curve <= 0) return;   // flat: the radius it gets when it's curved
-    if (s.curveSet <= 0) return FitCurve(s);
+    // Automatic again: its distance from the head now. One that was automatic already keeps the curve it
+    // has: ft-layout says "automatic" each time a remote display's stream starts, which is no move.
+    if (s.curveSet <= 0) return was ? FitCurve(s) : void();
     s.curve = s.curveSet;
     ApplyCurve(s);
     PlaceChrome(s);

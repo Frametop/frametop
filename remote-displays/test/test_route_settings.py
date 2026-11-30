@@ -57,19 +57,26 @@ class BackendTest(Base):
         d = self.b.hosts[0]["displays"][0]
         self.assertEqual((d["directWidth"], d["directHeight"], d["directFps"], d["directBitrate"]),
                          (2560, 1440, 90, 35000))
-        self.assertEqual([d[k] for k in NETWORK_KEYS], [False, 2560, 1440, 90, 35000])
+        # The network doesn't stream with those (ft-stream gives a direct route's own to the dongle
+        # alone, stream/route_settings.h): its row says so, with what it does stream with. It said
+        # "Same as dongle" with the direct route's values (council, 2026-11-29).
+        self.assertEqual([d[k] for k in NETWORK_KEYS], [True, 2560, 1440, 60, 20000])
         self.assertTrue(d["directOwn"])
 
-    def test_the_network_row_says_what_the_stream_uses_under_a_direct_routes_own(self):
-        # ft-stream's network goes by the display's own, a direct route's own, then its own
-        # (stream/route_settings.h), and the rows say the same (council, 2026-11-29).
+    def test_the_rows_say_what_each_route_streams_with(self):
         set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"size": [1280, 720], "fps": 90, "bitrate": 35000},
                                                          "network": {"bitrate": 10000}}))
         d = self.b.hosts[0]["displays"][0]
-        self.assertEqual([d[k] for k in NETWORK_KEYS], [True, 1280, 720, 90, 10000])
+        self.assertEqual((d["directWidth"], d["directHeight"], d["directFps"], d["directBitrate"]),
+                         (1280, 720, 90, 35000))
+        self.assertEqual([d[k] for k in NETWORK_KEYS], [True, 2560, 1440, 60, 10000])
         set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 500, "bitrate": -1}}))
-        d = self.b.hosts[0]["displays"][0]   # (values ft-stream won't take aren't shown as if it did)
-        self.assertEqual((d["directFps"], d["directBitrate"]), (60, 20000))
+        d = self.b.hosts[0]["displays"][0]   # (values ft-stream won't take aren't shown as if it did,
+        self.assertEqual((d["directFps"], d["directBitrate"], d["directOwn"], d["networkOwn"]),
+                         (60, 20000, True, False))                    # but they're there for Apply to clear)
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"note": "mine"}}))
+        d = self.b.hosts[0]["displays"][0]   # (a key that's no setting is none of the row's)
+        self.assertEqual((d["directOwn"], d["hasRoutes"]), (False, False))
 
     def test_a_display_gone_since_the_page_listed_it_is_said_not_raised(self):
         said = []
@@ -88,7 +95,27 @@ class BackendTest(Base):
         self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=2560x1440", "fps=90", "bitrate=20000",
                                      "direct.fps=")])
 
+    def test_applying_the_dongle_row_leaves_the_networks_stream_as_it_was(self):
+        # A layout from before: the dongle at 120 fps and 80 Mbit/s, the network on the display's own.
+        # The dongle's become the display's own, which the network would follow: it keeps its own.
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 120, "bitrate": 80000}}))
+        self.b.setStream("pc-main", 2560, 1440, 120, 100000)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=2560x1440", "fps=120", "bitrate=100000",
+                                     "direct.fps=", "direct.bitrate=", "network.fps=60", "network.bitrate=20000")])
+        self.ran.clear()   # (what the network has of its own already stays; the rest is kept the same way)
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"size": [1280, 720]}, "network": {"fps": 30}}))
+        self.b.setStream("pc-main", 1280, 720, 60, 20000)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=1280x720", "fps=60", "bitrate=20000",
+                                     "direct.size=", "network.size=2560x1440")])
+
+    def test_same_as_dongle_makes_a_direct_routes_own_the_displays(self):
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 120, "bitrate": 80000}}))
+        self.b.setNetworkStream("pc-main", False, 0, 0, 60, 0)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "fps=120", "bitrate=80000", "direct.fps=",
+                                     "direct.bitrate=", "network.size=", "network.fps=", "network.bitrate=")])
+
     def test_the_network_rows_apply_sets_all_of_its_own_or_none(self):
+        set_hosts(make_host(direct=["10.0.0.9"]))
         self.b.setNetworkStream("pc-main", True, 1920, 1080, 30, 8000)
         self.assertEqual(self.ran, [("remote", "set", "pc-main",
                                      "network.size=1920x1080", "network.fps=30", "network.bitrate=8000")])

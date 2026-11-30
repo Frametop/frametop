@@ -665,20 +665,29 @@ class Backend(QObject):
     def setStream(self, display_id, width, height, fps, bitrate):
         """Its stream's resolution, frame rate and bitrate (it starts over): the dongle's, and the
         network's too unless it has its own."""
-        try:
-            _, _, d = ft_layout.find_display(ft_layout.load_layout(), display_id)
-        except RuntimeError as e:  # removed (another window, ft-layout) since the page listed it
-            return self.message.emit(str(e), True)
-        self._run("Changing the stream", "remote", "set", display_id,
-                  *ft_routestream.dongle_args(d, width, height, fps, bitrate),
-                  then=lambda: self._monitors.refresh_of(display_id))
+        d = self._listed(display_id)
+        if d is not None:
+            self._run("Changing the stream", "remote", "set", display_id,
+                      *ft_routestream.dongle_args(d, width, height, fps, bitrate),
+                      then=lambda: self._monitors.refresh_of(display_id))
 
     @Slot(str, bool, int, int, int, int)
     def setNetworkStream(self, display_id, own, width, height, fps, bitrate):
         """Its stream over the network: its own resolution, frame rate and bitrate, or (own false)
         the dongle's. A size of 0 or a bitrate under 0 stays the dongle's."""
-        self._run("Changing the stream over the network", "remote", "set", display_id,
-                  *ft_routestream.network_args(own, width, height, fps, bitrate))
+        d = self._listed(display_id)
+        if d is not None:
+            self._run("Changing the stream over the network", "remote", "set", display_id,
+                      *ft_routestream.network_args(d, own, width, height, fps, bitrate))
+
+    def _listed(self, display_id):
+        """A display's entry in the layout; None, said in the window, for one removed (another
+        window, ft-layout) since the page listed it."""
+        try:
+            return ft_layout.find_display(ft_layout.load_layout(), display_id)[2]
+        except RuntimeError as e:
+            self.message.emit(str(e), True)
+            return None
 
     def _save(self, layout):
         """Save the layout; False, said in the window, when it can't be (a frametop-layout.json

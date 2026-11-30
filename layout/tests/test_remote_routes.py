@@ -151,16 +151,14 @@ class RouteSettingsTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             h.m.remote_command(["list"])
         line = out.getvalue().strip()
-        # (the network's bitrate is the direct route's: it uses the dongle's unless it has its own)
-        self.assertIn("2560x1440@60 4000 kbit/s, direct @60 15000 kbit/s, network @30 15000 kbit/s live route auto",
+        self.assertIn("2560x1440@60 4000 kbit/s, direct @60 15000 kbit/s, network @30 4000 kbit/s live route auto",
                       line)
         h = Harness(routes={"direct": {"bitrate": 0}})
         h.layout["hosts"][0]["displays"][0]["bitrate"] = 0
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             h.m.remote_command(["list"])
-        self.assertIn("2560x1440@60 default bitrate, direct @60 default bitrate, network @60 default bitrate live",
-                      out.getvalue())
+        self.assertIn("2560x1440@60 default bitrate, direct @60 default bitrate live", out.getvalue())
 
     def test_list_preserves_upstream_host_input_and_microphone_flags(self):
         h = Harness(routes={"direct": {"fps": 30}})
@@ -168,7 +166,7 @@ class RouteSettingsTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             h.m.remote_command(["list"])
-        self.assertIn("direct @30 4000 kbit/s, network @30 4000 kbit/s live route auto mic input", out.getvalue())
+        self.assertIn("direct @30 4000 kbit/s live route auto mic input", out.getvalue())
 
     def test_route_changes_work_while_streaming_without_the_desktop(self):
         h = Harness()
@@ -201,10 +199,11 @@ class StreamTest(unittest.TestCase):
         for name in ("direct", "network"):
             self.assertEqual(self.stream(self.d, name), (False, None, 60, 4000))
 
-    def test_the_network_has_a_direct_routes_own_under_its_own(self):
+    def test_each_route_has_its_own_over_the_displays(self):
+        # (a direct route's own aren't the network's: what a layout from before streams with stays)
         self.d["routes"] = {"direct": {"size": [1280, 720], "fps": 90, "bitrate": 35000}, "network": {"bitrate": 10000}}
         self.assertEqual(self.stream(self.d, "direct"), (True, (1280, 720), 90, 35000))
-        self.assertEqual(self.stream(self.d, "network"), (True, (1280, 720), 90, 10000))
+        self.assertEqual(self.stream(self.d, "network"), (True, None, 60, 10000))
 
     def test_the_networks_own_arent_the_dongles(self):
         self.d["routes"] = {"network": {"size": [1921, 1081], "fps": 30}}
@@ -215,8 +214,26 @@ class StreamTest(unittest.TestCase):
         self.d["routes"] = {"direct": {"size": [32, 9000], "fps": 0, "bitrate": 500001},
                             "network": {"size": "1920x1080", "fps": 60.0, "bitrate": True}}
         self.assertEqual(self.stream(self.d, "network"), (True, None, 60, 4000))
-        self.d["routes"] = "fast"
-        self.assertEqual(self.stream(self.d, "network"), (False, None, 60, 4000))
+        self.assertEqual(self.stream(self.d, "direct"), (True, None, 60, 4000))   # (there, for an empty value to clear)
+        for routes in ("fast", {"network": "fast"}, {"network": {"note": "mine"}}, {"network": {}}):
+            self.d["routes"] = routes
+            self.assertEqual(self.stream(self.d, "network"), (False, None, 60, 4000))
+
+    def test_a_route_that_isnt_one_is_cleared_or_replaced_not_raised_on(self):
+        import ft_routes
+        for bad in ("fast", None, 7, [1, 2]):
+            d = {"routes": {"network": bad, "direct": {"fps": 30}}}
+            ft_routes.keep(d, "network", "fps", None)
+            self.assertEqual(d["routes"], {"direct": {"fps": 30}})
+            d = {"routes": {"network": bad}}
+            ft_routes.keep(d, "network", "fps", 30)
+            self.assertEqual(d["routes"], {"network": {"fps": 30}})
+
+    def test_only_plain_digits_are_numbers(self):
+        import ft_routes
+        for key, text in (("fps", "\u00b2"), ("bitrate", "\u0663\u0660"), ("size", "\u0661\u0669\u0662\u0660x1080")):
+            self.assertEqual(ft_routes.parsed(key, text), (False, None))
+        self.assertEqual(ft_routes.parsed("size", "1921X1081"), (True, [1920, 1080]))
 
 
 if __name__ == "__main__":

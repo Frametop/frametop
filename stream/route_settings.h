@@ -116,9 +116,6 @@ inline void WriteRerouteHistory(const std::string &path, const RerouteHistory &h
 
 // Applies the route's settings to *width, *height, *fps and *bitrate. True if the display has
 // settings for it. A size takes both numbers, even ones (an encoder sends nothing for an odd one).
-// The network uses the dongle's settings unless it has its own (user, 2026-11-29): the display's
-// own, then what a direct route still has of its own from before the display's were the dongle's
-// (Remote Displays saves those as the display's), then the network's.
 inline bool RouteSettings(const nlohmann::json &layout, const std::string &host, const std::string &id,
                           const std::string &via, int *width, int *height, int *fps, int *bitrate) {
     if (!layout.is_object() || !layout.contains("hosts") || !layout["hosts"].is_array()) return false;
@@ -127,28 +124,23 @@ inline bool RouteSettings(const nlohmann::json &layout, const std::string &host,
             continue;
         for (const auto &d : h["displays"]) {
             if (!d.is_object() || d.value("client", "") != id) continue;
-            if (!d.contains("routes") || !d["routes"].is_object()) return false;
-            const nlohmann::json &routes = d["routes"];
-            const auto apply = [&](const std::string &name) {
-                if (!routes.contains(name) || !routes[name].is_object()) return false;
-                const nlohmann::json &r = routes[name];
-                const auto take = [&r](const char *key, long long lo, long long hi, int *out) {
-                    if (!r.contains(key) || !r[key].is_number_integer()) return;
-                    const long long v = r[key].get<long long>();
-                    if (v >= lo && v <= hi) *out = int(v);
-                };
-                take("fps", 1, kRouteFpsMax, fps);
-                take("bitrate", 0, kRouteBitrateMax, bitrate);
-                if (r.contains("size") && r["size"].is_array() && r["size"].size() == 2 && r["size"][0].is_number_integer() &&
-                    r["size"][1].is_number_integer()) {
-                    const long long w = r["size"][0].get<long long>(), hh = r["size"][1].get<long long>();
-                    if (w >= kRouteSizeMin && w <= kRouteSizeMax && hh >= kRouteSizeMin && hh <= kRouteSizeMax)
-                        *width = int(w) & ~1, *height = int(hh) & ~1;
-                }
-                return true;
+            if (!d.contains("routes") || !d["routes"].is_object() || !d["routes"].contains(via)) return false;
+            const nlohmann::json &r = d["routes"][via];
+            if (!r.is_object()) return false;
+            const auto take = [&r](const char *key, long long lo, long long hi, int *out) {
+                if (!r.contains(key) || !r[key].is_number_integer()) return;
+                const long long v = r[key].get<long long>();
+                if (v >= lo && v <= hi) *out = int(v);
             };
-            const bool dongles = via == "network" && apply("direct");
-            return apply(via) || dongles;
+            take("fps", 1, kRouteFpsMax, fps);
+            take("bitrate", 0, kRouteBitrateMax, bitrate);
+            if (r.contains("size") && r["size"].is_array() && r["size"].size() == 2 && r["size"][0].is_number_integer() &&
+                r["size"][1].is_number_integer()) {
+                const long long w = r["size"][0].get<long long>(), hh = r["size"][1].get<long long>();
+                if (w >= kRouteSizeMin && w <= kRouteSizeMax && hh >= kRouteSizeMin && hh <= kRouteSizeMax)
+                    *width = int(w) & ~1, *height = int(hh) & ~1;
+            }
+            return true;
         }
     }
     return false;

@@ -6,6 +6,7 @@
 #include <vector>
 #include <string_view>
 #include "../pointer/common/overlayregion.h"
+#include "bandclear.h"
 #include "hoverhaptics.h"
 
 namespace resizecorner {
@@ -58,8 +59,8 @@ inline double GlowArm(double width, double height) { return std::clamp(0.25 * st
 constexpr double kCornerGrow = 1.3;
 inline double CornerOut(double out) { return out * kCornerGrow; }
 inline double CornerArm(double arm) { return arm * kCornerGrow; }
-// cornerOut below: a corner's depth, when not CornerOut(out) (a tiled panel's, capped by the gap like its
-// edges': ft-screens' LegacyCorner); negative for CornerOut(out).
+// cornerOut below: a corner's depth, when not CornerOut(out) (one with a panel near it, which leaves it
+// less room: bandclear.h); negative for CornerOut(out).
 inline double CornerDepth(double out, double cornerOut) { return cornerOut >= 0 ? cornerOut : CornerOut(out); }
 // The hit canvas's side, square, centred on the corner or the edge's middle.
 inline double GlowCanvas(int sx, int sy, double width, double height, double arm, double out, double cornerOut = -1) {
@@ -85,30 +86,41 @@ inline overlayregion::Region GlowRegion(int sx, int sy, double width, double hei
     }
     return region;
 }
-// Whether panel point x, y is on a glow hit area, and which: a corner's first (its L, CornerOut deep, runs
-// CornerArm along each edge), else an edge's (`out` deep). Never on the panel itself.
-inline bool GlowHit(double width, double height, double arm, double out, double x, double y, int *sx, int *sy,
-                    double cornerOut = -1) {
-    const double ox = std::fabs(x) - width / 2, oy = std::fabs(y) - height / 2, ca = CornerArm(arm),
-                 co = CornerDepth(out, cornerOut);
+// Whether panel point x, y is on a glow hit area, and which: a corner's first (its L, as deep as `depths`
+// has that corner, runs CornerArm along each edge), else an edge's (as deep as `depths` has that edge: no
+// deeper than the room a panel beside it leaves, bandclear.h). Never on the panel itself, and nothing past
+// an edge or a corner with no depth.
+inline bool GlowHit(double width, double height, double arm, const bandclear::Depths &depths, double x, double y, int *sx, int *sy) {
+    const double ox = std::fabs(x) - width / 2, oy = std::fabs(y) - height / 2, ca = CornerArm(arm);
     const int ux = x < 0 ? -1 : 1, uy = y < 0 ? -1 : 1;
-    if ((ox >= 0 && ox <= co && oy >= -ca && oy <= co) || (oy >= 0 && oy <= co && ox >= -ca && ox <= co)) *sx = ux, *sy = uy;
-    else if (ox >= 0 && ox <= out && oy < 0) *sx = ux, *sy = 0;
-    else if (oy >= 0 && oy <= out && ox < 0) *sx = 0, *sy = uy;
+    const double co = depths.Corner(ux, uy), outX = depths.Edge(ux, 0), outY = depths.Edge(0, uy);
+    if (co > 0 && ((ox >= 0 && ox <= co && oy >= -ca && oy <= co) || (oy >= 0 && oy <= co && ox >= -ca && ox <= co))) *sx = ux, *sy = uy;
+    else if (outX > 0 && ox >= 0 && ox <= outX && oy < 0) *sx = ux, *sy = 0;
+    else if (outY > 0 && oy >= 0 && oy <= outY && ox < 0) *sx = 0, *sy = uy;
     else return false;
     return true;
 }
+// (every edge `out` deep, every corner CornerDepth)
+inline bool GlowHit(double width, double height, double arm, double out, double x, double y, int *sx, int *sy,
+                    double cornerOut = -1) {
+    return GlowHit(width, height, arm, bandclear::Even(out, CornerDepth(out, cornerOut)), x, y, sx, sy);
+}
 // Coming up to an edge from inside the panel, within half the band's depth of it: the nearest edge
 // and how close (0..kEdgeNear at the edge), a faint glow there before the pointer is off the panel.
+// None for an edge whose band has no depth.
 constexpr double kEdgeNear = 0.35;
-inline double EdgeNear(double width, double height, double out, double x, double y, int *sx, int *sy) {
-    const double ix = width / 2 - std::fabs(x), iy = height / 2 - std::fabs(y), reach = out / 2;
-    if (ix < 0 || iy < 0 || reach <= 0) return 0;
+inline double EdgeNear(double width, double height, const bandclear::Depths &depths, double x, double y, int *sx, int *sy) {
+    const double ix = width / 2 - std::fabs(x), iy = height / 2 - std::fabs(y);
+    if (ix < 0 || iy < 0) return 0;
     const bool side = ix <= iy;
-    const double d = side ? ix : iy;
-    if (d >= reach) return 0;
-    *sx = side ? (x < 0 ? -1 : 1) : 0, *sy = side ? 0 : (y < 0 ? -1 : 1);
+    const int ex = side ? (x < 0 ? -1 : 1) : 0, ey = side ? 0 : (y < 0 ? -1 : 1);
+    const double d = side ? ix : iy, reach = depths.Edge(ex, ey) / 2;
+    if (reach <= 0 || d >= reach) return 0;
+    *sx = ex, *sy = ey;
     return kEdgeNear * (1 - d / reach);
+}
+inline double EdgeNear(double width, double height, double out, double x, double y, int *sx, int *sy) {
+    return EdgeNear(width, height, bandclear::Even(out, out), x, y, sx, sy);
 }
 // A screen resized by one edge (its aspect kept): the edge grabbed goes to cu (sx) or cv (sy), the
 // opposite edge stays, the panel grows evenly about its middle the other way. Its new width, and its

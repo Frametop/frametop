@@ -171,6 +171,7 @@ struct Screen {
     overlayregion::Region resizeRegion;
     std::string resizeRegionMessage;
     resizecorner::HoverBuzz resizeBuzz;
+    bandclear::Depths bandRoom;               // the room the panels near it leave its resize band (UpdateBandRoom)
     const void *key = nullptr;    // the client buffer on it now, and its dmabuf (for cutouts)
     ft_dmabuf buf{};
     vr::SharedTextureHandle_t plain = 0;  // that buffer's SteamVR import
@@ -381,7 +382,6 @@ void SaveTileMemoryDue();   // on the tick: written once it's 2 s after a change
 void FlushTileMemory();     // stopping: a change not written yet, written now
 bool TileAnchored(int i);
 bool TileTiled(int i);
-double TileGapM();   // the gap between tiles at the wall, metres (a tiled panel's resize corner stays out of it)
 void SetTileStayDefault(bool on);   // DASH_TILE_STAY: anchored panels stay shown with the dashboard closed (unless set per panel)
 void SetNewWindowsTiled(bool on);   // NEW_WINDOWS_TILED: a new window comes on the tiles (0: in the room), unless its app has a place
 void SetTileStayTheater(bool on);   // DASH_TILE_STAY_THEATER: ...over a game in SteamVR's theater too
@@ -466,6 +466,10 @@ void SizeLockKnown(int i, const std::string &key);   // its key now: locked, if 
 void SizeLockGone(int i);
 bool SetSizeLock(int i, bool on, const char *by);   // false: no such panel
 void QuietResizeHandle(Screen &s);   // a locked panel's resize handle: hidden, with nothing to aim at
+// vrbandroom.cpp: the room the other panels leave each panel's resize band, past each edge and corner
+// (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
+void UpdateBandRoom();
+bool LaserOnOther(const Screen &s, const Mat &p, const Mat &laser);
 
 // ---------------------------------------------------------------- vrcurveradius.cpp's
 

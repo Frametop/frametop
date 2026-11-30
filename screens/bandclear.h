@@ -1,0 +1,83 @@
+// How deep a panel's resize band may go past each of its edges and corners, with other panels near it.
+// A band never lies over another panel, and in a gap between two each band gets half, so neither lies
+// over the other's (user, 2026-11-30: "make it a priority that we can click on displays, even if there
+// are two displays that are close together ... the overlay for dragging to expand the display will
+// overlap onto the display of one or the other, preventing you from being able to click on edges").
+// One exception: over a panel that is behind this one (a window floating in front of a screen), a thin
+// band stays, or there would be no resizing it by a laser at all.
+//   All on the panel's own surface: u right, v up, metres from its centre. ft-screens' vrbandroom.cpp
+// finds the other panels there; resizecorner.h's glow takes the depths.
+#pragma once
+#include <algorithm>
+#include <vector>
+
+namespace bandclear {
+constexpr double kFree = 1e9;   // no panel near: as deep as the band likes
+
+// A depth past each edge and each corner. Index 0 is the left or the bottom, 1 the right or the top.
+struct Depths {
+    double side[2][2] = {{kFree, kFree}, {kFree, kFree}};     // [0]: left, right; [1]: bottom, top
+    double corner[2][2] = {{kFree, kFree}, {kFree, kFree}};   // [left, right][bottom, top]
+    // (sx, sy as the resize handle's: -1, 0 or 1 each way; an edge has one of them 0)
+    double Edge(int sx, int sy) const { return sx ? side[0][sx > 0] : side[1][sy > 0]; }
+    double Corner(int sx, int sy) const { return corner[sx > 0][sy > 0]; }
+    double At(int sx, int sy) const { return sx && sy ? Corner(sx, sy) : Edge(sx, sy); }
+    double Deepest() const {
+        double d = 0;
+        for (int a = 0; a < 2; ++a)
+            for (int e = 0; e < 2; ++e) d = std::max({d, side[a][e], corner[a][e]});
+        return d;
+    }
+};
+inline Depths Even(double edge, double corner) {
+    Depths d;
+    for (int a = 0; a < 2; ++a)
+        for (int e = 0; e < 2; ++e) d.side[a][e] = edge, d.corner[a][e] = corner;
+    return d;
+}
+// The band's depths: `edge` and `corner` deep, no deeper than the room there is.
+inline Depths Capped(const Depths &room, double edge, double corner) {
+    Depths d;
+    for (int a = 0; a < 2; ++a)
+        for (int e = 0; e < 2; ++e)
+            d.side[a][e] = std::min(edge, room.side[a][e]), d.corner[a][e] = std::min(corner, room.corner[a][e]);
+    return d;
+}
+
+// Another panel's rectangle on this one's surface. `behind`: this panel is in front of it.
+struct Other {
+    double u0, u1, v0, v1;
+    bool behind;
+};
+
+// The room past each edge and corner of a panel W by H. A panel beside an edge (it shares some of the
+// edge's length) leaves half the gap to it, none when it lies across the edge; one off a corner only
+// (past both of its edges) leaves that corner half the larger of its two gaps, which keeps the corner's
+// L off it. A corner has no more room than its two edges. Over a panel behind: `thin` at least.
+inline Depths Room(double W, double H, const std::vector<Other> &others, double thin) {
+    Depths r;
+    const double lo[2] = {-W / 2, -H / 2}, hi[2] = {W / 2, H / 2};
+    for (const Other &o : others) {
+        const double o0[2] = {o.u0, o.v0}, o1[2] = {o.u1, o.v1};
+        bool across[2];    // shares some of this panel's span that way
+        double gap[2][2];  // how far past that edge it starts (0: it lies across the edge); negative: it isn't past it
+        for (int a = 0; a < 2; ++a) {
+            across[a] = o0[a] < hi[a] && o1[a] > lo[a];
+            gap[a][0] = o0[a] < lo[a] ? std::max(0.0, lo[a] - o1[a]) : -1;
+            gap[a][1] = o1[a] > hi[a] ? std::max(0.0, o0[a] - hi[a]) : -1;
+        }
+        const auto room = [&](double g) { return o.behind ? std::max(g / 2, thin) : g / 2; };
+        for (int a = 0; a < 2; ++a)
+            for (int e = 0; e < 2; ++e)
+                if (gap[a][e] >= 0 && across[1 - a]) r.side[a][e] = std::min(r.side[a][e], room(gap[a][e]));
+        if (across[0] || across[1]) continue;
+        for (int x = 0; x < 2; ++x)
+            for (int y = 0; y < 2; ++y)
+                if (gap[0][x] >= 0 && gap[1][y] >= 0)
+                    r.corner[x][y] = std::min(r.corner[x][y], room(std::max(gap[0][x], gap[1][y])));
+    }
+    for (int x = 0; x < 2; ++x)
+        for (int y = 0; y < 2; ++y) r.corner[x][y] = std::min({r.corner[x][y], r.side[0][x], r.side[1][y]});
+    return r;
+}
+}  // namespace bandclear

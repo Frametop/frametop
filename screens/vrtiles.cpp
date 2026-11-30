@@ -432,7 +432,6 @@ bool SetTileSetting(const char *name, double value) {
 
 bool TileAnchored(int i) { return g_tiles.Anchored(i); }
 bool TileTiled(int i) { return g_tiles.Tiled(i); }
-double TileGapM() { return tiling::Rad(g_tiles.params.gapDeg) * g_tiles.params.radius; }
 void SetTileStayDefault(bool on) {
     if (on == g_tiles.stayDefault) return;
     g_tiles.stayDefault = on;   // (each one that follows it: shown or hidden next tick)

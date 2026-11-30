@@ -2,8 +2,8 @@
 // position at reset position and not require a steamvr room because that is currently fairly unreliable from
 // steamos"): your head, level, as it was when the screens were last arranged round you. A reset sets it as it
 // moves the panels (vrrecentre.cpp: one command, so no universe change comes between the two); ft-layout tells
-// it (`arrangedfrom X Y Z YAW`) for its apply, with the head it places them round, and after a save made with
-// nothing arranged yet. ft-layout saves an arrangement relative to it, not to where your head is as you press
+// it (`arrangedfrom X Y Z YAW`) in its apply, next to the first panel it places round that head, and at a
+// save with nothing arranged yet, as it reads the head. ft-layout saves an arrangement relative to it, not to where your head is as you press
 // Save, and not only in a room: a profile holds the screens as they sit round the reset position, in a
 // temporary universe as well.
 //   That works because it is kept as a place of the room, and goes where the room's panels go when their
@@ -28,9 +28,9 @@ namespace arrangedfrom {
 
 template <class M>
 struct Frame {
-    bool known = false;      // told since ft-screens started
+    bool known = false;      // set since ft-screens started (a reset), or told (ft-layout)
     M at{};                  // level: where your head was, and the way it faced
-    uint64_t universe = 0;   // the one it was told in (0: it couldn't be read then)
+    uint64_t universe = 0;   // the one SteamVR had then (0: it couldn't be read)
 };
 
 // As ft-screens' "head" says a pose: metres, and the yaw in degrees (left positive, 0 facing -Z).

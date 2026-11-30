@@ -783,10 +783,6 @@ def apply_screens(wait=0):
             send_hidden(sock, layout)
         raise
     eye, heading = tuple(map(float, f[1:4])), float(f[4])
-    # A save is relative to this head. Told before the first panel is placed round it, so it is of
-    # the universe they are placed in and SteamVR's next change takes it along with them.
-    import ft_arrangedfrom
-    ft_arrangedfrom.tell(sock, eye, heading, log)
     send_visibility(sock, layout)
     if count:
         import ft_screensize   # (a profile's resolutions, if the screens have others now)
@@ -801,6 +797,8 @@ def apply_screens(wait=0):
         sock.ask(f"curve {i + 1} {float(entry.get('curve', 0)):.3f}")
         results.append(sock.ask("place %d %.4f %.4f %.4f %.3f %.3f %.3f" % (i + 1, *center, t["face"][0] + heading,
                                                                              t["face"][1], t["roll"])))
+        if i == 0:
+            arranged_round(sock, eye, heading)
         pin = entry.get("pin") if layout.get("mode") == "custom" else None
         if pin and len(pin.get("rel", [])) == 12:
             try:
@@ -810,6 +808,8 @@ def apply_screens(wait=0):
     if count:
         send_hidden(sock, layout)
     place_remotes(sock, layout, count, eye, heading)
+    if not count:
+        arranged_round(sock, eye, heading)  # (streams only: the remote displays are what's round it)
     try:
         sock.ask("vrkeyboard close")  # the keyboard, if open, goes too: a reset starts over
     except RuntimeError:
@@ -818,6 +818,16 @@ def apply_screens(wait=0):
     if count:
         log(f"arranged {count} screen(s)")
     return results
+
+
+def arranged_round(sock, eye, heading):
+    """An apply placed its first panel round this head: a save is relative to it from here on
+    (ft_arrangedfrom). Told next to that panel's own command, not when the head was read, so both
+    are of one universe whatever SteamVR did while the screens took their sizes (up to 3 s), and
+    its next change takes them along together. Not before a panel is placed either: an apply that
+    places none leaves the screens round where they were."""
+    import ft_arrangedfrom
+    ft_arrangedfrom.tell(sock, eye, heading, log)
 
 
 def recenter_tiles(sock):
@@ -932,7 +942,7 @@ def capture_screens():
     import ft_arrangedfrom
     layout = load_layout()
     sock = screens_socket()
-    (eye, heading), known = ft_arrangedfrom.saved_from(sock)
+    eye, heading = ft_arrangedfrom.saved_from(sock, log)
     screens = []
     for i in range(screen_count(layout)):
         g = parse_get(sock.ask(f"get {i + 1}"))
@@ -949,8 +959,6 @@ def capture_screens():
     capture_remotes(sock, layout, eye, heading)
     save_layout(layout)
     save_anchor(eye, heading)  # (the preview's copy: where that is in the room now)
-    if not known:
-        ft_arrangedfrom.tell(sock, eye, heading, log)  # the next save is relative to the same place
     return screens
 
 

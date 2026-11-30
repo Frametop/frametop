@@ -25,6 +25,7 @@ void Say(const char *how) {
 void ArrangedFromCommand(const vrcmd::Cmd &c, char *reply, int size) {
     if (c.got) {
         if (!vrcmd::ArrangedFromOk(c)) {   // (no place to keep: whatever it was before, the screens aren't round that now)
+            if (g_arrangedFrom.known) std::printf("told to keep no place a head can be: where the screens were arranged from is forgotten\n");
             g_arrangedFrom = {};
             return (void)std::snprintf(reply, size, "error arrangedfrom [<x> <y> <z> <degrees>]");
         }

@@ -9,8 +9,8 @@ panels through SteamVR's universe changes and a shared room's shift, so a save w
 room and in a temporary universe: the screens are round it as you arranged them. Moving them by
 hand since (one, or all with Move All Windows) is part of what's saved.
 
-ft-screens' reset sets it itself, in the command that moves the panels. tell(): ft-layout is
-arranging the screens round this head (its apply), or saved with nothing arranged yet.
+ft-screens' reset sets it itself, in the command that moves the panels. tell(): ft-layout placed
+the first screen round this head (its apply), or is saving with nothing arranged yet.
 saved_from(): what a save is relative to. The file beside it (ft_layout.save_anchor) is Display
 Settings' preview's copy.
 
@@ -25,7 +25,7 @@ def _pose(reply):
     return tuple(map(float, f[1:4])), float(f[4])
 
 
-def tell(sock, eye, heading, log=lambda text: None):
+def tell(sock, eye, heading, log):
     """The screens are arranged round `eye`, facing `heading` (as ft-screens' "head" says a pose).
     One that doesn't take it (from before the command, or a value it refuses) keeps none: a save
     then counts from the head as it is saved."""
@@ -50,11 +50,16 @@ def asked(sock):
     return None
 
 
-def saved_from(sock):
-    """((eye, heading), known) a save is relative to: where the screens were last arranged from.
-    With nothing arranged yet it is your head now and `known` is False: once the save is made,
-    tell() it, so the next save is relative to the same place. It asks, and changes nothing."""
+def saved_from(sock, log):
+    """(eye, heading) a save is relative to: where the screens were last arranged from, or with
+    nothing arranged yet, your head now, which they count as arranged from after this.
+
+    That head is told as soon as it is read, before the save asks anything else: a universe change
+    between the two would leave it in the old one's coordinates and of the new one, and every later
+    save off by the jump. So a save that fails after this still leaves it told, which costs
+    nothing: with nothing arranged, that head is as good a place to count from as the next."""
     frame = asked(sock)
-    if frame is not None:
-        return frame, True
-    return _pose(sock.ask("head")), False
+    if frame is None:
+        frame = _pose(sock.ask("head"))
+        tell(sock, *frame, log)
+    return frame

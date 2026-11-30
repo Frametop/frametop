@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import ft_arrangedfrom  # noqa: E402
 import ft_layout  # noqa: E402
 
-PATHS = ("CONF_PATH", "LAYOUT_PATH", "ANCHOR_PATH")
+PATHS = ("CONF_PATH", "LAYOUT_PATH", "ANCHOR_PATH", "STREAMS_ONLY_PATH")
 
 
 def world(anchor, pos, face, roll=0.0):
@@ -87,6 +87,7 @@ class ArrangedFrom(unittest.TestCase):
         ft_layout.CONF_PATH = str(tmp / "frametop.conf")  # none: the screens backend
         ft_layout.LAYOUT_PATH = str(tmp / "layout.json")
         ft_layout.ANCHOR_PATH = str(tmp / "state" / "anchor.json")
+        ft_layout.STREAMS_ONLY_PATH = str(tmp / "frametop-streams-only")  # none: the desktop's screens
         layout = dict(ft_layout.DEFAULTS, screens=[{"size": [1920, 1080], "metres": 2.0}])
         ft_layout.save_layout(layout)
 
@@ -176,11 +177,10 @@ class ArrangedFrom(unittest.TestCase):
             ft_layout.capture_screens()
         self.assertIsNone(ft_layout.stored_anchor())
 
-    def test_a_save_that_fails_leaves_ft_screens_as_it_was(self):
-        # Nothing arranged yet, and the screen isn't up: no save, so nothing counts as arranged
-        # from this head, and a save made later from another is relative to that one.
+    def test_nothing_arranged_yet_is_told_as_the_head_is_read(self):
+        # ... before the save asks anything else: a universe change in between would leave it in
+        # the old one's coordinates, and of the new one. A save that then fails leaves it told.
         sock = self.screens()
-        screen, sock.screen = sock.screen, None
         real = sock.ask
 
         def ask(text, timeout=10.0):
@@ -189,27 +189,50 @@ class ArrangedFrom(unittest.TestCase):
                 raise RuntimeError("error no screen 1")
             return real(text, timeout)
         sock.ask = ask
+        before = ft_layout.load_layout()
         with self.assertRaisesRegex(RuntimeError, "no screen 1"):
             ft_layout.capture_screens()
-        self.assertIsNone(sock.arranged)
+        self.assertEqual(sock.asked[:3], ["arrangedfrom", "head", "arrangedfrom %.4f %.4f %.4f %.2f" % (*self.NOW[0], self.NOW[1])])
+        self.assertEqual(ft_layout.load_layout(), before)
         self.assertIsNone(ft_layout.stored_anchor())
-        self.assertFalse([a for a in sock.asked if a.startswith("arrangedfrom ")])
-        sock.ask, sock.screen = real, screen
-        ft_layout.capture_screens()
-        self.assertEqual(sock.arranged, self.NOW)
-        self.assertEqual(sock.asked[-1].split()[0], "arrangedfrom")   # told last, the save made
+        sock.ask, sock.head = real, ((3.0, 1.0, 3.0), 90.0)
+        ft_layout.capture_screens()   # the next one, from elsewhere: relative to the same place
+        got = ft_layout.relative_pose(*self.pose_of(sock.screen), *self.NOW)
+        self.assertNear(self.saved()["pos"], got["pos"])
 
-    def test_arranging_tells_ft_screens_where_from_before_it_places_a_screen(self):
-        # (so it is of the universe the screens are placed in, and a change takes both along)
+    def test_arranging_tells_ft_screens_where_from_with_the_first_screen_placed(self):
+        # (next to that screen's own command, so both are of one universe: not back when the head
+        # was read, before the screens took their sizes)
         sock = self.screens()
         ft_layout.apply_screens()
         self.assertEqual(sock.arranged, self.NOW)
         self.assertEqual(ft_layout.stored_anchor(), self.NOW)
         told = [i for i, a in enumerate(sock.asked) if a.startswith("arrangedfrom ")]
-        placed = [i for i, a in enumerate(sock.asked) if a.startswith("place ")]
         self.assertEqual(len(told), 1)
-        self.assertTrue(placed and told[0] < placed[0], sock.asked)
-        self.assertEqual(sock.asked[told[0] - 1], "head")   # the head it places them round, as read
+        self.assertTrue(sock.asked[told[0] - 1].startswith("place 1 "), sock.asked)
+
+    def test_an_apply_that_places_no_screen_leaves_where_they_were_arranged_from(self):
+        sock = self.screens(arranged=self.RESET)
+        ft_layout.save_anchor(*self.RESET)
+        real = sock.ask
+
+        def ask(text, timeout=10.0):
+            if text.startswith(("width 1 ", "place 1 ")):
+                raise RuntimeError("error no screen 1")
+            return real(text, timeout)
+        sock.ask = ask
+        with self.assertRaisesRegex(RuntimeError, "no screen 1"):
+            ft_layout.apply_screens()
+        self.assertEqual(sock.arranged, self.RESET)
+        self.assertEqual(ft_layout.stored_anchor(), self.RESET)
+
+    def test_streams_only_tells_it_with_the_remote_displays_placed(self):
+        pathlib.Path(ft_layout.STREAMS_ONLY_PATH).touch()   # no desktop: none of its screens is placed
+        sock = self.screens()
+        ft_layout.apply_screens()
+        self.assertFalse([a for a in sock.asked if a.startswith("place ")])
+        self.assertEqual(sock.arranged, self.NOW)
+        self.assertEqual(len([a for a in sock.asked if a.startswith("arrangedfrom ")]), 1)
 
     def test_a_reset_is_one_command_and_ft_screens_keeps_where_itself(self):
         sock = self.screens(arranged=self.RESET)
@@ -228,16 +251,17 @@ class ArrangedFrom(unittest.TestCase):
     def test_what_ft_screens_answers(self):
         sock = self.screens(arranged=self.RESET)
         self.assertEqual(ft_arrangedfrom.asked(sock), self.RESET)
-        self.assertEqual(ft_arrangedfrom.saved_from(sock), (self.RESET, True))
+        said = []
+        self.assertEqual(ft_arrangedfrom.saved_from(sock, said.append), self.RESET)
         sock.arranged = None
         self.assertIsNone(ft_arrangedfrom.asked(sock))
-        self.assertEqual(ft_arrangedfrom.saved_from(sock), (self.NOW, False))
         self.assertIsNone(sock.arranged)   # (asking tells nothing)
+        self.assertEqual(ft_arrangedfrom.saved_from(sock, said.append), self.NOW)
+        self.assertEqual(sock.arranged, self.NOW)
         self.assertIsNone(ft_arrangedfrom.asked(self.screens(old=True)))
-        said = []
+        self.assertEqual(said, [])
         ft_arrangedfrom.tell(self.screens(old=True), *self.NOW, said.append)   # (logged, not raised)
         self.assertEqual(len(said), 1)
-        ft_arrangedfrom.tell(self.screens(old=True), *self.NOW)   # ... or not logged, as its caller likes
 
     def test_no_answer_is_raised_on_whichever_copy_of_ft_layout_made_the_socket(self):
         # The tests load ft_layout under other names too, each with its own NoAnswer class: what
@@ -248,12 +272,14 @@ class ArrangedFrom(unittest.TestCase):
         class Gone:
             def ask(self, text, timeout=10.0):
                 raise NoAnswer("ft-screens didn't answer")
-        for call in (lambda: ft_arrangedfrom.tell(Gone(), *self.NOW), lambda: ft_arrangedfrom.asked(Gone()),
-                     lambda: ft_arrangedfrom.saved_from(Gone())):
+        said = []
+        for call in (lambda: ft_arrangedfrom.tell(Gone(), *self.NOW, said.append), lambda: ft_arrangedfrom.asked(Gone()),
+                     lambda: ft_arrangedfrom.saved_from(Gone(), said.append)):
             with self.assertRaises(NoAnswer):
                 call()
         with self.assertRaises(ft_layout.NoAnswer):
-            ft_arrangedfrom.tell(self.screens(gone=True), *self.NOW)
+            ft_arrangedfrom.tell(self.screens(gone=True), *self.NOW, said.append)
+        self.assertEqual(said, [])
 
     def test_it_doesnt_import_ft_layout(self):
         # (ft_layout imports it: the other way round as well, a test's copy of ft_layout under

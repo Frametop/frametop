@@ -138,7 +138,7 @@ int main() {
                             "arrangedfrom 0 5001 0 0", "arrangedfrom 0 1.6 0 361"})
         refused &= Parse(bad, c) == ArrangedFrom && !ArrangedFromOk(c);
     check("...and none that's no place in a room or more than a turn", refused);
-    check("...by its own limit, not a shift's: a head 5000 m up is taken", Parse("arrangedfrom 5000 5000 -5000 360", c) == ArrangedFrom && ArrangedFromOk(c));
+    check("...and one at the limits is taken, up and down as well", Parse("arrangedfrom 5000 5000 -5000 360", c) == ArrangedFrom && ArrangedFromOk(c));
     check("steamvrmode with too few numbers is no steamvr list", V("steamvrmode 1 2") == Unknown);
     check("handsetting needs both words (and is no \"hands\" either)", V("handsetting KEY") == Unknown);
     check("hands needs three", V("hands hand controller") == Unknown);

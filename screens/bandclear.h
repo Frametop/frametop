@@ -13,11 +13,15 @@
 // finds the other panels there; resizecorner.h's glow takes the depths.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
 namespace bandclear {
 constexpr double kFree = 1e9;   // no panel near: as deep as the band likes
+// Two surfaces within this of each other along a line from the head (or a laser) are level: neither is
+// behind the other (vrbandroom.cpp, vrresizeboth.cpp).
+constexpr double kLevel = 0.03;
 
 // A depth past each edge and each corner. Index 0 is the left or the bottom, 1 the right or the top.
 struct Depths {
@@ -130,5 +134,15 @@ inline double PastEdge(double W, double H, double u, double v, int *sx, int *sy)
     if (ou > 0 && ov <= 0) return *sx = u < 0 ? -1 : 1, *sy = 0, ou;
     if (ov > 0 && ou <= 0) return *sx = 0, *sy = v < 0 ? -1 : 1, ov;
     return -1;
+}
+
+// Whether panel b's edge, `outB` (a unit vector in the room, away from b there), faces panel a's edge,
+// `outA`, for a grab between the two that resizes both (vrresizeboth.cpp): each panel lies beyond the
+// other's edge (`ab`, from a's centre to b's), and b's edge runs the way a's does (little of it along
+// `alongA`, the unit direction a's edge runs in). Panels turned toward the head, an arc's, face each other
+// however far round they are; comparing the two edges' directions refused them past 45 degrees.
+inline bool Facing(const double outA[3], const double alongA[3], const double outB[3], const double ab[3]) {
+    const auto dot = [](const double x[3], const double y[3]) { return x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; };
+    return dot(outA, ab) > 0 && dot(outB, ab) < 0 && std::fabs(dot(outB, alongA)) < 0.5;
 }
 }  // namespace bandclear

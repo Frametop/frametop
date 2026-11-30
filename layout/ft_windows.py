@@ -275,6 +275,20 @@ def window_resize(args):
     """A window panel's corner dragged (user, 2026-11-07: "resize and change aspect ratio"): the
     window on the PC gets that many pixels, and the stream starts over at that size. ft-stream
     asks for the window at the panel's size on every start, which resizes the host's output."""
+    with L.editing_panels():   # (the other window of a grab between two is saved at the same time)
+        layout, host, d = _resized(args)
+    n = int(args[0])
+    L.log(f"resized {d['id']} to {d['size'][0]}x{d['size'][1]}, {d['metres']} m wide")
+    if d.get("off"):
+        return  # disconnected: its next connection has the size
+    try:
+        L.start_remote(L.screens_socket(), n, host, d)   # (ft-screens starts its stream over: the size changed)
+    except RuntimeError as e:
+        L.log(f"saved; not applied now: {e}")
+
+
+def _resized(args):
+    """window_resize's change, saved: (layout, host, its display)."""
     layout = L.load_layout()
     host, d = numbered(layout, args[0], "resize")
     if not d.get("window"):
@@ -295,14 +309,7 @@ def window_resize(args):
     # (a few pixels more or less: the same density)
     d["metres"] = round(min(max(metres * d["size"][0] / w, WINDOW_METRES[0]), WINDOW_METRES[1]), 4)
     L.save_layout(layout)
-    n = int(args[0])
-    L.log(f"resized {d['id']} to {d['size'][0]}x{d['size'][1]}, {d['metres']} m wide")
-    if d.get("off"):
-        return  # disconnected: its next connection has the size
-    try:
-        L.start_remote(L.screens_socket(), n, host, d)   # (ft-screens starts its stream over: the size changed)
-    except RuntimeError as e:
-        L.log(f"saved; not applied now: {e}")
+    return layout, host, d
 
 
 def window_scale(args):

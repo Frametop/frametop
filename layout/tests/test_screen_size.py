@@ -1,7 +1,11 @@
 """ft-layout screen-size: a desktop screen's edge resize reaches KWin's output and the layout.
 send_sizes: the layout's resolutions reach the screens that have others (a profile opened)."""
+import json
 import os
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -35,6 +39,29 @@ class ScreenSize(unittest.TestCase):
         self.assertEqual(asked, ["size 2 2562 1440"])   # (even, as the compositor's)
         self.assertEqual(saved[0]["screens"][1], {"size": [2562, 1440], "metres": 1.83})
         self.assertEqual(saved[0]["screens"][0], {"size": [1920, 1080]})
+
+    def test_two_at_once_keep_both(self):
+        """A grab between two desktop screens resized both: ft-screens runs two at its release."""
+        class Slow:
+            def ask(self, text, timeout=10.0):
+                time.sleep(0.2)   # (both have loaded the layout by now, were it loaded first)
+                return "ok"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "layout.json")
+            with open(path, "w") as f:
+                json.dump({"screens": [{"size": [1920, 1080], "metres": 1.5}, {"size": [1920, 1080], "metres": 1.5}]}, f)
+            with mock.patch.object(L, "LAYOUT_PATH", path), mock.patch.object(L, "LOCK_PATH", os.path.join(tmp, "lock")), \
+                 mock.patch.object(L, "CONF_PATH", os.path.join(tmp, "frametop.conf")), mock.patch.object(L, "log"):
+                runs = [threading.Thread(target=ft_screensize.command, args=(a, Slow()))
+                        for a in (["1", "2200x1080", "1.7188"], ["2", "1640x1080", "1.2813"])]
+                for t in runs:
+                    t.start()
+                for t in runs:
+                    t.join()
+            with open(path) as f:
+                screens = json.load(f)["screens"]
+        self.assertEqual([d["size"] for d in screens], [[2200, 1080], [1640, 1080]])
 
     def test_refuses(self):
         for args in (["3", "1920x1080", "1"], ["1", "100x1080", "1"], ["1", "1920x1080", "40"], ["1", "big", "1"], ["1"]):

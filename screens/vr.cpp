@@ -970,10 +970,12 @@ double BarIn(const Screen &s) {
 }
 barside::UV BarSpot(const Screen &s, double along) { return barside::Place(s.barSide, s.metres, s.heightMetres(), BarIn(s), along); }
 // The bar's own rectangle on the panel's surface, its hit padding with it.
+// (its overlay's size: SetOverlayMouseScale's, so a mask cut by it lands where it says, PlaceChrome)
 barside::Box BarBox(const Screen &s) {
-    const double deep = barhit::Height(s.chrome, g_barPaddingY) / 2;
-    const double along = std::max(0.0, barhit::Width(s.chrome, g_barPaddingX) / 2 - deep);   // (Row adds `deep` at each end too)
-    return barside::Row(s.barSide, s.metres, s.heightMetres(), BarIn(s), -along, along, deep);
+    const double along = barhit::Width(s.chrome, g_barPaddingX) / 2, deep = barhit::Height(s.chrome, g_barPaddingY) / 2;
+    const barside::UV c = BarSpot(s, 0);
+    return barside::Vertical(s.barSide) ? barside::Box{c.u - deep, c.u + deep, c.v - along, c.v + along}
+                                        : barside::Box{c.u - along, c.u + along, c.v - deep, c.v + deep};
 }
 // Off the surface: the bar a little in front of the resize handle. Past the edge the bar lies over that
 // edge's resize band, and the nearer overlay is the one a laser and the 3D mouse get.
@@ -1596,7 +1598,9 @@ void UpdateCorner(Screen &s, const Mat &p, const std::vector<Mat> &lasers) {
                     if (x < 0 && gluedLeft) continue;
                     const double du = u - x * W / 2, dv = v - y * H / 2;
                     const double dist = std::hypot(du, dv), canvas = HandleSize(s);
-                    const bool on = overlayregion::Contains(SharpTarget(s, x, y), 0.5 + du / canvas, 0.5 + dv / canvas);
+                    const overlayregion::Region target = SharpTarget(s, x, y);
+                    if (g_resizeCorner.sharp && target.empty()) continue;   // (no room there: nothing to show or take)
+                    const bool on = overlayregion::Contains(target, 0.5 + du / canvas, 0.5 + dv / canvas);
                     // (on its tab: as close as it gets, the glow tab's outer part too, past LegacyZone)
                     const double close = on ? 1 : g_resizeCorner.sharp ? 0.8 * (1 - std::clamp(dist / zone, 0.0, 1.0))
                                                                     : resizecorner::LegacyCloseness(dist, s.grip, W, H);

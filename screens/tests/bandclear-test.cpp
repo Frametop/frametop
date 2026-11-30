@@ -156,5 +156,29 @@ int main() {
         }
     assert(resizecorner::Within(whole, size, 1, -1, size, size).size() == whole.size());
     std::cout << "ok kept clear: a bar's hit area less what lies over a panel, past one edge, the sharp target cut to the room\n";
+
+    // Which edges face for a grab between two (vrresizeboth.cpp). Two panels on an arc round the head
+    // (layout_geometry's chain: each turned to face it), their centres `deg` apart: a's right edge and
+    // b's left face however far round, up to the widest a chain makes; a row facing one way does too.
+    const auto facing = [](double ax, double az, double ayaw, double bx, double bz, double byaw, int sxA, int sxB, int syB) {
+        // (a panel turned by yaw about the vertical: its x axis, y up)
+        const double xa[3] = {std::cos(ayaw), 0, -std::sin(ayaw)}, xb[3] = {std::cos(byaw), 0, -std::sin(byaw)};
+        const double up[3] = {0, 1, 0};
+        double outA[3], outB[3];
+        for (int i = 0; i < 3; ++i) outA[i] = sxA * xa[i], outB[i] = sxB * xb[i] + syB * up[i];
+        const double ab[3] = {bx - ax, 0, bz - az};
+        return bandclear::Facing(outA, up, outB, ab);
+    };
+    for (double deg : {10.0, 45.0, 50.0, 75.0, 120.0, 150.0}) {
+        const double h = deg / 2 * M_PI / 180, r = 2;
+        // (a on the left at -h, b on the right at +h, both facing the head at the origin, -z ahead)
+        assert(facing(-r * std::sin(h), -r * std::cos(h), h, r * std::sin(h), -r * std::cos(h), -h, 1, -1, 0));
+        assert(!facing(-r * std::sin(h), -r * std::cos(h), h, r * std::sin(h), -r * std::cos(h), -h, 1, 1, 0));   // b's far edge
+        assert(!facing(-r * std::sin(h), -r * std::cos(h), h, r * std::sin(h), -r * std::cos(h), -h, -1, -1, 0));  // a's far edge
+    }
+    assert(facing(-1, -2, 0, 1, -2, 0, 1, -1, 0));          // a row, side by side
+    assert(!facing(-1, -2, 0, 1, -2, 0, 1, 0, -1));         // b's bottom edge, beside a's right: they run across
+    assert(!facing(1, -2, 0, -1, -2, 0, 1, -1, 0));         // b on a's other side
+    std::cout << "ok facing: an arc's panels however far round, not an edge that runs across or faces away\n";
     return 0;
 }

@@ -1658,8 +1658,9 @@ void HandInput::PinchBegin(int s, const Input &in, const std::vector<Panel> &pan
         for (const Panel &P : panels) {
             if (P.held || P.foreign) continue;
             const Hit b = Locate(P, c);
+            // (not out past its edge on another panel's ground: that's that panel's, as below)
             if (std::fabs(b.d) <= p_.bandDepth && std::fabs(FromBorder(P, b.u, b.v)) <= p_.cardBand + 0.01 &&
-                Straddled(s, P, h->captureNs) && std::fabs(b.d) < key)
+                Straddled(s, P, h->captureNs) && std::fabs(b.d) < key && !OthersGround(panels, P, c, p_.bandDepth + p_.pinchSlack))
                 key = std::fabs(b.d), straddled = &P;
         }
         const char *how = nullptr;
@@ -1721,6 +1722,11 @@ void HandInput::PinchClick(int s, const Input &in, const std::vector<Panel> &pan
     const Hand *h = HandFor(s, in.hands->seen(), g.handId ? g.handId : sd.handId);
     const Panel *P = Find(panels, sd.panel);
     if (!P) return;
+    // (out past its edge, on another panel's content: that one's click, from where the fingers are)
+    if (const Panel *q = ContentUnder(panels, *P, c, p_.bandDepth + p_.pinchSlack)) {
+        P = q, sd.panel = q->index;
+        sd.hoverNs = -1, sd.hoverX = sd.hoverY = -1;
+    }
     const Hit t = Locate(*P, c);
     double u = t.u, v = t.v, x, y;
     if (sd.hoverNs >= 0 && in.nowNs - sd.hoverNs <= int64_t(p_.pinchCursorMs * 1e6) &&

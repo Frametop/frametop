@@ -39,4 +39,20 @@ bool OthersGround(const std::vector<Panel> &panels, const Panel &p, const Point 
     return false;
 }
 
+// The panel whose content the spot `pt`, off p, is on (within `depth` of it, the nearest): a pinch-click
+// there is that one's, though the hand hovered p (two panels level and close, its nearest by a hair).
+// Null when the spot is on p or on no other panel's content.
+template <class Point>
+const Panel *ContentUnder(const std::vector<Panel> &panels, const Panel &p, const Point pt[3], double depth) {
+    if (Claim(p, Locate(p, pt)) < 0) return nullptr;
+    const Panel *best = nullptr;
+    double key = depth;
+    for (const Panel &q : panels) {
+        if (&q == &p) continue;
+        const Hit h = Locate(q, pt);
+        if (std::fabs(h.d) <= key && Claim(q, h) < 0) key = std::fabs(h.d), best = &q;
+    }
+    return best;
+}
+
 }  // namespace handinput

@@ -10,13 +10,12 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace ftvr {
 namespace {
 
-// Further than this panel's surface by this much, along the head's line through each of its corners: behind it.
-constexpr double kBehind = 0.03;
 // The band left over a panel behind, in grips (as the bar's and the glow's sizes: by the panel's size and distance).
 constexpr double kThinGrips = 0.5;
 // The strip of a bar past the edge, along its panel's edge, that stays the bar's over another panel.
@@ -31,23 +30,54 @@ Mat Ray(const double from[3], const double to[3], double *length) {
     return m;
 }
 
-// Panel o on s's surface: the rectangle round its corners there. False when a corner's line never meets
-// the surface (a panel off to the side of a curved one, or behind the head): it leaves the band as it is.
+// Panel o on s's surface: the rectangle round its corners there. A corner whose line never meets the
+// surface (a panel turned round beside a flat one, as an arc's; one off the side of a curved one) gives
+// way to the farthest point toward it along o's edges that does: o reaches that far across s's surface
+// at least. False when no corner's line does (o behind the head): it leaves the band as it is.
+// `behind` by o's middle: a panel curved round toward the head has its corners in front of what is in
+// front of its middle (a window floating before a curved screen), so they say nothing of it.
 bool Footprint(const Screen &s, const Mat &p, const Screen &o, const double eye[3], bandclear::Other *out) {
     Mat op;
     if (!ScreenPose(o, &op)) return false;
     const double w = o.metres / 2, h = o.heightMetres() / 2;
-    bandclear::Other r{1e9, -1e9, 1e9, -1e9, true};
-    for (double cu : {-w, w})
-        for (double cv : {-h, h}) {
-            const Mat c = Mul(op, OnSurface(o, cu, cv, 0));
-            const double at[3] = {c.m[0][3], c.m[1][3], c.m[2][3]};
-            double far, near, u, v;
-            const Mat ray = Ray(eye, at, &far);
-            if (far < 1e-3 || !RayOnSurface(s, p, ray, &u, &v, &near)) return false;
-            r.u0 = std::min(r.u0, u), r.u1 = std::max(r.u1, u), r.v0 = std::min(r.v0, v), r.v1 = std::max(r.v1, v);
-            if (far - near <= kBehind) r.behind = false;
+    // (cu, cv on o) along the head's line onto s: u, v there, and how much farther o is than s there
+    const auto onto = [&](double cu, double cv, double *u, double *v, double *behind) {
+        const Mat c = Mul(op, OnSurface(o, cu, cv, 0));
+        const double at[3] = {c.m[0][3], c.m[1][3], c.m[2][3]};
+        double far, near;
+        const Mat ray = Ray(eye, at, &far);
+        if (far < 1e-3 || !RayOnSurface(s, p, ray, u, v, &near)) return false;
+        if (behind) *behind = far - near;
+        return true;
+    };
+    bandclear::Other r{1e9, -1e9, 1e9, -1e9, false};
+    const auto take = [&](double u, double v) {
+        r.u0 = std::min(r.u0, u), r.u1 = std::max(r.u1, u), r.v0 = std::min(r.v0, v), r.v1 = std::max(r.v1, v);
+    };
+    bool any = false, hits[2][2];
+    double u, v;
+    for (int x = 0; x < 2; ++x)
+        for (int y = 0; y < 2; ++y)
+            if ((hits[x][y] = onto(x ? w : -w, y ? h : -h, &u, &v, nullptr))) take(u, v), any = true;
+    if (!any) return false;
+    for (int x = 0; x < 2; ++x)
+        for (int y = 0; y < 2; ++y) {
+            if (hits[x][y]) continue;
+            const double mu = x ? w : -w, mv = y ? h : -h;
+            // (along each edge from a corner that meets it: halving, 12 times, about 1/4000 of the edge)
+            for (const auto [fu, fv, met] : {std::tuple{-mu, mv, hits[1 - x][y]}, std::tuple{mu, -mv, hits[x][1 - y]}}) {
+                if (!met) continue;
+                double lo = 0, hi = 1, lu = 0, lv = 0;
+                for (int k = 0; k < 12; ++k) {
+                    const double t = (lo + hi) / 2;
+                    if (onto(fu + (mu - fu) * t, fv + (mv - fv) * t, &u, &v, nullptr)) lo = t, lu = u, lv = v;
+                    else hi = t;
+                }
+                if (lo > 0) take(lu, lv);
+            }
         }
+    double behind;
+    r.behind = onto(0, 0, &u, &v, &behind) && behind > bandclear::kLevel;
     *out = r;
     return true;
 }
@@ -56,13 +86,14 @@ bool Footprint(const Screen &s, const Mat &p, const Screen &o, const double eye[
 
 void UpdateBandRoom() {
     Mat head;
-    const bool seen = DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head);
+    // (the head's pose lost a moment: the bands as they were, not every one back over its neighbours)
+    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
     const double eye[3] = {head.m[0][3], head.m[1][3], head.m[2][3]};
     for (auto &[i, s] : g_screens) {
         s.bandRoom = {};
         s.bandOthers.clear();
         Mat p;
-        if (!seen || !s.visible || !ScreenPose(s, &p)) continue;
+        if (!s.visible || !ScreenPose(s, &p)) continue;
         for (const auto &[j, o] : g_screens) {
             bandclear::Other r;
             if (j == i || !o.visible || !Footprint(s, p, o, eye, &r)) continue;
@@ -147,7 +178,7 @@ bool LaserOnOther(const Screen &s, const Mat &p, const Mat &laser) {
     double u, v, own = 1e9;
     const bool onOwn = RayOnSurface(s, p, laser, &u, &v, &own) && std::fabs(u) <= s.metres / 2 && std::fabs(v) <= s.heightMetres() / 2;
     // (on this panel itself, only a panel in front of it has the laser; off it, one level with it too)
-    const double reach = onOwn ? own : own + kBehind;
+    const double reach = onOwn ? own : own + bandclear::kLevel;
     for (const auto &[j, o] : g_screens) {
         Mat op;
         double ou, ov, dist;

@@ -20,14 +20,14 @@
 namespace ftvr {
 namespace {
 
-// The two are level: the laser meets both surfaces within this of each other (as vrbandroom.cpp's kBehind).
-constexpr double kLevel = 0.03;
-
 bool g_both = true;   // RESIZE_BOTH
 
-// Away from the panel at that edge, in the room.
+// Away from the panel at that edge, in the room; and the way the edge runs.
 void Outward(const Mat &p, int sx, int sy, double out[3]) {
     for (int i = 0; i < 3; ++i) out[i] = sx * p.m[i][0] + sy * p.m[i][1];
+}
+void Along(const Mat &p, int sx, double along[3]) {
+    for (int i = 0; i < 3; ++i) along[i] = sx ? p.m[i][1] : p.m[i][0];
 }
 
 }  // namespace
@@ -43,8 +43,9 @@ void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev) {
     Mat l, pa;
     double ua, va, da;
     if (!LaserPose(dev, &l) || !ScreenPose(a, &pa) || !RayOnSurface(a, pa, l, &ua, &va, &da)) return;
-    double outA[3];
+    double outA[3], alongA[3];
     Outward(pa, a.cornerX, a.cornerY, outA);
+    Along(pa, a.cornerX, alongA);
     Screen *other = nullptr;
     int ox = 0, oy = 0;
     double nearest = 1e9;
@@ -52,7 +53,7 @@ void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev) {
         Mat pb;
         double ub, vb, db;
         if (&b == &a || !b.visible || b.drag != Drag::None || b.sizeLocked || b.glueTo >= 0 || b.layoutHeld || b.barPressMs >= 0) continue;
-        if (!ScreenPose(b, &pb) || !RayOnSurface(b, pb, l, &ub, &vb, &db) || std::fabs(db - da) > kLevel) continue;
+        if (!ScreenPose(b, &pb) || !RayOnSurface(b, pb, l, &ub, &vb, &db) || std::fabs(db - da) > bandclear::kLevel) continue;
         int bx, by;
         const double past = bandclear::PastEdge(b.metres, b.heightMetres(), ub, vb, &bx, &by);
         // (within the band it would have with nothing beside it: there the two bands would lie over each other)
@@ -60,7 +61,8 @@ void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev) {
         if (bx < 0 && HasGlued(j)) continue;   // (Steam's menu is on that side: UpdateCorner)
         double outB[3];
         Outward(pb, bx, by, outB);
-        if (outA[0] * outB[0] + outA[1] * outB[1] + outA[2] * outB[2] > -0.7) continue;   // (not the edge that faces a's)
+        const double ab[3] = {pb.m[0][3] - pa.m[0][3], pb.m[1][3] - pa.m[1][3], pb.m[2][3] - pa.m[2][3]};
+        if (!bandclear::Facing(outA, alongA, outB, ab)) continue;   // (not the edge that faces a's)
         other = &b, ox = bx, oy = by, nearest = past;
     }
     if (!other) return;

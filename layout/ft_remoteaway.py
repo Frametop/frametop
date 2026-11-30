@@ -67,7 +67,7 @@ def back(L):
             except RuntimeError as e:
                 L.log(f"remote display {d.get('id')}: {e}")
         if new:
-            eye, heading = L.remote_anchor(sock, layout)
+            eye, heading = L.arranged_anchor(sock, layout)
             L.place_remotes(sock, layout, L.native_count(layout), eye, heading, only=new)
     except L.NoAnswer as e:
         L.log(f"not started now: {e}")

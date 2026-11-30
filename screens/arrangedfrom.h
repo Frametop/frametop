@@ -3,9 +3,9 @@
 // steamos"): your head, level, as it was when the screens were last arranged round you. A reset sets it as it
 // moves the panels (vrrecentre.cpp: one command, so no universe change comes between the two); ft-layout tells
 // it (`arrangedfrom X Y Z YAW`) in its apply, next to the first panel it places round that head, and at a
-// save with nothing arranged yet, as it reads the head. ft-layout saves an arrangement relative to it, not to where your head is as you press
-// Save, and not only in a room: a profile holds the screens as they sit round the reset position, in a
-// temporary universe as well.
+// save with nothing arranged yet, as it reads the head. ft-layout saves an arrangement relative to it, not to
+// where your head is as you press Save, and not only in a room: a profile holds the screens as they sit round
+// the reset position, in a temporary universe as well.
 //   That works because it is kept as a place of the room, and goes where the room's panels go when their
 // coordinates change under them: by standing's jump when SteamVR leaves the temporary universe it was told
 // in (universefix.h's rule for a panel), and with a shared room's shift (roomshift.h). So the panels are

@@ -807,8 +807,8 @@ def apply_screens(wait=0):
                 log(f"screen {i + 1}: {e}")  # that controller isn't on
     if count:
         send_hidden(sock, layout)
-    place_remotes(sock, layout, count, eye, heading)
-    if not count:
+    placed = place_remotes(sock, layout, count, eye, heading)
+    if not count and placed:
         arranged_round(sock, eye, heading)  # (streams only: the remote displays are what's round it)
     try:
         sock.ask("vrkeyboard close")  # the keyboard, if open, goes too: a reset starts over
@@ -825,7 +825,8 @@ def arranged_round(sock, eye, heading):
     (ft_arrangedfrom). Told next to that panel's own command, not when the head was read, so both
     are of one universe whatever SteamVR did while the screens took their sizes (up to 3 s), and
     its next change takes them along together. Not before a panel is placed either: an apply that
-    places none leaves the screens round where they were."""
+    places none (no screen it can place; streams only, no remote display) leaves them round where
+    they were."""
     import ft_arrangedfrom
     ft_arrangedfrom.tell(sock, eye, heading, log)
 
@@ -1345,18 +1346,21 @@ def start_remotes(sock, layout, only=None):
 
 
 def place_remotes(sock, layout, count, eye, heading, only=None):
+    """The remote displays (those in `only`, or all) round this head. How many it placed."""
     displays = remote_displays(layout)
+    placed = 0
     for (n, host, d), t in zip(displays, plan_remotes(layout, count, displays)):
         if d.get("off"):
             continue  # disconnected: no panel
         if only is None or d.get("id") in only:
             try:
                 place_remote(sock, n, d, t, eye, heading)
+                placed += 1
             except RuntimeError as e:
                 log(f"remote display {d.get('id')}: {e}")
-    on = [d for _, _, d in displays if not d.get("off") and (only is None or d.get("id") in only)]
-    if on:
-        log(f"arranged {len(on)} remote display(s)")
+    if placed:
+        log(f"arranged {placed} remote display(s)")
+    return placed
 
 
 def capture_remotes(sock, layout, eye, heading):

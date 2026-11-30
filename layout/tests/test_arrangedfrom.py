@@ -30,9 +30,9 @@ class FakeScreens:
     keeps it: told, or set by its own reset when that moves a panel. `old`: one from before the
     command. `gone`: it doesn't answer. `moved`: how many panels its reset moves."""
 
-    def __init__(self, head, screen, arranged=None, old=False, gone=False, moved=1):
+    def __init__(self, head, screen, arranged=None, old=False, gone=False, moved=1, refuses=()):
         self.head, self.screen, self.arranged, self.old, self.gone, self.asked = head, screen, arranged, old, gone, []
-        self.moved = moved
+        self.moved, self.refuses = moved, tuple(refuses)   # refuses: the commands it won't take, by how they start
 
     @staticmethod
     def pose(frame):
@@ -42,6 +42,8 @@ class FakeScreens:
         self.asked.append(text)
         if self.gone:
             raise ft_layout.NoAnswer("ft-screens didn't answer")
+        if self.refuses and text.startswith(self.refuses):
+            raise RuntimeError(f"error no screen {text.split()[1]}")
         f = text.split()
         if f[0] == "arrangedfrom":
             if self.old:
@@ -202,7 +204,8 @@ class ArrangedFrom(unittest.TestCase):
 
     def test_arranging_tells_ft_screens_where_from_with_the_first_screen_placed(self):
         # (next to that screen's own command, so both are of one universe: not back when the head
-        # was read, before the screens took their sizes)
+        # was read, before the screens took their sizes, and not after the last screen either)
+        ft_layout.save_layout(dict(ft_layout.load_layout(), screens=[{"size": [1920, 1080], "metres": 2.0}] * 2))
         sock = self.screens()
         ft_layout.apply_screens()
         self.assertEqual(sock.arranged, self.NOW)
@@ -210,29 +213,49 @@ class ArrangedFrom(unittest.TestCase):
         told = [i for i, a in enumerate(sock.asked) if a.startswith("arrangedfrom ")]
         self.assertEqual(len(told), 1)
         self.assertTrue(sock.asked[told[0] - 1].startswith("place 1 "), sock.asked)
+        self.assertTrue([a for a in sock.asked[told[0]:] if a.startswith("place 2 ")], sock.asked)
 
     def test_an_apply_that_places_no_screen_leaves_where_they_were_arranged_from(self):
-        sock = self.screens(arranged=self.RESET)
+        sock = self.screens(arranged=self.RESET, refuses=("place 1 ",))
         ft_layout.save_anchor(*self.RESET)
-        real = sock.ask
-
-        def ask(text, timeout=10.0):
-            if text.startswith(("width 1 ", "place 1 ")):
-                raise RuntimeError("error no screen 1")
-            return real(text, timeout)
-        sock.ask = ask
         with self.assertRaisesRegex(RuntimeError, "no screen 1"):
             ft_layout.apply_screens()
+        self.assertIn("width 1 2.0000", sock.asked)   # (it got as far as placing)
         self.assertEqual(sock.arranged, self.RESET)
         self.assertEqual(ft_layout.stored_anchor(), self.RESET)
 
+    def streams_only(self, **display):
+        """No desktop, so none of its screens is placed: one remote display, with `display`'s keys."""
+        pathlib.Path(ft_layout.STREAMS_ONLY_PATH).touch()
+        host = {"name": "linuxpc", "address": "192.0.2.30",
+                "displays": [dict({"id": "linuxpc-dp-2", "client": "frametop-1", "app": "Desktop"}, **display)]}
+        ft_layout.save_layout(dict(ft_layout.load_layout(), hosts=[host]))
+
     def test_streams_only_tells_it_with_the_remote_displays_placed(self):
-        pathlib.Path(ft_layout.STREAMS_ONLY_PATH).touch()   # no desktop: none of its screens is placed
-        sock = self.screens()
+        self.streams_only()
+        sock = self.screens(arranged=self.RESET)
         ft_layout.apply_screens()
-        self.assertFalse([a for a in sock.asked if a.startswith("place ")])
+        places = [i for i, a in enumerate(sock.asked) if a.startswith("place ")]
+        self.assertEqual([sock.asked[i].split()[1] for i in places], ["101"])
+        told = [i for i, a in enumerate(sock.asked) if a.startswith("arrangedfrom ")]
+        self.assertEqual(len(told), 1)
+        self.assertGreater(told[0], places[0])
         self.assertEqual(sock.arranged, self.NOW)
-        self.assertEqual(len([a for a in sock.asked if a.startswith("arrangedfrom ")]), 1)
+        self.assertEqual(ft_layout.stored_anchor(), self.NOW)
+
+    def test_streams_only_with_no_remote_display_placed_leaves_it(self):
+        # (none set up, each one disconnected, or ft-screens refusing each: nothing is round the
+        # head now, and one that reconnects comes back where it was)
+        for display, refuses in (None, ()), ({"off": True}, ()), ({}, ("place 101 ",)):
+            with self.subTest(display=display, refuses=refuses):
+                if display is None:
+                    pathlib.Path(ft_layout.STREAMS_ONLY_PATH).touch()
+                else:
+                    self.streams_only(**display)
+                sock = self.screens(arranged=self.RESET, refuses=refuses)
+                ft_layout.apply_screens()
+                self.assertFalse([a for a in sock.asked if a.startswith("arrangedfrom")])
+                self.assertEqual(sock.arranged, self.RESET)
 
     def test_a_reset_is_one_command_and_ft_screens_keeps_where_itself(self):
         sock = self.screens(arranged=self.RESET)

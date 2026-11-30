@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated": "2026-11-24",
+ "updated": "2026-11-30",
  "bounties": [
   {
    "id": "everyday-taps",
@@ -35,6 +35,14 @@
    "script": "desk-work"
   },
   {
+   "id": "feet",
+   "title": "Feet",
+   "blurb": "Bare feet, sitting and then standing, seen from above: flat on the floor, crossed, up on a knee, stepping and lifted, then your hands low with your feet behind them and taps on a low window. The tracker sometimes takes a foot for a hand, and these teach it what a foot looks like.",
+   "minutes": 5,
+   "priority": "high",
+   "script": "feet"
+  },
+  {
    "id": "thumbs",
    "title": "Thumbs",
    "blurb": "Your thumb moving on its own, mostly with your palm up: out to the side, across the palm, in circles, onto each finger, tucked into a fist and out again, then taps with the palm up. Palm toward the cameras is the side of the hand the recordings show least.",
@@ -57,6 +65,14 @@
    "minutes": 5,
    "priority": "normal",
    "script": "moving-background"
+  },
+  {
+   "id": "rooms",
+   "title": "Different rooms",
+   "blurb": "Two rooms that look different, each with the lights on and then off, curtains open by day for the lights-on half: the same few hand steps and taps in each. The same hands in rooms and light the recordings haven't seen yet, so the tracker copes wherever you are.",
+   "minutes": 6,
+   "priority": "normal",
+   "script": "rooms"
   },
   {
    "id": "daylight-everyday-taps",

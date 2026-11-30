@@ -1,0 +1,379 @@
+{
+ "version": 1,
+ "name": "rooms",
+ "record_hz": 30,
+ "intro_s": 4,
+ "between_s": 3,
+ "welcome": {
+  "title": "Different rooms",
+  "seconds": 8,
+  "text": "This round goes through two rooms that look different, with the lights on and then off in each. The same few steps and taps repeat each time: what changes is the room and the light. Each room is recorded, so pick rooms with nothing private in view.|Press the button on the right side of the headset to start each step. Pressed while recording, it pauses."
+ },
+ "done": {
+  "title": "All done",
+  "seconds": 6,
+  "text": "Thank you! This recording session will close. Continue in the application.|Review your recordings in the Hand recorder window."
+ },
+ "stopped": {
+  "title": "Stopped",
+  "seconds": 4,
+  "text": "What was recorded so far is saved. Review it in the Hand recorder window."
+ },
+ "sections": [
+  {
+   "id": "hand-size",
+   "title": "Hand size",
+   "requires": [],
+   "go": "Hold",
+   "quick": true,
+   "intro": "First, your hand size: both hands up about 40 cm out, still.",
+   "prompts": [
+    {
+     "text": "Both hands about 40 cm out, still|Palms toward you",
+     "seconds": 6,
+     "hands": "both",
+     "distance": "mid",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "backs toward you",
+       "text": "Both hands about 40 cm out, still|Backs toward you"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "room1-on",
+   "title": "Room 1, lights on",
+   "intro": "Go to the first room. Turn the lights on, and if it's daytime, open the curtains. Stand or sit where you'd use the headset. Then the same three steps and taps as in every room.",
+   "prompts": [
+    {
+     "id": "room1-on/still",
+     "hands": "both",
+     "pose": "spread",
+     "distance": "mid",
+     "seconds": 12,
+     "text": "Both hands up about 40 cm out, still, fingers spread.|Palms toward you.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "backs toward you",
+       "text": "Both hands up about 40 cm out, still, fingers spread.|Backs toward you."
+      }
+     ]
+    },
+    {
+     "id": "room1-on/move",
+     "hands": "any",
+     "pose": "open-close",
+     "seconds": 12,
+     "text": "One hand open, moving slowly all around what you can see, near and far,|opening and closing as it goes.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "the other hand"
+      }
+     ]
+    },
+    {
+     "id": "room1-on/fingers",
+     "hands": "both",
+     "seconds": 12,
+     "text": "Both hands up, fingers moving: count to five on each hand, wiggle them,|make a fist and open it."
+    }
+   ]
+  },
+  {
+   "id": "room1-on-taps",
+   "title": "Room 1, lights on: taps",
+   "kind": "scene",
+   "intro": "A window will appear in front of you. Tap as each button says, with the hand it names. Nothing happens when you tap: the cameras record your hand.",
+   "prompts": [
+    {
+     "id": "taps",
+     "hands": "both",
+     "text": "Both hands up. Each lit button says L or R: tap with that hand.|Cyan thumb to index, purple thumb to middle, orange with a cross stop short.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.05,
+        -1.1
+       ],
+       "size": [
+        0.7,
+        0.45
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 2.4,
+      "seconds": 14,
+      "mix": {
+       "tap": 1,
+       "middle": 1,
+       "nogo": 1
+      },
+      "hands": [
+       "left",
+       "right"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "room1-off",
+   "title": "Room 1, lights off",
+   "intro": "Stay in this room. Turn the lights off, and close the curtains if you can. Then the same three steps and taps as in every room.",
+   "prompts": [
+    {
+     "id": "room1-off/still",
+     "hands": "both",
+     "pose": "spread",
+     "distance": "mid",
+     "seconds": 12,
+     "text": "Both hands up about 40 cm out, still, fingers spread.|Palms toward you.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "backs toward you",
+       "text": "Both hands up about 40 cm out, still, fingers spread.|Backs toward you."
+      }
+     ]
+    },
+    {
+     "id": "room1-off/move",
+     "hands": "any",
+     "pose": "open-close",
+     "seconds": 12,
+     "text": "One hand open, moving slowly all around what you can see, near and far,|opening and closing as it goes.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "the other hand"
+      }
+     ]
+    },
+    {
+     "id": "room1-off/fingers",
+     "hands": "both",
+     "seconds": 12,
+     "text": "Both hands up, fingers moving: count to five on each hand, wiggle them,|make a fist and open it."
+    }
+   ]
+  },
+  {
+   "id": "room1-off-taps",
+   "title": "Room 1, lights off: taps",
+   "kind": "scene",
+   "intro": "The window again, with the same taps.",
+   "prompts": [
+    {
+     "id": "taps",
+     "hands": "both",
+     "text": "Both hands up. Each lit button says L or R: tap with that hand.|Cyan thumb to index, purple thumb to middle, orange with a cross stop short.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.05,
+        -1.1
+       ],
+       "size": [
+        0.7,
+        0.45
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 2.4,
+      "seconds": 14,
+      "mix": {
+       "tap": 1,
+       "middle": 1,
+       "nogo": 1
+      },
+      "hands": [
+       "left",
+       "right"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "room2-on",
+   "title": "Room 2, lights on",
+   "intro": "Move to a second room that looks different from the first (another part of your home if you only have one room). Turn the lights on, and if it's daytime, open the curtains. Then the same three steps and taps as in every room.",
+   "prompts": [
+    {
+     "id": "room2-on/still",
+     "hands": "both",
+     "pose": "spread",
+     "distance": "mid",
+     "seconds": 12,
+     "text": "Both hands up about 40 cm out, still, fingers spread.|Palms toward you.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "backs toward you",
+       "text": "Both hands up about 40 cm out, still, fingers spread.|Backs toward you."
+      }
+     ]
+    },
+    {
+     "id": "room2-on/move",
+     "hands": "any",
+     "pose": "open-close",
+     "seconds": 12,
+     "text": "One hand open, moving slowly all around what you can see, near and far,|opening and closing as it goes.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "the other hand"
+      }
+     ]
+    },
+    {
+     "id": "room2-on/fingers",
+     "hands": "both",
+     "seconds": 12,
+     "text": "Both hands up, fingers moving: count to five on each hand, wiggle them,|make a fist and open it."
+    }
+   ]
+  },
+  {
+   "id": "room2-on-taps",
+   "title": "Room 2, lights on: taps",
+   "kind": "scene",
+   "intro": "The window again, with the same taps.",
+   "prompts": [
+    {
+     "id": "taps",
+     "hands": "both",
+     "text": "Both hands up. Each lit button says L or R: tap with that hand.|Cyan thumb to index, purple thumb to middle, orange with a cross stop short.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.05,
+        -1.1
+       ],
+       "size": [
+        0.7,
+        0.45
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 2.4,
+      "seconds": 14,
+      "mix": {
+       "tap": 1,
+       "middle": 1,
+       "nogo": 1
+      },
+      "hands": [
+       "left",
+       "right"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "room2-off",
+   "title": "Room 2, lights off",
+   "intro": "Stay in this room. Turn the lights off, and close the curtains if you can. Then the same three steps and taps as in every room.",
+   "prompts": [
+    {
+     "id": "room2-off/still",
+     "hands": "both",
+     "pose": "spread",
+     "distance": "mid",
+     "seconds": 12,
+     "text": "Both hands up about 40 cm out, still, fingers spread.|Palms toward you.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "backs toward you",
+       "text": "Both hands up about 40 cm out, still, fingers spread.|Backs toward you."
+      }
+     ]
+    },
+    {
+     "id": "room2-off/move",
+     "hands": "any",
+     "pose": "open-close",
+     "seconds": 12,
+     "text": "One hand open, moving slowly all around what you can see, near and far,|opening and closing as it goes.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "the other hand"
+      }
+     ]
+    },
+    {
+     "id": "room2-off/fingers",
+     "hands": "both",
+     "seconds": 12,
+     "text": "Both hands up, fingers moving: count to five on each hand, wiggle them,|make a fist and open it."
+    }
+   ]
+  },
+  {
+   "id": "room2-off-taps",
+   "title": "Room 2, lights off: taps",
+   "kind": "scene",
+   "intro": "The window again, with the same taps.",
+   "prompts": [
+    {
+     "id": "taps",
+     "hands": "both",
+     "text": "Both hands up. Each lit button says L or R: tap with that hand.|Cyan thumb to index, purple thumb to middle, orange with a cross stop short.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.05,
+        -1.1
+       ],
+       "size": [
+        0.7,
+        0.45
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 2.4,
+      "seconds": 14,
+      "mix": {
+       "tap": 1,
+       "middle": 1,
+       "nogo": 1
+      },
+      "hands": [
+       "left",
+       "right"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

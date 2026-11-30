@@ -10,6 +10,7 @@
 // test-c (unit tests only). No OpenVR, GPU or headset.
 #include "../handcut.h"
 #include "../handinput.h"
+#include "../handclear.h"
 #include "../grabthat.h"
 #include "../palmmenu.h"
 #include "../softglow.h"
@@ -426,6 +427,38 @@ void TestZones() {
         CHECK(z != Zone::Tab && z != Zone::Corner);
     }
     CHECK(GrabZone(fixed, {0.05, barY, 0.01}, k, &sx, &sy, &e) == Zone::Bar && e <= 0);   // (its bar still moves it)
+}
+
+// Two panels 4 cm apart: a pinch out past one's edge is the other's on its ground (handclear.h).
+void TestOthersGround() {
+    Panel a = TestPanel(), b = TestPanel();
+    b.index = 1, b.pose = At(1.04, 0, -0.5);   // b's left edge 4 cm right of a's right edge
+    const std::vector<Panel> both = {a, b};
+    const double z = -0.5, depth = Params().bandDepth;
+    const auto pt = [&](double x, double y) { return std::array<double, 3>{x, y, z}; };
+    // on b, 1 cm in from its edge (5 cm past a's: in a's border band): b's
+    CHECK(OthersGround(both, both[0], pt(0.55, 0).data(), depth));
+    // in the gap: the nearer one's
+    CHECK(!OthersGround(both, both[0], pt(0.51, 0).data(), depth) && OthersGround(both, both[1], pt(0.51, 0).data(), depth));
+    CHECK(OthersGround(both, both[0], pt(0.53, 0).data(), depth) && !OthersGround(both, both[1], pt(0.53, 0).data(), depth));
+    // on a itself, and out past a's far edge: a's
+    CHECK(!OthersGround(both, both[0], pt(0.49, 0).data(), depth) && !OthersGround(both, both[0], pt(-0.53, 0).data(), depth));
+    // b well in front of the spot: not level with it, so no claim
+    std::vector<Panel> apart = both;
+    apart[1].pose = At(1.04, 0, -0.2);
+    CHECK(!OthersGround(apart, apart[0], pt(0.55, 0).data(), depth));
+    // a's bar hangs 1.8 to 4.6 cm under it. A panel 6 cm under a: the bar in the gap is a's, nearer that panel's edge too
+    Panel under = TestPanel();
+    under.index = 2, under.pose = At(0, -(0.5625 + 0.06), -0.5);
+    std::vector<Panel> stacked = {a, under};
+    const double edge = -0.5625 / 2;
+    CHECK(!OthersGround(stacked, stacked[0], pt(0, edge - 0.04).data(), depth));
+    CHECK(OthersGround(stacked, stacked[1], pt(0, edge - 0.04).data(), depth));    // (a's bar is there: not the lower one's border)
+    CHECK(OthersGround(stacked, stacked[0], pt(0.3, edge - 0.04).data(), depth));  // (beside the bar: the nearer panel's)
+    // ...and 3 cm under a: the bar over that panel is that panel's
+    stacked[1].pose = At(0, -(0.5625 + 0.03), -0.5);
+    CHECK(OthersGround(stacked, stacked[0], pt(0, edge - 0.04).data(), depth));
+    CHECK(!OthersGround(stacked, stacked[0], pt(0, edge - 0.025).data(), depth));   // (the bar in the gap still a's)
 }
 
 void TestCarry() {
@@ -5639,6 +5672,7 @@ int main(int argc, char **argv) {
     }
     TestGeometry();
     TestZones();
+    TestOthersGround();
     TestCarry();
     TestStretch();
     TestHover();

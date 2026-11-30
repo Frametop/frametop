@@ -190,6 +190,30 @@ inline overlayregion::Region Target(const Style &s, int sx, int sy) {
     return region;
 }
 
+// The sharp style's target with a panel near that corner: nothing of it further than outX past the side
+// edge, or outY past the top or bottom one (the room bandclear.h leaves; `size`: its canvas). A rectangle
+// is cut there. A circle that reaches past is left out, as a mask has no part circles: that takes the
+// bend's outer side with it, and the straight strokes stay.
+inline overlayregion::Region Within(const overlayregion::Region &target, double size, int sx, int sy, double outX, double outY) {
+    overlayregion::Region out;
+    const double lx = outX / size, ly = outY / size;   // (the corner is the canvas's middle; sx, sy point outward)
+    for (overlayregion::Primitive p : target) {
+        if (p.circle) {
+            if (sx * (p.x - 0.5) + p.w > lx || sy * (p.y - 0.5) + p.w > ly) continue;
+        } else {
+            double x0 = p.x, x1 = p.x + p.w, y0 = p.y, y1 = p.y + p.h;
+            if (sx > 0) x1 = std::min(x1, 0.5 + lx);
+            else x0 = std::max(x0, 0.5 - lx);
+            if (sy > 0) y1 = std::min(y1, 0.5 + ly);
+            else y0 = std::max(y0, 0.5 - ly);
+            if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4) continue;
+            p.x = x0, p.y = y0, p.w = x1 - x0, p.h = y1 - y0;
+        }
+        out.push_back(p);
+    }
+    return out;
+}
+
 inline std::vector<uint8_t> TargetTexture(int n, const overlayregion::Region &region) {
     std::vector<uint8_t> px(size_t(n) * n * 4, 0);
     for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {

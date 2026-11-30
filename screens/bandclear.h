@@ -5,10 +5,15 @@
 // overlap onto the display of one or the other, preventing you from being able to click on edges").
 // One exception: over a panel that is behind this one (a window floating in front of a screen), a thin
 // band stays, or there would be no resizing it by a laser at all.
+//   The same goes for what else hangs past a panel's edge: the sharp corner style's target is cut to the
+// room (resizecorner.h's Within), the grab bar past the edge gives up what lies over another panel
+// (Uncovered), and a hand's pinch out past an edge is the other panel's on its ground (handclear.h). And
+// where two panels' bands would lie over each other, a grab there resizes both (vrresizeboth.cpp).
 //   All on the panel's own surface: u right, v up, metres from its centre. ft-screens' vrbandroom.cpp
 // finds the other panels there; resizecorner.h's glow takes the depths.
 #pragma once
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace bandclear {
@@ -79,5 +84,46 @@ inline Depths Room(double W, double H, const std::vector<Other> &others, double 
     for (int x = 0; x < 2; ++x)
         for (int y = 0; y < 2; ++y) r.corner[x][y] = std::min({r.corner[x][y], r.side[0][x], r.side[1][y]});
     return r;
+}
+
+// A rectangle on the panel's surface.
+struct Rect {
+    double u0, u1, v0, v1;
+};
+// What of `whole` (a control that hangs past its panel's edge: the grab bar) no other panel lies under, as
+// rectangles: there a laser, the 3D mouse or a hand is on that panel, not on the control over it. Over a
+// panel behind this one the control stays whole, as the one in front. `keep`, a strip of it, stays the
+// control's whatever lies under it, so there is always some of it to take hold of.
+inline std::vector<Rect> Uncovered(const Rect &whole, const std::vector<Other> &others, const Rect &keep) {
+    std::vector<Rect> left{whole};
+    bool cut = false;
+    for (const Other &o : others) {
+        if (o.behind) continue;
+        std::vector<Rect> next;
+        for (const Rect &r : left) {
+            const double u0 = std::max(r.u0, o.u0), u1 = std::min(r.u1, o.u1), v0 = std::max(r.v0, o.v0), v1 = std::min(r.v1, o.v1);
+            if (u0 >= u1 || v0 >= v1) {
+                next.push_back(r);
+                continue;
+            }
+            cut = true;
+            if (r.u0 < u0) next.push_back({r.u0, u0, r.v0, r.v1});
+            if (u1 < r.u1) next.push_back({u1, r.u1, r.v0, r.v1});
+            if (r.v0 < v0) next.push_back({u0, u1, r.v0, v0});
+            if (v1 < r.v1) next.push_back({u0, u1, v1, r.v1});
+        }
+        left = std::move(next);
+    }
+    if (cut) left.push_back(keep);
+    return left;
+}
+
+// Past which one edge of a panel W by H the point u, v is (sx or sy set, the other 0), within that edge's
+// own length, and how far past it. Negative on the panel or off a corner.
+inline double PastEdge(double W, double H, double u, double v, int *sx, int *sy) {
+    const double ou = (u < 0 ? -u : u) - W / 2, ov = (v < 0 ? -v : v) - H / 2;
+    if (ou > 0 && ov <= 0) return *sx = u < 0 ? -1 : 1, *sy = 0, ou;
+    if (ov > 0 && ou <= 0) return *sx = 0, *sy = v < 0 ? -1 : 1, ov;
+    return -1;
 }
 }  // namespace bandclear

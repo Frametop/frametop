@@ -3,9 +3,13 @@
 // through its corners. A laser starts at a hand, not at the head, so a panel nearer or further than this
 // one is a little off on it; the half of a gap each band leaves the other's takes that up. And a laser
 // that is on another panel is that panel's: it lights none of this one's edges or corners.
+// The grab bar past a panel's edge follows the same rule with its hit area (UpdateBarClear).
 #include "vrpanel.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 namespace ftvr {
@@ -15,6 +19,8 @@ namespace {
 constexpr double kBehind = 0.03;
 // The band left over a panel behind, in grips (as the bar's and the glow's sizes: by the panel's size and distance).
 constexpr double kThinGrips = 0.5;
+// The strip of a bar past the edge, along its panel's edge, that stays the bar's over another panel.
+constexpr double kBarKeep = 0.01;
 
 // A ray from `from` through `to` as a laser's pose, its start and its -z (all RayOnSurface reads), and its length.
 Mat Ray(const double from[3], const double to[3], double *length) {
@@ -54,16 +60,86 @@ void UpdateBandRoom() {
     const double eye[3] = {head.m[0][3], head.m[1][3], head.m[2][3]};
     for (auto &[i, s] : g_screens) {
         s.bandRoom = {};
+        s.bandOthers.clear();
         Mat p;
         if (!seen || !s.visible || !ScreenPose(s, &p)) continue;
-        std::vector<bandclear::Other> others;
         for (const auto &[j, o] : g_screens) {
             bandclear::Other r;
-            if (j != i && o.visible && Footprint(s, p, o, eye, &r)) others.push_back(r);
+            if (j != i && o.visible && Footprint(s, p, o, eye, &r)) s.bandOthers.push_back(r);
         }
-        s.bandRoom = bandclear::Room(s.metres, s.heightMetres(), others, kThinGrips * s.grip);
+        s.bandRoom = bandclear::Room(s.metres, s.heightMetres(), s.bandOthers, kThinGrips * s.grip);
     }
 }
+
+// The bar past its panel's edge hangs over the gap to the next panel, and over that panel's edge when the
+// gap is narrower than the bar (barside.h's In has why it stays there). Its hit area is all of it less what
+// lies over another panel, so a press there is that panel's; the strip along its own panel's edge stays
+// the bar's whatever is under it. Whole while it's held, and inside its edge. The bar's mask takes it
+// (SteamVR's lasers), ft-screens' own tests do (OnBarRegion), and the pointer helper is told, as a resize
+// handle's (its ray reads no mask).
+void UpdateBarClear(Screen &s) {
+    if (s.bar == vr::k_ulOverlayHandleInvalid) return;
+    const barside::Box box = BarBox(s);
+    const bandclear::Rect whole{box.u0, box.u1, box.v0, box.v1};
+    std::vector<bandclear::Rect> free{whole};
+    if (!BarInside(s) && s.drag == Drag::None && s.barPressMs < 0) {
+        const barside::UV out = barside::Outward(s.barSide);
+        bandclear::Rect keep = whole;
+        if (out.u > 0) keep.u1 = keep.u0 + kBarKeep;
+        else if (out.u < 0) keep.u0 = keep.u1 - kBarKeep;
+        else if (out.v > 0) keep.v1 = keep.v0 + kBarKeep;
+        else keep.v0 = keep.v1 - kBarKeep;
+        free = bandclear::Uncovered(whole, s.bandOthers, keep);
+    }
+    // On the bar's own canvas: x along it, y up across it, each 0..1 (down a side it stands on end, its x
+    // running down: barside.h's Roll). In 64ths, so a head that moves a little doesn't repaint it.
+    const bool upright = barside::Vertical(s.barSide);
+    const double bu = box.u1 - box.u0, bv = box.v1 - box.v0;
+    if (bu <= 0 || bv <= 0) return;
+    const auto snap = [](double x) { return std::clamp(std::round(x * 64) / 64, 0.0, 1.0); };
+    overlayregion::Region region;
+    for (const bandclear::Rect &r : free) {
+        const double x0 = snap(upright ? (box.v1 - r.v1) / bv : (r.u0 - box.u0) / bu), x1 = snap(upright ? (box.v1 - r.v0) / bv : (r.u1 - box.u0) / bu);
+        const double y0 = snap(upright ? (r.u0 - box.u0) / bu : (r.v0 - box.v0) / bv), y1 = snap(upright ? (r.u1 - box.u0) / bu : (r.v1 - box.v0) / bv);
+        if (x1 > x0 && y1 > y0 && region.size() < 32) region.push_back({false, x0, y0, x1 - x0, y1 - y0});
+    }
+    if (region.empty()) region.push_back({false, 0, 0, 1, 1});   // (never none of it: a bar there's no taking hold of)
+    char key[256];
+    vr::EVROverlayError keyError;
+    vr::VROverlay()->GetOverlayKey(s.bar, key, sizeof key, &keyError);
+    if (keyError != vr::VROverlayError_None) return;
+    // (the mask is in the bar's mouse units, which follow its size: PlaceChrome)
+    const double along = (upright ? bv : bu) * 1000, across = (upright ? bu : bv) * 1000;
+    const std::string message = overlayregion::Encode(key, region);
+    char scale[64];
+    std::snprintf(scale, sizeof scale, " %.0fx%.0f", along, across);
+    if (message + scale != s.barMaskPainted) {
+        std::vector<vr::VROverlayIntersectionMaskPrimitive_t> mask;
+        for (const auto &p : region) {
+            const auto image = overlayregion::TopLeft(p);
+            vr::VROverlayIntersectionMaskPrimitive_t m{};
+            m.m_nPrimitiveType = vr::OverlayIntersectionPrimitiveType_Rectangle;
+            m.m_Primitive.m_Rectangle = {float(image.x * along), float(image.y * across), float(image.w * along), float(image.h * across)};
+            mask.push_back(m);
+        }
+        const auto err = vr::VROverlay()->SetOverlayIntersectionMask(s.bar, mask.data(), uint32_t(mask.size()));
+        if (err != vr::VROverlayError_None) {
+            std::fprintf(stderr, "bar mask: %s\n", vr::VROverlay()->GetOverlayErrorNameFromEnum(err));
+            return;
+        }
+        const bool cut = !overlayregion::FullRectangle(region), was = !s.barRegion.empty() && !overlayregion::FullRectangle(s.barRegion);
+        if (cut != was)
+            std::printf("screen %d: its bar %s\n", ScreenIndexOf(s) + 1,
+                        cut ? "gives up the part of its hit area over another panel" : "has all of its hit area again");
+        s.barMaskPainted = message + scale, s.barRegion = region;
+    }
+    if (message != s.barRegionMessage || NowMs() - s.barAnnouncedMs > 2000) {   // (again every 2 s: the helper restarted, or lost it)
+        s.barRegionMessage = message, s.barAnnouncedMs = NowMs();
+        SendPointer(message);
+    }
+}
+
+bool OnBarRegion(const Screen &s, double x, double y) { return s.barRegion.empty() || overlayregion::Contains(s.barRegion, x, y); }
 
 bool LaserOnOther(const Screen &s, const Mat &p, const Mat &laser) {
     double u, v, own = 1e9;

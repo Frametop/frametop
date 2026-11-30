@@ -887,19 +887,35 @@ const overlayregion::Region &ResizeRegion(int sx, int sy) {
     }
     return regions[(sy < 0 ? 2 : 0) + (sx > 0 ? 1 : 0)];
 }
+// The sharp style's target at a corner, cut to the room the panels near it leave (bandclear.h): no further
+// past the side edge than that edge's room, nor past the top or bottom one than its room; with a panel off
+// the corner only, no further either way than the corner's. limX, limY: those two, the canvas at most.
+overlayregion::Region SharpTarget(const Screen &s, int sx, int sy, double *limX = nullptr, double *limY = nullptr) {
+    const double size = resizecorner::Canvas(g_resizeCorner);
+    double x = s.bandRoom.Edge(sx, 0), y = s.bandRoom.Edge(0, sy);
+    if (const double c = s.bandRoom.Corner(sx, sy); c < std::min(x, y)) x = y = c;
+    x = std::min(x, size), y = std::min(y, size);
+    if (limX) *limX = x;
+    if (limY) *limY = y;
+    return resizecorner::Within(ResizeRegion(sx, sy), size, sx, sy, x, y);
+}
 void PaintResizeMask(Screen &s) {
     if (s.handle == vr::k_ulOverlayHandleInvalid) return;
     if (s.sizeLocked) return QuietResizeHandle(s);   // (its size is locked: no handle to aim at, vrsizelock.cpp)
     const bool same = s.resizePaintedVersion == g_resizeVersion && s.resizePaintedX == s.cornerX && s.resizePaintedY == s.cornerY;
     overlayregion::Region region;
     const double arm = GlowArm(s), out = GlowOut(s), along = s.cornerX ? s.heightMetres() : s.metres;
+    const auto near = [](double a, double b) { return std::fabs(a - b) <= 0.04 * std::max(a, b); };
+    double limX = 0, limY = 0;
     if (g_resizeCorner.sharp) {
-        if (same) return;
-        region = ResizeRegion(s.cornerX, s.cornerY);
+        // (cut to the room the panels near it leave, again when that is 4% off; not from under a drag)
+        region = SharpTarget(s, s.cornerX, s.cornerY, &limX, &limY);
+        if (region.empty()) return s.drag == Drag::None ? QuietResizeHandle(s) : void();
+        if (same && (s.drag != Drag::None || (near(limX, s.resizePaintedLimX) && near(limY, s.resizePaintedLimY)))) return;
+        if (s.resizePaintedVersion == kResizeQuiet && s.controlsUp) PinShow(s.handle);   // (it was put away: back)
     } else {
         // The glow's hit area changes with the panel's size and distance: again when either is 4% off
         // (not while it's dragged: the drag has the laser already).
-        const auto near = [](double a, double b) { return std::fabs(a - b) <= 0.04 * std::max(a, b); };
         // (a panel beside that edge or corner leaves it no room: no handle to aim at there, till it's at another)
         // (not from under a drag: that has the laser already, and ends by the handle's own release)
         if (out < kNoBand) return s.drag == Drag::None ? QuietResizeHandle(s) : void();
@@ -943,6 +959,7 @@ void PaintResizeMask(Screen &s) {
     }
     s.resizePaintedVersion = g_resizeVersion, s.resizePaintedX = s.cornerX, s.resizePaintedY = s.cornerY;
     s.resizePaintedArm = arm, s.resizePaintedOut = out, s.resizePaintedAlong = along;
+    s.resizePaintedLimX = limX, s.resizePaintedLimY = limY;
 }
 // The bar row's line in from the panel's edge, on the edge the panel's bar is on, negative when the row
 // is past the edge: the panel's own choice, else the setting's (barside::In; barhit::Below's distance
@@ -1579,7 +1596,7 @@ void UpdateCorner(Screen &s, const Mat &p, const std::vector<Mat> &lasers) {
                     if (x < 0 && gluedLeft) continue;
                     const double du = u - x * W / 2, dv = v - y * H / 2;
                     const double dist = std::hypot(du, dv), canvas = HandleSize(s);
-                    const bool on = overlayregion::Contains(ResizeRegion(x, y), 0.5 + du / canvas, 0.5 + dv / canvas);
+                    const bool on = overlayregion::Contains(SharpTarget(s, x, y), 0.5 + du / canvas, 0.5 + dv / canvas);
                     // (on its tab: as close as it gets, the glow tab's outer part too, past LegacyZone)
                     const double close = on ? 1 : g_resizeCorner.sharp ? 0.8 * (1 - std::clamp(dist / zone, 0.0, 1.0))
                                                                     : resizecorner::LegacyCloseness(dist, s.grip, W, H);
@@ -1662,8 +1679,10 @@ void UpdateControls() {
                 spots.push_back(Mul(p, OnSurface(s, c.u, c.v, kBarLift)));
             }
             UpdateCorner(s, p, lasers);
+            UpdateBarClear(s);   // (its bar's hit area, less what lies over another panel)
             const double reach = std::max(s.grip * 1.5, s.chrome * 0.12);
             for (const Mat &d : lasers) {
+                if (LaserOnOther(s, p, d)) continue;   // (on another panel: that one's, it brings up no bar of this one's)
                 bool close = false;
                 for (const Mat &c : spots) {
                     const double r = RayDistance(d, c);
@@ -2897,6 +2916,7 @@ void UpdateCatcher() {
             vr::VROverlayIntersectionResults_t hit;
             if (o != vr::k_ulOverlayHandleInvalid && vr::VROverlay()->ComputeOverlayIntersection(o, &params, &hit)) {
                 if (o == s.handle && !overlayregion::Contains(s.resizeRegion, hit.vUVs.v[0], hit.vUVs.v[1])) continue;
+                if (o == s.bar && !OnBarRegion(s, hit.vUVs.v[0], hit.vUVs.v[1])) continue;   // (over another panel: that one's)
                 distance = std::max(0.05, double(hit.fDistance));
                 ShowCatcher(false);
                 return;
@@ -6333,6 +6353,7 @@ void ReturnChrome(Screen &s) {
     s.controls = 0, s.controlsUp = false;
     s.barBuzz.Leave(), s.resizeBuzz.Leave();
     s.resizeRegionMessage.clear();
+    s.barRegion.clear(), s.barRegionMessage.clear(), s.barMaskPainted.clear();
 }
 
 // Set k lent to the panel: its bar and corner, painted, sized and placed for it (shown by
@@ -6358,6 +6379,7 @@ void LendChrome(Screen &s, int k) {
     s.cornerLit = false;        // (UpdateCorner lights it again while resizing)
     s.barPaintedVersion = 0;    // (PaintBar)
     s.resizePaintedVersion = 0; // (PaintResizeMask, which tells the pointer helper its tab's shape)
+    s.barRegion.clear(), s.barRegionMessage.clear(), s.barMaskPainted.clear();   // (UpdateBarClear: this set's bar had another panel's)
     s.controls = 0, s.controlsUp = false;
     std::fill(std::begin(s.hover), std::end(s.hover), false);
     PlaceChrome(s);
@@ -7027,6 +7049,13 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         };
         // The bar: pressed, it moves (the wheel pushes and pulls meanwhile); a tap opens its menu (BarTap).
         while (PollOverlay(s.bar, &ev)) {
+            // (off its hit area, over another panel: UpdateBarClear. A laser's never comes; the 3D mouse's may)
+            if ((ev.eventType == vr::VREvent_MouseMove || ev.eventType == vr::VREvent_MouseButtonDown) && s.drag == Drag::None && s.barPressMs < 0 &&
+                !OnBarRegion(s, ev.data.mouse.x / (barhit::Width(s.chrome, g_barPaddingX) * 1000), ev.data.mouse.y / (barhit::Height(s.chrome, g_barPaddingY) * 1000))) {
+                if (s.hover[kBarPart]) s.hover[kBarPart] = false, ApplyAlpha(s);
+                s.barBuzz.Leave(int(ev.trackedDeviceIndex));
+                continue;
+            }
             if (ev.eventType == vr::VREvent_FocusLeave) s.barBuzz.Leave(int(ev.trackedDeviceIndex));
             if (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove || ev.eventType == vr::VREvent_MouseButtonDown) {
                 // (the same controller moving on: no pulse, and no device queries per mouse move)
@@ -7076,6 +7105,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             if (ev.eventType == vr::VREvent_MouseButtonDown && ev.data.mouse.button == vr::VRMouseButton_Left) {
                 if (g_press.device == ev.trackedDeviceIndex) ReleaseAway(BTN_LEFT, handle, data);   // (as the bar's)
                 StartDrag(s, Drag::Resize, ev.trackedDeviceIndex);
+                StartResizeBoth(s, ev.trackedDeviceIndex);   // (between two panels: the other one too)
             } else if (ev.eventType == vr::VREvent_MouseButtonUp) {
                 EndDragsBy(ev.trackedDeviceIndex);
                 ReleaseAwayBy(ev.trackedDeviceIndex, ev.data.mouse.button, handle, data);

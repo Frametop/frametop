@@ -1,5 +1,6 @@
 // Near hand input on Frametop's panels (see handinput.h).
 #include "handinput.h"
+#include "handclear.h"
 
 #include "handshape.h"
 #include "posemath.h"
@@ -1373,7 +1374,9 @@ void HandInput::BarPinch(int s, const Input &in, const std::vector<Panel> &panel
         const Hit b = Locate(P, h->contact);
         int x, y;
         double e;
-        if (GrabZone(P, b, kz, &x, &y, &e) == Zone::Bar && e <= 0 && std::fabs(b.d) < key) key = std::fabs(b.d), bestP = &P, sx = x, sy = y;
+        // (not where the bar lies over another panel: that one's, handclear.h)
+        if (GrabZone(P, b, kz, &x, &y, &e) == Zone::Bar && e <= 0 && std::fabs(b.d) < key && !OthersGround(panels, P, h->contact, kz.bandDepth))
+            key = std::fabs(b.d), bestP = &P, sx = x, sy = y;
     }
     if (!bestP) return;
     sd.barArmed = false;
@@ -1681,7 +1684,8 @@ void HandInput::PinchBegin(int s, const Input &in, const std::vector<Panel> &pan
         int x, y;
         double e;
         const Zone z = GrabZone(P, b, kz, &x, &y, &e);
-        if (e <= 0 && std::fabs(b.d) < key) key = std::fabs(b.d), bestP = &P, zone = z, sx = x, sy = y;
+        // (out past its edge on another panel's ground, it's that panel's: its content, or its half of the gap; handclear.h)
+        if (e <= 0 && std::fabs(b.d) < key && !OthersGround(panels, P, c, kz.bandDepth)) key = std::fabs(b.d), bestP = &P, zone = z, sx = x, sy = y;
     }
     if (bestP) {
         StartGrab(s, in, *bestP, zone, sx, sy, h, g.point, false);
@@ -2607,7 +2611,7 @@ void HandInput::Glows(const Input &in, const std::vector<Panel> &panels) {
         int sx, sy;
         double excess;
         const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-        if (excess > p_.glowReach) continue;
+        if (excess > p_.glowReach || OthersGround(panels, *P, h->contact, p_.bandDepth)) continue;   // (another panel's there: handclear.h)
         if (z == Zone::Bar) hovered_[P->index] |= 1u << int(Control::Bar);
         if (z == Zone::Tab) hovered_[P->index] |= 1u << int(Control::Tab);
         const double alpha = 0.35 + 0.55 * (1 - std::clamp(excess / p_.glowReach, 0.0, 1.0));
@@ -2670,7 +2674,7 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
             int sx, sy;
             double excess;
             const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-            if ((z == Zone::Corner || z == Zone::Tab) && excess <= 0) {
+            if ((z == Zone::Corner || z == Zone::Tab) && excess <= 0 && !OthersGround(panels, *P, h->contact, p_.bandDepth)) {
                 corner(sx, sy, strength(excess, p_.cornerReach), false);
                 continue;
             }
@@ -2695,7 +2699,7 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
         int sx, sy;
         double excess;
         const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-        if (excess > p_.glowReach) continue;
+        if (excess > p_.glowReach || OthersGround(panels, *P, h->contact, p_.bandDepth)) continue;
         if (z == Zone::Corner || z == Zone::Tab) {
             corner(sx, sy, strength(excess, p_.cornerReach), false);
         } else if (z == Zone::Edge || z == Zone::Title) {

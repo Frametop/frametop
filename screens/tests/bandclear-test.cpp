@@ -104,5 +104,51 @@ int main() {
     assert(resizecorner::GlowHit(W, H, arm, none, -W / 2 - 0.05, 0, &sx, &sy) && sx == -1 && sy == 0);
     assert(resizecorner::EdgeNear(W, H, none, -W / 2 + 0.002, 0, &sx, &sy) > 0 && sx == -1);
     std::cout << "ok band room: half the gap beside an edge, none across it, corners, a thin band over a panel behind, no hit on a neighbour\n";
+
+    // A bar past the bottom edge, 30 cm long and 5 cm deep from 1 cm under the panel; `keep`: its top 1 cm.
+    const bandclear::Rect bar{-0.15, 0.15, -H / 2 - 0.06, -H / 2 - 0.01}, keep{-0.15, 0.15, -H / 2 - 0.02, -H / 2 - 0.01};
+    const auto area = [](const std::vector<bandclear::Rect> &rs) {
+        double a = 0;
+        for (const auto &q : rs) a += (q.u1 - q.u0) * (q.v1 - q.v0);
+        return a;
+    };
+    const auto on = [](const std::vector<bandclear::Rect> &rs, double u, double v) {
+        for (const auto &q : rs)
+            if (u >= q.u0 && u <= q.u1 && v >= q.v0 && v <= q.v1) return true;
+        return false;
+    };
+    // nothing under it, or only a panel behind: all of it
+    assert(Near(area(bandclear::Uncovered(bar, {}, keep)), 0.3 * 0.05));
+    assert(bandclear::Uncovered(bar, {{-1, 1, -H / 2 - 0.6, -H / 2 - 0.04, true}}, keep).size() == 1);
+    // a panel 4 cm under this one: the bar keeps what is in the gap, the rest is that panel's
+    auto left = bandclear::Uncovered(bar, {{-1, 1, -H / 2 - 0.6, -H / 2 - 0.04, false}}, keep);
+    assert(on(left, 0, -H / 2 - 0.03) && !on(left, 0, -H / 2 - 0.045) && !on(left, 0.1, -H / 2 - 0.059));
+    // a panel right under this one (touching): the strip along the edge stays the bar's, no more
+    left = bandclear::Uncovered(bar, {{-1, 1, -H / 2 - 0.6, -H / 2, false}}, keep);
+    assert(on(left, 0, -H / 2 - 0.015) && !on(left, 0, -H / 2 - 0.03));
+    // one under its right end only: the left of it whole
+    left = bandclear::Uncovered(bar, {{0.05, 1, -H / 2 - 0.6, -H / 2 - 0.03, false}}, keep);
+    assert(on(left, -0.1, -H / 2 - 0.055) && !on(left, 0.1, -H / 2 - 0.055) && on(left, 0.1, -H / 2 - 0.025));
+
+    // past one edge, within its length
+    assert(Near(bandclear::PastEdge(W, H, W / 2 + 0.03, 0.1, &sx, &sy), 0.03) && sx == 1 && sy == 0);
+    assert(Near(bandclear::PastEdge(W, H, -0.2, -H / 2 - 0.02, &sx, &sy), 0.02) && sx == 0 && sy == -1);
+    assert(bandclear::PastEdge(W, H, 0.1, 0.1, &sx, &sy) < 0 && bandclear::PastEdge(W, H, W / 2 + 0.01, H / 2 + 0.01, &sx, &sy) < 0);
+
+    // The sharp style's target at the bottom right corner, a panel 4 cm to the right (2 cm of room): nothing
+    // of it further right than that, its stroke under the bottom edge as it was.
+    const resizecorner::Style style;
+    const double size = resizecorner::Canvas(style);
+    const auto whole = resizecorner::Target(style, 1, -1), cut = resizecorner::Within(whole, size, 1, -1, 0.02, size);
+    assert(!cut.empty() && cut.size() < whole.size());
+    for (double x = 0; x <= 1; x += 0.004)
+        for (double y = 0; y <= 1; y += 0.004) {
+            const bool w = overlayregion::Contains(whole, x, y), c = overlayregion::Contains(cut, x, y);
+            assert(!c || w);                                   // never more than the whole target
+            assert(!c || (x - 0.5) * size <= 0.02 + 1e-9);     // none past the room
+            if (w && x <= 0.5) assert(c);                      // what's under the panel's own span stays
+        }
+    assert(resizecorner::Within(whole, size, 1, -1, size, size).size() == whole.size());
+    std::cout << "ok kept clear: a bar's hit area less what lies over a panel, past one edge, the sharp target cut to the room\n";
     return 0;
 }

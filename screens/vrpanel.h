@@ -172,6 +172,11 @@ struct Screen {
     std::string resizeRegionMessage;
     resizecorner::HoverBuzz resizeBuzz;
     bandclear::Depths bandRoom;               // the room the panels near it leave its resize band (UpdateBandRoom)
+    std::vector<bandclear::Other> bandOthers; // ...and where those panels are on its surface (the bar's hit area: UpdateBarClear)
+    double resizePaintedLimX = 0, resizePaintedLimY = 0;   // (the sharp style's target, cut to that room: PaintResizeMask)
+    overlayregion::Region barRegion;          // the bar's hit area, less what lies over another panel (empty: all of it)
+    std::string barRegionMessage, barMaskPainted;   // ...as the pointer helper has it, and as the bar's mask has it
+    int64_t barAnnouncedMs = 0;
     const void *key = nullptr;    // the client buffer on it now, and its dmabuf (for cutouts)
     ft_dmabuf buf{};
     vr::SharedTextureHandle_t plain = 0;  // that buffer's SteamVR import
@@ -470,6 +475,16 @@ void QuietResizeHandle(Screen &s);   // a locked panel's resize handle: hidden, 
 // (Screen::bandRoom; bandclear.h), and whether a laser is on another panel than this one, at pose p.
 void UpdateBandRoom();
 bool LaserOnOther(const Screen &s, const Mat &p, const Mat &laser);
+// ...and the grab bar past its panel's edge gives up the part of its hit area that lies over another panel
+// (bandclear.h's Uncovered): the bar's mask, ft-screens' own tests (OnBarRegion) and the pointer helper's.
+void UpdateBarClear(Screen &s);
+bool OnBarRegion(const Screen &s, double x, double y);   // x, y: 0..1 on the bar's canvas, y up
+barside::Box BarBox(const Screen &s);   // the bar's rectangle on the panel's surface, its hit padding with it
+bandclear::Depths GlowDepths(const Screen &s);   // the glow style's band past each edge and corner, as deep as it is now
+bool HasGlued(int index);   // a panel is glued to this one (Steam's menu, to Steam's tile)
+// vrresizeboth.cpp: a resize by `dev` just started at a's edge, where its band and the next panel's would
+// lie over each other: that panel is resized along with it, by its facing edge.
+void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev);
 
 // ---------------------------------------------------------------- vrcurveradius.cpp's
 

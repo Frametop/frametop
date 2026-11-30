@@ -6660,6 +6660,7 @@ void FollowUniverse(const universefix::Switch &sw) {
     Mat j;
     std::memcpy(j.m, sw.jump.m, sizeof j.m);
     const bool dash = FollowDash(sw, from);
+    ArrangedFromFollows(sw, from);
     std::string moved, kept;
     for (auto &[i, s] : g_screens) {
         // One on its way is in the universe it's headed to in.
@@ -6729,6 +6730,7 @@ void ShiftRoom(const roomshift::Shift &by, char *reply, int size) {
     if (g_front.panel >= 0 && !g_front.homeFrom.unplaced) g_front.home = Mul(j, g_front.home), g_front.homeFrom = recentre::Moved(j, g_front.homeFrom);
     for (auto &[i, k] : g_parked)
         if (k.pinned == kNone && !k.from.unplaced) k.pose = Mul(j, k.pose), k.from = recentre::Moved(j, k.from);
+    ArrangedFromShifted(j);
     LayoutShifted();   // (Move All Windows meanwhile)
     g_shifted = roomshift::Then(g_shifted, by);
     if (moved) ArrangeDesktopSoon();   // KWin's outputs follow where the screens are now

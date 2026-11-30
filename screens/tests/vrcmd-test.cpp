@@ -43,6 +43,7 @@ int main() {
         {"carryturn 1.5 -2", CarryTurn}, {"carry 5", Carry}, {"up", Up},
         {"windowdrag meta move resize none", WindowDrag}, {"pulled 103 0.5 0.02 7", Pulled}, {"spin 30", Spin},
         {"shift 0.25 -1.5 30", Shift}, {"shift back", ShiftBack}, {"recentre 1 0.00", Recentre},
+        {"arrangedfrom", ArrangedFrom}, {"arrangedfrom 0.5000 1.6000 -0.2000 25.00", ArrangedFrom},
         {"anchor focused toggle", Anchor}, {"stay 2 on", Stay}, {"tile left", Tile}, {"tiles", Tiles},
         {"tiles set 1 tile 0 0 0 1 1 1 0", Tiles}, {"floatapp 5 org.kde.dolphin", FloatApp},
         {"barside 2 left", BarSide}, {"barside 2 menu", BarSide}, {"curveset 1 1.5", CurveSet}, {"curveset 1 0", CurveSet},
@@ -126,6 +127,17 @@ int main() {
         refused &= Parse(bad, c) == Shift && !ShiftOk(c);
     check("a shift too far, more than a turn, or of no number is refused", refused);
     check("...and one at the limits is taken", Parse("shift 5000 -5000 -360", c) == Shift && ShiftOk(c));
+    c = {};
+    check("arrangedfrom 0.5 1.6 -0.2 25: told, a head's place and yaw", Parse("arrangedfrom 0.5 1.6 -0.2 25", c) == ArrangedFrom && c.got == 4 &&
+          near(c.x, 0.5) && near(c.y, 1.6) && near(c.z, -0.2) && near(c.yaw, 25) && ArrangedFromOk(c) && GroupOf(ArrangedFrom) == SpinGroup);
+    check("arrangedfrom alone asks, whatever the last command scanned", Parse("arrangedfrom", c) == ArrangedFrom && c.got == 0);
+    check("arrangedfrom takes its four numbers or none", V("arrangedfrom 1 2 3") == Unknown && V("arrangedfrom 1 2 3 4 5") == Unknown &&
+          V("arrangedfromx") == Unknown && V("arrangedfrom a b c d") == Unknown);
+    refused = true;
+    for (const char *bad : {"arrangedfrom nan 1.6 0 0", "arrangedfrom 0 inf 0 0", "arrangedfrom 0 1.6 nan 0", "arrangedfrom 0 1.6 0 nan",
+                            "arrangedfrom 0 5001 0 0", "arrangedfrom 0 1.6 0 361"})
+        refused &= Parse(bad, c) == ArrangedFrom && !ArrangedFromOk(c);
+    check("...and none that's no place in a room or more than a turn", refused);
     check("steamvrmode with too few numbers is no steamvr list", V("steamvrmode 1 2") == Unknown);
     check("handsetting needs both words (and is no \"hands\" either)", V("handsetting KEY") == Unknown);
     check("hands needs three", V("hands hand controller") == Unknown);

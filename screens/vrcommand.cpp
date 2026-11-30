@@ -232,7 +232,6 @@ static void ReadoutCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd
         return;
     }
     case vrcmd::Universe: {
-        // ft-layout doesn't save where the screens are from the head while this says temporary
         const uint64_t u = ReadUniverse();
         std::snprintf(reply, size, "ok %llu %s", (unsigned long long)u, universefix::KindName(UniverseKind(u)));
         return;
@@ -441,6 +440,9 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   reach         -> "ok lx ly lz rx ry rz"   where the left and the right hand controller are
 //                    (metres, as head); an error while either isn't tracked or a game runs
 //   universe      -> "ok <id> room|temporary|unknown"   SteamVR's universe now (universefix.h)
+//   arrangedfrom [<x> <y> <z> <degrees>] -> "ok x y z yaw"   where the screens were last arranged from, as
+//                    head says a pose: told by ft-layout, which saves an arrangement relative to it, and
+//                    carried with the room's panels since (vrarrangedfrom.cpp)
 //   visibility always|dashboard|gesture|toggle
 //   wrist <degrees>           a pinned screen shows while you see its front within this
 //   gesture <left|right> <degrees>   the gesture mode: look within this of that controller
@@ -531,6 +533,7 @@ void ft_vr_command(const char *cmd, char *reply, int size) {
     case vrcmd::TileGroup: return TileCommand(verb, parsed, cmd, reply, size);
     case vrcmd::SpinGroup:
         if (verb == vrcmd::Recentre) return RecentreCommand(parsed, reply, size);
+        if (verb == vrcmd::ArrangedFrom) return ArrangedFromCommand(parsed, reply, size);
         if (verb != vrcmd::Spin) return ShiftCommand(verb, parsed, reply, size);
         SpinCommand(cmd + 5, reply, size);
         return;

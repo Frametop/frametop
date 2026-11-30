@@ -204,8 +204,8 @@ class Preview(unittest.TestCase):
         layout = self.layout()
         self.m.save_layout(layout)
         screen = self.world(anchor, (0.0, 0.2, -1.5), (0.0, 0.0))
-        replies = {"universe": "ok 7619347082598966940 room",
-                   "head": "ok %.4f %.4f %.4f %.2f" % (*anchor[0], anchor[1]), "get 1": self.get_reply(*screen, 2.0, 1.125)}
+        replies = {"arrangedfrom": "ok %.4f %.4f %.4f %.2f" % (*anchor[0], anchor[1]), "head": "ok -1 1.1 2 140",
+                   "get 1": self.get_reply(*screen, 2.0, 1.125)}
         self.m.screens_socket = lambda: type("Sock", (), {"ask": staticmethod(replies.get)})()
         self.m.capture_screens()
         self.assertEqual(self.m.stored_anchor(), anchor)

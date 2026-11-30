@@ -34,6 +34,10 @@
 namespace palmmenu {
 class PalmMenu;
 }
+namespace universefix {   // (universefix.h)
+struct Switch;
+enum class Kind;
+}
 
 namespace ftvr {
 
@@ -514,6 +518,12 @@ uint64_t UniverseNow();
 // ---------------------------------------------------------------- vrrecentre.cpp's
 
 void RecentreCommand(const vrcmd::Cmd &c, char *reply, int size);
+
+// ---------------------------------------------------------------- vrarrangedfrom.cpp's
+
+void ArrangedFromCommand(const vrcmd::Cmd &c, char *reply, int size);
+void ArrangedFromShifted(const Mat &by);   // the room was shifted on your floor (ShiftRoom)
+void ArrangedFromFollows(const universefix::Switch &sw, universefix::Kind from);   // a universe change
 
 // ---------------------------------------------------------------- vrbarhold.cpp's
 

@@ -21,7 +21,7 @@ enum Verb {
     SteamvrList, Typing, CalPanel, Ray, Turn, HandInput, PalmMenu, GrabThat, Cutouts, Wallpaper,
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
     WindowDrag, Pulled,
-    Spin, Shift, ShiftBack, Recentre,
+    Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
     Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
 };
@@ -33,7 +33,7 @@ struct Cmd {
     double x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, w = 0;
     char word[16] = {}, hand[16] = {};
     float r[12] = {};
-    int got = 0;                          // pin: how many it scanned (2, or 14 with a pose)
+    int got = 0;                          // pin: how many it scanned (2, or 14 with a pose); arrangedfrom: 4 told, 0 asked
     unsigned pad = 0, app = 0, mine = 0, steamTheater = 0, gameTheater = 0;  // steamvrmode (mine: read by nobody now; the fourth and fifth: optional, 0)
     char key[48] = {};                    // handsetting
     double m = 0;                         // spindistance
@@ -77,7 +77,7 @@ inline Group GroupOf(Verb v) {
     case Float: case Hold: case Unfloat: case Sub: case Minimized: case Moving: case Torn: case CarryToggle:
     case CarryTake: case CarryTurn: case Carry: case Up: case WindowDrag: case Pulled:
         return FloatGroup;
-    case Spin: case Shift: case ShiftBack: case Recentre:
+    case Spin: case Shift: case ShiftBack: case Recentre: case ArrangedFrom:
         return SpinGroup;
     case Anchor: case Stay: case Tile: case Tiles: case FloatApp:
         return TileGroup;
@@ -108,6 +108,9 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     // "recentre", or "recentre N DEGREES": the screen the rest go by, and where the layout has it round you
     if (std::strcmp(cmd, "recentre") == 0) return c.n = 0, c.yaw = 0, Recentre;
     if (char more; std::sscanf(cmd, "recentre %d %lf %c", &c.n, &c.yaw, &more) == 2 && c.n > 0 && std::fabs(c.yaw) <= 360) return Recentre;
+    // "arrangedfrom": where the screens were last arranged from; with X Y Z DEGREES, told (vrarrangedfrom.cpp)
+    if (std::strcmp(cmd, "arrangedfrom") == 0) return c.got = 0, ArrangedFrom;
+    if (char more; std::sscanf(cmd, "arrangedfrom %lf %lf %lf %lf %c", &c.x, &c.y, &c.z, &c.yaw, &more) == 4) return c.got = 4, ArrangedFrom;
     if (std::strncmp(cmd, "head", 4) == 0) return Head;
     if (std::strcmp(cmd, "reach") == 0) return Reach;
     if (std::sscanf(cmd, "visibility %15s", c.word) == 1) return Visibility;
@@ -190,5 +193,7 @@ inline Verb Parse(const char *cmd, Cmd &c) {
 // millimetre at, degrees within a turn, and numbers at all.
 constexpr double kShiftFurthest = 5000;
 inline bool ShiftOk(const Cmd &c) { return std::fabs(c.x) <= kShiftFurthest && std::fabs(c.z) <= kShiftFurthest && std::fabs(c.yaw) <= 360; }
+// ... and an "arrangedfrom" it is told: a head's place and yaw, the same way.
+inline bool ArrangedFromOk(const Cmd &c) { return ShiftOk(c) && std::fabs(c.y) <= kShiftFurthest; }
 
 }  // namespace vrcmd

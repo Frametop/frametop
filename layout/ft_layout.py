@@ -86,7 +86,9 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      where you have it among the others; Keep in View ends;
                                      apps and streams stay.
                                      apply or use NAME puts each panel back in its layout.
-  ft-layout capture                  save the current arrangement as the custom layout
+  ft-layout capture                  save the current arrangement as the custom layout: each
+                                     screen as it sits round where your head was at the last
+                                     apply, use or reset (SteamVR needs no room for it)
   ft-layout save NAME                save it as a named layout too, and use that; with the
                                      desktop's apps and hidden screens, as a profile
   ft-layout use NAME                 switch to a named layout, arrange the screens in it, and
@@ -498,6 +500,14 @@ def save_anchor(eye, heading):
         log(f"couldn't save where the screens were arranged from: {e}")
 
 
+def arranged_from(sock, eye, heading):
+    """The screens were arranged round the head just now: ft-screens keeps where (a save is
+    relative to it, ft_arrangedfrom), and the preview gets its copy."""
+    import ft_arrangedfrom
+    ft_arrangedfrom.tell(sock, eye, heading)
+    save_anchor(eye, heading)
+
+
 def stored_anchor():
     try:
         with open(ANCHOR_PATH) as f:
@@ -808,7 +818,7 @@ def apply_screens(wait=0):
         sock.ask("vrkeyboard close")  # the keyboard, if open, goes too: a reset starts over
     except RuntimeError:
         pass  # an older ft-screens
-    save_anchor(eye, heading)
+    arranged_from(sock, eye, heading)
     if count:
         log(f"arranged {count} screen(s)")
     return results
@@ -913,34 +923,20 @@ def recenter_screens():
         except RuntimeError:
             pass  # an older ft-screens
         if moved:
-            save_anchor(eye, heading)
+            arranged_from(sock, eye, heading)
         log(f"recentered {moved} panel(s); app windows and streams unchanged")
         return moved
     finally:
         sock.close()
 
 
-def check_room(sock):
-    """Refuse while SteamVR has lost the room: in a temporary universe, the screens
-    placed in the room aren't where they are from the head, so a layout saved from the head
-    would put them somewhere else."""
-    try:
-        f = sock.ask("universe").split()
-    except NoAnswer:
-        raise
-    except RuntimeError:
-        return  # an older ft-screens
-    if len(f) > 2 and f[2] == "temporary":
-        raise RuntimeError("SteamVR has lost the room for now (a temporary tracking universe), so the "
-                           "arrangement wasn't saved: try again once tracking has found the room")
-
-
 def capture_screens():
+    """Where the screens and the remote displays are, into the layout: relative to where they
+    were last arranged from (ft_arrangedfrom), so in a room or in a temporary universe alike."""
+    import ft_arrangedfrom
     layout = load_layout()
     sock = screens_socket()
-    check_room(sock)
-    f = sock.ask("head").split()
-    eye, heading = tuple(map(float, f[1:4])), float(f[4])
+    eye, heading = ft_arrangedfrom.saved_from(sock)
     screens = []
     for i in range(screen_count(layout)):
         g = parse_get(sock.ask(f"get {i + 1}"))
@@ -956,7 +952,7 @@ def capture_screens():
     layout["mode"] = "custom"
     capture_remotes(sock, layout, eye, heading)
     save_layout(layout)
-    save_anchor(eye, heading)  # what they're relative to now
+    save_anchor(eye, heading)  # (the preview's copy: where that is in the room now)
     return screens
 
 

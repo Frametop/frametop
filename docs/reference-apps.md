@@ -87,7 +87,7 @@ layout/ft-layout hide N|all # hide a screen on its own, whatever the visibility 
 display-settings/install.sh # Reset Screen Layout and Hide/Show Screens, and the Meta+Shift+R shortcut
 ```
 
-The layout is stored relative to your head when it's applied. `/run/user/<uid>/frametop-layout.log`, in the host's runtime directory (not the nested desktop's `/run/user/<uid>/frametop`), has the run from the last desktop start and ft-screens' layout runs after it.
+The layout is stored relative to your head when it's applied: a save takes each screen's place from where your head was when the screens were last arranged or reset, not from where it is as you save, and works whether or not SteamVR has a room ([design.md](design.md#when-steamvr-loses-the-room)). `/run/user/<uid>/frametop-layout.log`, in the host's runtime directory (not the nested desktop's `/run/user/<uid>/frametop`), has the run from the last desktop start and ft-screens' layout runs after it.
 
 ## Remote displays
 

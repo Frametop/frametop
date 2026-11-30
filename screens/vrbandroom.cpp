@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,9 @@ Mat Ray(const double from[3], const double to[3], double *length) {
 }
 
 // Panel o on s's surface, as bandclear.h's Others (bandfootprint.h has the rule): along the head's lines.
-void AddFootprint(Screen &s, const Mat &p, const Screen &o, const double eye[3]) {
+// `depth`: how much farther o is than s where they meet (NaN: not known), for UpdateBandRoom's `behind`.
+void AddFootprint(Screen &s, const Mat &p, const Screen &o, const double eye[3], double *depth) {
+    *depth = std::nan("");
     Mat op;
     if (!ScreenPose(o, &op)) return;
     // (o's point cu, cv along the head's line onto s's surface)
@@ -55,9 +58,12 @@ void AddFootprint(Screen &s, const Mat &p, const Screen &o, const double eye[3])
     };
     // (out as far as anything of s's reaches past its edges: its band, its bar)
     const double reach = std::max(1.0, 10 * s.grip);
-    bandclear::Footprint(o.metres / 2, o.heightMetres() / 2, s.metres, s.heightMetres(), reach,
-                         o.sizeLocked,   // (Lock Size: it has no handle, so the gap to it is all this one's)
-                         onto, deeper, &s.bandOthers);
+    // (a curved one's edges, or any edge on a curved surface, aren't straight there: points along each)
+    const int segments = s.curve > 0 || o.curve > 0 ? 4 : 1;
+    // (Lock Size, or glued to another as Steam's menu is: it has no handle, so the gap to it is all this one's)
+    const bool bandless = o.sizeLocked || o.glueTo >= 0;
+    bandclear::Footprint(o.metres / 2, o.heightMetres() / 2, s.metres, s.heightMetres(), reach, segments, bandless,
+                         onto, deeper, depth, &s.bandOthers);
 }
 
 }  // namespace
@@ -67,15 +73,30 @@ void UpdateBandRoom() {
     // (the head's pose lost a moment: the bands as they were, not every one back over its neighbours)
     if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
     const double eye[3] = {head.m[0][3], head.m[1][3], head.m[2][3]};
+    // (i, j): how much farther j is than i where they meet, from i, and which of i's Others are j's
+    std::map<std::pair<int, int>, double> depth;
+    std::map<std::pair<int, int>, std::pair<size_t, size_t>> pieces;
     for (auto &[i, s] : g_screens) {
         s.bandRoom = {};
         s.bandOthers.clear();
         Mat p;
         if (!s.visible || !ScreenPose(s, &p)) continue;
-        for (const auto &[j, o] : g_screens)
-            if (j != i && o.visible) AddFootprint(s, p, o, eye);
-        s.bandRoom = bandclear::Room(s.metres, s.heightMetres(), s.bandOthers, kThinGrips * s.grip);
+        for (const auto &[j, o] : g_screens) {
+            if (j == i || !o.visible) continue;
+            const size_t from = s.bandOthers.size();
+            AddFootprint(s, p, o, eye, &depth[{i, j}]);
+            pieces[{i, j}] = {from, s.bandOthers.size()};
+        }
     }
+    // (behind as the two judge it together: never both behind the other, each with a band over it)
+    for (const auto &[ij, range] : pieces) {
+        const auto back = depth.find({ij.second, ij.first});
+        const bool behind = bandclear::Behind(depth[ij], back == depth.end() ? std::nan("") : back->second);
+        auto &others = g_screens[ij.first].bandOthers;
+        for (size_t k = range.first; k < range.second; ++k) others[k].behind = behind;
+    }
+    for (auto &[i, s] : g_screens)
+        if (s.visible) s.bandRoom = bandclear::Room(s.metres, s.heightMetres(), s.bandOthers, kThinGrips * s.grip);
 }
 
 // The bar past its panel's edge hangs over the gap to the next panel, and over that panel's edge when the
@@ -111,12 +132,19 @@ void UpdateBarClear(Screen &s) {
         if (x1 > x0 && y1 > y0 && region.size() < 32) region.push_back({false, x0, y0, x1 - x0, y1 - y0});
     }
     if (region.empty()) region.push_back({false, 0, 0, 1, 1});   // (never none of it: a bar there's no taking hold of)
+    // (the mask is in the bar's mouse units, which follow its size: PlaceChrome)
+    const double along = std::round((upright ? bv : bu) * 1000), across = std::round((upright ? bu : bv) * 1000);
+    // (as it was painted and told, and not due again: nothing to ask SteamVR or the helper this tick)
+    const auto same = [](const overlayregion::Primitive &a, const overlayregion::Primitive &b) {
+        return a.circle == b.circle && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+    };
+    if (!s.barMaskPainted.empty() && !s.barRegionMessage.empty() && along == s.barMaskAlong && across == s.barMaskAcross &&
+        std::equal(region.begin(), region.end(), s.barRegion.begin(), s.barRegion.end(), same) && NowMs() - s.barAnnouncedMs <= 2000)
+        return;
     char key[256];
     vr::EVROverlayError keyError;
     vr::VROverlay()->GetOverlayKey(s.bar, key, sizeof key, &keyError);
     if (keyError != vr::VROverlayError_None) return;
-    // (the mask is in the bar's mouse units, which follow its size: PlaceChrome)
-    const double along = (upright ? bv : bu) * 1000, across = (upright ? bu : bv) * 1000;
     const std::string message = overlayregion::Encode(key, region);
     char scale[64];
     std::snprintf(scale, sizeof scale, " %.0fx%.0f", along, across);
@@ -138,7 +166,7 @@ void UpdateBarClear(Screen &s) {
         if (cut != was)
             std::printf("screen %d: its bar %s\n", ScreenIndexOf(s) + 1,
                         cut ? "gives up the part of its hit area over another panel" : "has all of its hit area again");
-        s.barMaskPainted = message + scale, s.barRegion = region;
+        s.barMaskPainted = message + scale, s.barRegion = region, s.barMaskAlong = along, s.barMaskAcross = across;
     }
     if (message != s.barRegionMessage || NowMs() - s.barAnnouncedMs > 2000) {   // (again every 2 s: the helper restarted, or lost it)
         s.barRegionMessage = message, s.barAnnouncedMs = NowMs();

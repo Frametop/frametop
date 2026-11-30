@@ -893,7 +893,7 @@ const overlayregion::Region &ResizeRegion(int sx, int sy) {
 overlayregion::Region SharpTarget(const Screen &s, int sx, int sy, double *limX = nullptr, double *limY = nullptr) {
     const double size = resizecorner::Canvas(g_resizeCorner);
     double x = s.bandRoom.Edge(sx, 0), y = s.bandRoom.Edge(0, sy);
-    if (const double c = s.bandRoom.Corner(sx, sy); c < std::min(x, y)) x = y = c;
+    x = std::min(x, s.bandRoom.Off(sx, sy)), y = std::min(y, s.bandRoom.Off(sx, sy));
     x = std::min(x, size), y = std::min(y, size);
     if (limX) *limX = x;
     if (limY) *limY = y;
@@ -908,6 +908,8 @@ void PaintResizeMask(Screen &s) {
     const auto near = [](double a, double b) { return std::fabs(a - b) <= 0.04 * std::max(a, b); };
     double limX = 0, limY = 0;
     if (g_resizeCorner.sharp) {
+        // (at an edge still, from the glow style just switched off: none till UpdateCorner has it at a corner)
+        if (!s.cornerX || !s.cornerY) return s.drag == Drag::None ? QuietResizeHandle(s) : void();
         // (cut to the room the panels near it leave, again when that is 4% off; not from under a drag)
         region = SharpTarget(s, s.cornerX, s.cornerY, &limX, &limY);
         if (region.empty()) return s.drag == Drag::None ? QuietResizeHandle(s) : void();
@@ -2227,8 +2229,10 @@ void RememberPlace(int i, Screen &s);       // (how far out a sent-away panel go
 void EndDragsBy(vr::TrackedDeviceIndex_t dev) {
     for (auto &[index, s] : g_screens)
         if (s.barPressMs >= 0 && s.barPressDevice == dev) s.barPressMs = -1;   // (let go before the hold: no move)
+    HoldTiles();   // (a both-resize lets two tiles go: TileResized)
     for (auto &[index, s] : g_screens)
         if (s.drag != Drag::None && s.dragDevice == dev) FinishDrag(s, index), ForgetIfPlacedFar(index, s);
+    ReleaseTiles();
 }
 
 // Only the bar's carries by `dev` let go where they are: a carry_toggle carry by the same laser stays
@@ -6388,6 +6392,7 @@ void LendChrome(Screen &s, int k) {
     s.controls = 0, s.controlsUp = false;
     std::fill(std::begin(s.hover), std::end(s.hover), false);
     PlaceChrome(s);
+    UpdateBarClear(s);   // (its mask now, not a tick on with the set's last panel's)
     ApplyAlpha(s);
 }
 

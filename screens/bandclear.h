@@ -22,14 +22,31 @@ constexpr double kFree = 1e9;   // no panel near: as deep as the band likes
 // Two surfaces within this of each other along a line from the head (or a laser) are level: neither is
 // behind the other (vrbandroom.cpp, vrresizeboth.cpp).
 constexpr double kLevel = 0.03;
+// A neighbour beside no more than this of an edge, at its end, gives way to that corner, not the edge:
+// two panels a hair over each other at a corner took a whole edge's band (council, 2026-11-30).
+constexpr double kSliver = 0.02;
+
+// Whether the other panel is behind this one: `mine`, how much farther it is than this one where they
+// meet seen from this one, and `theirs`, the same seen from it (NaN: not known). The two are judged at
+// different spots, so two panels turned across each other could each have been behind the other, each
+// with a band over the other: as one, they never are.
+inline bool Behind(double mine, double theirs) {
+    double sum = 0;
+    int n = 0;
+    if (!std::isnan(mine)) sum += mine, ++n;
+    if (!std::isnan(theirs)) sum -= theirs, ++n;
+    return n > 0 && sum / n > kLevel;
+}
 
 // A depth past each edge and each corner. Index 0 is the left or the bottom, 1 the right or the top.
 struct Depths {
     double side[2][2] = {{kFree, kFree}, {kFree, kFree}};     // [0]: left, right; [1]: bottom, top
     double corner[2][2] = {{kFree, kFree}, {kFree, kFree}};   // [left, right][bottom, top]
+    double off[2][2] = {{kFree, kFree}, {kFree, kFree}};      // ...of that, what a panel off the corner leaves
     // (sx, sy as the resize handle's: -1, 0 or 1 each way; an edge has one of them 0)
     double Edge(int sx, int sy) const { return sx ? side[0][sx > 0] : side[1][sy > 0]; }
     double Corner(int sx, int sy) const { return corner[sx > 0][sy > 0]; }
+    double Off(int sx, int sy) const { return off[sx > 0][sy > 0]; }
     double At(int sx, int sy) const { return sx && sy ? Corner(sx, sy) : Edge(sx, sy); }
     double Deepest() const {
         double d = 0;
@@ -54,7 +71,7 @@ inline Depths Capped(const Depths &room, double edge, double corner) {
 }
 
 // Another panel's rectangle on this one's surface. `behind`: this panel is in front of it. `bandless`: it
-// has no resize band of its own (its size is locked), so a gap to it is all this panel's.
+// has no resize band of its own (its size is locked, or it is glued to another), so a gap to it is all this panel's.
 struct Other {
     double u0, u1, v0, v1;
     bool behind;
@@ -64,7 +81,8 @@ struct Other {
 // The room past each edge and corner of a panel W by H. A panel beside an edge (it shares some of the
 // edge's length) leaves half the gap to it (all of it when it has no band), none when it lies across the edge; one off a corner only
 // (past both of its edges) leaves that corner half the larger of its two gaps, which keeps the corner's
-// L off it. A corner has no more room than its two edges. Over a panel behind: `thin` at least.
+// L off it. A corner has no more room than its two edges. Over a panel behind: `thin` at least. One beside
+// no more than kSliver of an edge, at its end, leaves that room to the corner there instead of the edge.
 inline Depths Room(double W, double H, const std::vector<Other> &others, double thin) {
     Depths r;
     const double lo[2] = {-W / 2, -H / 2}, hi[2] = {W / 2, H / 2};
@@ -82,13 +100,25 @@ inline Depths Room(double W, double H, const std::vector<Other> &others, double 
             return o.behind ? std::max(share, thin) : share;
         };
         for (int a = 0; a < 2; ++a)
-            for (int e = 0; e < 2; ++e)
-                if (gap[a][e] >= 0 && across[1 - a]) r.side[a][e] = std::min(r.side[a][e], room(gap[a][e]));
+            for (int e = 0; e < 2; ++e) {
+                if (gap[a][e] < 0 || !across[1 - a]) continue;
+                const int b = 1 - a;
+                const double from = std::max(o0[b], lo[b]), to = std::min(o1[b], hi[b]);   // the part of the edge it's beside
+                const int end = to - from >= kSliver ? -1 : to >= hi[b] - kSliver ? 1 : from <= lo[b] + kSliver ? 0 : -1;
+                if (end < 0) {
+                    r.side[a][e] = std::min(r.side[a][e], room(gap[a][e]));
+                    continue;
+                }
+                double &c = a == 0 ? r.corner[e][end] : r.corner[end][e], &f = a == 0 ? r.off[e][end] : r.off[end][e];
+                c = std::min(c, room(gap[a][e])), f = std::min(f, room(gap[a][e]));
+            }
         if (across[0] || across[1]) continue;
         for (int x = 0; x < 2; ++x)
             for (int y = 0; y < 2; ++y)
-                if (gap[0][x] >= 0 && gap[1][y] >= 0)
-                    r.corner[x][y] = std::min(r.corner[x][y], room(std::max(gap[0][x], gap[1][y])));
+                if (gap[0][x] >= 0 && gap[1][y] >= 0) {
+                    const double g = room(std::max(gap[0][x], gap[1][y]));
+                    r.corner[x][y] = std::min(r.corner[x][y], g), r.off[x][y] = std::min(r.off[x][y], g);
+                }
     }
     for (int x = 0; x < 2; ++x)
         for (int y = 0; y < 2; ++y) r.corner[x][y] = std::min({r.corner[x][y], r.side[0][x], r.side[1][y]});
@@ -141,9 +171,11 @@ inline double PastEdge(double W, double H, double u, double v, int *sx, int *sy)
 // other's edge (`ab`, from a's centre to b's), and each edge runs the way the other does (little of each
 // one's outward along the other's run, `alongA` and `alongB`: unit directions). Panels turned toward the
 // head, an arc's, face each other however far round they are; comparing the two edges' directions refused
-// them past 45 degrees. Either way round the same: a's top edge and a turned b's left edge never pair.
+// them past 45 degrees. Either way round the same: a's top edge and a turned b's left edge never pair, nor
+// do two edges that run across each other (b tipped back 80 degrees beside a: their runs 80 degrees apart).
 inline bool Facing(const double outA[3], const double alongA[3], const double outB[3], const double alongB[3], const double ab[3]) {
     const auto dot = [](const double x[3], const double y[3]) { return x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; };
-    return dot(outA, ab) > 0 && dot(outB, ab) < 0 && std::fabs(dot(outB, alongA)) < 0.5 && std::fabs(dot(outA, alongB)) < 0.5;
+    return dot(outA, ab) > 0 && dot(outB, ab) < 0 && std::fabs(dot(outB, alongA)) < 0.5 && std::fabs(dot(outA, alongB)) < 0.5 &&
+           std::fabs(dot(alongA, alongB)) > 0.5;
 }
 }  // namespace bandclear

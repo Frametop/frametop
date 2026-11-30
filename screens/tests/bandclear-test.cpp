@@ -27,8 +27,9 @@ bool Meet(const Flat &f, const double dir[3], double *u, double *v, double *t) {
     for (int i = 0; i < 3; ++i) *u += (dir[i] * *t - f.c[i]) * f.x[i], *v += (dir[i] * *t - f.c[i]) * f.y[i];
     return true;
 }
-// o's footprint on s, seen from a head at the origin, and the room it leaves s's band (1 cm thin).
-bandclear::Depths Seen(const Flat &s, const Flat &o, bool *behind = nullptr) {
+// o's footprint on s, seen from a head at the origin (its pieces not yet behind or not), and how much
+// farther o is than s where they meet (NaN: not known).
+std::vector<bandclear::Other> Pieces(const Flat &s, const Flat &o, double *depth) {
     const auto onto = [&](double cu, double cv, double *u, double *v) {
         double p[3], t;
         for (int i = 0; i < 3; ++i) p[i] = o.c[i] + cu * o.x[i] + cv * o.y[i];
@@ -42,8 +43,17 @@ bandclear::Depths Seen(const Flat &s, const Flat &o, bool *behind = nullptr) {
         return true;
     };
     std::vector<bandclear::Other> others;
-    bandclear::Footprint(o.w, o.h, 2 * s.w, 2 * s.h, 1.0, false, onto, deeper, &others);
-    if (behind) *behind = !others.empty() && others[0].behind;
+    bandclear::Footprint(o.w, o.h, 2 * s.w, 2 * s.h, 1.0, 1, false, onto, deeper, depth, &others);
+    return others;
+}
+// ...and the room it leaves s's band (1 cm thin), behind as the two judge it together (vrbandroom.cpp).
+bandclear::Depths Seen(const Flat &s, const Flat &o, bool *behind = nullptr) {
+    double mine, theirs;
+    std::vector<bandclear::Other> others = Pieces(s, o, &mine);
+    Pieces(o, s, &theirs);
+    const bool b = bandclear::Behind(mine, theirs);
+    for (auto &q : others) q.behind = b;
+    if (behind) *behind = !others.empty() && b;
     return bandclear::Room(2 * s.w, 2 * s.h, others, 0.01);
 }
 }  // namespace
@@ -194,6 +204,24 @@ int main() {
             if (w && x <= 0.5) assert(c);                      // what's under the panel's own span stays
         }
     assert(resizecorner::Within(whole, size, 1, -1, size, size).size() == whole.size());
+    // A neighbour beside only the last centimetre of the right edge, at its top (the two a hair over each
+    // other at the corner): the top right corner gives way, as for one off the corner, the edge keeps its band.
+    {
+        const auto sl = bandclear::Room(W, H, {{W / 2 + 0.04, W / 2 + 0.6, H / 2 - 0.01, H / 2 + 0.4, false}}, thin);
+        assert(sl.Edge(1, 0) == kFree && Near(sl.Corner(1, 1), 0.02) && Near(sl.Off(1, 1), 0.02));
+        assert(sl.Corner(1, -1) == kFree && sl.Edge(0, 1) == kFree);
+        // ...one beside more of it limits the edge, and Off (the sharp corner's, with no panel off the corner) doesn't
+        const auto more = bandclear::Room(W, H, {{W / 2 + 0.04, W / 2 + 0.6, H / 2 - 0.05, H / 2 + 0.4, false}}, thin);
+        assert(Near(more.Edge(1, 0), 0.02) && Near(more.Corner(1, 1), 0.02) && more.Off(1, 1) == kFree);
+    }
+    // Behind as two panels judge it together: never each behind the other, whatever each saw on its own.
+    for (int k = 0; k < 2000; ++k) {
+        const double a = std::sin(k * 1.7) * 0.3, b = std::cos(k * 2.3) * 0.3;
+        const double na = k % 5 == 0 ? std::nan("") : a, nb = k % 7 == 0 ? std::nan("") : b;
+        assert(!(bandclear::Behind(na, nb) && bandclear::Behind(nb, na)));
+    }
+    assert(bandclear::Behind(0.1, -0.1) && !bandclear::Behind(-0.1, 0.1) && !bandclear::Behind(std::nan(""), std::nan("")));
+    assert(!bandclear::Behind(0.2, 0.15));   // (each saw the other farther: turned across each other, level as one)
     std::cout << "ok kept clear: a bar's hit area less what lies over a panel, past one edge, the sharp target cut to the room\n";
 
     // Which edges face for a grab between two (vrresizeboth.cpp). Two panels on an arc round the head
@@ -227,6 +255,13 @@ int main() {
         const double leftB[3] = {-xb[0], -xb[1], -xb[2]}, ab[3] = {0.3, 1, 0.1}, ba[3] = {-0.3, -1, -0.1};
         assert(!bandclear::Facing(up, xa, leftB, up, ab));
         assert(!bandclear::Facing(leftB, up, up, xa, ba));
+    }
+    {
+        // b beside a's right edge but tipped back 90 degrees: its left edge runs away from the head, a's runs
+        // up. Neither one's outward lies along the other's run, but the runs cross: not a pair.
+        const double x[3] = {1, 0, 0}, nx[3] = {-1, 0, 0}, up[3] = {0, 1, 0}, z[3] = {0, 0, 1}, ab[3] = {1.2, 0, 0};
+        assert(!bandclear::Facing(x, up, nx, z, ab));
+        assert(bandclear::Facing(x, up, nx, up, ab));
     }
     std::cout << "ok facing: an arc's panels however far round, not an edge that runs across or faces away\n";
 
@@ -293,6 +328,38 @@ int main() {
         line.push_back({0.5, 0}), line.push_back({1.0, 0}), line.push_back({1.5, 0});
         const bandclear::Point end = bandclear::Nearest(line, {0, 0});
         assert(Near(end.u, 0.5) && Near(end.v, 0));
+    }
+    {
+        // Panels near each other at random, turned every way round the vertical: never each behind the other.
+        int both = 0, one = 0;
+        for (int k = 0; k < 3000; ++k) {
+            const auto r = [&](int i) { return std::fmod(std::fabs(std::sin(k * 12.9898 + i * 78.233) * 43758.5453), 1.0); };
+            const Flat a = Turned(r(0) - 0.5, 0, -1.5 - r(1), 120 * (r(2) - 0.5), 0.2 + 0.4 * r(3), 0.3);
+            const Flat b = Turned(r(4) - 0.5, 0.2 * (r(5) - 0.5), -1.5 - r(6), 120 * (r(7) - 0.5), 0.2 + 0.4 * r(8), 0.3);
+            bool ab = false, ba = false;
+            Seen(a, b, &ab), Seen(b, a, &ba);
+            both += ab && ba, one += ab != ba;
+        }
+        assert(both == 0 && one > 100);
+    }
+    {
+        // A curved neighbour's edge bulging toward this panel between its corners: its corners alone missed
+        // the bulge; points along each edge find it.
+        const double w = 0.4, h = 0.3;
+        const auto bulge = [&](double cu, double cv, double *u, double *v) {
+            *u = cu + (cu > 0 ? 0.1 : -0.1) * std::cos(M_PI / 2 * cv / h), *v = cv;
+            return true;
+        };
+        const auto widest = [](const bandclear::Outline &o) { double m = -1e9; for (const auto &q : o) m = std::max(m, q.u); return m; };
+        assert(Near(widest(bandclear::Project(w, h, bulge, 1)), w));
+        assert(widest(bandclear::Project(w, h, bulge, 4)) > w + 0.09);
+        // A tightly curved one whose corners all miss this surface, its edges' middles not: found by them.
+        const auto cornersMiss = [&](double cu, double cv, double *u, double *v) {
+            *u = cu, *v = cv;
+            return !(std::fabs(cu) > 0.9 * w && std::fabs(cv) > 0.9 * h);
+        };
+        assert(bandclear::Project(w, h, cornersMiss, 1).empty());
+        assert(bandclear::Project(w, h, cornersMiss, 4).size() >= 8);
     }
     std::cout << "ok footprint: behind where the panels meet, the outline cut to each side and corner, an arc's half gaps\n";
     return 0;

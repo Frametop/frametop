@@ -645,6 +645,11 @@ bool TileTakeCentre(int i, const char *by) {
     return true;
 }
 
+namespace {
+int g_tileBatch = 0;          // HoldTiles deep
+bool g_tileBatchDirty = false;   // a tile resized while held: retile at the last ReleaseTiles
+}  // namespace
+
 // Let go after a move: where on the grid it goes; pulled off it, back to its place (dashtiles.h's Drop).
 void TileDrop(Screen &s, int i) {
     Mat p;
@@ -675,8 +680,22 @@ void TileResized(Screen &s, int i) {
     if (s.floating || IsWindowPanel(s))
         std::printf("%s: resized to %dx%d px on the grid, its scale kept\n", TileLabel(i).c_str(), TilePxW(s), TilePxH(s));
     else g_tiles.Resized(i, std::sqrt(s.metres / p->widthM * s.heightMetres() / p->heightM) / tilecurve::Fit(TileWall(), *p));
+    if (g_tileBatch > 0) {
+        g_tileBatchDirty = true;
+        return;
+    }
     RetileDash();
     RememberTiles();
+}
+
+void HoldTiles() { ++g_tileBatch; }
+
+void ReleaseTiles() {
+    if (g_tileBatch > 0 && --g_tileBatch == 0 && g_tileBatchDirty) {
+        g_tileBatchDirty = false;
+        RetileDash();
+        RememberTiles();
+    }
 }
 
 namespace {

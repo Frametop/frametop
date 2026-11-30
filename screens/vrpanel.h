@@ -176,6 +176,7 @@ struct Screen {
     double resizePaintedLimX = 0, resizePaintedLimY = 0;   // (the sharp style's target, cut to that room: PaintResizeMask)
     overlayregion::Region barRegion;          // the bar's hit area, less what lies over another panel (empty: all of it)
     std::string barRegionMessage, barMaskPainted;   // ...as the pointer helper has it, and as the bar's mask has it
+    double barMaskAlong = 0, barMaskAcross = 0;     // ...and the mouse units that mask was painted in
     int64_t barAnnouncedMs = 0;
     const void *key = nullptr;    // the client buffer on it now, and its dmabuf (for cutouts)
     ft_dmabuf buf{};
@@ -408,6 +409,10 @@ void TilesStopping();
 bool TileShown(const Screen &s, int i, bool dashUp);
 void TileDrop(Screen &s, int i);
 void TileResized(Screen &s, int i);
+// Between these, TileResized only records each tile's new size; the last ReleaseTiles retiles once.
+// (Two tiles let go together, as a both-resize: each read its size from the grid before either moved it.)
+void HoldTiles();
+void ReleaseTiles();
 void UpdateDashTiles();
 void PlaceTileBorder();
 void TileGlowTarget(int *on, bool *hot);   // the panel the centre's glow is round now, and whether it's a drop onto it (vrtilecentre.cpp)

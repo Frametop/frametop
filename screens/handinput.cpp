@@ -885,6 +885,12 @@ void HandInput::Near(int s, const Input &in, const std::vector<Panel> &panels, c
             if (k < key) key = k, best = P.index;
         }
     }
+    // (the index tip off that one's content and on a close neighbour's, in the touch zone: a tap there is the
+    // neighbour's, though the palm or the knuckles were nearer the first. Two panels level and a gap apart)
+    if (best >= 0 && best != joinPanel)
+        if (const Panel *bp = Find(panels, best))
+            if (const Panel *q = ContentUnder(panels, *bp, h->p[8], p_.nearBack, sd.resting ? std::min(p_.nearFront, p_.restFront) : p_.nearFront))
+                best = q->index;
     if (best >= 0) {
         if (sd.state == State::Idle || (sd.state == State::Hover && sd.panel != best)) {
             EndAttempt(s);

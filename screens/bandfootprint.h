@@ -18,13 +18,13 @@ namespace bandclear {
 struct Point {
     double u, v;
 };
-// An outline, kept on the stack: every tick, for every pair of panels, it's cut nine ways. Four corners,
-// each giving way to two points at most, and each cut adds a point per edge it crosses: 32 is far more
-// than a convex outline reaches (a point past that is dropped).
+// An outline, kept on the stack: every tick, for every pair of panels, it's cut nine ways. Up to 32 points
+// round the edge, each giving way to two at most, and each cut adds a point per edge it crosses: 96 is
+// more than an outline reaches (a point past that is dropped).
 struct Outline {
-    Point p[32];
+    Point p[96];
     int n = 0;
-    void push_back(Point q) { if (n < 32) p[n++] = q; }
+    void push_back(Point q) { if (n < 96) p[n++] = q; }
     size_t size() const { return size_t(n); }
     bool empty() const { return n == 0; }
     const Point &operator[](size_t i) const { return p[i]; }
@@ -32,17 +32,28 @@ struct Outline {
     const Point *end() const { return p + n; }
 };
 
-// The other panel's outline on this one's surface: its corners (±w, ±h on it) in order round it, each
-// along the head's line by `onto(cu, cv, &u, &v)`, false where the line never meets the surface. Such a
-// corner gives way to the farthest point toward it along each of its two edges that does (halving `steps`
-// times, to a thousandth of the edge: a curved panel's surface ends a couple of centimetres past its edge
-// when it's curved round nearly half a circle, and a neighbour flush there must still be found). Empty when no corner's line meets it.
+// The other panel's outline on this one's surface: points round its edge (±w, ±h on it, `segments` to an
+// edge from corner to corner), each along the head's line by `onto(cu, cv, &u, &v)`, false where the line
+// never meets the surface. More than its corners where either panel is curved: there a straight line
+// between two corners on this surface cut across cells the edge never reaches, and missed a curved
+// panel's bulge (council, 2026-11-30). A point whose line misses gives way to the farthest point toward
+// it along the edge from each neighbour that meets it (halving `steps` times, to a thousandth of the way:
+// a curved panel's surface ends a couple of centimetres past its edge when it's curved round nearly half
+// a circle, and a neighbour flush there must still be found). Empty when no point's line meets it.
 template <class Onto>
-Outline Project(double w, double h, Onto onto, int steps = 10) {
-    const double cu[4] = {-w, w, w, -w}, cv[4] = {-h, -h, h, h};
-    Point at[4];
-    bool hit[4];
-    for (int i = 0; i < 4; ++i) hit[i] = onto(cu[i], cv[i], &at[i].u, &at[i].v);
+Outline Project(double w, double h, Onto onto, int segments = 1, int steps = 10) {
+    segments = std::clamp(segments, 1, 8);
+    const int n = 4 * segments;
+    const double cu[5] = {-w, w, w, -w, -w}, cv[5] = {-h, -h, h, h, -h};
+    double ru[32], rv[32];
+    Point at[32];
+    bool hit[32];
+    for (int i = 0; i < n; ++i) {
+        const int c = i / segments;
+        const double t = double(i % segments) / segments;
+        ru[i] = cu[c] + (cu[c + 1] - cu[c]) * t, rv[i] = cv[c] + (cv[c + 1] - cv[c]) * t;
+        hit[i] = onto(ru[i], rv[i], &at[i].u, &at[i].v);
+    }
     Outline out;
     const auto toward = [&](int from, int to) {
         double lo = 0, hi = 1;
@@ -51,13 +62,13 @@ Outline Project(double w, double h, Onto onto, int steps = 10) {
         for (int k = 0; k < steps; ++k) {
             const double t = (lo + hi) / 2;
             Point q;
-            if (onto(cu[from] + (cu[to] - cu[from]) * t, cv[from] + (cv[to] - cv[from]) * t, &q.u, &q.v)) lo = t, last = q, moved = true;
+            if (onto(ru[from] + (ru[to] - ru[from]) * t, rv[from] + (rv[to] - rv[from]) * t, &q.u, &q.v)) lo = t, last = q, moved = true;
             else hi = t;
         }
         if (moved) out.push_back(last);
     };
-    for (int i = 0; i < 4; ++i) {
-        const int prev = (i + 3) % 4, next = (i + 1) % 4;
+    for (int i = 0; i < n; ++i) {
+        const int prev = (i + n - 1) % n, next = (i + 1) % n;
         if (hit[i]) {
             out.push_back(at[i]);
             continue;
@@ -89,46 +100,44 @@ inline Outline Clip(Outline p, double u0, double u1, double v0, double v1) {
     return p;
 }
 
-// The point of a convex outline nearest `to` (`to` itself inside it; an outline that's only a line has no inside).
+// The point of an outline nearest `to`: `to` itself inside it (an outline that's only a line has no inside).
 inline Point Nearest(const Outline &p, Point to) {
     if (p.empty()) return to;
-    bool pos = false, neg = false;
+    bool inside = false;
     Point best = p[0];
     double bestD = 1e300;
     for (size_t i = 0; i < p.size(); ++i) {
         const Point &a = p[i], &b = p[(i + 1) % p.size()];
-        const double eu = b.u - a.u, ev = b.v - a.v;
-        const double cross = eu * (to.v - a.v) - ev * (to.u - a.u);
-        if (cross > 0) pos = true;
-        else if (cross < 0) neg = true;
-        const double len = eu * eu + ev * ev;
+        if ((a.v > to.v) != (b.v > to.v) && to.u < a.u + (b.u - a.u) * (to.v - a.v) / (b.v - a.v)) inside = !inside;
+        const double eu = b.u - a.u, ev = b.v - a.v, len = eu * eu + ev * ev;
         const double t = len > 0 ? std::clamp(((to.u - a.u) * eu + (to.v - a.v) * ev) / len, 0.0, 1.0) : 0;
         const Point q{a.u + eu * t, a.v + ev * t};
         const double d = (q.u - to.u) * (q.u - to.u) + (q.v - to.v) * (q.v - to.v);
         if (d < bestD) bestD = d, best = q;
     }
-    return pos == neg ? best : to;
+    return inside ? to : best;
 }
 
 // The other panel (half sizes w, h) beside this one (W by H) as Others, one for each side and corner of
-// this panel its outline reaches within `reach` of it; false when none does. `behind` where the two meet:
-// along the head's line through the point of the outline nearest this panel's middle (`deeper(u, v, &d)`:
-// how much farther the other panel is than this one along the line through this one's point u, v; false
-// where the line misses the other). A panel judged at its own middle was wrong both ways: a window in
-// front of a screen, off the screen's middle, wasn't in front (the line from the screen's middle meets the
-// window's surface only far out past it), and a flat panel flush beside a curved one was behind it.
+// this panel its outline reaches within `reach` of it; false when none does. `depth`: how much farther the
+// other panel is than this one where the two meet, along the head's line through the point of the outline
+// nearest this panel's middle (`deeper(u, v, &d)`: that, along the line through this one's point u, v;
+// false where the line misses the other), NaN when no line tells; the caller judges `behind` from it and
+// the other's own (bandclear::Behind) and sets it on the pieces. A panel judged at its own middle was wrong
+// both ways: a window in front of a screen, off the screen's middle, wasn't in front (the line from the
+// screen's middle meets the window's surface only far out past it), and a flat panel flush beside a curved
+// one was behind it.
 template <class Onto, class Deeper>
-bool Footprint(double w, double h, double W, double H, double reach, bool bandless, Onto onto, Deeper deeper,
-               std::vector<Other> *out) {
-    const Outline whole = Project(w, h, onto);
+bool Footprint(double w, double h, double W, double H, double reach, int segments, bool bandless, Onto onto, Deeper deeper,
+               double *depth, std::vector<Other> *out) {
+    *depth = std::nan("");
+    const Outline whole = Project(w, h, onto, segments);
     const double us[4] = {-W / 2 - reach, -W / 2, W / 2, W / 2 + reach}, vs[4] = {-H / 2 - reach, -H / 2, H / 2, H / 2 + reach};
     const Outline nearby = Clip(whole, us[0], us[3], vs[0], vs[3]);
     if (nearby.size() < 3) return false;
     const Point at = Nearest(nearby, {0, 0});
     double d, u, v;
-    bool behind;
-    if (deeper(at.u, at.v, &d)) behind = d > kLevel;
-    else behind = onto(0, 0, &u, &v) && deeper(u, v, &d) && d > kLevel;   // (the line misses it: by its middle, then)
+    if (deeper(at.u, at.v, &d) || (onto(0, 0, &u, &v) && deeper(u, v, &d))) *depth = d;   // (the line misses it: by its middle)
     bool any = false;
     for (int i = 0; i < 3; ++i) {
         const Outline strip = ClipHalf(ClipHalf(nearby, 0, us[i], true), 0, us[i + 1], false);
@@ -137,7 +146,7 @@ bool Footprint(double w, double h, double W, double H, double reach, bool bandle
             if (i == 1 && j == 1) continue;   // (over this panel itself: no band there)
             const Outline piece = ClipHalf(ClipHalf(strip, 1, vs[j], true), 1, vs[j + 1], false);
             if (piece.size() < 3) continue;
-            Other r{1e300, -1e300, 1e300, -1e300, behind, bandless};
+            Other r{1e300, -1e300, 1e300, -1e300, false, bandless};
             for (const Point &q : piece) r.u0 = std::min(r.u0, q.u), r.u1 = std::max(r.u1, q.u), r.v0 = std::min(r.v0, q.v), r.v1 = std::max(r.v1, q.v);
             if (r.u1 - r.u0 < 1e-6 || r.v1 - r.v0 < 1e-6) continue;
             out->push_back(r);

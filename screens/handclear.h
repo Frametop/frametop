@@ -32,7 +32,7 @@ bool OthersGround(const std::vector<Panel> &panels, const Panel &p, const Point 
     const double own = Claim(p, Locate(p, pt));
     if (own < 0) return false;
     for (const Panel &q : panels) {
-        if (&q == &p) continue;
+        if (&q == &p || q.held) continue;
         const Hit h = Locate(q, pt);
         if (std::fabs(h.d) <= depth && Claim(q, h) < own) return true;
     }
@@ -41,14 +41,15 @@ bool OthersGround(const std::vector<Panel> &panels, const Panel &p, const Point 
 
 // The panel whose content the spot `pt`, off p, is on (`back` < its d <= `front`, the touch zone: the
 // nearest): a pinch-click there is that one's, though the hand hovered p (two panels level and close, its
-// nearest by a hair). Null when the spot is on p or on no other panel's content.
+// nearest by a hair). Null when the spot is on p or on no other panel's content; one a laser carries never
+// takes it (it's moving under the hand).
 template <class Point>
 const Panel *ContentUnder(const std::vector<Panel> &panels, const Panel &p, const Point pt[3], double back, double front) {
     if (Claim(p, Locate(p, pt)) < 0) return nullptr;
     const Panel *best = nullptr;
     double key = 1e9;
     for (const Panel &q : panels) {
-        if (&q == &p) continue;
+        if (&q == &p || q.held) continue;
         const Hit h = Locate(q, pt);
         if (h.d > back && h.d <= front && std::fabs(h.d) < key && Claim(q, h) < 0) key = std::fabs(h.d), best = &q;
     }

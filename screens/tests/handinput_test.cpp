@@ -461,6 +461,38 @@ void TestOthersGround() {
     CHECK(!OthersGround(stacked, stacked[0], pt(0, edge - 0.025).data(), depth));   // (the bar in the gap still a's)
 }
 
+// Two panels level, 3 cm apart: a poke on the right one's content, 1 cm in from its edge (inside the left
+// one's border, as near it as to its own), presses the right one; one a laser carries never takes it.
+void TestPokeInGap() {
+    Panel a = TestPanel(), b = TestPanel();
+    b.index = 1, b.pose = At(1.03, 0, -0.5);
+    const auto poke = [](std::vector<Panel> panels) {
+        Rig r;
+        r.panels = panels;
+        for (int mm = 60; mm >= -15; mm -= 10) {
+            SynthHand h;
+            FromSurface(panels[1], -0.49, 0, mm / 1000.0, h.tip);
+            r.Frame({h});
+        }
+        for (int k = 0; k < 6; ++k) {
+            SynthHand h;
+            FromSurface(panels[1], -0.49, 0, 0.02 + 0.01 * k, h.tip);
+            r.Frame({h});
+        }
+        const auto p = r.Last(Event::Press);
+        return r.Count(Event::Press) == 1 && p ? p->panel : -1;
+    };
+    CHECK(poke({a, b}) == 1);
+    // ContentUnder: the spot on b's content, seen from a; b carried by a laser: nobody's
+    double on[3];
+    FromSurface(b, -0.48, 0, 0.005, on);
+    const std::vector<Panel> both = {a, b};
+    CHECK(ContentUnder(both, both[0], on, Params().nearBack, Params().nearFront) == &both[1]);
+    std::vector<Panel> carried = both;
+    carried[1].held = true;
+    CHECK(!ContentUnder(carried, carried[0], on, Params().nearBack, Params().nearFront));
+}
+
 void TestCarry() {
     const double head[3] = {0, 0, 0};
     const Mat start = At(0, 0, -0.5);
@@ -5673,6 +5705,7 @@ int main(int argc, char **argv) {
     TestGeometry();
     TestZones();
     TestOthersGround();
+    TestPokeInGap();
     TestCarry();
     TestStretch();
     TestHover();

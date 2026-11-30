@@ -644,7 +644,7 @@ bool FloorFrame(levelpin::Mode mode, Mat *out) {
     return true;
 }
 
-// Dashboard pins (user, 2026-11-16: anchor screens to the SteamVR dashboard; docs/design.md, Dashboard pins).
+// Dashboard pins (user, 2026-11-16: anchor screens to the SteamVR dashboard; docs/design-room.md, Pinning).
 // OpenVR won't let another process read the dashboard's transform (valve.steam.gamepadui.main is a
 // DashboardTab overlay), but Steam's bar under it (kDashKey) is an Absolute overlay placed rigidly with it:
 // read every tick (dashanchor.h says which reads count), it's the frame dashboard pins ride on, placed by

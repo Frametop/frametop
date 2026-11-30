@@ -1,4 +1,4 @@
-// View in Theater for a gamescope app's panel (vrgsapps.cpp; docs/design.md "Gamescope apps"):
+// View in Theater for a gamescope app's panel (vrgsapps.cpp; docs/design-gamescope.md "Gamescope apps"):
 // when a window lent to SteamVR's theater comes back to its panel. Pure, tested by
 // screens/tests/gstheater-test.cpp.
 //

@@ -15,7 +15,7 @@
 //                                takes its hand's role back (it counts as used while held), so a
 //                                controller used beside the pointer needs the pointer on the
 //                                other hand, or on no hand at all. Treadmill is no hand: its
-//                                bindings are under /user/treadmill (docs/design.md, "Treadmill role")
+//                                bindings are under /user/treadmill (docs/design-input.md, "Treadmill role")
 //   worn <0|1>                   not about the pointer: tells SteamVR the headset came off (0:
 //                                its standby follows 5 s later) or went on (1). One write each;
 //                                the headset's own driver writes over it when its sensor changes.

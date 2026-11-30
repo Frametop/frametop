@@ -285,7 +285,7 @@
 // setting can't make a device added as a hand into a treadmill. With a hand role, a Frame controller
 // in your hand counts as used through its touch sensors and takes its hand's role back, and then
 // no click lands (see "no hand role" in the main loop): with a controller held in the right hand,
-// the pointer needs the left hand, or the stylus role. docs/design.md, "Treadmill role".
+// the pointer needs the left hand, or the stylus role. docs/design-input.md, "Treadmill role".
 //
 // Hands (POINTER_HANDS, off by default; needs hand tracking, hands/): ft-hands publishes
 // pinches and grips (hands/include/fh_gestures.h), read here every frame.

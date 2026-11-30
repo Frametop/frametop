@@ -4,7 +4,7 @@
 SteamVR's dashboard (vrwebhelper's systemui page) starts a floating window's move only for a
 press from the head or a hand: UndockedOverlay.startFloatingWindowMove reads the pressing
 device from the mouse event's CapsLock/NumLock bits and gives up on a treadmill. So the 3D
-mouse, a treadmill since 2026-10-09 (docs/design.md, "Treadmill role"), clicked and resized
+mouse, a treadmill since 2026-10-09 (docs/design-input.md, "Treadmill role"), clicked and resized
 those windows but couldn't move them. treadmill-move.js wraps the grab bar's handler so a press
 with no device moves the window with /user/treadmill. This puts it into the dashboard over the
 Chrome DevTools Protocol, again whenever the dashboard's page is new (SteamVR restarted).

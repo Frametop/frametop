@@ -37,7 +37,7 @@ MODIFIERS = MappingProxyType({29: 29, 97: 29, 42: 42, 54: 42, 56: 56, 100: 56, 1
 # on a remote display) need their modifiers exactly, and four keys don't happen by accident.
 # Meta+W closes the app you're typing in (close_app: Alt+F4 where typing goes; user, 2026-11-23).
 #
-# The dashboard tiles (screens/dashtiles.h; docs/design.md, Dashboard tiles): Meta+Shift+arrows move
+# The dashboard tiles (screens/dashtiles.h; docs/design-tiles.md, Dashboard tiles): Meta+Shift+arrows move
 # the focused app's tile (user, 2026-11-20), Meta+Ctrl+arrows size it, Meta+/ lists every key
 # combination in frunner. Meta+Alt+Up/Down nudge the focused tile up or down a degree without
 # moving the rest (user, 2026-11-23: "move a display up or down by degrees without it re-orienting

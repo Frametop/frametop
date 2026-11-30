@@ -1,4 +1,4 @@
-// The dashboard tiles' glue on OpenVR (user, 2026-11-16; docs/design.md, Dashboard tiles): panels
+// The dashboard tiles' glue on OpenVR (user, 2026-11-16; docs/design-tiles.md, Dashboard tiles): panels
 // anchored to the SteamVR dashboard. The policy is dashtiles.h's (which are anchored, tiled or
 // satellites, the keys, the memory), the places tiling.h's, the panel vrpanel.h's. Here: the group
 // frame, over Steam's bar (or in front of you) when the dashboard opens (Regroup), held to the bar after that

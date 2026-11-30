@@ -1,11 +1,11 @@
 """Display Settings' dashboard tiles (Visibility & pins): whether the panels anchored to the SteamVR
 dashboard stay shown with it closed (each one not set the other way by its anchor button's long
 press), and over a game in SteamVR's theater too, and the wall the tiles stand on round you (screens/tiling.h,
-docs/design.md "Dashboard tiles"). Each is a frametop.conf value ft-screens reads at start and
+docs/design-tiles.md "Dashboard tiles"). Each is a frametop.conf value ft-screens reads at start and
 takes live as `handsetting KEY VALUE`, as the drag bars' are. And whether the apps started from the
-dashboard (Steam's gamescope session) come up as Frametop panels (GSAPP_PANELS; docs/design.md
+dashboard (Steam's gamescope session) come up as Frametop panels (GSAPP_PANELS; docs/design-gamescope.md
 "Gamescope apps"), which go on the dashboard the first time. And whether Steam's own dashboard
-window and its menu are Frametop panels too (STEAM_DASH_PANEL, off unless "1"; docs/design.md
+window and its menu are Frametop panels too (STEAM_DASH_PANEL, off unless "1"; docs/design-gamescope.md
 "Steam's dashboard window"). And where a new window comes: on the tiles or in the room
 (NEW_WINDOWS_TILED; screens/tilestate.h's TileWhenKnown).
 

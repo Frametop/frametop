@@ -6,6 +6,16 @@
                        components whose sources changed since the release's commit (in the
                        release's own container), then put the changed files and programs in
                        place and restart the services that run them
+  scripts/fast-install [REV] --prebuilt=DIR [--dry-run] [--no-restart] [--worn-ok] [--partial]
+                       the same, with the programs `prebuild` made elsewhere: nothing builds
+                       here, and it refuses unless DIR holds each component it needs built
+                       from the same sources in this release's image
+  scripts/fast-install prebuild [REV] --image=IMAGE [--out=DIR]
+                       on another arm64 machine with podman or docker (an Apple Silicon Mac):
+                       build the components REV changes since IMAGE's commit, in IMAGE (the
+                       release's own, `podman load` or `docker load` of the frametop-image.tar
+                       in its Frametop.zip), into DIR (default build/prebuilt-REV) for
+                       --prebuilt; copy DIR to the Frame whole
   scripts/fast-install status
                        what's fast-installed on top of the live release, and the steps left
   scripts/fast-install done PATH... | --all
@@ -54,6 +64,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RELEASES = Path.home() / '.local/share/frametop/releases'
 STAGE = Path.home() / '.cache/frametop-fast/src'   # a shared clone where components build
+# prebuild: the Frame's home as a folder here, mounted where the Frame has it, so its stage (and
+# the build paths in the programs) is the Frame's, /home/steamos/.cache/frametop-fast/src
+FRAME_HOME = '/home/steamos'
+PREBUILD_HOME = Path.home() / '.cache/frametop-prebuild/home'
+PREBUILT_FORMAT = 'frametop.prebuilt/v1'
 DISTROBOX = Path.home() / '.local/bin/distrobox'
 
 # What the release's image carries: a change here needs the full build.
@@ -326,19 +341,20 @@ def frame_status():
     return m.group(1) == 'worn', max(1, int(m.group(2)) // 100)
 
 
-def stage_checkout(rev, box):
-    """STAGE at rev. Its ignored build/ folders stay, so builds reuse what they fetched, unless
-    the release's container changed (another image, other libraries): then they go."""
-    if not (STAGE / '.git').exists():
-        STAGE.parent.mkdir(parents=True, exist_ok=True)
+def stage_checkout(rev, box, stage=None):
+    """STAGE (or stage) at rev. Its ignored build/ folders stay, so builds reuse what they
+    fetched, unless the release's container changed (another image, other libraries): then they go."""
+    stage = stage or STAGE
+    if not (stage / '.git').exists():
+        stage.parent.mkdir(parents=True, exist_ok=True)
         common = Path(git('rev-parse', '--path-format=absolute', '--git-common-dir'))
         # --shared: the clone reads this repo's objects, so any local commit checks out directly.
-        subprocess.run(['git', 'clone', '--quiet', '--shared', '--no-checkout', str(common), str(STAGE)],
+        subprocess.run(['git', 'clone', '--quiet', '--shared', '--no-checkout', str(common), str(stage)],
                        check=True)
-    git('checkout', '--quiet', '--force', '--detach', rev, cwd=STAGE)
-    built_in = STAGE / '.git/fast-install-box'
+    git('checkout', '--quiet', '--force', '--detach', rev, cwd=stage)
+    built_in = stage / '.git/fast-install-box'
     same_box = built_in.exists() and built_in.read_text().strip() == box
-    git('clean', '-ffdq' if same_box else '-ffdxq', cwd=STAGE)
+    git('clean', '-ffdq' if same_box else '-ffdxq', cwd=stage)
     built_in.write_text(box + '\n')
 
 
@@ -357,14 +373,133 @@ def build(comp, box, cpus):
         raise Refused(f'{script} failed, nothing installed (log {log}):\n    ' + '\n    '.join(tail))
 
 
-def outputs(comp):
+def outputs(comp, stage=None):
     """Built files of comp in the stage, by their path in the tree."""
+    stage = stage or STAGE
     found = {}
-    base = STAGE / comp / 'build'
+    base = stage / comp / 'build'
     for pattern in COMPONENTS[comp][1]:
         for f in base.glob(pattern):
             if f.is_file():
-                found[str(f.relative_to(STAGE))] = f
+                found[str(f.relative_to(stage))] = f
+    return found
+
+
+def engine():
+    """podman or docker, as ft picks it (FT_ENGINE, else podman, else docker)."""
+    name = os.environ.get('FT_ENGINE') or shutil.which('podman') or shutil.which('docker')
+    if not name:
+        raise Refused('prebuild needs podman or docker on PATH (FT_ENGINE picks one)')
+    return name
+
+
+def image_info(eng, image):
+    """(commit, tree, architecture) of an image from `ft dev build`: the labels it set."""
+    fmt = '{{index .Config.Labels "org.frametop.commit"}}|{{index .Config.Labels "org.frametop.tree"}}|{{.Architecture}}'
+    done = subprocess.run([eng, 'image', 'inspect', '--format', fmt, image], capture_output=True, text=True)
+    if done.returncode:
+        raise Refused(f'{eng} has no image {image}: load the release\'s frametop-image.tar first '
+                      f'({eng} load -i frametop-image.tar)')
+    commit, tree, arch = (done.stdout.strip().split('|') + ['', '', ''])[:3]
+    return commit, tree, arch
+
+
+def build_in_image(eng, image, home, comp):
+    """comp's build.sh in the image, as fast-install runs it in the release's box on the Frame:
+    the stage at the Frame's path, the Frame's home mounted from home."""
+    stage = f'{FRAME_HOME}/.cache/frametop-fast/src'
+    say(f'  building {comp} in {image}')
+    log = home.parent / f'build-{comp.replace("/", "-")}.log'
+    with open(log, 'w') as out:
+        done = subprocess.run([eng, 'run', '--rm', '-v', f'{home}:{FRAME_HOME}', '-e', f'HOME={FRAME_HOME}',
+                               '-e', 'FRAME_IN_BOX=1', '-e', 'OPENVR_LIB=/opt/frametop/lib', '-w', stage,
+                               '--entrypoint', 'bash', image, '-c', f'exec ./{comp}/build.sh'],
+                              stdout=out, stderr=subprocess.STDOUT)
+    if done.returncode:
+        tail = log.read_text(errors='replace').splitlines()[-15:]
+        raise Refused(f'{comp}/build.sh failed (log {log}):\n    ' + '\n    '.join(tail))
+
+
+def prebuild(rev, image, out=None):
+    """Build the components rev changes since image's commit, in image, into out: their programs
+    under out/files and out/manifest.json, what --prebuilt checks them against."""
+    eng = engine()
+    base, tree, arch = image_info(eng, image)
+    if not re.fullmatch(r'[0-9a-f]{40}', base) or tree != 'clean':
+        raise Refused(f'{image} wasn\'t built from a clean commit (labels: commit {base or "?"}, tree '
+                      f'{tree or "?"}): use the release\'s own image')
+    if arch not in ('arm64', 'aarch64'):
+        raise Refused(f'{image} is {arch or "of an unknown architecture"}; the Frame runs arm64')
+    target = git('rev-parse', '--verify', f'{rev}^{{commit}}')
+    try:
+        git('cat-file', '-e', f'{base}^{{commit}}')
+    except subprocess.CalledProcessError:
+        raise Refused(f'the image\'s commit {base[:12]} isn\'t in this repo: git fetch, then try again')
+    new, old = tree_entries(target), tree_entries(base)
+    new_graph, old_graph = include_graph(new), include_graph(old)
+    comps = [(c, h) for c in COMPONENTS
+             if (h := inputs_hash(c, new, new_graph)) != inputs_hash(c, old, old_graph)]
+    out = Path(out) if out else ROOT / 'build' / f'prebuilt-{target[:12]}'
+    if out.exists() and any(out.iterdir()) and not (out / 'manifest.json').exists():
+        raise Refused(f'{out} has other files in it: name an empty folder')
+    shutil.rmtree(out / 'files', ignore_errors=True)
+    (out / 'manifest.json').unlink(missing_ok=True)
+    PREBUILD_HOME.mkdir(parents=True, exist_ok=True)
+    stage = PREBUILD_HOME / '.cache/frametop-fast/src'
+    if comps:
+        stage_checkout(target, f'image {image}', stage)
+    manifest = {'format': PREBUILT_FORMAT, 'base': base, 'target': target, 'image': image,
+                'built': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'components': {}}
+    for comp, h in comps:
+        build_in_image(eng, image, PREBUILD_HOME, comp)
+        files = {}
+        for rel, f in sorted(outputs(comp, stage).items()):
+            data = f.read_bytes()
+            mode = 0o755 if f.stat().st_mode & 0o111 else 0o644
+            place(out / 'files' / rel, data, mode)
+            files[rel] = {'sha256': hashlib.sha256(data).hexdigest(), 'mode': mode}
+        manifest['components'][comp] = {'inputs': h, 'files': files}
+    out.mkdir(parents=True, exist_ok=True)
+    (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    say(f'prebuilt {target[:12]} onto {base[:12]} in {out}: ' +
+        (', '.join(c for c, _ in comps) if comps else 'nothing to build'))
+    return 0
+
+
+def prebuilt_outputs(folder, base, rebuild):
+    """{comp: {path: (data, mode)}}: the programs prebuild made for the components in rebuild,
+    checked: made in this release's image (its commit), from the same sources (each
+    component's inputs hash), and the same bytes as when they were made."""
+    folder = Path(folder)
+    try:
+        manifest = json.loads((folder / 'manifest.json').read_text())
+    except (OSError, ValueError) as e:
+        raise Refused(f'--prebuilt: no manifest.json to read in {folder} ({e})')
+    if manifest.get('format') != PREBUILT_FORMAT:
+        raise Refused(f'--prebuilt: {folder}/manifest.json isn\'t {PREBUILT_FORMAT}')
+    if manifest.get('base') != base:
+        raise Refused(f'--prebuilt: {folder} was built in the image of {str(manifest.get("base"))[:12]}, '
+                      f'and this release is {base[:12]}')
+    found = {}
+    for comp, h in rebuild:
+        entry = manifest.get('components', {}).get(comp)
+        if not entry or entry.get('inputs') != h:
+            raise Refused(f'--prebuilt: {folder} has no {comp} built from these sources '
+                          '(prebuild this commit again)')
+        files = {}
+        for rel, meta in entry.get('files', {}).items():
+            if not rel.startswith(f'{comp}/build/') or '..' in Path(rel).parts:
+                raise Refused(f'--prebuilt: {rel} isn\'t in {comp}/build/')
+            try:
+                data = (folder / 'files' / rel).read_bytes()
+            except OSError as e:
+                raise Refused(f'--prebuilt: {rel} is missing from {folder}/files ({e})')
+            if hashlib.sha256(data).hexdigest() != meta.get('sha256'):
+                raise Refused(f'--prebuilt: {rel} isn\'t what prebuild made (copy the folder whole)')
+            files[rel] = (data, 0o755 if int(meta.get('mode', 0)) & 0o111 else 0o644)
+        if not files:
+            raise Refused(f'--prebuilt: {comp}\'s build left no programs')
+        found[comp] = files
     return found
 
 
@@ -496,7 +631,7 @@ def restart(tree, changed, enabled, worn_ok):
     return done, left, ok
 
 
-def install(rev, dry, restart_units, worn_ok, partial):
+def install(rev, dry, restart_units, worn_ok, partial, prebuilt=None):
     tree, info = live_release()
     base = info.get('COMMIT')
     if not base:
@@ -565,27 +700,31 @@ def install(rev, dry, restart_units, worn_ok, partial):
                and (h := inputs_hash(c, new, new_graph)) != (state['built'].get(c) or inputs_hash(c, old, old_graph))]
     for comp, why in held.items():
         say(f'  {comp}: not installed ({why})')
+    built = prebuilt_outputs(prebuilt, base, rebuild) if prebuilt and rebuild else None
     if dry:
         for path in sorted(puts) + removes:
             say(f'  would install {path}' if path in puts else f'  would remove {path}')
         if rebuild:
-            say('would rebuild: ' + ', '.join(c for c, _ in rebuild))
+            say(('would take prebuilt: ' if built else 'would rebuild: ') + ', '.join(c for c, _ in rebuild))
         say(f'{len(puts) + len(removes)} file(s) would change; {target[:12]} onto {info.get("VERSION")}')
         for path, step in sorted({**state['steps'], **steps}.items()):
             say(f'  step left: {path}: {step}')
         return 3 if steps or state['steps'] else 0
 
     if rebuild:
-        stage_checkout(target, info['BOX'])
-        _, cores = frame_status()
-        cpus = ','.join(map(str, sorted(os.sched_getaffinity(0))[:cores]))
+        if built is None:
+            stage_checkout(target, info['BOX'])
+            _, cores = frame_status()
+            cpus = ','.join(map(str, sorted(os.sched_getaffinity(0))[:cores]))
+            for comp, _ in rebuild:
+                build(comp, info['BOX'], cpus)
+            built = {comp: {rel: (f.read_bytes(), f.stat().st_mode) for rel, f in outputs(comp).items()}
+                     for comp, _ in rebuild}
         for comp, _ in rebuild:
-            build(comp, info['BOX'], cpus)
-        for comp, _ in rebuild:
-            for rel, f in sorted(outputs(comp).items()):
+            for rel, (raw, mode) in sorted(built[comp].items()):
                 if rel in INSTALLED and rel not in steps:
                     continue   # rebuilt from the same sources: only the build path in it differs
-                data, perm = content(f.read_bytes(), f.stat().st_mode)
+                data, perm = content(raw, mode)
                 if not same(tree / rel, data, perm):
                     puts[rel] = (data, perm)
                     if step := install_step(rel):
@@ -618,7 +757,7 @@ def install(rev, dry, restart_units, worn_ok, partial):
     state['steps'].update({f'restart:{unit}': how for unit, how in left.items()})
     save_state(tree, state)
     say(f'fast-installed {target[:12]} onto {info.get("VERSION")}: {len(puts) + len(removes)} file(s), '
-        f'{len(rebuild)} rebuilt, {len(restarted)} service(s) restarted')
+        f'{len(rebuild)} {"prebuilt" if prebuilt else "rebuilt"}, {len(restarted)} service(s) restarted')
     for path, step in sorted(state['steps'].items()):
         say(f'  step left: {path}: {step}')
     if state['steps']:
@@ -690,23 +829,30 @@ def locked(fn, *args):
 
 
 def main(argv):
-    flags = {a for a in argv if a.startswith('-')}
+    values = dict(a.split('=', 1) for a in argv if a.startswith('--') and '=' in a)
+    flags = {a for a in argv if a.startswith('-') and '=' not in a}
     words = [a for a in argv if not a.startswith('-')]
     if flags & {'-h', '--help'}:
         print(__doc__.strip())
         return 0
     command = words[0] if words else None
     try:
-        if command == 'status' and len(words) == 1 and not flags:
-            return status()
-        if command == 'done' and flags <= {'--all'} and (len(words) > 1) != ('--all' in flags):
-            return locked(done, words[1:], '--all' in flags)
-        if command == 'undo' and len(words) == 1 and flags <= {'--no-restart', '--worn-ok'}:
-            return locked(undo, '--no-restart' not in flags, '--worn-ok' in flags)
-        if command not in ('status', 'done', 'undo') and len(words) <= 1 and \
+        if command == 'prebuild':
+            if len(words) <= 2 and not flags and '--image' in values and set(values) <= {'--image', '--out'}:
+                return prebuild(words[1] if len(words) == 2 else 'HEAD', values['--image'], values.get('--out'))
+        elif command in ('status', 'done', 'undo'):
+            if values:
+                pass   # unknown arguments
+            elif command == 'status' and len(words) == 1 and not flags:
+                return status()
+            elif command == 'done' and flags <= {'--all'} and (len(words) > 1) != ('--all' in flags):
+                return locked(done, words[1:], '--all' in flags)
+            elif command == 'undo' and len(words) == 1 and flags <= {'--no-restart', '--worn-ok'}:
+                return locked(undo, '--no-restart' not in flags, '--worn-ok' in flags)
+        elif len(words) <= 1 and set(values) <= {'--prebuilt'} and values.get('--prebuilt') != '' and \
                 flags <= {'--dry-run', '--no-restart', '--worn-ok', '--partial'}:
             return locked(install, command or 'HEAD', '--dry-run' in flags, '--no-restart' not in flags,
-                          '--worn-ok' in flags, '--partial' in flags)
+                          '--worn-ok' in flags, '--partial' in flags, values.get('--prebuilt'))
     except Refused as e:
         print(f'fast-install: {e}', file=sys.stderr)
         return 1

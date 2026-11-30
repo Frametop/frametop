@@ -1,7 +1,9 @@
 #!/usr/bin/python3
 """Offline tests for scripts/fast-install: a made-up repo and release tree, no headset."""
+import hashlib
 import importlib.machinery
 import importlib.util
+import json
 import os
 import subprocess
 import tempfile
@@ -511,11 +513,134 @@ class Builds(Release):
         self.assertIn(f'restart:{fi.DESKTOP}', fi.load_state(self.tree)['steps'])
 
 
+class Prebuilt(Release):
+    """--prebuilt: programs prebuild made elsewhere, in the release's image, go in without a build."""
+
+    def setUp(self):
+        super().setUp()
+        self.base = sh(self.repo, 'git', 'rev-parse', 'HEAD')
+        self.dir = Path(self.tmp.name) / 'prebuilt'
+
+    def inputs(self, comp):
+        entries = fi.tree_entries(sh(self.repo, 'git', 'rev-parse', 'HEAD'))
+        return fi.inputs_hash(comp, entries, fi.include_graph(entries))
+
+    def write(self, components, base=None):
+        manifest = {'format': fi.PREBUILT_FORMAT, 'base': base or self.base, 'components': {}}
+        for comp, (inputs, files) in components.items():
+            entry = manifest['components'][comp] = {'inputs': inputs, 'files': {}}
+            for rel, data in files.items():
+                f = self.dir / 'files' / rel
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(data)
+                entry['files'][rel] = {'sha256': hashlib.sha256(data).hexdigest(), 'mode': 0o755}
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / 'manifest.json').write_text(json.dumps(manifest))
+
+    def test_prebuilt_programs_go_in_without_a_build(self):
+        self.commit({'power/powerd.c': 'p2\n', 'input/relay.py': 'v2\n'})
+        self.write({'power': (self.inputs('power'), {'power/build/ft-powerd': b'p2-mac'})})
+        self.assertEqual(self.install(dry=True, prebuilt=str(self.dir)), 0)
+        self.assertEqual(self.install(prebuilt=str(self.dir)), 0)
+        self.assertEqual(self.builds, [])
+        self.assertEqual((self.tree / 'power/build/ft-powerd').read_bytes(), b'p2-mac')
+        self.assertTrue(os.access(self.tree / 'power/build/ft-powerd', os.X_OK))
+        self.assertEqual(self.text('input/relay.py'), 'v2\n')
+        self.assertIn('power', fi.load_state(self.tree)['built'])
+        self.assertEqual(fi.undo(restart_units=False, worn_ok=False), 0)
+        self.assertEqual((self.tree / 'power/build/ft-powerd').read_bytes(), b'p1')
+
+    def test_nothing_to_build_needs_no_manifest(self):
+        self.commit({'input/relay.py': 'v2\n'})
+        self.assertEqual(self.install(prebuilt=str(self.dir)), 0)
+        self.assertEqual(self.text('input/relay.py'), 'v2\n')
+
+    def refused(self, why):
+        with self.assertRaisesRegex(fi.Refused, why):
+            self.install(prebuilt=str(self.dir))
+        self.assertEqual(self.builds, [])
+        self.assertEqual(self.text('input/relay.py'), 'v1\n')   # nothing changed
+        self.assertIsNone(fi.load_state(self.tree))
+
+    def test_other_sources_are_refused(self):
+        self.commit({'power/powerd.c': 'p2\n', 'input/relay.py': 'v2\n'})
+        self.write({'power': ('0' * 16, {'power/build/ft-powerd': b'p2-mac'})})
+        self.refused('no power built from these sources')
+
+    def test_a_missing_component_is_refused(self):
+        self.commit({'power/powerd.c': 'p2\n', 'screens/vr.cpp': 's2\n', 'input/relay.py': 'v2\n'})
+        self.write({'power': (self.inputs('power'), {'power/build/ft-powerd': b'p2-mac'})})
+        self.refused('no screens built')
+
+    def test_another_release_is_refused(self):
+        self.commit({'power/powerd.c': 'p2\n', 'input/relay.py': 'v2\n'})
+        self.write({'power': (self.inputs('power'), {'power/build/ft-powerd': b'p2-mac'})}, base='f' * 40)
+        self.refused('built in the image of ffffffffffff')
+
+    def test_a_changed_file_is_refused(self):
+        self.commit({'power/powerd.c': 'p2\n', 'input/relay.py': 'v2\n'})
+        self.write({'power': (self.inputs('power'), {'power/build/ft-powerd': b'p2-mac'})})
+        (self.dir / 'files/power/build/ft-powerd').write_bytes(b'p2-truncated')
+        self.refused("isn't what prebuild made")
+
+    def test_a_path_outside_the_build_folder_is_refused(self):
+        self.commit({'power/powerd.c': 'p2\n', 'input/relay.py': 'v2\n'})
+        self.write({'power': (self.inputs('power'), {'power/build/../../input/relay.py': b'evil'})})
+        self.refused("isn't in power/build/")
+
+    def test_no_manifest_is_refused(self):
+        self.commit({'power/powerd.c': 'p2\n', 'input/relay.py': 'v2\n'})
+        self.refused('no manifest.json')
+
+    def test_prebuild_then_install(self):
+        """prebuild in a fake image, then --prebuilt with what it wrote: the round trip."""
+        self.commit({'power/powerd.c': 'p2\n', 'input/relay.py': 'v2\n'})
+        home = Path(self.tmp.name) / 'mac-home'
+        ran = []
+
+        def fake_build_in_image(eng, image, home_, comp):
+            ran.append((image, comp))
+            out = home_ / '.cache/frametop-fast/src' / comp / 'build/ft-powerd'
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b'p2-image')
+            out.chmod(0o755)
+
+        with mock.patch.object(fi, 'engine', lambda: 'docker'), \
+                mock.patch.object(fi, 'image_info', lambda eng, image: (self.base, 'clean', 'arm64')), \
+                mock.patch.object(fi, 'stage_checkout', lambda rev, box, stage=None: None), \
+                mock.patch.object(fi, 'build_in_image', fake_build_in_image), \
+                mock.patch.object(fi, 'PREBUILD_HOME', home):
+            self.assertEqual(fi.prebuild('HEAD', 'localhost/frametop:0.1-test', str(self.dir)), 0)
+            with mock.patch.object(fi, 'image_info', lambda eng, image: (self.base, 'changed', 'arm64')), \
+                    self.assertRaisesRegex(fi.Refused, 'clean commit'):
+                fi.prebuild('HEAD', 'localhost/frametop:dirty', str(self.dir))
+            with mock.patch.object(fi, 'image_info', lambda eng, image: (self.base, 'clean', 'amd64')), \
+                    self.assertRaisesRegex(fi.Refused, 'arm64'):
+                fi.prebuild('HEAD', 'localhost/frametop:x86', str(self.dir))
+        self.assertEqual(ran, [('localhost/frametop:0.1-test', 'power')])
+        manifest = json.loads((self.dir / 'manifest.json').read_text())
+        self.assertEqual(manifest['base'], self.base)
+        self.assertEqual(sorted(manifest['components']), ['power'])
+        self.assertEqual(self.install(prebuilt=str(self.dir)), 0)
+        self.assertEqual(self.builds, [])
+        self.assertEqual((self.tree / 'power/build/ft-powerd').read_bytes(), b'p2-image')
+
+    def test_prebuild_wont_empty_a_folder_of_other_files(self):
+        self.dir.mkdir()
+        (self.dir / 'notes.txt').write_text('mine')
+        with mock.patch.object(fi, 'engine', lambda: 'docker'), \
+                mock.patch.object(fi, 'image_info', lambda eng, image: (self.base, 'clean', 'arm64')), \
+                self.assertRaisesRegex(fi.Refused, 'other files'):
+            fi.prebuild('HEAD', 'localhost/frametop:0.1-test', str(self.dir))
+        self.assertEqual((self.dir / 'notes.txt').read_text(), 'mine')
+
+
 class Arguments(unittest.TestCase):
     def test_commands_and_flags(self):
         calls = []
         with mock.patch.object(fi, 'locked', lambda fn, *a: calls.append((fn.__name__, a)) or 0), \
                 mock.patch.object(fi, 'status', lambda: calls.append(('status', ())) or 0), \
+                mock.patch.object(fi, 'prebuild', lambda *a: calls.append(('prebuild', a)) or 0), \
                 mock.patch('sys.stderr'):
             self.assertEqual(fi.main([]), 0)
             self.assertEqual(fi.main(['abc123', '--dry-run']), 0)
@@ -523,13 +648,21 @@ class Arguments(unittest.TestCase):
             self.assertEqual(fi.main(['status']), 0)
             self.assertEqual(fi.main(['done', '--all']), 0)
             self.assertEqual(fi.main(['done', 'a.service']), 0)
+            self.assertEqual(fi.main(['--prebuilt=/tmp/p', '--dry-run']), 0)
+            self.assertEqual(fi.main(['prebuild', 'abc123', '--image=localhost/frametop:x']), 0)
+            self.assertEqual(fi.main(['prebuild', '--image=img', '--out=/tmp/o']), 0)
             for bad in (['undo', '--dry-run'], ['status', '--partial'], ['done'], ['done', 'x', '--all'],
-                        ['a', 'b'], ['--force']):
+                        ['a', 'b'], ['--force'], ['--prebuilt='], ['--image=x'], ['status', '--prebuilt=/p'],
+                        ['undo', '--prebuilt=/p'], ['prebuild'], ['prebuild', '--prebuilt=/p'],
+                        ['prebuild', '--image=x', '--dry-run'], ['prebuild', 'a', 'b', '--image=x']):
                 self.assertEqual(fi.main(bad), 2, bad)
-        self.assertEqual(calls[0], ('install', ('HEAD', False, True, False, False)))
-        self.assertEqual(calls[1], ('install', ('abc123', True, True, False, False)))
+        self.assertEqual(calls[0], ('install', ('HEAD', False, True, False, False, None)))
+        self.assertEqual(calls[1], ('install', ('abc123', True, True, False, False, None)))
         self.assertEqual(calls[2], ('undo', (True, True)))
         self.assertEqual(calls[4], ('done', ([], True)))
+        self.assertEqual(calls[6], ('install', ('HEAD', True, True, False, False, '/tmp/p')))
+        self.assertEqual(calls[7], ('prebuild', ('abc123', 'localhost/frametop:x', None)))
+        self.assertEqual(calls[8], ('prebuild', ('HEAD', 'img', '/tmp/o')))
 
 
 if __name__ == '__main__':

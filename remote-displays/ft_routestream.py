@@ -47,13 +47,18 @@ def _direct_cleared(d):
 def dongle_args(d, width, height, fps, bitrate):
     """ft-layout remote set's KEY=VALUEs for the dongle row: the display's own settings, and any
     settings a direct route still has of its own go, so the row is the one place they're set. A
-    network that streamed with other settings than that direct route's keeps them, as its own."""
+    network that streamed with other settings than that direct route's keeps them, as its own:
+    each one it has none for that ft-stream takes (one it won't take is replaced), and that a
+    route can have (a display's own from a layout written by hand can be past a route's limits:
+    asking for it would refuse the whole Apply)."""
     new = {"size": (width, height), "fps": fps, "bitrate": bitrate}
-    network = _through(d, "network")[1]
-    kept = [_kv(key, network[key], "network.") for key in ft_routes.KEYS
-            if model(d)["directOwn"] and model(d)["networkOwn"]
-            and key not in ft_routes.of(d, "network") and network[key] != new[key]]
-    return [_kv(key, new[key]) for key in ft_routes.KEYS] + _direct_cleared(d) + kept
+    m, route, network = model(d), ft_routes.of(d, "network"), _through(d, "network")[1]
+
+    def kept(key):
+        return m["directOwn"] and m["networkOwn"] and ft_routes.value(route, key) is None \
+            and network[key] != new[key] and ft_routes.parsed(key, _kv(key, network[key]).partition("=")[2])[0]
+    return [_kv(key, new[key]) for key in ft_routes.KEYS] + _direct_cleared(d) + \
+        [_kv(key, network[key], "network.") for key in ft_routes.KEYS if kept(key)]
 
 
 def network_args(d, own, width, height, fps, bitrate):

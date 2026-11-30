@@ -108,6 +108,21 @@ class BackendTest(Base):
         self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=1280x720", "fps=60", "bitrate=20000",
                                      "direct.size=", "network.size=2560x1440")])
 
+    def test_a_network_setting_ft_stream_wont_take_is_no_setting_of_its_own_to_keep(self):
+        # A layout written by hand (council, 2026-11-29): ft-stream leaves fps 500 out, so the
+        # network streams at the display's 60, which the dongle's Apply must keep for it.
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 120}, "network": {"fps": 500}}))
+        self.b.setStream("pc-main", 2560, 1440, 120, 20000)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=2560x1440", "fps=120", "bitrate=20000",
+                                     "direct.fps=", "network.fps=60")])
+        self.ran.clear()   # (and one no route can have isn't asked for: ft-layout would refuse them all)
+        host = make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 120}})
+        host["displays"][0]["bitrate"] = 600000
+        set_hosts(host)
+        self.b.setStream("pc-main", 2560, 1440, 120, 20000)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=2560x1440", "fps=120", "bitrate=20000",
+                                     "direct.fps=", "network.fps=60")])
+
     def test_same_as_dongle_makes_a_direct_routes_own_the_displays(self):
         set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 120, "bitrate": 80000}}))
         self.b.setNetworkStream("pc-main", False, 0, 0, 60, 0)

@@ -36,6 +36,11 @@ def number(route, key):
     return v if type(v) is int and LIMITS[key][0] <= v <= LIMITS[key][1] else None
 
 
+def value(route, key):
+    """A route's own setting for one of KEYS, as ft-stream takes it, or None."""
+    return size(route) if key == "size" else number(route, key)
+
+
 def stream(d, name):
     """What a display streams with through a route, as ft-stream works it out: (own, size, fps,
     kbit/s). own: the route has a setting of its own (one ft-stream won't take counts: it's there

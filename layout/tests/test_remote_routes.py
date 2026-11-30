@@ -210,6 +210,12 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(self.stream(self.d, "direct"), (False, None, 60, 4000))
         self.assertEqual(self.stream(self.d, "network"), (True, (1920, 1080), 30, 4000))   # (made even)
 
+    def test_one_setting_of_a_route_is_what_ft_stream_takes_of_it(self):
+        import ft_routes
+        route = {"size": [1921, 1081], "fps": 500, "bitrate": 8000}
+        self.assertEqual([ft_routes.value(route, key) for key in ft_routes.KEYS], [(1920, 1080), None, 8000])
+        self.assertEqual([ft_routes.value({}, key) for key in ft_routes.KEYS], [None, None, None])
+
     def test_what_ft_stream_wont_take_is_left_out(self):
         self.d["routes"] = {"direct": {"size": [32, 9000], "fps": 0, "bitrate": 500001},
                             "network": {"size": "1920x1080", "fps": 60.0, "bitrate": True}}

@@ -944,6 +944,7 @@ Item {
                                             Controls.SpinBox {
                                                 id: sb
                                                 objectName: "routeBitrate-direct"
+                                                visible: !hostCard.apple  // macOS sets its own
                                                 from: 0; to: 150; stepSize: 5; editable: true
                                                 value: Math.round(disp.modelData.directBitrate / 1000)
                                             }
@@ -951,15 +952,19 @@ Item {
                                             Controls.Button {
                                                 objectName: "routeApply-direct"
                                                 text: "Apply"
-                                                // Against the display's own: a direct route's settings from
-                                                // before this row had them are saved as its own by Apply.
-                                                enabled: (disp.ownSize && (ss.pickedWidth !== disp.modelData.width
-                                                                           || ss.pickedHeight !== disp.modelData.height))
-                                                         || sr.currentValue !== disp.modelData.fps || sb.value * 1000 !== disp.modelData.bitrate
+                                                // A direct route's settings from before this row had them are
+                                                // saved as the display's own by Apply, which that route then
+                                                // loses: on while it has any, even ones the same as the display's.
+                                                enabled: disp.modelData.directOwn
+                                                         || (disp.ownSize && (ss.pickedWidth !== disp.modelData.width
+                                                                              || ss.pickedHeight !== disp.modelData.height))
+                                                         || sr.currentValue !== disp.modelData.fps
+                                                         || (!hostCard.apple && sb.value * 1000 !== disp.modelData.bitrate)
                                                 onClicked: backend.setStream(disp.modelData.id,
                                                                              disp.ownSize ? ss.pickedWidth : disp.modelData.width,
                                                                              disp.ownSize ? ss.pickedHeight : disp.modelData.height,
-                                                                             sr.currentValue, sb.value * 1000)
+                                                                             sr.currentValue,
+                                                                             hostCard.apple ? disp.modelData.bitrate : sb.value * 1000)
                                             }
                                         }
                                         // Over the network: the dongle's settings unless it has its own.

@@ -58,6 +58,24 @@ class BackendTest(Base):
         self.assertEqual((d["directWidth"], d["directHeight"], d["directFps"], d["directBitrate"]),
                          (2560, 1440, 90, 35000))
         self.assertEqual([d[k] for k in NETWORK_KEYS], [False, 2560, 1440, 90, 35000])
+        self.assertTrue(d["directOwn"])
+
+    def test_the_network_row_says_what_the_stream_uses_under_a_direct_routes_own(self):
+        # ft-stream's network goes by the display's own, a direct route's own, then its own
+        # (stream/route_settings.h), and the rows say the same (council, 2026-11-29).
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"size": [1280, 720], "fps": 90, "bitrate": 35000},
+                                                         "network": {"bitrate": 10000}}))
+        d = self.b.hosts[0]["displays"][0]
+        self.assertEqual([d[k] for k in NETWORK_KEYS], [True, 1280, 720, 90, 10000])
+        set_hosts(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 500, "bitrate": -1}}))
+        d = self.b.hosts[0]["displays"][0]   # (values ft-stream won't take aren't shown as if it did)
+        self.assertEqual((d["directFps"], d["directBitrate"]), (60, 20000))
+
+    def test_a_display_gone_since_the_page_listed_it_is_said_not_raised(self):
+        said = []
+        self.b.message.connect(lambda text, bad: said.append((text, bad)))
+        self.b.setStream("pc-gone", 1920, 1080, 60, 20000)
+        self.assertEqual((self.ran, said), ([], [("no remote display 'pc-gone'", True)]))
 
     def test_the_dongle_rows_apply_sets_the_displays_own_and_clears_a_direct_routes(self):
         set_hosts(make_host(direct=["10.0.0.9"]))
@@ -198,6 +216,34 @@ class PageTest(Base):
         spin(self.app, seconds=0.1)
         self.assertEqual(self.ran, [("remote", "set", "pc-main", "network.size=", f"network.fps={fps}",
                                      "network.bitrate=")])
+        self.no_warnings()
+
+    def test_a_direct_routes_own_settings_can_be_applied_away_even_when_they_match(self):
+        # Apply was off while the row's values were the display's own, so a direct route's own
+        # settings equal to them could never be cleared (council, 2026-11-29).
+        self.load_page(make_host(direct=["10.0.0.9"], routes={"direct": {"fps": 60, "bitrate": 20000}}))
+        self.expand_first_display()
+        apply_btn = self.one("routeApply-direct")
+        self.assertTrue(apply_btn.property("enabled"))
+        QMetaObject.invokeMethod(apply_btn, "clicked")
+        spin(self.app, seconds=0.1)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=2560x1440", "fps=60", "bitrate=20000",
+                                     "direct.fps=", "direct.bitrate=")])
+        self.no_warnings()
+
+    def test_a_macs_dongle_row_has_no_bitrate_and_keeps_the_saved_one(self):
+        self.load_page(make_host(kind="apple", direct=["10.0.0.9"]))
+        self.expand_first_display()
+        self.assertFalse(self.one("routeBitrate-direct").property("visible"))
+        self.one("routeBitrate-direct").setProperty("value", 35)   # (hidden: it changes nothing)
+        spin(self.app, seconds=0.1)
+        self.assertFalse(self.one("routeApply-direct").property("enabled"))
+        self.one("routeFps-direct").setProperty("currentIndex", 0)
+        spin(self.app, seconds=0.1)
+        fps = self.one("routeFps-direct").property("currentValue")
+        QMetaObject.invokeMethod(self.one("routeApply-direct"), "clicked")
+        spin(self.app, seconds=0.1)
+        self.assertEqual(self.ran, [("remote", "set", "pc-main", "size=2560x1440", f"fps={fps}", "bitrate=20000")])
         self.no_warnings()
 
     def test_the_connection_list_shows_the_hosts_saved_route(self):

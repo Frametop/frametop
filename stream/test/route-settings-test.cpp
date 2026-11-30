@@ -29,7 +29,9 @@ const nlohmann::json kLayout = nlohmann::json::parse(R"({
       {"id": "mac-sized", "client": "frametop-mac-sized",
        "routes": {"network": {"size": [1921, 1081], "bitrate": 9000}, "direct": {"size": [32, 9000]}}},
       {"id": "mac-missized", "client": "frametop-mac-missized",
-       "routes": {"network": {"size": [1920]}, "direct": {"size": "1920x1080"}}}
+       "routes": {"network": {"size": [1920]}, "direct": {"size": "1920x1080"}}},
+      {"id": "mac-before", "client": "frametop-mac-before",
+       "routes": {"direct": {"size": [1280, 720], "fps": 90, "bitrate": 35000}, "network": {"bitrate": 10000}}}
     ]},
     {"address": "pc.local", "displays": [
       {"id": "pc-desktop", "client": "frametop-mac-desktop", "routes": {"direct": {"bitrate": 50000}}}
@@ -63,10 +65,19 @@ int main() {
     CHECK(!g.routed), CHECK(g.fps == 60), CHECK(g.bitrate == 4000);
 
     // The same client id under another host is that host's display, not this one.
-    g = Resolve(kLayout, "pc.local", "frametop-mac-desktop", "network");
-    CHECK(!g.routed), CHECK(g.bitrate == 4000);
     g = Resolve(kLayout, "pc.local", "frametop-mac-desktop", "direct");
-    CHECK(g.routed), CHECK(g.bitrate == 50000);
+    CHECK(g.routed), CHECK(g.bitrate == 50000), CHECK(g.fps == 60);
+
+    // The network uses the dongle's settings unless it has its own: what a direct route still has of
+    // its own (from before the display's own were the dongle's) is the network's too, under its own.
+    g = Resolve(kLayout, "pc.local", "frametop-mac-desktop", "network");
+    CHECK(g.routed), CHECK(g.bitrate == 50000), CHECK(g.fps == 60);
+    g = Resolve(kLayout, "mac.local", "frametop-mac-before", "network");
+    CHECK(g.routed), CHECK(g.width == 1280), CHECK(g.height == 720), CHECK(g.fps == 90), CHECK(g.bitrate == 10000);
+    g = Resolve(kLayout, "mac.local", "frametop-mac-before", "direct");
+    CHECK(g.routed), CHECK(g.width == 1280), CHECK(g.height == 720), CHECK(g.fps == 90), CHECK(g.bitrate == 35000);
+    g = Resolve(kLayout, "mac.local", "frametop-mac-desktop", "direct");   // (never the other way: the network's aren't the dongle's)
+    CHECK(g.fps == 60), CHECK(g.bitrate == 15000);
 
     // An unknown host or client changes nothing.
     g = Resolve(kLayout, "other.local", "frametop-mac-desktop", "direct");
@@ -84,7 +95,7 @@ int main() {
     g = Resolve(kLayout, "mac.local", "frametop-mac-wrong", "direct");
     CHECK(g.routed), CHECK(g.fps == 60), CHECK(g.bitrate == 4000);
     g = Resolve(kLayout, "mac.local", "frametop-mac-wrong", "network");
-    CHECK(!g.routed), CHECK(g.bitrate == 4000);
+    CHECK(g.routed), CHECK(g.fps == 60), CHECK(g.bitrate == 4000);   // (routed by its direct route, which says nothing usable)
 
     // 0 kbit/s is kept: ft-stream then works out the default for the size and fps.
     g = Resolve(kLayout, "mac.local", "frametop-mac-default", "direct");

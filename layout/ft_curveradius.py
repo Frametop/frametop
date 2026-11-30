@@ -9,8 +9,9 @@ screen (1 up) or a remote display (101 up). ft-screens has the radius already; t
 ("curve_radius" in the screen's or the display's entry), so the next desktop start has it, and so
 do the profiles saved from then on (ft_layout's save_named).
 
-told(n, d): a remote display's, as ft-screens takes it ("curveset"), for when its panel is placed.
-A desktop screen's goes with ft_layout.send_curve_radii.
+told(n, d): a remote display's, as ft-screens takes it ("curveset"), and tell() asks it: when its
+panel is made or comes back, and when it's placed. A desktop screen's goes with
+ft_layout.send_curve_radii.
 """
 import math
 
@@ -77,3 +78,11 @@ def command(args):
 def told(n, d):
     """A remote display's radius for ft-screens, before its "curve" (which curves it at it)."""
     return f"curveset {n} {of(d):.3f}"
+
+
+def tell(sock, n, d):
+    """told(), asked of ft-screens; one from before curveset says no, which is only logged."""
+    try:
+        sock.ask(told(n, d))
+    except RuntimeError as e:
+        L.log(f"remote display {d.get('id')}: {e}")

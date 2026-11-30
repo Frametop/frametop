@@ -3,40 +3,30 @@
 and the network uses the same unless it has its own ("routes": {"network": {...}} in the layout,
 stream/route_settings.h). Pure: what the page's model says, and what ft-layout remote set is asked.
 """
-import ft_layout
-
-
-def _route(d, name):
-    routes = d.get("routes") if isinstance(d.get("routes"), dict) else {}
-    return routes[name] if isinstance(routes.get(name), dict) else {}
-
-
-def _number(route, key, default):
-    v = route.get(key)
-    return int(v) if type(v) is int else int(default)
+import ft_routes
 
 
 def model(d):
     """The model's entries for a display: the dongle row's values (the display's own, or what a
-    direct route saved before still has instead) and the network row's (its own, else the dongle's)."""
-    w, h = d.get("size", [2560, 1440])
-    fps, bitrate = int(d.get("fps", 60)), int(d.get("bitrate", 0))
-    direct, network = _route(d, "direct"), _route(d, "network")
-    dw, dh = ft_layout.route_size(direct) or (int(w), int(h))
-    dfps, dbitrate = _number(direct, "fps", fps), _number(direct, "bitrate", bitrate)
-    nw, nh = ft_layout.route_size(network) or (dw, dh)
-    return {"width": int(w), "height": int(h), "fps": fps, "bitrate": bitrate,
-            "directWidth": dw, "directHeight": dh, "directFps": dfps, "directBitrate": dbitrate,
-            "networkOwn": bool(network), "networkWidth": nw, "networkHeight": nh,
-            "networkFps": _number(network, "fps", dfps), "networkBitrate": _number(network, "bitrate", dbitrate),
-            "hasRoutes": bool(direct or network)}
+    direct route saved before still has instead; directOwn says it has) and the network row's (its
+    own, else the dongle's), each as ft-stream works it out (ft_routes.stream)."""
+    w, h = (int(x) for x in d.get("size", [2560, 1440]))
+    direct_own, dsize, dfps, dbitrate = ft_routes.stream(d, "direct")
+    _, nsize, nfps, nbitrate = ft_routes.stream(d, "network")
+    (dw, dh), (nw, nh) = dsize or (w, h), nsize or (w, h)
+    return {"width": w, "height": h, "fps": int(d.get("fps", 60)), "bitrate": int(d.get("bitrate", 0)),
+            "directOwn": direct_own, "directWidth": dw, "directHeight": dh,
+            "directFps": dfps, "directBitrate": dbitrate,
+            "networkOwn": bool(ft_routes.of(d, "network")), "networkWidth": nw, "networkHeight": nh,
+            "networkFps": nfps, "networkBitrate": nbitrate,
+            "hasRoutes": bool(direct_own or ft_routes.of(d, "network"))}
 
 
 def dongle_args(d, width, height, fps, bitrate):
     """ft-layout remote set's KEY=VALUEs for the dongle row: the display's own settings, and any
     settings a direct route still has of its own go, so the row is the one place they're set."""
     return [f"size={width}x{height}", f"fps={fps}", f"bitrate={bitrate}"] + \
-        [f"direct.{key}=" for key in ("size", "fps", "bitrate") if key in _route(d, "direct")]
+        [f"direct.{key}=" for key in ("size", "fps", "bitrate") if key in ft_routes.of(d, "direct")]
 
 
 def network_args(own, width, height, fps, bitrate):

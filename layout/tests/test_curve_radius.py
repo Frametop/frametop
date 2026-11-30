@@ -118,9 +118,34 @@ class BarMenuRadius(unittest.TestCase):
         host = lay["hosts"][0]
         self.assertEqual(L.start_remote(sock, 101, host, host["displays"][0]), "ok restored")
         self.assertIn("curveset 101 1.500", sock.asked)
-        fresh = Sock()   # ("ok": a new panel, which place_remote tells)
+
+    def test_a_new_panel_is_told_its_radius_and_a_running_one_isnt(self):
+        # A new panel isn't always placed after: auto-arrange off, no head pose, a restart for new
+        # stream settings (council, 2026-11-29). One still running has it.
+        class Running(Sock):
+            def ask(self, cmd):
+                super().ask(cmd)
+                return "ok running"
+        lay = remote_layout(curve_radius=1.5, client="frametop-pc-main", app="monitor")
+        host = lay["hosts"][0]
+        fresh, running = Sock(), Running()
         L.start_remote(fresh, 101, host, host["displays"][0])
-        self.assertFalse([c for c in fresh.asked if c.startswith("curveset")])
+        self.assertEqual(fresh.asked[1:], ["curveset 101 1.500"])
+        L.start_remote(running, 101, host, host["displays"][0])
+        self.assertEqual(len(running.asked), 1)
+
+    def test_an_older_ft_screens_refusing_it_doesnt_stop_the_start(self):
+        class Older(Sock):
+            def ask(self, cmd):
+                super().ask(cmd)
+                if cmd.startswith("curveset"):
+                    raise RuntimeError("unknown command")
+                return "ok"
+        lay = remote_layout(curve_radius=1.5, client="frametop-pc-main", app="monitor")
+        host = lay["hosts"][0]
+        with mock.patch.object(ft_curveradius.L, "log") as log:
+            self.assertEqual(L.start_remote(Older(), 101, host, host["displays"][0]), "ok")
+        self.assertIn("pc-main", log.call_args[0][0])
 
     def test_a_profile_keeps_a_remote_displays_radius(self):
         lay = remote_layout(curve=1.5, curve_radius=1.5, pos=[0, 0, -2], face=[0, 0], roll=0, metres=1.2)

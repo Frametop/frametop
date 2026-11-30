@@ -174,7 +174,7 @@ class RestoredVisibility(unittest.TestCase):
 
         m.start_remote(Screens(), 101, {"name": "KDE", "address": "192.0.2.40"},
                        {"id": "x", "client": "c", "app": "Desktop", "size": [1920, 1080], "hidden": True})
-        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[1:], ["curveset 101 0.000"])   # (no conceal: its placing's; only its radius)
 
 
 if __name__ == "__main__":

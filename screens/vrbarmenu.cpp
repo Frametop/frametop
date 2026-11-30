@@ -139,8 +139,9 @@ panelmenu::Kind KindOf(const Screen &s, int i) {
     k.anchored = TileAnchored(i);
     k.scales = AppScale(i) > 0;
     k.rides = s.pinned != kNone && !TileAnchored(i);   // (a dashboard pin of its own too: it stays on it, as a wrist's does)
-    k.centres = TileTiled(i) && i != SteamDashIndex();
-    k.curved = s.curve > 0 && !TileTiled(i);
+    k.tiled = TileTiled(i);
+    k.centres = k.tiled && i != SteamDashIndex();
+    k.curved = s.curve > 0 && !k.tiled;
     return k;
 }
 
@@ -256,7 +257,9 @@ void DrawMenu(const Screen &s, int i) {
         g_menu.basePage = page;
     }
     const std::vector<uint8_t> px = barmenuart::Lit(g_menu.base, g_menu.looks, L, lit, pressed);
-    overlaytex::Set(g_menu.overlay, px.data(), L.w, L.h);
+    // (a dragged slider is a new image each step: into the overlay's own two buffers, not a kept import a step)
+    if (g_menu.sliding == kNone || !overlaytex::Stream(g_menu.overlay, px.data(), L.w, L.h))
+        overlaytex::Set(g_menu.overlay, px.data(), L.w, L.h);
     const vr::HmdVector2_t scale = {{float(L.w), float(L.h)}};
     vr::VROverlay()->SetOverlayMouseScale(g_menu.overlay, &scale);
     g_menu.drawn = what;

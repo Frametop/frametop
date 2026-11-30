@@ -6413,6 +6413,7 @@ struct Parked {
     bool dashWait, dashHasRel;   // waiting for the dashboard (WaitForDash)
     Mat dashRel;
     recentre::Stood from;        // Screen's
+    double curveSet;             // its curve radius set by hand (Screen's: the curve above is at it)
 };
 std::map<int, Parked> g_parked;
 
@@ -6442,7 +6443,7 @@ bool ft_vr_remote_create(int index, const char *label, double metres, bool *rest
     if (pk != g_parked.end()) {
         const Parked &k = pk->second;
         SetWidth(s, k.metres);
-        s.curve = k.curve;
+        s.curveSet = k.curveSet, s.curve = k.curve;
         CapCurve(s);
         ApplyCurve(s);
         Mat d;
@@ -6504,7 +6505,7 @@ void ft_vr_screen_destroy(int index) {
     Mat p;
     const Screen &s = it->second;
     if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
-                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from};
+                                                        s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet};
     TileGone(index);
     ForgetAppScale(index);
     g_chromePool.Release(index);

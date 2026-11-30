@@ -332,9 +332,9 @@ Item {
                                 }
                                 RowLayout {
                                     // the radius it's curved at, set by hand in place of your distance to it
-                                    // when you curve it (curve_radius in the layout, ft-screens' curveset);
-                                    // only while it's curved, as its bar menu's slider (user, 2026-11-29)
-                                    visible: card.modelData.curved
+                                    // when you curve it (curve_radius in the layout, ft-screens' curveset).
+                                    // Shown flat or curved: Curved in its bar's menu doesn't reach the
+                                    // layout's "curve" this card reads until the screens are arranged.
                                     Kirigami.FormData.label: "Curve radius:"
                                     Controls.Switch {
                                         id: radiusOwn

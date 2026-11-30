@@ -46,9 +46,10 @@ int main() {
     check("Steam's tile: View in Theater and the layout's rows", has(st, Item::Theater) && has(st, Item::MoveAll) && has(st, Item::Reset));
     // A curved display's radius: a slider and its Automatic row under the tiles, only while it's curved.
     {
-        panelmenu::Kind curved, curvedWindow = floating, curvedTile;
+        panelmenu::Kind curved, curvedWindow = floating, curvedTile, steamTile;
         curved.curved = curvedWindow.curved = true;
-        curvedTile.centres = curvedTile.anchored = true;
+        curvedTile.tiled = curvedTile.centres = curvedTile.anchored = true;
+        steamTile.tiled = steamTile.anchored = true;   // (Steam's page tiled: a tile, never the centre display)
         const auto c = panelmenu::Main(curved);
         check("a flat display: no radius rows", !has(d, Item::CurveRadius) && !has(d, Item::CurveAuto));
         check("a curved display: the radius slider and Automatic Radius, right under the tiles",
@@ -67,7 +68,7 @@ int main() {
               panelmenu::StaysOpen(Item::CurveAuto, curved) && panelmenu::StaysOpen(Item::Curve, desktop) && panelmenu::StaysOpen(Item::Curve, curved) &&
               panelmenu::StaysOpen(Item::Curve, floating) && panelmenu::StaysOpen(Item::Curve, curvedWindow));
         check("Curved on a tile closes it as before, and so does every other row",
-              !panelmenu::StaysOpen(Item::Curve, curvedTile) &&
+              !panelmenu::StaysOpen(Item::Curve, curvedTile) && !panelmenu::StaysOpen(Item::Curve, steamTile) &&
                   !panelmenu::StaysOpen(Item::LockSize, desktop) && !panelmenu::StaysOpen(Item::Placement, desktop));
         check("the track's ends are 0.3 and 10 m", panelmenu::RadiusAt(0) == 0.3 && panelmenu::RadiusAt(1) == 10 &&
               panelmenu::RadiusAt(-1) == 0.3 && panelmenu::RadiusAt(2) == 10);

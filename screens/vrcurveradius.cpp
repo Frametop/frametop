@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -34,8 +35,13 @@ void WriteRadii() {
         std::fprintf(stderr, "curve radii: can't write %s\n", path.c_str());
 }
 
-// The layout keeps a desktop screen's and a remote display's; the rest are remembered here.
-bool Layouts(const Screen &s) { return !s.floating && !s.gsapp; }
+// The layout keeps a desktop screen's and a remote display's; the rest are remembered here. Someone's
+// panel in a room together (remote.c's "peer:") is a remote screen the layout has no entry for: ft-layout
+// would refuse its number, or keep the radius for a disconnected display that has it.
+bool Layouts(int i, const Screen &s) {
+    const char *app = s.remote ? ft_remote_app(i) : nullptr;
+    return !s.floating && !s.gsapp && !(app && !std::strncmp(app, "peer:", 5));
+}
 
 std::string Metres(double radius) {
     char m[16];
@@ -68,12 +74,12 @@ void LoadCurveRadii() {
 
 void CurveRadiusKnown(int i, const std::string &key) {
     const auto it = g_screens.find(i);
-    if (it == g_screens.end() || Layouts(it->second)) return;
+    if (it == g_screens.end() || Layouts(i, it->second)) return;
     Screen &s = it->second;
     const bool keyed = g_radiusKey.count(i) > 0;   // (another app on the panel now: the last one's radius was its own)
     g_radiusKey[i] = key;
     const double radius = std::atof(g_radiusMemory.Get(key).c_str());
-    if (radius <= 0) {
+    if (!(radius > 0)) {   // (none, automatic, or a line that isn't a number: "nan" is no radius)
         if (keyed) SetCurveRadius(s, 0);
         else if (s.curveSet > 0) Remember(i, s.curveSet);   // set before its key came: its key's now
         return;
@@ -96,7 +102,7 @@ void KeepCurveRadius(int i) {
     const Screen &s = it->second;
     const std::string m = Metres(s.curveSet);
     const char *where = "by the layout";
-    if (Layouts(s)) RunLayout({"curve-radius", std::to_string(i + 1), m});
+    if (Layouts(i, s)) RunLayout({"curve-radius", std::to_string(i + 1), m});
     else where = Remember(i, s.curveSet) ? "for its app" : "for now: it has no key yet";
     std::printf("screen %d: curve radius %s, kept %s\n", i + 1, s.curveSet > 0 ? (m + " m").c_str() : "automatic", where);
     std::fflush(stdout);

@@ -151,14 +151,16 @@ class RouteSettingsTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             h.m.remote_command(["list"])
         line = out.getvalue().strip()
-        self.assertIn("2560x1440@60 4000 kbit/s, direct @60 15000 kbit/s, network @30 4000 kbit/s live route auto",
+        # (the network's bitrate is the direct route's: it uses the dongle's unless it has its own)
+        self.assertIn("2560x1440@60 4000 kbit/s, direct @60 15000 kbit/s, network @30 15000 kbit/s live route auto",
                       line)
         h = Harness(routes={"direct": {"bitrate": 0}})
         h.layout["hosts"][0]["displays"][0]["bitrate"] = 0
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             h.m.remote_command(["list"])
-        self.assertIn("2560x1440@60 default bitrate, direct @60 default bitrate live", out.getvalue())
+        self.assertIn("2560x1440@60 default bitrate, direct @60 default bitrate, network @60 default bitrate live",
+                      out.getvalue())
 
     def test_list_preserves_upstream_host_input_and_microphone_flags(self):
         h = Harness(routes={"direct": {"fps": 30}})
@@ -166,7 +168,7 @@ class RouteSettingsTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             h.m.remote_command(["list"])
-        self.assertIn("direct @30 4000 kbit/s live route auto mic input", out.getvalue())
+        self.assertIn("direct @30 4000 kbit/s, network @30 4000 kbit/s live route auto mic input", out.getvalue())
 
     def test_route_changes_work_while_streaming_without_the_desktop(self):
         h = Harness()
@@ -184,6 +186,37 @@ class RouteSettingsTest(unittest.TestCase):
             h.m.remote_command(["list"])
         self.assertEqual(out.getvalue().strip(), "101 mac-desktop Mac mac.local Desktop "
                                                  "2560x1440@60 4000 kbit/s live route auto  Mac Desktop")
+
+
+class StreamTest(unittest.TestCase):
+    """ft_routes.stream: what a display streams with through a route, as ft-stream works it out
+    (stream/test/route-settings-test.cpp has the same cases)."""
+
+    def setUp(self):
+        import ft_routes
+        self.stream = ft_routes.stream
+        self.d = {"size": [2560, 1440], "fps": 60, "bitrate": 4000}
+
+    def test_without_routes_its_the_displays_own(self):
+        for name in ("direct", "network"):
+            self.assertEqual(self.stream(self.d, name), (False, None, 60, 4000))
+
+    def test_the_network_has_a_direct_routes_own_under_its_own(self):
+        self.d["routes"] = {"direct": {"size": [1280, 720], "fps": 90, "bitrate": 35000}, "network": {"bitrate": 10000}}
+        self.assertEqual(self.stream(self.d, "direct"), (True, (1280, 720), 90, 35000))
+        self.assertEqual(self.stream(self.d, "network"), (True, (1280, 720), 90, 10000))
+
+    def test_the_networks_own_arent_the_dongles(self):
+        self.d["routes"] = {"network": {"size": [1921, 1081], "fps": 30}}
+        self.assertEqual(self.stream(self.d, "direct"), (False, None, 60, 4000))
+        self.assertEqual(self.stream(self.d, "network"), (True, (1920, 1080), 30, 4000))   # (made even)
+
+    def test_what_ft_stream_wont_take_is_left_out(self):
+        self.d["routes"] = {"direct": {"size": [32, 9000], "fps": 0, "bitrate": 500001},
+                            "network": {"size": "1920x1080", "fps": 60.0, "bitrate": True}}
+        self.assertEqual(self.stream(self.d, "network"), (True, None, 60, 4000))
+        self.d["routes"] = "fast"
+        self.assertEqual(self.stream(self.d, "network"), (False, None, 60, 4000))
 
 
 if __name__ == "__main__":

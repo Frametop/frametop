@@ -665,7 +665,10 @@ class Backend(QObject):
     def setStream(self, display_id, width, height, fps, bitrate):
         """Its stream's resolution, frame rate and bitrate (it starts over): the dongle's, and the
         network's too unless it has its own."""
-        _, _, d = ft_layout.find_display(ft_layout.load_layout(), display_id)
+        try:
+            _, _, d = ft_layout.find_display(ft_layout.load_layout(), display_id)
+        except RuntimeError as e:  # removed (another window, ft-layout) since the page listed it
+            return self.message.emit(str(e), True)
         self._run("Changing the stream", "remote", "set", display_id,
                   *ft_routestream.dongle_args(d, width, height, fps, bitrate),
                   then=lambda: self._monitors.refresh_of(display_id))

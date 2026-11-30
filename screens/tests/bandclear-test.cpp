@@ -1,4 +1,5 @@
 #include "../bandclear.h"
+#include "../bandfootprint.h"
 #include "../resizecorner.h"
 #include <cassert>
 #include <cmath>
@@ -7,6 +8,44 @@
 namespace {
 bool Near(double a, double b) { return std::fabs(a - b) < 1e-9; }
 bool In(const bandclear::Other &o, double u, double v) { return u > o.u0 && u < o.u1 && v > o.v0 && v < o.v1; }
+
+// A flat panel in the room (vrbandroom.cpp's, without OpenVR): its middle, x and y axes, half sizes.
+struct Flat {
+    double c[3], x[3], y[3], w, h;
+    double n(int i) const { return x[(i + 1) % 3] * y[(i + 2) % 3] - x[(i + 2) % 3] * y[(i + 1) % 3]; }
+};
+Flat Turned(double cx, double cy, double cz, double yawDeg, double w, double h) {
+    const double a = yawDeg * M_PI / 180;
+    return {{cx, cy, cz}, {std::cos(a), 0, -std::sin(a)}, {0, 1, 0}, w, h};
+}
+// Where the head's line (from the origin) along `dir` meets f's plane, as f's u, v and how far; false behind.
+bool Meet(const Flat &f, const double dir[3], double *u, double *v, double *t) {
+    double cn = 0, dn = 0;
+    for (int i = 0; i < 3; ++i) cn += f.c[i] * f.n(i), dn += dir[i] * f.n(i);
+    if (std::fabs(dn) < 1e-9 || (*t = cn / dn) <= 0) return false;
+    *u = *v = 0;
+    for (int i = 0; i < 3; ++i) *u += (dir[i] * *t - f.c[i]) * f.x[i], *v += (dir[i] * *t - f.c[i]) * f.y[i];
+    return true;
+}
+// o's footprint on s, seen from a head at the origin, and the room it leaves s's band (1 cm thin).
+bandclear::Depths Seen(const Flat &s, const Flat &o, bool *behind = nullptr) {
+    const auto onto = [&](double cu, double cv, double *u, double *v) {
+        double p[3], t;
+        for (int i = 0; i < 3; ++i) p[i] = o.c[i] + cu * o.x[i] + cv * o.y[i];
+        return Meet(s, p, u, v, &t);
+    };
+    const auto deeper = [&](double u, double v, double *d) {
+        double p[3], ou, ov, t, len = 0;
+        for (int i = 0; i < 3; ++i) p[i] = s.c[i] + u * s.x[i] + v * s.y[i], len += p[i] * p[i];
+        if (!Meet(o, p, &ou, &ov, &t)) return false;
+        *d = (t - 1) * std::sqrt(len);   // (p is t = 1 along its own line)
+        return true;
+    };
+    std::vector<bandclear::Other> others;
+    bandclear::Footprint(o.w, o.h, 2 * s.w, 2 * s.h, 1.0, false, onto, deeper, &others);
+    if (behind) *behind = !others.empty() && others[0].behind;
+    return bandclear::Room(2 * s.w, 2 * s.h, others, 0.01);
+}
 }  // namespace
 
 int main() {
@@ -167,7 +206,9 @@ int main() {
         double outA[3], outB[3];
         for (int i = 0; i < 3; ++i) outA[i] = sxA * xa[i], outB[i] = sxB * xb[i] + syB * up[i];
         const double ab[3] = {bx - ax, 0, bz - az};
-        return bandclear::Facing(outA, up, outB, ab);
+        // (b's edge runs up the panel on its left or right, along its x on its top or bottom)
+        const double *alongB = syB ? xb : up;
+        return bandclear::Facing(outA, up, outB, alongB, ab);
     };
     for (double deg : {10.0, 45.0, 50.0, 75.0, 120.0, 150.0}) {
         const double h = deg / 2 * M_PI / 180, r = 2;
@@ -179,6 +220,61 @@ int main() {
     assert(facing(-1, -2, 0, 1, -2, 0, 1, -1, 0));          // a row, side by side
     assert(!facing(-1, -2, 0, 1, -2, 0, 1, 0, -1));         // b's bottom edge, beside a's right: they run across
     assert(!facing(1, -2, 0, -1, -2, 0, 1, -1, 0));         // b on a's other side
+    {
+        // a's top edge and the left edge of b, above it and turned 65 degrees: they run across each other,
+        // which ever one the grab starts from.
+        const double up[3] = {0, 1, 0}, xa[3] = {1, 0, 0}, xb[3] = {std::cos(65 * M_PI / 180), 0, std::sin(65 * M_PI / 180)};
+        const double leftB[3] = {-xb[0], -xb[1], -xb[2]}, ab[3] = {0.3, 1, 0.1}, ba[3] = {-0.3, -1, -0.1};
+        assert(!bandclear::Facing(up, xa, leftB, up, ab));
+        assert(!bandclear::Facing(leftB, up, up, xa, ba));
+    }
     std::cout << "ok facing: an arc's panels however far round, not an edge that runs across or faces away\n";
+
+    // Another panel's footprint, seen from the head (bandfootprint.h), with flat panels round it.
+    {
+        // A window 10 cm in front of a desktop, off to the side of it: the desktop is behind it all round,
+        // so every edge and corner keeps the thin band, whichever side of the desktop's middle it is.
+        for (double deg : {18.0, 12.0, -18.0}) {   // (the desktop reaches 26 degrees out, the window 7 each side of its middle)
+            const double a = deg * M_PI / 180;
+            const Flat desk = Turned(0, 0, -2, 0, 0.976, 0.55);
+            const Flat win = Turned(1.9 * std::sin(a), 0, -1.9 * std::cos(a), -deg, 0.225, 0.175);
+            bool behind = false;
+            const bandclear::Depths r = Seen(win, desk, &behind);
+            assert(behind);
+            for (int sx : {-1, 0, 1})
+                for (int sy : {-1, 0, 1})
+                    if (sx || sy) assert(Near(r.At(sx, sy), 0.01));
+        }
+        // ...and the desktop's own bands: the window lies within it, past none of its edges.
+        assert(Seen(Turned(0, 0, -2, 0, 0.976, 0.55), Turned(0.59, 0, -1.81, -18, 0.225, 0.175)).Deepest() == bandclear::kFree);
+
+        // A panel off this one's bottom right corner and turned 70 degrees away, its far edge behind the head:
+        // on this panel's surface it runs off toward the horizon, but within reach of this panel it stays off
+        // the corner, 12.5 cm below and 2 cm right of it, so only that corner gives way.
+        const double yaw = -70 * M_PI / 180;
+        const Flat upper = Turned(0, 0.6, -1.5, 0, 0.75, 0.425);
+        const Flat lower = Turned(0.77 + 0.9 * std::cos(yaw), -0.375, -1.5 - 0.9 * std::sin(yaw), -70, 0.9, 0.425);
+        const bandclear::Depths below = Seen(upper, lower);
+        for (int sx : {-1, 0, 1})
+            for (int sy : {-1, 0, 1})
+                if ((sx || sy) && !(sx == 1 && sy == -1)) assert(below.At(sx, sy) == bandclear::kFree);
+        assert(below.Corner(1, -1) > 0.04 && below.Corner(1, -1) < 0.05);   // (half its gap below, the larger)
+
+        // Two panels on an arc round the head, 4 cm apart at their edges (seen on either's surface): each
+        // band has half the gap.
+        const double r = 2, half = 0.6, h = std::atan(half / r) + 0.04 * r / (r * r + half * half) / 2;
+        const Flat left = Turned(-r * std::sin(h), 0, -r * std::cos(h), h * 180 / M_PI, half, 0.4);
+        const Flat right = Turned(r * std::sin(h), 0, -r * std::cos(h), -h * 180 / M_PI, half, 0.4);
+        bool lb = true, rb = true;
+        const double toRight = Seen(left, right, &lb).Edge(1, 0), toLeft = Seen(right, left, &rb).Edge(-1, 0);
+        assert(!lb && !rb);
+        assert(toRight > 0.015 && toRight < 0.025 && Near(toRight, toLeft));
+
+        // A panel flush beside this one, a little turned: beside it, not behind it.
+        bool fb = true;
+        Seen(Turned(0, 0, -2, 0, 0.6, 0.4), Turned(0.62 + 0.6 * std::cos(-10 * M_PI / 180), 0, -2 + 0.6 * std::sin(10 * M_PI / 180), -10, 0.6, 0.4), &fb);
+        assert(!fb);
+    }
+    std::cout << "ok footprint: behind where the panels meet, the outline cut to each side and corner, an arc's half gaps\n";
     return 0;
 }

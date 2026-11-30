@@ -138,11 +138,12 @@ inline double PastEdge(double W, double H, double u, double v, int *sx, int *sy)
 
 // Whether panel b's edge, `outB` (a unit vector in the room, away from b there), faces panel a's edge,
 // `outA`, for a grab between the two that resizes both (vrresizeboth.cpp): each panel lies beyond the
-// other's edge (`ab`, from a's centre to b's), and b's edge runs the way a's does (little of it along
-// `alongA`, the unit direction a's edge runs in). Panels turned toward the head, an arc's, face each other
-// however far round they are; comparing the two edges' directions refused them past 45 degrees.
-inline bool Facing(const double outA[3], const double alongA[3], const double outB[3], const double ab[3]) {
+// other's edge (`ab`, from a's centre to b's), and each edge runs the way the other does (little of each
+// one's outward along the other's run, `alongA` and `alongB`: unit directions). Panels turned toward the
+// head, an arc's, face each other however far round they are; comparing the two edges' directions refused
+// them past 45 degrees. Either way round the same: a's top edge and a turned b's left edge never pair.
+inline bool Facing(const double outA[3], const double alongA[3], const double outB[3], const double alongB[3], const double ab[3]) {
     const auto dot = [](const double x[3], const double y[3]) { return x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; };
-    return dot(outA, ab) > 0 && dot(outB, ab) < 0 && std::fabs(dot(outB, alongA)) < 0.5;
+    return dot(outA, ab) > 0 && dot(outB, ab) < 0 && std::fabs(dot(outB, alongA)) < 0.5 && std::fabs(dot(outA, alongB)) < 0.5;
 }
 }  // namespace bandclear

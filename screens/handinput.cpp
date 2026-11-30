@@ -1722,14 +1722,13 @@ void HandInput::PinchClick(int s, const Input &in, const std::vector<Panel> &pan
     const Hand *h = HandFor(s, in.hands->seen(), g.handId ? g.handId : sd.handId);
     const Panel *P = Find(panels, sd.panel);
     if (!P) return;
-    // (out past its edge, on another panel's content: that one's click, from where the fingers are)
-    if (const Panel *q = ContentUnder(panels, *P, c, p_.bandDepth + p_.pinchSlack)) {
-        P = q, sd.panel = q->index;
-        sd.hoverNs = -1, sd.hoverX = sd.hoverY = -1;
-    }
+    // (out past its edge, on another panel's content: that one's click, from where the fingers are; the
+    // hand moves to it only with the press, below)
+    const Panel *other = ContentUnder(panels, *P, c, p_.nearBack, p_.nearFront);
+    if (other) P = other;
     const Hit t = Locate(*P, c);
     double u = t.u, v = t.v, x, y;
-    if (sd.hoverNs >= 0 && in.nowNs - sd.hoverNs <= int64_t(p_.pinchCursorMs * 1e6) &&
+    if (!other && sd.hoverNs >= 0 && in.nowNs - sd.hoverNs <= int64_t(p_.pinchCursorMs * 1e6) &&
         std::hypot(sd.hoverU - t.u, sd.hoverV - t.v) <= p_.pinchCursor)
         u = sd.hoverU, v = sd.hoverV;
     if (!p_.pinchClick || !h) return;
@@ -1750,6 +1749,10 @@ void HandInput::PinchClick(int s, const Input &in, const std::vector<Panel> &pan
         return;
     }
     EndAttempt(s);
+    if (other) {   // (onto the other panel, as Near's move to another: what it had of this one goes)
+        sd.panel = other->index, sd.below = 0, sd.hoverX = sd.hoverY = -1, sd.hoverNs = -1;
+        sd.spent = false, sd.rearmed = true;
+    }
     const Hit k = Locate(*P, h->pinchPoint);
     sd.state = State::Press, sd.byPinch = true, sd.control = Control::None, sd.dragging = false, sd.upFrames = 0;
     sd.lockU = u, sd.lockV = v, sd.pinchU0 = k.u, sd.pinchV0 = k.v, sd.lastX = x, sd.lastY = y, sd.deepest = t.d;

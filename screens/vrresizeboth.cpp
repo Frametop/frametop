@@ -59,10 +59,11 @@ void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev) {
         // (within the band it would have with nothing beside it: there the two bands would lie over each other)
         if (past < 0 || past > resizecorner::LegacyGlowSize(b.grip) || past >= nearest) continue;
         if (bx < 0 && HasGlued(j)) continue;   // (Steam's menu is on that side: UpdateCorner)
-        double outB[3];
+        double outB[3], alongB[3];
         Outward(pb, bx, by, outB);
+        Along(pb, bx, alongB);
         const double ab[3] = {pb.m[0][3] - pa.m[0][3], pb.m[1][3] - pa.m[1][3], pb.m[2][3] - pa.m[2][3]};
-        if (!bandclear::Facing(outA, alongA, outB, ab)) continue;   // (not the edge that faces a's)
+        if (!bandclear::Facing(outA, alongA, outB, alongB, ab)) continue;   // (not the edge that faces a's)
         other = &b, ox = bx, oy = by, nearest = past;
     }
     if (!other) return;

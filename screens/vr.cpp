@@ -1599,7 +1599,7 @@ void UpdateCorner(Screen &s, const Mat &p, const std::vector<Mat> &lasers) {
                     const double du = u - x * W / 2, dv = v - y * H / 2;
                     const double dist = std::hypot(du, dv), canvas = HandleSize(s);
                     const overlayregion::Region target = SharpTarget(s, x, y);
-                    if (g_resizeCorner.sharp && target.empty()) continue;   // (no room there: nothing to show or take)
+                    if (target.empty()) continue;   // (no room there: nothing to show or take)
                     const bool on = overlayregion::Contains(target, 0.5 + du / canvas, 0.5 + dv / canvas);
                     // (on its tab: as close as it gets, the glow tab's outer part too, past LegacyZone)
                     const double close = on ? 1 : g_resizeCorner.sharp ? 0.8 * (1 - std::clamp(dist / zone, 0.0, 1.0))

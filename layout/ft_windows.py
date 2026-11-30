@@ -276,7 +276,7 @@ def window_resize(args):
     window on the PC gets that many pixels, and the stream starts over at that size. ft-stream
     asks for the window at the panel's size on every start, which resizes the host's output."""
     with L.editing_panels():   # (the other window of a grab between two is saved at the same time)
-        layout, host, d = _resized(args)
+        host, d = _resized(args)
     n = int(args[0])
     L.log(f"resized {d['id']} to {d['size'][0]}x{d['size'][1]}, {d['metres']} m wide")
     if d.get("off"):
@@ -288,7 +288,7 @@ def window_resize(args):
 
 
 def _resized(args):
-    """window_resize's change, saved: (layout, host, its display)."""
+    """window_resize's change, saved: (host, its display)."""
     layout = L.load_layout()
     host, d = numbered(layout, args[0], "resize")
     if not d.get("window"):
@@ -309,7 +309,7 @@ def _resized(args):
     # (a few pixels more or less: the same density)
     d["metres"] = round(min(max(metres * d["size"][0] / w, WINDOW_METRES[0]), WINDOW_METRES[1]), 4)
     L.save_layout(layout)
-    return layout, host, d
+    return host, d
 
 
 def window_scale(args):

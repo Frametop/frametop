@@ -166,7 +166,7 @@ struct Screen {
     hoverhaptics::Gate barBuzz;
     uint64_t resizePaintedVersion = 0;        // (kResizeQuiet: its handle's put away, QuietResizeHandle)
     int resizePaintedX = 0, resizePaintedY = 0;
-    double resizePaintedArm = 0, resizePaintedOut = 0, resizePaintedAlong = 0;   // (the glow style's hit area: PaintResizeMask)
+    double resizePaintedArm = 0, resizePaintedOut = 0, resizePaintedIn = 0, resizePaintedAlong = 0;   // (the glow style's hit area: PaintResizeMask)
     int64_t resizeAnnouncedMs = 0;
     overlayregion::Region resizeRegion;
     std::string resizeRegionMessage;

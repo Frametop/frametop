@@ -132,7 +132,7 @@ int main() {
                     for (const auto &o : others) assert(!In(o, x, y));
                     // (the painted region for it holds the point too: the mask is the same shape)
                     const double depth = depths.At(sx, sy), size = resizecorner::GlowCanvas(sx, sy, W, H, arm, depth, depth);
-                    const auto region = resizecorner::GlowRegion(sx, sy, W, H, arm, depth, depth);
+                    const auto region = resizecorner::GlowRegion(sx, sy, W, H, arm, depth, depth, depths.In(sx, sy));
                     assert(overlayregion::Contains(region, 0.5 + (x - sx * W / 2) / size, 0.5 + (y - sy * H / 2) / size));
                 }
             assert(hits > 0);   // (the edges with room still have their band)
@@ -150,15 +150,60 @@ int main() {
                 assert(!(a && b) || Near(x, W / 2 + gap / 2));   // (the middle line alone is both's)
             }
     }
+    // a narrow gap, or none (touching): the band reaches in over its own edge for the rest of `thin`, the
+    // whole of it beside a panel with no band; never in over it where another lies across the edge, nor
+    // past it over a panel behind (that one has its thin band out there already)
+    r = bandclear::Room(W, H, {{W / 2 + 0.01, W / 2 + 1.0, -H / 2, H / 2, false}}, thin);
+    assert(Near(r.Edge(1, 0), 0.005) && Near(r.In(1, 0), thin - 0.005) && Near(r.Reach(1, 0), thin) && r.In(-1, 0) == 0);
+    assert(r.In(1, 1) == 0 && Near(r.Reach(1, 1), 0.005));   // (a corner doesn't: the edge does)
+    r = bandclear::Room(W, H, {{W / 2, W / 2 + 1.0, -H / 2, H / 2, false}}, thin);
+    assert(r.Edge(1, 0) == 0 && Near(r.In(1, 0), thin));
+    r = bandclear::Room(W, H, {{W / 2 - 0.001, W / 2 + 1.0, -H / 2, H / 2, false}}, thin);   // (a hair over: still touching)
+    assert(Near(r.In(1, 0), thin));
+    r = bandclear::Room(W, H, {{W / 2 + 0.01, W / 2 + 1.0, -H / 2, H / 2, false, true}}, thin);
+    assert(Near(r.Edge(1, 0), 0.01) && Near(r.In(1, 0), 2 * thin - 0.01));
+    r = bandclear::Room(W, H, {{W / 2 + 0.01, W / 2 + 1.0, -H / 2, H / 2, true}}, thin);
+    assert(Near(r.Edge(1, 0), thin) && r.In(1, 0) == 0);
+    r = bandclear::Room(W, H, {{W / 2 + 0.06, W / 2 + 1.0, -H / 2, H / 2, false}}, thin);
+    assert(r.In(1, 0) == 0);   // (a wide gap: all of it past the edge)
+    r = bandclear::Room(W, H, {{W / 2 - 0.2, W / 2 + 1.0, -0.1, 0.1, false}, {W / 2 + 0.01, W / 2 + 1.0, 0.15, 0.3, false}}, thin);
+    assert(r.Edge(1, 0) == 0 && r.In(1, 0) == 0);
+    {
+        const auto t = bandclear::Capped(bandclear::Room(W, H, {{W / 2, W / 2 + 1.0, -H / 2, H / 2, false}}, thin), out, cornerOut);
+        int hx = 0, hy = 0;
+        assert(resizecorner::GlowHit(W, H, arm, t, W / 2 - thin / 2, 0, &hx, &hy) && hx == 1 && hy == 0);
+        assert(!resizecorner::GlowHit(W, H, arm, t, W / 2 - 1.5 * thin, 0, &hx, &hy));
+        assert(!resizecorner::GlowHit(W, H, arm, t, W / 2 + 0.001, 0, &hx, &hy));
+        const double size = resizecorner::GlowCanvas(1, 0, W, H, arm, 0, 0);
+        const auto region = resizecorner::GlowRegion(1, 0, W, H, arm, 0, 0, t.In(1, 0));
+        assert(overlayregion::Contains(region, 0.5 - (thin / 2) / size, 0.5) && !overlayregion::Contains(region, 0.5 - (1.5 * thin) / size, 0.5));
+    }
+    // two panels 1 cm apart: between them, `thin` of each side's to aim at, each side's on its own panel
+    // and in its own half of the gap, and nothing that is both's
+    {
+        const double g = 0.01, W2 = 0.9;
+        const auto left = bandclear::Capped(bandclear::Room(W, H, {{W / 2 + g, W / 2 + g + W2, -H / 2, H / 2, false}}, thin), out, cornerOut);
+        const auto right = bandclear::Capped(bandclear::Room(W2, H, {{-W2 / 2 - g - W, -W2 / 2 - g, -H / 2, H / 2, false}}, thin), out, cornerOut);
+        double a = 0, b = 0;
+        const double step = 0.0001;
+        for (double x = W / 2 - 0.05; x <= W / 2 + g + 0.05; x += step) {
+            int hx, hy;
+            const bool ha = resizecorner::GlowHit(W, H, arm, left, x, 0, &hx, &hy);
+            const bool hb = resizecorner::GlowHit(W2, H, resizecorner::GlowArm(W2, H), right, x - (W / 2 + g + W2 / 2), 0, &hx, &hy);
+            assert(!(ha && hb) || std::fabs(x - (W / 2 + g / 2)) < step);
+            a += ha * step, b += hb * step;
+        }
+        assert(std::fabs(a - thin) < 0.001 && std::fabs(b - thin) < 0.001);
+    }
     // an edge with no room: no hit past it and none coming up to it, the other edges as they were
-    const auto none = bandclear::Capped(bandclear::Room(W, H, {{W / 2, W / 2 + 1.0, -H / 2, H / 2, false}}, thin), out, cornerOut);
+    const auto none = bandclear::Capped(bandclear::Room(W, H, {{W / 2 - 0.2, W / 2 + 1.0, -H / 2, H / 2, false}}, thin), out, cornerOut);
     int sx = 0, sy = 0;
     assert(!resizecorner::GlowHit(W, H, arm, none, W / 2 + 0.001, 0, &sx, &sy));
-    assert(!resizecorner::GlowHit(W, H, arm, none, W / 2, 0, &sx, &sy));
+    assert(!resizecorner::GlowHit(W, H, arm, none, W / 2 - 0.001, 0, &sx, &sy));
     assert(resizecorner::EdgeNear(W, H, none, W / 2 - 0.002, 0, &sx, &sy) == 0);
     assert(resizecorner::GlowHit(W, H, arm, none, -W / 2 - 0.05, 0, &sx, &sy) && sx == -1 && sy == 0);
     assert(resizecorner::EdgeNear(W, H, none, -W / 2 + 0.002, 0, &sx, &sy) > 0 && sx == -1);
-    std::cout << "ok band room: half the gap beside an edge, none across it, corners, a thin band over a panel behind, no hit on a neighbour\n";
+    std::cout << "ok band room: half the gap beside an edge, none across it, corners, a thin band over a panel behind, no hit on a neighbour, a narrow gap's band in over its own edge\n";
 
     // A bar past the bottom edge, 30 cm long and 5 cm deep from 1 cm under the panel; `keep`: its top 1 cm.
     const bandclear::Rect bar{-0.15, 0.15, -H / 2 - 0.06, -H / 2 - 0.01}, keep{-0.15, 0.15, -H / 2 - 0.02, -H / 2 - 0.01};

@@ -25,6 +25,9 @@ constexpr double kLevel = 0.03;
 // A neighbour beside no more than this of an edge, at its end, gives way to that corner, not the edge:
 // two panels a hair over each other at a corner took a whole edge's band (council, 2026-11-30).
 constexpr double kSliver = 0.02;
+// Two panels this far over each other at an edge still only touch (tiles set side by side): the band there
+// may reach in over its own panel's edge (Room's `in`).
+constexpr double kTouch = 0.002;
 
 // Whether the other panel is behind this one: `mine`, how much farther it is than this one where they
 // meet seen from this one, and `theirs`, the same seen from it (NaN: not known). The two are judged at
@@ -43,11 +46,15 @@ struct Depths {
     double side[2][2] = {{kFree, kFree}, {kFree, kFree}};     // [0]: left, right; [1]: bottom, top
     double corner[2][2] = {{kFree, kFree}, {kFree, kFree}};   // [left, right][bottom, top]
     double off[2][2] = {{kFree, kFree}, {kFree, kFree}};      // ...of that, what a panel off the corner leaves
+    double in[2][2] = {{0, 0}, {0, 0}};                        // how far an edge's band reaches in over its own panel
     // (sx, sy as the resize handle's: -1, 0 or 1 each way; an edge has one of them 0)
     double Edge(int sx, int sy) const { return sx ? side[0][sx > 0] : side[1][sy > 0]; }
     double Corner(int sx, int sy) const { return corner[sx > 0][sy > 0]; }
     double Off(int sx, int sy) const { return off[sx > 0][sy > 0]; }
     double At(int sx, int sy) const { return sx && sy ? Corner(sx, sy) : Edge(sx, sy); }
+    double In(int sx, int sy) const { return sx && sy ? 0 : sx ? in[0][sx > 0] : in[1][sy > 0]; }
+    // (how wide a band there is to aim at, past the edge and in over it)
+    double Reach(int sx, int sy) const { return At(sx, sy) + In(sx, sy); }
     double Deepest() const {
         double d = 0;
         for (int a = 0; a < 2; ++a)
@@ -66,7 +73,7 @@ inline Depths Capped(const Depths &room, double edge, double corner) {
     Depths d;
     for (int a = 0; a < 2; ++a)
         for (int e = 0; e < 2; ++e)
-            d.side[a][e] = std::min(edge, room.side[a][e]), d.corner[a][e] = std::min(corner, room.corner[a][e]);
+            d.side[a][e] = std::min(edge, room.side[a][e]), d.corner[a][e] = std::min(corner, room.corner[a][e]), d.in[a][e] = room.in[a][e];
     return d;
 }
 
@@ -83,8 +90,15 @@ struct Other {
 // (past both of its edges) leaves that corner half the larger of its two gaps, which keeps the corner's
 // L off it. A corner has no more room than its two edges. Over a panel behind: `thin` at least. One beside
 // no more than kSliver of an edge, at its end, leaves that room to the corner there instead of the edge.
+//   And a band is never thinner than `thin` to aim at: where a gap leaves an edge less (two panels a
+// centimetre apart had a band too thin to hit, or none: user, 2026-11-30, "if two displays' edges are too
+// close to each other, you can't resize either until you move them further away"), the band reaches in
+// over its own panel's edge for the rest (`in`), so between two there's at least twice `thin` to aim at,
+// each panel's half on its own side; with no band beside it (bandless), the whole of that is this one's.
+// Not where another panel lies across the edge: that one is under it there.
 inline Depths Room(double W, double H, const std::vector<Other> &others, double thin) {
     Depths r;
+    bool crossed[2][2] = {{false, false}, {false, false}};
     const double lo[2] = {-W / 2, -H / 2}, hi[2] = {W / 2, H / 2};
     for (const Other &o : others) {
         const double o0[2] = {o.u0, o.v0}, o1[2] = {o.u1, o.v1};
@@ -95,6 +109,7 @@ inline Depths Room(double W, double H, const std::vector<Other> &others, double 
             gap[a][0] = o0[a] < lo[a] ? std::max(0.0, lo[a] - o1[a]) : -1;
             gap[a][1] = o1[a] > hi[a] ? std::max(0.0, o0[a] - hi[a]) : -1;
         }
+        const bool apart[2][2] = {{lo[0] - o1[0] > -kTouch, o0[0] - hi[0] > -kTouch}, {lo[1] - o1[1] > -kTouch, o0[1] - hi[1] > -kTouch}};
         const auto room = [&](double g) {
             const double share = o.bandless ? g : g / 2;
             return o.behind ? std::max(share, thin) : share;
@@ -107,6 +122,8 @@ inline Depths Room(double W, double H, const std::vector<Other> &others, double 
                 const int end = to - from >= kSliver ? -1 : to >= hi[b] - kSliver ? 1 : from <= lo[b] + kSliver ? 0 : -1;
                 if (end < 0) {
                     r.side[a][e] = std::min(r.side[a][e], room(gap[a][e]));
+                    if (!apart[a][e]) crossed[a][e] = true;
+                    else r.in[a][e] = std::max(r.in[a][e], (o.bandless ? 2 * thin : thin) - room(gap[a][e]));
                     continue;
                 }
                 double &c = a == 0 ? r.corner[e][end] : r.corner[end][e], &f = a == 0 ? r.off[e][end] : r.off[end][e];
@@ -122,6 +139,9 @@ inline Depths Room(double W, double H, const std::vector<Other> &others, double 
     }
     for (int x = 0; x < 2; ++x)
         for (int y = 0; y < 2; ++y) r.corner[x][y] = std::min({r.corner[x][y], r.side[0][x], r.side[1][y]});
+    for (int a = 0; a < 2; ++a)
+        for (int e = 0; e < 2; ++e)
+            if (crossed[a][e]) r.in[a][e] = 0;
     return r;
 }
 

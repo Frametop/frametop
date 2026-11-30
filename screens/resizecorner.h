@@ -52,7 +52,8 @@ inline overlayregion::Region LegacyTarget(int sx, int sy) {
 // should be the size of the glow but not be inside the display"): at a corner, the glow's L, `out`
 // deep past each edge and `arm` along it; at an edge (sx or sy 0: "if we approach an edge of a display
 // there should be a glow around where the pointer is that allows us to just increase the size on that
-// axis"), a band `out` deep along the whole edge. Panel metres: x right, y up, from its centre.
+// axis"), a band `out` deep along the whole edge, and `in` over the panel's own edge where a gap left it
+// too thin to aim at (bandclear.h's Room). Panel metres: x right, y up, from its centre.
 inline double GlowArm(double width, double height) { return std::clamp(0.25 * std::min(width, height), 0.03, 0.10); }
 // A corner's glow, and so its hit area, is that much deeper and longer than an edge's band (user, 2026-11-21:
 // "make the grab corner glow a little bit larger so it's easier to grab").
@@ -67,7 +68,7 @@ inline double GlowCanvas(int sx, int sy, double width, double height, double arm
     return sx && sy ? 2 * std::max(CornerArm(arm), CornerDepth(out, cornerOut)) : (sx ? height : width) + 2 * out;
 }
 inline overlayregion::Region GlowRegion(int sx, int sy, double width, double height, double arm, double out,
-                                        double cornerOut = -1) {
+                                        double cornerOut = -1, double in = 0) {
     const double size = GlowCanvas(sx, sy, width, height, arm, out, cornerOut), cx = sx * width / 2, cy = sy * height / 2;
     overlayregion::Region region;
     auto rect = [&](double x0, double x1, double y0, double y1) {   // (panel metres, either order)
@@ -80,23 +81,23 @@ inline overlayregion::Region GlowRegion(int sx, int sy, double width, double hei
         rect(sx * w, sx * (w + co), sy * (h - ca), sy * (h + co));
         rect(sx * (w - ca), sx * (w + co), sy * h, sy * (h + co));
     } else if (sx) {
-        rect(sx * w, sx * (w + out), -h, h);
+        rect(sx * (w - in), sx * (w + out), -h, h);
     } else {
-        rect(-w, w, sy * h, sy * (h + out));
+        rect(-w, w, sy * (h - in), sy * (h + out));
     }
     return region;
 }
 // Whether panel point x, y is on a glow hit area, and which: a corner's first (its L, as deep as `depths`
 // has that corner, runs CornerArm along each edge), else an edge's (as deep as `depths` has that edge: no
-// deeper than the room a panel beside it leaves, bandclear.h). Never on the panel itself, and nothing past
-// an edge or a corner with no depth.
+// deeper than the room a panel beside it leaves, bandclear.h). Never on the panel itself, but for an edge's
+// band reaching in over it (its `in`), and nothing past an edge or a corner with no depth.
 inline bool GlowHit(double width, double height, double arm, const bandclear::Depths &depths, double x, double y, int *sx, int *sy) {
     const double ox = std::fabs(x) - width / 2, oy = std::fabs(y) - height / 2, ca = CornerArm(arm);
     const int ux = x < 0 ? -1 : 1, uy = y < 0 ? -1 : 1;
-    const double co = depths.Corner(ux, uy), outX = depths.Edge(ux, 0), outY = depths.Edge(0, uy);
+    const double co = depths.Corner(ux, uy), outX = depths.Edge(ux, 0), outY = depths.Edge(0, uy), inX = depths.In(ux, 0), inY = depths.In(0, uy);
     if (co > 0 && ((ox >= 0 && ox <= co && oy >= -ca && oy <= co) || (oy >= 0 && oy <= co && ox >= -ca && ox <= co))) *sx = ux, *sy = uy;
-    else if (outX > 0 && ox >= 0 && ox <= outX && oy < 0) *sx = ux, *sy = 0;
-    else if (outY > 0 && oy >= 0 && oy <= outY && ox < 0) *sx = 0, *sy = uy;
+    else if (outX + inX > 0 && ox >= -inX && ox <= outX && oy < 0) *sx = ux, *sy = 0;
+    else if (outY + inY > 0 && oy >= -inY && oy <= outY && ox < 0) *sx = 0, *sy = uy;
     else return false;
     return true;
 }

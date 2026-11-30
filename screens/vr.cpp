@@ -6055,6 +6055,7 @@ bool ft_vr_init(void) {
     num("RESIZE_CORNER_ROUNDNESS", g_resizeCorner.roundness, 0, 100);
     g_resizeCorner.preview = handcut::Setting("RESIZE_CORNER_PREVIEW", "0") == "1";
     g_resizeCorner.haptics = handcut::Setting("RESIZE_CORNER_HAPTICS", "1") == "1";
+    SetResizeBoth(handcut::Setting("RESIZE_BOTH", "1") != "0");
     for (int corner = 0; corner < 4; ++corner)
         g_resizeCorner.always[corner] = handcut::Setting(kResizeAlwaysKeys[corner], g_resizeCorner.always[corner] ? "1" : "0") == "1";
     for (auto entry : {std::pair{"RESIZE_CORNER_COLOR", &g_resizeCorner.color},
@@ -7251,6 +7252,12 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
                 PlaceChrome(s);
                 ApplyAlpha(s);
             }
+            std::snprintf(reply, size, "ok %s %s", key, word);
+            return;
+        }
+        if (!std::strcmp(key, "RESIZE_BOTH")) {
+            if (std::strcmp(word, "0") != 0 && std::strcmp(word, "1") != 0) return (void)std::snprintf(reply, size, "error handsetting RESIZE_BOTH 0|1");
+            SetResizeBoth(word[0] == '1');
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
         }

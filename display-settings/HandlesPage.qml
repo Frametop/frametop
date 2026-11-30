@@ -147,6 +147,19 @@ Kirigami.ScrollablePage {
             checked: backend.resizeCornerHaptics
             onToggled: backend.setResizeCornerHaptics(checked)
         }
+        Controls.Switch {
+            Kirigami.FormData.label: "Between two displays:"
+            text: "A grab in the gap resizes both"
+            checked: backend.resizeBoth
+            onToggled: backend.setResizeBoth(checked)
+        }
+        Ft.Hint {
+            text: backend.resizeBoth
+                  ? "With two displays a few centimetres apart, grab an edge in the gap and drag: one grows as "
+                    + "the other shrinks, and the gap keeps its width. Corners resize one display."
+                  : "A grab in the gap resizes only the display whose edge is under the pointer. To give a "
+                    + "display the whole gap, lock the size of the one beside it: tap its bar, then Lock Size."
+        }
         Ft.Disclosure {
             id: cornerLook
             visible: page.outline

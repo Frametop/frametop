@@ -7,6 +7,11 @@
 // the bar between two panes. Let go, both end (EndDragsBy: the same laser has them).
 //   Edges only: a corner resizes its own panel. Not a panel whose size is locked, one that is glued to
 // another, or one that is behind or in front of the first.
+//   A setting (RESIZE_BOTH, Frametop Settings' Grab bars & corners; user, 2026-11-30: "a toggle setting ...
+// to toggle the dual grab feature on and off. If off the collider up top should take priority, users might
+// have to lock the front display to resize close displays"). Off, a press resizes the one panel whose band
+// it is on. A panel whose size is locked has no band, and leaves the whole gap to the one beside it
+// (bandclear.h's bandless), so locking the one in the way gives the other the gap.
 #include "vrpanel.h"
 
 #include <cmath>
@@ -18,6 +23,8 @@ namespace {
 // The two are level: the laser meets both surfaces within this of each other (as vrbandroom.cpp's kBehind).
 constexpr double kLevel = 0.03;
 
+bool g_both = true;   // RESIZE_BOTH
+
 // Away from the panel at that edge, in the room.
 void Outward(const Mat &p, int sx, int sy, double out[3]) {
     for (int i = 0; i < 3; ++i) out[i] = sx * p.m[i][0] + sy * p.m[i][1];
@@ -25,7 +32,13 @@ void Outward(const Mat &p, int sx, int sy, double out[3]) {
 
 }  // namespace
 
+void SetResizeBoth(bool on) {
+    if (on != g_both) std::printf("resize: a grab between two panels resizes %s (RESIZE_BOTH)\n", on ? "both" : "the one it is on");
+    g_both = on;
+}
+
 void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev) {
+    if (!g_both) return;
     if (a.drag != Drag::Resize || a.dragDevice != dev || (a.cornerX != 0) == (a.cornerY != 0)) return;
     Mat l, pa;
     double ua, va, da;

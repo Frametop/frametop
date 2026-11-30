@@ -65,7 +65,9 @@ void UpdateBandRoom() {
         if (!seen || !s.visible || !ScreenPose(s, &p)) continue;
         for (const auto &[j, o] : g_screens) {
             bandclear::Other r;
-            if (j != i && o.visible && Footprint(s, p, o, eye, &r)) s.bandOthers.push_back(r);
+            if (j == i || !o.visible || !Footprint(s, p, o, eye, &r)) continue;
+            r.bandless = o.sizeLocked;   // (Lock Size: it has no handle, so the gap to it is all this one's)
+            s.bandOthers.push_back(r);
         }
         s.bandRoom = bandclear::Room(s.metres, s.heightMetres(), s.bandOthers, kThinGrips * s.grip);
     }

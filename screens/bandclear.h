@@ -49,14 +49,16 @@ inline Depths Capped(const Depths &room, double edge, double corner) {
     return d;
 }
 
-// Another panel's rectangle on this one's surface. `behind`: this panel is in front of it.
+// Another panel's rectangle on this one's surface. `behind`: this panel is in front of it. `bandless`: it
+// has no resize band of its own (its size is locked), so a gap to it is all this panel's.
 struct Other {
     double u0, u1, v0, v1;
     bool behind;
+    bool bandless = false;
 };
 
 // The room past each edge and corner of a panel W by H. A panel beside an edge (it shares some of the
-// edge's length) leaves half the gap to it, none when it lies across the edge; one off a corner only
+// edge's length) leaves half the gap to it (all of it when it has no band), none when it lies across the edge; one off a corner only
 // (past both of its edges) leaves that corner half the larger of its two gaps, which keeps the corner's
 // L off it. A corner has no more room than its two edges. Over a panel behind: `thin` at least.
 inline Depths Room(double W, double H, const std::vector<Other> &others, double thin) {
@@ -71,7 +73,10 @@ inline Depths Room(double W, double H, const std::vector<Other> &others, double 
             gap[a][0] = o0[a] < lo[a] ? std::max(0.0, lo[a] - o1[a]) : -1;
             gap[a][1] = o1[a] > hi[a] ? std::max(0.0, o0[a] - hi[a]) : -1;
         }
-        const auto room = [&](double g) { return o.behind ? std::max(g / 2, thin) : g / 2; };
+        const auto room = [&](double g) {
+            const double share = o.bandless ? g : g / 2;
+            return o.behind ? std::max(share, thin) : share;
+        };
         for (int a = 0; a < 2; ++a)
             for (int e = 0; e < 2; ++e)
                 if (gap[a][e] >= 0 && across[1 - a]) r.side[a][e] = std::min(r.side[a][e], room(gap[a][e]));

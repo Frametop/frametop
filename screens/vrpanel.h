@@ -485,6 +485,7 @@ bool HasGlued(int index);   // a panel is glued to this one (Steam's menu, to St
 // vrresizeboth.cpp: a resize by `dev` just started at a's edge, where its band and the next panel's would
 // lie over each other: that panel is resized along with it, by its facing edge.
 void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev);
+void SetResizeBoth(bool on);   // RESIZE_BOTH: off, a grab between two panels resizes the one it is on
 
 // ---------------------------------------------------------------- vrcurveradius.cpp's
 

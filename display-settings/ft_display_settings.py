@@ -912,6 +912,15 @@ class Backend(QObject):
     def setResizeCornerHaptics(self, on):
         self._setResize("RESIZE_CORNER_HAPTICS", "1" if on else "0")
 
+    # A grab in the gap between two close displays resizes both (ft-screens' vrresizeboth.cpp).
+    @Property(bool, notify=changed)
+    def resizeBoth(self):
+        return ft_layout.read_conf().get("RESIZE_BOTH", "1") != "0"
+
+    @Slot(bool)
+    def setResizeBoth(self, on):
+        self._setResize("RESIZE_BOTH", "1" if on else "0")
+
     @Property("QVariantList", notify=changed)
     def resizeCornerAlways(self):
         conf = ft_layout.read_conf()

@@ -51,6 +51,12 @@ int main() {
     r = bandclear::Room(W, H, {{W / 2 + 0.10, W / 2 + 1.0, -H / 2, H / 2, true}}, thin);
     assert(Near(r.Edge(1, 0), 0.05));
 
+    // one with no band of its own (its size is locked): the whole gap beside it, still none across it
+    r = bandclear::Room(W, H, {{W / 2 + 0.06, W / 2 + 1.0, -H / 2, H / 2, false, true}}, thin);
+    assert(Near(r.Edge(1, 0), 0.06) && Near(r.Corner(1, 1), 0.06) && r.Edge(-1, 0) == kFree);
+    r = bandclear::Room(W, H, {{W / 2 - 0.2, W / 2 + 1.0, -0.1, 0.1, false, true}}, thin);
+    assert(r.Edge(1, 0) == 0);
+
     // Capped: the band's own depth where there is room, the room where there is less
     r = bandclear::Room(W, H, {{W / 2 + 0.06, W / 2 + 1.0, -H / 2, H / 2, false}}, thin);
     const auto d = bandclear::Capped(r, 0.10, 0.13);

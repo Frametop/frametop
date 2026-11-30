@@ -132,12 +132,13 @@ int main() {
           near(c.x, 0.5) && near(c.y, 1.6) && near(c.z, -0.2) && near(c.yaw, 25) && ArrangedFromOk(c) && GroupOf(ArrangedFrom) == SpinGroup);
     check("arrangedfrom alone asks, whatever the last command scanned", Parse("arrangedfrom", c) == ArrangedFrom && c.got == 0);
     check("arrangedfrom takes its four numbers or none", V("arrangedfrom 1 2 3") == Unknown && V("arrangedfrom 1 2 3 4 5") == Unknown &&
-          V("arrangedfromx") == Unknown && V("arrangedfrom a b c d") == Unknown);
+          V("arrangedfromx") == Unknown && V("arrangedfrom a b c d") == Unknown && V("arrangedfrom1 2 3 4") == Unknown);
     refused = true;
     for (const char *bad : {"arrangedfrom nan 1.6 0 0", "arrangedfrom 0 inf 0 0", "arrangedfrom 0 1.6 nan 0", "arrangedfrom 0 1.6 0 nan",
                             "arrangedfrom 0 5001 0 0", "arrangedfrom 0 1.6 0 361"})
         refused &= Parse(bad, c) == ArrangedFrom && !ArrangedFromOk(c);
     check("...and none that's no place in a room or more than a turn", refused);
+    check("...by its own limit, not a shift's: a head 5000 m up is taken", Parse("arrangedfrom 5000 5000 -5000 360", c) == ArrangedFrom && ArrangedFromOk(c));
     check("steamvrmode with too few numbers is no steamvr list", V("steamvrmode 1 2") == Unknown);
     check("handsetting needs both words (and is no \"hands\" either)", V("handsetting KEY") == Unknown);
     check("hands needs three", V("hands hand controller") == Unknown);

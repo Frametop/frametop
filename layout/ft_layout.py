@@ -500,14 +500,6 @@ def save_anchor(eye, heading):
         log(f"couldn't save where the screens were arranged from: {e}")
 
 
-def arranged_from(sock, eye, heading):
-    """The screens were arranged round the head just now: ft-screens keeps where (a save is
-    relative to it, ft_arrangedfrom), and the preview gets its copy."""
-    import ft_arrangedfrom
-    ft_arrangedfrom.tell(sock, eye, heading)
-    save_anchor(eye, heading)
-
-
 def stored_anchor():
     try:
         with open(ANCHOR_PATH) as f:
@@ -791,6 +783,10 @@ def apply_screens(wait=0):
             send_hidden(sock, layout)
         raise
     eye, heading = tuple(map(float, f[1:4])), float(f[4])
+    # A save is relative to this head. Told before the first panel is placed round it, so it is of
+    # the universe they are placed in and SteamVR's next change takes it along with them.
+    import ft_arrangedfrom
+    ft_arrangedfrom.tell(sock, eye, heading, log)
     send_visibility(sock, layout)
     if count:
         import ft_screensize   # (a profile's resolutions, if the screens have others now)
@@ -818,7 +814,7 @@ def apply_screens(wait=0):
         sock.ask("vrkeyboard close")  # the keyboard, if open, goes too: a reset starts over
     except RuntimeError:
         pass  # an older ft-screens
-    arranged_from(sock, eye, heading)
+    save_anchor(eye, heading)
     if count:
         log(f"arranged {count} screen(s)")
     return results
@@ -923,7 +919,7 @@ def recenter_screens():
         except RuntimeError:
             pass  # an older ft-screens
         if moved:
-            arranged_from(sock, eye, heading)
+            save_anchor(eye, heading)  # (ft-screens' reset keeps where itself: ft_arrangedfrom)
         log(f"recentered {moved} panel(s); app windows and streams unchanged")
         return moved
     finally:
@@ -936,7 +932,7 @@ def capture_screens():
     import ft_arrangedfrom
     layout = load_layout()
     sock = screens_socket()
-    eye, heading = ft_arrangedfrom.saved_from(sock)
+    (eye, heading), known = ft_arrangedfrom.saved_from(sock)
     screens = []
     for i in range(screen_count(layout)):
         g = parse_get(sock.ask(f"get {i + 1}"))
@@ -953,6 +949,8 @@ def capture_screens():
     capture_remotes(sock, layout, eye, heading)
     save_layout(layout)
     save_anchor(eye, heading)  # (the preview's copy: where that is in the room now)
+    if not known:
+        ft_arrangedfrom.tell(sock, eye, heading, log)  # the next save is relative to the same place
     return screens
 
 

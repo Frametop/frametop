@@ -5,7 +5,7 @@
 // apps' panels, the front slot's home and a stopped remote display's place. Keep in View ends (user,
 // 2026-10-23, and again 2026-11-25): a panel pinned to your head is left in the room where you see it then.
 // What's pinned to a wrist or the dashboard stays on its pin (the tiles: "tiles recentre", vrtiles.cpp), and
-// one held stays in the hand.
+// one held stays in the hand. Where the screens were arranged from (vrarrangedfrom.cpp) is your head now.
 
 #include "vrpanel.h"
 #include "recentre.h"
@@ -90,7 +90,10 @@ void RecentreCommand(const vrcmd::Cmd &c, char *reply, int size) {
         ++moved;
         std::printf("screen %d: unpinned from the head, left in the room (a reset)\n", i + 1);
     }
-    if (moved) ArrangeDesktopSoon();   // KWin's outputs follow where the screens are now
+    if (moved) {
+        ArrangeDesktopSoon();     // KWin's outputs follow where the screens are now
+        ArrangedFromHead(head);   // ... and a save is relative to here (in this command: no universe change between)
+    }
     std::snprintf(reply, size, "ok %d %.4f %.4f %.4f %.2f", moved, head.m[0][3], head.m[1][3], head.m[2][3],
                   recentre::YawOf(head) * 180 / M_PI);
 }

@@ -45,6 +45,7 @@ int main() {
     arrangedfrom::Step(none, Translation<M>(1, 0, 0));
     arrangedfrom::Follow(none, jumped(kTemp, kRoom, 40, head, after), Kind::Temporary);
     check("not told: nothing to carry", !none.known && none.universe == 0);
+    check("...and a universe change says it didn't move", !arrangedfrom::Follow(none, jumped(kTemp, kRoom, 40, head, after), Kind::Temporary));
 
     Frame<M> f = arrangedfrom::Told<M>(0.4, 1.1, -0.3, 25, kTemp);
     check("told: where your head was, and the way it faced, as `head` says them",
@@ -58,7 +59,7 @@ int main() {
     {   // SteamVR finds the room: standing jumps, and the panel placed in the temporary universe goes with it
         const universefix::Switch sw = jumped(kTemp, kRoom, 164, head, after);
         panel = Mul(as(sw.jump), panel);
-        arrangedfrom::Follow(f, sw, Kind::Temporary);
+        check("...and says it moved", arrangedfrom::Follow(f, sw, Kind::Temporary));
         check("the temporary universe it was told in is left: it goes by the jump, and the panel is round it as it was",
               same(Mul(Inverse(f.at), panel), round) && near(f.at.m[0][3], after[0]) && near(f.at.m[1][3], after[1]) &&
               near(f.at.m[2][3], after[2]) && near(arrangedfrom::YawDeg(f), 25 + 164 - 360));
@@ -78,8 +79,8 @@ int main() {
         check("another temporary universe is left, not its own: it stays", same(t.at, was) && t.universe == kTemp);
         universefix::Switch still;
         still.from = kTemp, still.to = kOther, still.measured = true;
-        arrangedfrom::Follow(t, still, Kind::Temporary);
-        check("its own is left and standing didn't jump: it stays where it is, of the new one", same(t.at, was) && t.universe == kOther);
+        const bool moved = arrangedfrom::Follow(t, still, Kind::Temporary);
+        check("its own is left and standing didn't jump: it stays where it is, of the new one", !moved && same(t.at, was) && t.universe == kOther);
         arrangedfrom::Follow(t, jumped(kOther, kRoom, 90, head, after), Kind::Temporary);
         check("...so it goes with that one's jump next", !same(t.at, was) && t.universe == kRoom);
     }
@@ -88,6 +89,13 @@ int main() {
         const M was = unread.at;
         arrangedfrom::Follow(unread, jumped(0, kRoom, 90, head, after), Kind::Temporary);
         check("told while the universe couldn't be read: it follows none", same(unread.at, was) && unread.universe == 0);
+    }
+    {   // a reset: your head as it is then, level, whichever way it tilts
+        const M tilted = Mul(Translation<M>(0.4, 1.1, -0.3), PanelPose<M>(0, 0, 0, 25, -20, 8));
+        const Frame<M> r = arrangedfrom::At(tilted, kTemp);
+        const Frame<M> told = arrangedfrom::Told<M>(0.4, 1.1, -0.3, arrangedfrom::YawDeg(r), kTemp);
+        check("a reset: your head's place and yaw, level, of the universe now, as telling them would give",
+              r.known && r.universe == kTemp && same(r.at, told.at) && near(r.at.m[1][1], 1) && near(r.at.m[0][3], 0.4));
     }
     {   // a shared room's shift: every panel by one step, and it with them
         Frame<M> s = arrangedfrom::Told<M>(0.4, 1.1, -0.3, 25, kRoom);

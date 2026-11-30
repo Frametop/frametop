@@ -27,10 +27,12 @@ def world(anchor, pos, face, roll=0.0):
 
 class FakeScreens:
     """ft-screens with one screen, a head pose, and where the screens were arranged from as it
-    keeps it. `old`: one from before the command. `gone`: it doesn't answer."""
+    keeps it: told, or set by its own reset when that moves a panel. `old`: one from before the
+    command. `gone`: it doesn't answer. `moved`: how many panels its reset moves."""
 
-    def __init__(self, head, screen, arranged=None, old=False, gone=False):
+    def __init__(self, head, screen, arranged=None, old=False, gone=False, moved=1):
         self.head, self.screen, self.arranged, self.old, self.gone, self.asked = head, screen, arranged, old, gone, []
+        self.moved = moved
 
     @staticmethod
     def pose(frame):
@@ -64,7 +66,9 @@ class FakeScreens:
         if f[0] == "get":
             raise RuntimeError(f"error no screen {f[1]}")
         if f[0] == "recentre":
-            return "ok 1 " + self.pose(self.head)[3:]
+            if self.moved and not self.old:
+                self.arranged = self.head
+            return f"ok {self.moved} " + self.pose(self.head)[3:]
         return "ok"
 
     def close(self):
@@ -172,27 +176,93 @@ class ArrangedFrom(unittest.TestCase):
             ft_layout.capture_screens()
         self.assertIsNone(ft_layout.stored_anchor())
 
-    def test_arranging_tells_ft_screens_where_from(self):
+    def test_a_save_that_fails_leaves_ft_screens_as_it_was(self):
+        # Nothing arranged yet, and the screen isn't up: no save, so nothing counts as arranged
+        # from this head, and a save made later from another is relative to that one.
+        sock = self.screens()
+        screen, sock.screen = sock.screen, None
+        real = sock.ask
+
+        def ask(text, timeout=10.0):
+            if text == "get 1":
+                sock.asked.append(text)
+                raise RuntimeError("error no screen 1")
+            return real(text, timeout)
+        sock.ask = ask
+        with self.assertRaisesRegex(RuntimeError, "no screen 1"):
+            ft_layout.capture_screens()
+        self.assertIsNone(sock.arranged)
+        self.assertIsNone(ft_layout.stored_anchor())
+        self.assertFalse([a for a in sock.asked if a.startswith("arrangedfrom ")])
+        sock.ask, sock.screen = real, screen
+        ft_layout.capture_screens()
+        self.assertEqual(sock.arranged, self.NOW)
+        self.assertEqual(sock.asked[-1].split()[0], "arrangedfrom")   # told last, the save made
+
+    def test_arranging_tells_ft_screens_where_from_before_it_places_a_screen(self):
+        # (so it is of the universe the screens are placed in, and a change takes both along)
         sock = self.screens()
         ft_layout.apply_screens()
         self.assertEqual(sock.arranged, self.NOW)
         self.assertEqual(ft_layout.stored_anchor(), self.NOW)
+        told = [i for i, a in enumerate(sock.asked) if a.startswith("arrangedfrom ")]
+        placed = [i for i, a in enumerate(sock.asked) if a.startswith("place ")]
+        self.assertEqual(len(told), 1)
+        self.assertTrue(placed and told[0] < placed[0], sock.asked)
+        self.assertEqual(sock.asked[told[0] - 1], "head")   # the head it places them round, as read
 
-    def test_a_reset_tells_ft_screens_where_it_put_you(self):
+    def test_a_reset_is_one_command_and_ft_screens_keeps_where_itself(self):
         sock = self.screens(arranged=self.RESET)
         self.assertEqual(ft_layout.recenter_screens(), 1)
+        self.assertFalse([a for a in sock.asked if a.startswith("arrangedfrom")])   # nothing told after the move
         self.assertEqual(sock.arranged, self.NOW)
         self.assertEqual(ft_layout.stored_anchor(), self.NOW)
+
+    def test_a_reset_that_moves_nothing_changes_nothing(self):
+        ft_layout.save_anchor(*self.RESET)
+        sock = self.screens(arranged=self.RESET, moved=0)
+        self.assertEqual(ft_layout.recenter_screens(), 0)
+        self.assertEqual(sock.arranged, self.RESET)
+        self.assertEqual(ft_layout.stored_anchor(), self.RESET)
 
     def test_what_ft_screens_answers(self):
         sock = self.screens(arranged=self.RESET)
         self.assertEqual(ft_arrangedfrom.asked(sock), self.RESET)
+        self.assertEqual(ft_arrangedfrom.saved_from(sock), (self.RESET, True))
         sock.arranged = None
         self.assertIsNone(ft_arrangedfrom.asked(sock))
+        self.assertEqual(ft_arrangedfrom.saved_from(sock), (self.NOW, False))
+        self.assertIsNone(sock.arranged)   # (asking tells nothing)
         self.assertIsNone(ft_arrangedfrom.asked(self.screens(old=True)))
-        ft_arrangedfrom.tell(self.screens(old=True), *self.NOW)   # (logged, not raised)
+        said = []
+        ft_arrangedfrom.tell(self.screens(old=True), *self.NOW, said.append)   # (logged, not raised)
+        self.assertEqual(len(said), 1)
+        ft_arrangedfrom.tell(self.screens(old=True), *self.NOW)   # ... or not logged, as its caller likes
+
+    def test_no_answer_is_raised_on_whichever_copy_of_ft_layout_made_the_socket(self):
+        # The tests load ft_layout under other names too, each with its own NoAnswer class: what
+        # counts is that it is ask's own kind of RuntimeError, not which module's.
+        class NoAnswer(RuntimeError):
+            pass
+
+        class Gone:
+            def ask(self, text, timeout=10.0):
+                raise NoAnswer("ft-screens didn't answer")
+        for call in (lambda: ft_arrangedfrom.tell(Gone(), *self.NOW), lambda: ft_arrangedfrom.asked(Gone()),
+                     lambda: ft_arrangedfrom.saved_from(Gone())):
+            with self.assertRaises(NoAnswer):
+                call()
         with self.assertRaises(ft_layout.NoAnswer):
             ft_arrangedfrom.tell(self.screens(gone=True), *self.NOW)
+
+    def test_it_doesnt_import_ft_layout(self):
+        # (ft_layout imports it: the other way round as well, a test's copy of ft_layout under
+        # another name got a second ft_layout, whose NoAnswer isn't the socket's)
+        import ast
+        tree = ast.parse(pathlib.Path(ft_arrangedfrom.__file__).read_text())
+        names = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
+        names += [n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
+        self.assertNotIn("ft_layout", names)
 
 
 if __name__ == "__main__":

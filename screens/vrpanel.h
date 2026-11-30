@@ -522,6 +522,7 @@ void RecentreCommand(const vrcmd::Cmd &c, char *reply, int size);
 // ---------------------------------------------------------------- vrarrangedfrom.cpp's
 
 void ArrangedFromCommand(const vrcmd::Cmd &c, char *reply, int size);
+void ArrangedFromHead(const Mat &head);    // a reset arranged the room's panels round your head now (RecentreCommand)
 void ArrangedFromShifted(const Mat &by);   // the room was shifted on your floor (ShiftRoom)
 void ArrangedFromFollows(const universefix::Switch &sw, universefix::Kind from);   // a universe change
 

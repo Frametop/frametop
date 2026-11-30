@@ -441,8 +441,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //                    (metres, as head); an error while either isn't tracked or a game runs
 //   universe      -> "ok <id> room|temporary|unknown"   SteamVR's universe now (universefix.h)
 //   arrangedfrom [<x> <y> <z> <degrees>] -> "ok x y z yaw"   where the screens were last arranged from, as
-//                    head says a pose: told by ft-layout, which saves an arrangement relative to it, and
-//                    carried with the room's panels since (vrarrangedfrom.cpp)
+//                    head says a pose: set by a reset or told by ft-layout, which saves an arrangement
+//                    relative to it, and carried with the room's panels since (vrarrangedfrom.cpp)
 //   visibility always|dashboard|gesture|toggle
 //   wrist <degrees>           a pinned screen shows while you see its front within this
 //   gesture <left|right> <degrees>   the gesture mode: look within this of that controller

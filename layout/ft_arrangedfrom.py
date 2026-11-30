@@ -9,40 +9,52 @@ panels through SteamVR's universe changes and a shared room's shift, so a save w
 room and in a temporary universe: the screens are round it as you arranged them. Moving them by
 hand since (one, or all with Move All Windows) is part of what's saved.
 
-tell(): ft-layout arranged the screens round the head just now. saved_from(): what a save is
-relative to. The file beside it (ft_layout.save_anchor) is Display Settings' preview's copy.
+ft-screens' reset sets it itself, in the command that moves the panels. tell(): ft-layout is
+arranging the screens round this head (its apply), or saved with nothing arranged yet.
+saved_from(): what a save is relative to. The file beside it (ft_layout.save_anchor) is Display
+Settings' preview's copy.
+
+Each takes the socket to ask (its `ask` raises RuntimeError for a refusal, and its own kind of
+RuntimeError, ft_layout's NoAnswer, for no answer at all: that one is raised on).
 """
-import ft_layout as L
 
 
-def tell(sock, eye, heading):
-    """The screens were arranged round `eye`, facing `heading` (as ft-screens' "head" says a pose)."""
+def _pose(reply):
+    """(eye, heading) of an "ok X Y Z YAW ..." reply ("head", "arrangedfrom")."""
+    f = reply.split()
+    return tuple(map(float, f[1:4])), float(f[4])
+
+
+def tell(sock, eye, heading, log=lambda text: None):
+    """The screens are arranged round `eye`, facing `heading` (as ft-screens' "head" says a pose).
+    One that doesn't take it (from before the command, or a value it refuses) keeps none: a save
+    then counts from the head as it is saved."""
     try:
         sock.ask("arrangedfrom %.4f %.4f %.4f %.2f" % (*eye, heading))
-    except L.NoAnswer:
-        raise
     except RuntimeError as e:
-        L.log(f"ft-screens didn't take where the screens were arranged from ({e})")  # an older one
+        if type(e) is not RuntimeError:
+            raise
+        log(f"ft-screens didn't take where the screens were arranged from ({e})")
 
 
 def asked(sock):
     """(eye, heading) the screens were last arranged from, where that is in the room now. None
-    when nothing was arranged since ft-screens started, or it's an older one."""
+    when nothing was arranged since ft-screens started, or it's one from before the command."""
     try:
-        f = sock.ask("arrangedfrom").split()
-        return tuple(map(float, f[1:4])), float(f[4])
-    except L.NoAnswer:
-        raise
-    except (RuntimeError, ValueError, IndexError):
-        return None
+        return _pose(sock.ask("arrangedfrom"))
+    except RuntimeError as e:
+        if type(e) is not RuntimeError:
+            raise
+    except (ValueError, IndexError):
+        pass
+    return None
 
 
 def saved_from(sock):
-    """(eye, heading) a save is relative to: where the screens were last arranged from, or with
-    nothing arranged yet, your head now, which they count as arranged from after this."""
+    """((eye, heading), known) a save is relative to: where the screens were last arranged from.
+    With nothing arranged yet it is your head now and `known` is False: once the save is made,
+    tell() it, so the next save is relative to the same place. It asks, and changes nothing."""
     frame = asked(sock)
-    if frame is None:
-        f = sock.ask("head").split()
-        frame = tuple(map(float, f[1:4])), float(f[4])
-        tell(sock, *frame)
-    return frame
+    if frame is not None:
+        return frame, True
+    return _pose(sock.ask("head")), False

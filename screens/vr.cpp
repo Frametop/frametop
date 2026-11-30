@@ -6653,7 +6653,8 @@ void ft_vr_forget(const void *key) {
 // stay: SteamVR's restore put the room's back where they were in it. The dashboard's frame, kept
 // while the dashboard is closed, follows by the same rule, and the tiles and pins on it with it:
 // they stayed behind you when XRService started again in a world turned 164 degrees (2026-11-23,
-// the 60 fps hand tracking switch) until the dashboard was opened.
+// the 60 fps hand tracking switch) until the dashboard was opened. So does where the screens were
+// arranged from (vrarrangedfrom.cpp), which a save is relative to.
 void FollowUniverse(const universefix::Switch &sw) {
     const universefix::Kind from = UniverseKind(sw.from), to = UniverseKind(sw.to);
     const auto follows = [&](uint64_t u) { return universefix::Follows(u, sw, from); };
@@ -6707,7 +6708,8 @@ void FollowUniverse(const universefix::Switch &sw) {
 // so everything that stands in it moves on your floor instead: turned YAW degrees to the left
 // about the way up through the floor's middle, then moved DX and DZ metres (roomshift.h). As
 // FollowUniverse moves them, but all of them: a panel on its way, a spin's panels and its
-// axis, the front slot's home and the parked places go along. What rides a device or a laser
+// axis, the front slot's home, the parked places and where the screens were arranged from go
+// along. What rides a device or a laser
 // stays with it, and so with you. "shift back" undoes every shift so far: you left the room.
 roomshift::Shift g_shifted;   // the sum of them
 

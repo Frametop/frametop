@@ -110,7 +110,8 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (char more; std::sscanf(cmd, "recentre %d %lf %c", &c.n, &c.yaw, &more) == 2 && c.n > 0 && std::fabs(c.yaw) <= 360) return Recentre;
     // "arrangedfrom": where the screens were last arranged from; with X Y Z DEGREES, told (vrarrangedfrom.cpp)
     if (std::strcmp(cmd, "arrangedfrom") == 0) return c.got = 0, ArrangedFrom;
-    if (char more; std::sscanf(cmd, "arrangedfrom %lf %lf %lf %lf %c", &c.x, &c.y, &c.z, &c.yaw, &more) == 4) return c.got = 4, ArrangedFrom;
+    if (char more; !std::strncmp(cmd, "arrangedfrom ", 13) && std::sscanf(cmd + 13, "%lf %lf %lf %lf %c", &c.x, &c.y, &c.z, &c.yaw, &more) == 4)
+        return c.got = 4, ArrangedFrom;
     if (std::strncmp(cmd, "head", 4) == 0) return Head;
     if (std::strcmp(cmd, "reach") == 0) return Reach;
     if (std::sscanf(cmd, "visibility %15s", c.word) == 1) return Visibility;
@@ -193,7 +194,11 @@ inline Verb Parse(const char *cmd, Cmd &c) {
 // millimetre at, degrees within a turn, and numbers at all.
 constexpr double kShiftFurthest = 5000;
 inline bool ShiftOk(const Cmd &c) { return std::fabs(c.x) <= kShiftFurthest && std::fabs(c.z) <= kShiftFurthest && std::fabs(c.yaw) <= 360; }
-// ... and an "arrangedfrom" it is told: a head's place and yaw, the same way.
-inline bool ArrangedFromOk(const Cmd &c) { return ShiftOk(c) && std::fabs(c.y) <= kShiftFurthest; }
+// Whether an "arrangedfrom" it is told is a head's place and yaw: numbers, in metres a room's coordinates
+// reach (its own limit: a shift's is how far a step goes), and within a turn.
+constexpr double kHeadFurthest = 5000;
+inline bool ArrangedFromOk(const Cmd &c) {
+    return std::fabs(c.x) <= kHeadFurthest && std::fabs(c.y) <= kHeadFurthest && std::fabs(c.z) <= kHeadFurthest && std::fabs(c.yaw) <= 360;
+}
 
 }  // namespace vrcmd

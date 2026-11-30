@@ -1,4 +1,4 @@
-// The gamescope apps' panels (docs/design.md "Gamescope apps"): the windows of apps in SteamOS's
+// The gamescope apps' panels (docs/design-gamescope.md "Gamescope apps"): the windows of apps in SteamOS's
 // own gamescope session (those started from the SteamVR dashboard: gamescope's app display,
 // gsdisplay.h) as panels of ft-screens'. gsforward.h has how, gslink.h the X connection on a thread
 // of its own, gscontrol.h (with gsapps.h's bookkeeping) what's done with each window and the input;

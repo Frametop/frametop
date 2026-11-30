@@ -56,7 +56,8 @@ class ResizeCorner(unittest.TestCase):
                     "resizeCornerLength": 4.7, "resizeCornerWidth": 5.1, "resizeCornerOpacity": 0.27,
                     "resizeCornerGap": 3.1, "resizeCornerPadding": 2.4, "resizeCornerExclusion": 0.5,
                     "resizeCornerRoundness": 100, "resizeCornerReach": 20, "resizeCornerPreview": False,
-                    "resizeCornerHaptics": True, "resizeCornerAlways": [False, False, False, True]}
+                    "resizeCornerHaptics": True, "resizeCornerAlways": [False, False, False, True],
+                    "resizeBoth": True}
         self.assertEqual({p: getattr(self.b, p) for p in defaults}, defaults)
         example = fds.ft_conf.read(str(Path(fds.HERE).parent / "session/frametop.conf.example"))
         with patch.object(fds.ft_layout, "read_conf", return_value=example):
@@ -78,6 +79,16 @@ class ResizeCorner(unittest.TestCase):
             self.assertEqual(self.asked[-1], f"handsetting RESIZE_CORNER_{key} {wire}")
             self.assertIn("backend.setResizeCorner" + prop + "(", qml)
         self.assertIn("# preserve this comment", Path(fds.CONF_PATH).read_text())
+
+    def test_resize_both_persists_and_applies_live(self):
+        self.b.setResizeBoth(False)
+        self.assertFalse(self.b.resizeBoth)
+        self.assertEqual(self.asked[-1], "handsetting RESIZE_BOTH 0")
+        self.assertIn("RESIZE_BOTH=0", Path(fds.CONF_PATH).read_text())
+        self.b.setResizeBoth(True)
+        self.assertTrue(self.b.resizeBoth)
+        self.assertEqual(self.asked[-1], "handsetting RESIZE_BOTH 1")
+        self.assertIn("backend.setResizeBoth(", PAGES.read_text())
 
     def test_validation_and_injection_rejection(self):
         for bad in ("red", "#123", "#12345678", "#12345z", "#112233\nclick native"):

@@ -2,7 +2,7 @@
 // (valve.steam.gamepadui.bar) is, from reading its absolute transform every tick. OpenVR won't let
 // another process read the dashboard's own transform (a DashboardTab overlay: WrongTransformType),
 // but the bar is an Absolute overlay Steam places rigidly with the dashboard: dragged, closed and
-// opened again in front of you, it goes with it (probed on the Frame 2026-11-16, docs/design.md).
+// opened again in front of you, it goes with it (probed on the Frame 2026-11-16, docs/design-room.md).
 // Steam draws the bar scaled (its axes about 0.369 long on SteamOS 0.4.5, 2026-11-16): the scale is
 // taken out, so the frame is the bar's position and turn. A read counts only while the bar is shown,
 // finite, a rotation at one scale and not the identity (the pose a hidden bar reports), and only

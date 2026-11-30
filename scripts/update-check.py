@@ -1013,7 +1013,7 @@ def check_vr_socket():
         report("FAIL", label, f"/input/getstate.json didn't answer ({e}); the pause gesture can't read the controllers")
         return
     # The 3D mouse's virtual controller as a treadmill (the driver's default role 4): SteamVR gives it
-    # /user/treadmill, where its compositor binding has its laser entries (docs/design.md, "Treadmill role").
+    # /user/treadmill, where its compositor binding has its laser entries (docs/design-input.md, "Treadmill role").
     for d in devices:
         if d.get("controller_type") == "ft_pointer":
             path = d.get("root_path") or "?"

@@ -40,6 +40,7 @@ RESIZE_CORNER_HOVER_COLOR='#66ddff' # actual draggable hover/held state; sharp o
 RESIZE_CORNER_ROUNDNESS=100       # outline bend: 0 square, 100 fully rounded; sharp and native styles, applies live
 RESIZE_CORNER_PREVIEW=0           # translucent padded corner shape, exactly the laser/3D-mouse target (not the approach radius)
 RESIZE_CORNER_HAPTICS=1           # short buzz on resize hover entry, only the physical controller whose laser enters (all styles)
+RESIZE_BOTH=1                     # a grab in the gap between two close displays resizes both; 0: only the one whose edge it is on
 RESIZE_CORNER_ALWAYS_TL=0         # keep top-left feedback visible on visible panels (never through pause/minimize/hide)
 RESIZE_CORNER_ALWAYS_TR=0         # keep top-right feedback visible; each corner independent, any/all/none
 RESIZE_CORNER_ALWAYS_BL=0         # keep bottom-left feedback visible

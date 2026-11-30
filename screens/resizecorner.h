@@ -6,6 +6,7 @@
 #include <vector>
 #include <string_view>
 #include "../pointer/common/overlayregion.h"
+#include "bandclear.h"
 #include "hoverhaptics.h"
 
 namespace resizecorner {
@@ -51,22 +52,23 @@ inline overlayregion::Region LegacyTarget(int sx, int sy) {
 // should be the size of the glow but not be inside the display"): at a corner, the glow's L, `out`
 // deep past each edge and `arm` along it; at an edge (sx or sy 0: "if we approach an edge of a display
 // there should be a glow around where the pointer is that allows us to just increase the size on that
-// axis"), a band `out` deep along the whole edge. Panel metres: x right, y up, from its centre.
+// axis"), a band `out` deep along the whole edge, and `in` over the panel's own edge where a gap left it
+// too thin to aim at (bandclear.h's Room). Panel metres: x right, y up, from its centre.
 inline double GlowArm(double width, double height) { return std::clamp(0.25 * std::min(width, height), 0.03, 0.10); }
 // A corner's glow, and so its hit area, is that much deeper and longer than an edge's band (user, 2026-11-21:
 // "make the grab corner glow a little bit larger so it's easier to grab").
 constexpr double kCornerGrow = 1.3;
 inline double CornerOut(double out) { return out * kCornerGrow; }
 inline double CornerArm(double arm) { return arm * kCornerGrow; }
-// cornerOut below: a corner's depth, when not CornerOut(out) (a tiled panel's, capped by the gap like its
-// edges': ft-screens' LegacyCorner); negative for CornerOut(out).
+// cornerOut below: a corner's depth, when not CornerOut(out) (one with a panel near it, which leaves it
+// less room: bandclear.h); negative for CornerOut(out).
 inline double CornerDepth(double out, double cornerOut) { return cornerOut >= 0 ? cornerOut : CornerOut(out); }
 // The hit canvas's side, square, centred on the corner or the edge's middle.
 inline double GlowCanvas(int sx, int sy, double width, double height, double arm, double out, double cornerOut = -1) {
     return sx && sy ? 2 * std::max(CornerArm(arm), CornerDepth(out, cornerOut)) : (sx ? height : width) + 2 * out;
 }
 inline overlayregion::Region GlowRegion(int sx, int sy, double width, double height, double arm, double out,
-                                        double cornerOut = -1) {
+                                        double cornerOut = -1, double in = 0) {
     const double size = GlowCanvas(sx, sy, width, height, arm, out, cornerOut), cx = sx * width / 2, cy = sy * height / 2;
     overlayregion::Region region;
     auto rect = [&](double x0, double x1, double y0, double y1) {   // (panel metres, either order)
@@ -79,36 +81,47 @@ inline overlayregion::Region GlowRegion(int sx, int sy, double width, double hei
         rect(sx * w, sx * (w + co), sy * (h - ca), sy * (h + co));
         rect(sx * (w - ca), sx * (w + co), sy * h, sy * (h + co));
     } else if (sx) {
-        rect(sx * w, sx * (w + out), -h, h);
+        rect(sx * (w - in), sx * (w + out), -h, h);
     } else {
-        rect(-w, w, sy * h, sy * (h + out));
+        rect(-w, w, sy * (h - in), sy * (h + out));
     }
     return region;
 }
-// Whether panel point x, y is on a glow hit area, and which: a corner's first (its L, CornerOut deep, runs
-// CornerArm along each edge), else an edge's (`out` deep). Never on the panel itself.
-inline bool GlowHit(double width, double height, double arm, double out, double x, double y, int *sx, int *sy,
-                    double cornerOut = -1) {
-    const double ox = std::fabs(x) - width / 2, oy = std::fabs(y) - height / 2, ca = CornerArm(arm),
-                 co = CornerDepth(out, cornerOut);
+// Whether panel point x, y is on a glow hit area, and which: a corner's first (its L, as deep as `depths`
+// has that corner, runs CornerArm along each edge), else an edge's (as deep as `depths` has that edge: no
+// deeper than the room a panel beside it leaves, bandclear.h). Never on the panel itself, but for an edge's
+// band reaching in over it (its `in`), and nothing past an edge or a corner with no depth.
+inline bool GlowHit(double width, double height, double arm, const bandclear::Depths &depths, double x, double y, int *sx, int *sy) {
+    const double ox = std::fabs(x) - width / 2, oy = std::fabs(y) - height / 2, ca = CornerArm(arm);
     const int ux = x < 0 ? -1 : 1, uy = y < 0 ? -1 : 1;
-    if ((ox >= 0 && ox <= co && oy >= -ca && oy <= co) || (oy >= 0 && oy <= co && ox >= -ca && ox <= co)) *sx = ux, *sy = uy;
-    else if (ox >= 0 && ox <= out && oy < 0) *sx = ux, *sy = 0;
-    else if (oy >= 0 && oy <= out && ox < 0) *sx = 0, *sy = uy;
+    const double co = depths.Corner(ux, uy), outX = depths.Edge(ux, 0), outY = depths.Edge(0, uy), inX = depths.In(ux, 0), inY = depths.In(0, uy);
+    if (co > 0 && ((ox >= 0 && ox <= co && oy >= -ca && oy <= co) || (oy >= 0 && oy <= co && ox >= -ca && ox <= co))) *sx = ux, *sy = uy;
+    else if (outX + inX > 0 && ox >= -inX && ox <= outX && oy < 0) *sx = ux, *sy = 0;
+    else if (outY + inY > 0 && oy >= -inY && oy <= outY && ox < 0) *sx = 0, *sy = uy;
     else return false;
     return true;
 }
+// (every edge `out` deep, every corner CornerDepth)
+inline bool GlowHit(double width, double height, double arm, double out, double x, double y, int *sx, int *sy,
+                    double cornerOut = -1) {
+    return GlowHit(width, height, arm, bandclear::Even(out, CornerDepth(out, cornerOut)), x, y, sx, sy);
+}
 // Coming up to an edge from inside the panel, within half the band's depth of it: the nearest edge
 // and how close (0..kEdgeNear at the edge), a faint glow there before the pointer is off the panel.
+// None for an edge whose band has no depth.
 constexpr double kEdgeNear = 0.35;
-inline double EdgeNear(double width, double height, double out, double x, double y, int *sx, int *sy) {
-    const double ix = width / 2 - std::fabs(x), iy = height / 2 - std::fabs(y), reach = out / 2;
-    if (ix < 0 || iy < 0 || reach <= 0) return 0;
+inline double EdgeNear(double width, double height, const bandclear::Depths &depths, double x, double y, int *sx, int *sy) {
+    const double ix = width / 2 - std::fabs(x), iy = height / 2 - std::fabs(y);
+    if (ix < 0 || iy < 0) return 0;
     const bool side = ix <= iy;
-    const double d = side ? ix : iy;
-    if (d >= reach) return 0;
-    *sx = side ? (x < 0 ? -1 : 1) : 0, *sy = side ? 0 : (y < 0 ? -1 : 1);
+    const int ex = side ? (x < 0 ? -1 : 1) : 0, ey = side ? 0 : (y < 0 ? -1 : 1);
+    const double d = side ? ix : iy, reach = depths.Edge(ex, ey) / 2;
+    if (reach <= 0 || d >= reach) return 0;
+    *sx = ex, *sy = ey;
     return kEdgeNear * (1 - d / reach);
+}
+inline double EdgeNear(double width, double height, double out, double x, double y, int *sx, int *sy) {
+    return EdgeNear(width, height, bandclear::Even(out, out), x, y, sx, sy);
 }
 // A screen resized by one edge (its aspect kept): the edge grabbed goes to cu (sx) or cv (sy), the
 // opposite edge stays, the panel grows evenly about its middle the other way. Its new width, and its
@@ -176,6 +189,30 @@ inline overlayregion::Region Target(const Style &s, int sx, int sy) {
         circle(c + bend * std::cos(a), c + bend * std::sin(a));
     }
     return region;
+}
+
+// The sharp style's target with a panel near that corner: nothing of it further than outX past the side
+// edge, or outY past the top or bottom one (the room bandclear.h leaves; `size`: its canvas). A rectangle
+// is cut there. A circle that reaches past is left out, as a mask has no part circles: that takes the
+// bend's outer side with it, and the straight strokes stay.
+inline overlayregion::Region Within(const overlayregion::Region &target, double size, int sx, int sy, double outX, double outY) {
+    overlayregion::Region out;
+    const double lx = outX / size, ly = outY / size;   // (the corner is the canvas's middle; sx, sy point outward)
+    for (overlayregion::Primitive p : target) {
+        if (p.circle) {
+            if (sx * (p.x - 0.5) + p.w > lx || sy * (p.y - 0.5) + p.w > ly) continue;
+        } else {
+            double x0 = p.x, x1 = p.x + p.w, y0 = p.y, y1 = p.y + p.h;
+            if (sx > 0) x1 = std::min(x1, 0.5 + lx);
+            else x0 = std::max(x0, 0.5 - lx);
+            if (sy > 0) y1 = std::min(y1, 0.5 + ly);
+            else y0 = std::max(y0, 0.5 - ly);
+            if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4) continue;
+            p.x = x0, p.y = y0, p.w = x1 - x0, p.h = y1 - y0;
+        }
+        out.push_back(p);
+    }
+    return out;
 }
 
 inline std::vector<uint8_t> TargetTexture(int n, const overlayregion::Region &region) {

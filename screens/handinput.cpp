@@ -1,5 +1,6 @@
 // Near hand input on Frametop's panels (see handinput.h).
 #include "handinput.h"
+#include "handclear.h"
 
 #include "handshape.h"
 #include "posemath.h"
@@ -884,6 +885,12 @@ void HandInput::Near(int s, const Input &in, const std::vector<Panel> &panels, c
             if (k < key) key = k, best = P.index;
         }
     }
+    // (the index tip off that one's content and on a close neighbour's, in the touch zone: a tap there is the
+    // neighbour's, though the palm or the knuckles were nearer the first. Two panels level and a gap apart)
+    if (best >= 0 && best != joinPanel)
+        if (const Panel *bp = Find(panels, best))
+            if (const Panel *q = ContentUnder(panels, *bp, h->p[8], p_.nearBack, sd.resting ? std::min(p_.nearFront, p_.restFront) : p_.nearFront))
+                best = q->index;
     if (best >= 0) {
         if (sd.state == State::Idle || (sd.state == State::Hover && sd.panel != best)) {
             EndAttempt(s);
@@ -1373,7 +1380,9 @@ void HandInput::BarPinch(int s, const Input &in, const std::vector<Panel> &panel
         const Hit b = Locate(P, h->contact);
         int x, y;
         double e;
-        if (GrabZone(P, b, kz, &x, &y, &e) == Zone::Bar && e <= 0 && std::fabs(b.d) < key) key = std::fabs(b.d), bestP = &P, sx = x, sy = y;
+        // (not where the bar lies over another panel: that one's, handclear.h)
+        if (GrabZone(P, b, kz, &x, &y, &e) == Zone::Bar && e <= 0 && std::fabs(b.d) < key && !OthersGround(panels, P, h->contact, kz.bandDepth))
+            key = std::fabs(b.d), bestP = &P, sx = x, sy = y;
     }
     if (!bestP) return;
     sd.barArmed = false;
@@ -1655,8 +1664,9 @@ void HandInput::PinchBegin(int s, const Input &in, const std::vector<Panel> &pan
         for (const Panel &P : panels) {
             if (P.held || P.foreign) continue;
             const Hit b = Locate(P, c);
+            // (not out past its edge on another panel's ground: that's that panel's, as below)
             if (std::fabs(b.d) <= p_.bandDepth && std::fabs(FromBorder(P, b.u, b.v)) <= p_.cardBand + 0.01 &&
-                Straddled(s, P, h->captureNs) && std::fabs(b.d) < key)
+                Straddled(s, P, h->captureNs) && std::fabs(b.d) < key && !OthersGround(panels, P, c, p_.bandDepth + p_.pinchSlack))
                 key = std::fabs(b.d), straddled = &P;
         }
         const char *how = nullptr;
@@ -1681,7 +1691,8 @@ void HandInput::PinchBegin(int s, const Input &in, const std::vector<Panel> &pan
         int x, y;
         double e;
         const Zone z = GrabZone(P, b, kz, &x, &y, &e);
-        if (e <= 0 && std::fabs(b.d) < key) key = std::fabs(b.d), bestP = &P, zone = z, sx = x, sy = y;
+        // (out past its edge on another panel's ground, it's that panel's: its content, or its half of the gap; handclear.h)
+        if (e <= 0 && std::fabs(b.d) < key && !OthersGround(panels, P, c, kz.bandDepth)) key = std::fabs(b.d), bestP = &P, zone = z, sx = x, sy = y;
     }
     if (bestP) {
         StartGrab(s, in, *bestP, zone, sx, sy, h, g.point, false);
@@ -1717,9 +1728,13 @@ void HandInput::PinchClick(int s, const Input &in, const std::vector<Panel> &pan
     const Hand *h = HandFor(s, in.hands->seen(), g.handId ? g.handId : sd.handId);
     const Panel *P = Find(panels, sd.panel);
     if (!P) return;
+    // (out past its edge, on another panel's content: that one's click, from where the fingers are; the
+    // hand moves to it only with the press, below)
+    const Panel *other = ContentUnder(panels, *P, c, p_.nearBack, p_.nearFront);
+    if (other) P = other;
     const Hit t = Locate(*P, c);
     double u = t.u, v = t.v, x, y;
-    if (sd.hoverNs >= 0 && in.nowNs - sd.hoverNs <= int64_t(p_.pinchCursorMs * 1e6) &&
+    if (!other && sd.hoverNs >= 0 && in.nowNs - sd.hoverNs <= int64_t(p_.pinchCursorMs * 1e6) &&
         std::hypot(sd.hoverU - t.u, sd.hoverV - t.v) <= p_.pinchCursor)
         u = sd.hoverU, v = sd.hoverV;
     if (!p_.pinchClick || !h) return;
@@ -1740,6 +1755,10 @@ void HandInput::PinchClick(int s, const Input &in, const std::vector<Panel> &pan
         return;
     }
     EndAttempt(s);
+    if (other) {   // (onto the other panel, as Near's move to another: what it had of this one goes)
+        sd.panel = other->index, sd.below = 0, sd.hoverX = sd.hoverY = -1, sd.hoverNs = -1;
+        sd.spent = false, sd.rearmed = true;
+    }
     const Hit k = Locate(*P, h->pinchPoint);
     sd.state = State::Press, sd.byPinch = true, sd.control = Control::None, sd.dragging = false, sd.upFrames = 0;
     sd.lockU = u, sd.lockV = v, sd.pinchU0 = k.u, sd.pinchV0 = k.v, sd.lastX = x, sd.lastY = y, sd.deepest = t.d;
@@ -2607,7 +2626,7 @@ void HandInput::Glows(const Input &in, const std::vector<Panel> &panels) {
         int sx, sy;
         double excess;
         const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-        if (excess > p_.glowReach) continue;
+        if (excess > p_.glowReach || OthersGround(panels, *P, h->contact, p_.bandDepth)) continue;   // (another panel's there: handclear.h)
         if (z == Zone::Bar) hovered_[P->index] |= 1u << int(Control::Bar);
         if (z == Zone::Tab) hovered_[P->index] |= 1u << int(Control::Tab);
         const double alpha = 0.35 + 0.55 * (1 - std::clamp(excess / p_.glowReach, 0.0, 1.0));
@@ -2670,7 +2689,7 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
             int sx, sy;
             double excess;
             const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-            if ((z == Zone::Corner || z == Zone::Tab) && excess <= 0) {
+            if ((z == Zone::Corner || z == Zone::Tab) && excess <= 0 && !OthersGround(panels, *P, h->contact, p_.bandDepth)) {
                 corner(sx, sy, strength(excess, p_.cornerReach), false);
                 continue;
             }
@@ -2695,7 +2714,7 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
         int sx, sy;
         double excess;
         const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-        if (excess > p_.glowReach) continue;
+        if (excess > p_.glowReach || OthersGround(panels, *P, h->contact, p_.bandDepth)) continue;
         if (z == Zone::Corner || z == Zone::Tab) {
             corner(sx, sy, strength(excess, p_.cornerReach), false);
         } else if (z == Zone::Edge || z == Zone::Title) {

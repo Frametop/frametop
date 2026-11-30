@@ -90,7 +90,7 @@ public:
     // window's picture off its panel while it waits, up to gsforward.h's kFocusWaitMs). After
     // kFocusRefusals in a row a press asks only once kFocusRetryMs have passed since the last
     // refusal: with another game in the theater holding SteamVR's input gamescope refuses every
-    // time (docs/design.md), and each click would cost the panel its picture for that wait. Not
+    // time (docs/design-gamescope.md), and each click would cost the panel its picture for that wait. Not
     // never again: the window's clicks would go nowhere from then on. A change of the theater's
     // game is told here (TheaterChanged), and the count starts over; the pace is for the refusals
     // nothing announces, such as nobody wearing the headset (council, 2026-11-27).

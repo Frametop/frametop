@@ -42,14 +42,15 @@ def parse(args, count):
 
 
 def command(args, sock=None):
-    layout = L.load_layout()
-    i, w, h, metres = parse(args, L.screen_count(layout))
+    i, w, h, metres = parse(args, L.screen_count(L.load_layout()))
     (sock or L.screens_socket()).ask(f"size {i + 1} {w} {h}")
-    screens = layout.setdefault("screens", [])
-    while len(screens) <= i:
-        screens.append({"size": [1920, 1080], "metres": 1920 / L.PIXELS_PER_METRE})
-    screens[i]["size"], screens[i]["metres"] = [w, h], round(metres, 4)
-    L.save_layout(layout)
+    with L.editing_panels():   # (the other screen of a grab between two is saved at the same time)
+        layout = L.load_layout()
+        screens = layout.setdefault("screens", [])
+        while len(screens) <= i:
+            screens.append({"size": [1920, 1080], "metres": 1920 / L.PIXELS_PER_METRE})
+        screens[i]["size"], screens[i]["metres"] = [w, h], round(metres, 4)
+        L.save_layout(layout)
     L.log(f"screen {i + 1}: {w}x{h}, {screens[i]['metres']} m wide")
 
 

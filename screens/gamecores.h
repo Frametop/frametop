@@ -1,4 +1,4 @@
-// Core dumps off for a Steam game on gamescope's app display (gsforward.h; docs/design.md
+// Core dumps off for a Steam game on gamescope's app display (gsforward.h; docs/design-gamescope.md
 // "Gamescope apps").
 //
 // A game that crashes under FEX dumps its whole address space, 6 to 7 GB, through

@@ -1,5 +1,5 @@
 """A profile's dashboard tiles (docs/profiles.md): which of the desktop's screens and remote
-displays are anchored to the SteamVR dashboard, and where in the grid (docs/design.md
+displays are anchored to the SteamVR dashboard, and where in the grid (docs/design-tiles.md
 "Dashboard tiles"). Floating windows aren't kept here: ft-screens remembers each app's own
 (`floatapp`), and a profile's apps open with new panel numbers anyway.
 

@@ -285,7 +285,7 @@
 // setting can't make a device added as a hand into a treadmill. With a hand role, a Frame controller
 // in your hand counts as used through its touch sensors and takes its hand's role back, and then
 // no click lands (see "no hand role" in the main loop): with a controller held in the right hand,
-// the pointer needs the left hand, or the stylus role. docs/design.md, "Treadmill role".
+// the pointer needs the left hand, or the stylus role. docs/design-input.md, "Treadmill role".
 //
 // Hands (POINTER_HANDS, off by default; needs hand tracking, hands/): ft-hands publishes
 // pinches and grips (hands/include/fh_gestures.h), read here every frame.
@@ -2972,12 +2972,14 @@ bool Pointer::SettingCommand(const char *buf) {
     if (std::strncmp(buf, "region ", 7) == 0) {
         std::string key;
         overlayregion::Region region;
-        if (overlayregion::Decode(buf, &key, &region) && key.size() >= 7 && key.compare(key.size() - 7, 7, ".resize") == 0) {
+        // (a resize handle's shape, or a grab bar's hit area less what lies over another panel: ft-screens' UpdateBarClear)
+        const auto ends = [&](const char *tail) { const size_t n = std::strlen(tail); return key.size() >= n && key.compare(key.size() - n, n, tail) == 0; };
+        if (overlayregion::Decode(buf, &key, &region) && (ends(".resize") || ends(".bar"))) {
             if (!hitRegions.count(key) && hitRegions.size() >= 64) hitRegions.clear();
             hitRegions[key] = std::move(region);
             ++visibleGen;  // invalidate a stationary pointer's cached collision pass
         } else {
-            std::fprintf(stderr, "region: not a resize region, ignored (%zu bytes)\n", std::strlen(buf));
+            std::fprintf(stderr, "region: not a resize handle's or a bar's, ignored (%zu bytes)\n", std::strlen(buf));
         }
         return true;
     }
@@ -4472,6 +4474,12 @@ Hit Pointer::nearest(Vec3 from, Vec3 d) {
             if (key.rfind("frametop.", 0) == 0 && key.size() >= 7 && key.compare(key.size() - 7, 7, ".resize") == 0) {
                 const auto region = hitRegions.find(key);
                 if (region == hitRegions.end() || !overlayregion::Contains(region->second, r.vUVs.v[0], r.vUVs.v[1])) continue;
+            }
+            // A grab bar past its panel's edge isn't the bar's where it lies over another panel (all of it
+            // until ft-screens says: most bars have nothing under them).
+            if (key.rfind("frametop.", 0) == 0 && key.size() >= 4 && key.compare(key.size() - 4, 4, ".bar") == 0) {
+                const auto region = hitRegions.find(key);
+                if (region != hitRegions.end() && !overlayregion::Contains(region->second, r.vUVs.v[0], r.vUVs.v[1])) continue;
             }
             h.along = r.fDistance, h.key = key, h.scene = false;
             h.point = {r.vPoint.v[0], r.vPoint.v[1], r.vPoint.v[2]};

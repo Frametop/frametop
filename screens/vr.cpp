@@ -644,7 +644,7 @@ bool FloorFrame(levelpin::Mode mode, Mat *out) {
     return true;
 }
 
-// Dashboard pins (user, 2026-11-16: anchor screens to the SteamVR dashboard; docs/design.md, Dashboard pins).
+// Dashboard pins (user, 2026-11-16: anchor screens to the SteamVR dashboard; docs/design-room.md, Pinning).
 // OpenVR won't let another process read the dashboard's transform (valve.steam.gamepadui.main is a
 // DashboardTab overlay), but Steam's bar under it (kDashKey) is an Absolute overlay placed rigidly with it:
 // read every tick (dashanchor.h says which reads count), it's the frame dashboard pins ride on, placed by
@@ -844,30 +844,35 @@ Mat OnSurface(const Screen &s, double u, double v, double dz) {
 // A canvas centered at the screen corner. Only its padded corner-stroke mask is
 // interactive; the window and its safety margin are excluded from every primitive.
 int HandlePixels() { return g_resizeCorner.sharp ? 256 : 64; }
-// The glow's depth past the panel, an edge's or a corner's (CornerOut, deeper). A tiled panel's reaches no
-// further than half the gap, so it never lies over a neighbour's own (at least 1 cm out, for a gap set very
-// narrow): the hit areas and the glow drawn.
-double TiledCap(const Screen &s) { return TileTiled(ScreenIndexOf(s)) ? std::max(TileGapM() / 2, 0.01) : 1e9; }
-double LegacyCorner(const Screen &s, double size) { return std::min(size, TiledCap(s)); }
-// The glow style's band past the panel's edge: the laser's glow's depth, and its hit area's
-// (resizecorner::GlowRegion); along each edge from a corner, GlowArm.
-double GlowOut(const Screen &s) { return LegacyCorner(s, resizecorner::LegacyGlowSize(s.grip)); }
-double CornerGlowOut(const Screen &s) { return LegacyCorner(s, resizecorner::CornerOut(resizecorner::LegacyGlowSize(s.grip))); }
+// The glow style's band past each of the panel's edges and corners (a corner's deeper: CornerOut): the
+// laser's glow's depth, and its hit area's (resizecorner::GlowRegion). No deeper than the room the panels
+// near it leave (vrbandroom.cpp), so it never lies over another panel, and in a gap between two each
+// has half: the hit areas and the glow drawn. Where that's too thin to aim at, an edge's band reaches in
+// over the panel's own edge (Depths::in, GlowIn).
+bandclear::Depths GlowDepths(const Screen &s) {
+    const double out = resizecorner::LegacyGlowSize(s.grip);
+    return bandclear::Capped(s.bandRoom, out, resizecorner::CornerOut(out));
+}
+// ...where the handle is (cornerX or cornerY 0: an edge), and how far in over the panel's edge it reaches
+// (a narrow gap's: bandclear.h's Room). Thinner than kNoBand all told, there's nothing to aim at.
+double GlowOut(const Screen &s) { return GlowDepths(s).At(s.cornerX, s.cornerY); }
+double GlowIn(const Screen &s) { return GlowDepths(s).In(s.cornerX, s.cornerY); }
+constexpr double kNoBand = 0.004;
+// Along each edge from a corner.
 double GlowArm(const Screen &s) { return resizecorner::GlowArm(s.metres, s.heightMetres()); }
 // The handle's canvas for the corner or edge it's at (cornerX or cornerY 0: an edge's middle).
 double HandleSize(const Screen &s) {
     return g_resizeCorner.sharp ? resizecorner::Canvas(g_resizeCorner)
-                                : resizecorner::GlowCanvas(s.cornerX, s.cornerY, s.metres, s.heightMetres(), GlowArm(s), GlowOut(s),
-                                                            CornerGlowOut(s));
+                                : resizecorner::GlowCanvas(s.cornerX, s.cornerY, s.metres, s.heightMetres(), GlowArm(s), GlowOut(s), GlowOut(s));
 }
-// A corner's, wherever the handle is (an edge's is as long as the panel).
+// The deepest corner's, wherever the handle is (an edge's is as long as the panel).
 double CornerHandleSize(const Screen &s) {
-    return g_resizeCorner.sharp ? HandleSize(s) : resizecorner::GlowCanvas(1, 1, s.metres, s.heightMetres(), GlowArm(s), GlowOut(s), CornerGlowOut(s));
+    const double out = GlowDepths(s).Deepest();
+    return g_resizeCorner.sharp ? HandleSize(s) : resizecorner::GlowCanvas(1, 1, s.metres, s.heightMetres(), GlowArm(s), out, out);
 }
-// The laser's glow past an edge, and past a corner (larger: resizecorner::kCornerGrow): as deep as the
-// hit area it shows.
-double EdgeGlowSize(const Screen &s) { return g_resizeCorner.sharp ? HandleSize(s) : GlowOut(s); }
-double CornerGlowSize(const Screen &s) { return g_resizeCorner.sharp ? HandleSize(s) : CornerGlowOut(s); }
+// The laser's glow past that edge or corner (a corner's larger: resizecorner::kCornerGrow): as deep as
+// the hit area it shows.
+double GlowSize(const Screen &s, int sx, int sy) { return g_resizeCorner.sharp ? HandleSize(s) : GlowDepths(s).At(sx, sy); }
 // An edge's handle bends with a curved panel (an overlay bends along its width: a side's band is only
 // its depth across); the sharp style's outline too.
 float HandleCurve(const Screen &s) {
@@ -885,23 +890,45 @@ const overlayregion::Region &ResizeRegion(int sx, int sy) {
     }
     return regions[(sy < 0 ? 2 : 0) + (sx > 0 ? 1 : 0)];
 }
+// The sharp style's target at a corner, cut to the room the panels near it leave (bandclear.h): no further
+// past the side edge than that edge's room, nor past the top or bottom one than its room; with a panel off
+// the corner only, no further either way than the corner's. limX, limY: those two, the canvas at most.
+overlayregion::Region SharpTarget(const Screen &s, int sx, int sy, double *limX = nullptr, double *limY = nullptr) {
+    const double size = resizecorner::Canvas(g_resizeCorner);
+    double x = s.bandRoom.Edge(sx, 0), y = s.bandRoom.Edge(0, sy);
+    x = std::min(x, s.bandRoom.Off(sx, sy)), y = std::min(y, s.bandRoom.Off(sx, sy));
+    x = std::min(x, size), y = std::min(y, size);
+    if (limX) *limX = x;
+    if (limY) *limY = y;
+    return resizecorner::Within(ResizeRegion(sx, sy), size, sx, sy, x, y);
+}
 void PaintResizeMask(Screen &s) {
     if (s.handle == vr::k_ulOverlayHandleInvalid) return;
     if (s.sizeLocked) return QuietResizeHandle(s);   // (its size is locked: no handle to aim at, vrsizelock.cpp)
     const bool same = s.resizePaintedVersion == g_resizeVersion && s.resizePaintedX == s.cornerX && s.resizePaintedY == s.cornerY;
     overlayregion::Region region;
-    const double arm = GlowArm(s), out = GlowOut(s), along = s.cornerX ? s.heightMetres() : s.metres;
+    const double arm = GlowArm(s), out = GlowOut(s), in = GlowIn(s), along = s.cornerX ? s.heightMetres() : s.metres;
+    const auto near = [](double a, double b) { return std::fabs(a - b) <= 0.04 * std::max(a, b); };
+    double limX = 0, limY = 0;
     if (g_resizeCorner.sharp) {
-        if (same) return;
-        region = ResizeRegion(s.cornerX, s.cornerY);
+        // (at an edge still, from the glow style just switched off: none till UpdateCorner has it at a corner)
+        if (!s.cornerX || !s.cornerY) return s.drag == Drag::None ? QuietResizeHandle(s) : void();
+        // (cut to the room the panels near it leave, again when that is 4% off; not from under a drag)
+        region = SharpTarget(s, s.cornerX, s.cornerY, &limX, &limY);
+        if (region.empty()) return s.drag == Drag::None ? QuietResizeHandle(s) : void();
+        if (same && (s.drag != Drag::None || (near(limX, s.resizePaintedLimX) && near(limY, s.resizePaintedLimY)))) return;
+        if (s.resizePaintedVersion == kResizeQuiet && s.controlsUp) PinShow(s.handle);   // (it was put away: back)
     } else {
         // The glow's hit area changes with the panel's size and distance: again when either is 4% off
         // (not while it's dragged: the drag has the laser already).
-        const auto near = [](double a, double b) { return std::fabs(a - b) <= 0.04 * std::max(a, b); };
+        // (a panel beside that edge or corner leaves it no room: no handle to aim at there, till it's at another)
+        // (not from under a drag: that has the laser already, and ends by the handle's own release)
+        if (out + in < kNoBand) return s.drag == Drag::None ? QuietResizeHandle(s) : void();
         if (same && (s.drag != Drag::None || (near(arm, s.resizePaintedArm) && near(out, s.resizePaintedOut) &&
-                                              near(along, s.resizePaintedAlong))))
+                                              near(in, s.resizePaintedIn) && near(along, s.resizePaintedAlong))))
             return;
-        region = resizecorner::GlowRegion(s.cornerX, s.cornerY, s.metres, s.heightMetres(), arm, out, CornerGlowOut(s));
+        region = resizecorner::GlowRegion(s.cornerX, s.cornerY, s.metres, s.heightMetres(), arm, out, out, in);
+        if (s.resizePaintedVersion == kResizeQuiet && s.controlsUp) PinShow(s.handle);   // (it was put away: back)
         vr::VROverlay()->SetOverlayWidthInMeters(s.handle, float(HandleSize(s)));
         vr::VROverlay()->SetOverlayCurvature(s.handle, HandleCurve(s));
     }
@@ -936,7 +963,8 @@ void PaintResizeMask(Screen &s) {
         s.resizeAnnouncedMs = NowMs();
     }
     s.resizePaintedVersion = g_resizeVersion, s.resizePaintedX = s.cornerX, s.resizePaintedY = s.cornerY;
-    s.resizePaintedArm = arm, s.resizePaintedOut = out, s.resizePaintedAlong = along;
+    s.resizePaintedArm = arm, s.resizePaintedOut = out, s.resizePaintedIn = in, s.resizePaintedAlong = along;
+    s.resizePaintedLimX = limX, s.resizePaintedLimY = limY;
 }
 // The bar row's line in from the panel's edge, on the edge the panel's bar is on, negative when the row
 // is past the edge: the panel's own choice, else the setting's (barside::In; barhit::Below's distance
@@ -947,10 +975,12 @@ double BarIn(const Screen &s) {
 }
 barside::UV BarSpot(const Screen &s, double along) { return barside::Place(s.barSide, s.metres, s.heightMetres(), BarIn(s), along); }
 // The bar's own rectangle on the panel's surface, its hit padding with it.
+// (its overlay's size: SetOverlayMouseScale's, so a mask cut by it lands where it says, PlaceChrome)
 barside::Box BarBox(const Screen &s) {
-    const double deep = barhit::Height(s.chrome, g_barPaddingY) / 2;
-    const double along = std::max(0.0, barhit::Width(s.chrome, g_barPaddingX) / 2 - deep);   // (Row adds `deep` at each end too)
-    return barside::Row(s.barSide, s.metres, s.heightMetres(), BarIn(s), -along, along, deep);
+    const double along = barhit::Width(s.chrome, g_barPaddingX) / 2, deep = barhit::Height(s.chrome, g_barPaddingY) / 2;
+    const barside::UV c = BarSpot(s, 0);
+    return barside::Vertical(s.barSide) ? barside::Box{c.u - deep, c.u + deep, c.v - along, c.v + along}
+                                        : barside::Box{c.u - along, c.u + along, c.v - deep, c.v + deep};
 }
 // Off the surface: the bar a little in front of the resize handle. Past the edge the bar lies over that
 // edge's resize band, and the nearer overlay is the one a laser and the 3D mouse get.
@@ -970,7 +1000,8 @@ void ControlUV(const Screen &s, double u[kControls], double v[kControls]) {
     u[kBarPart] = c.u, v[kBarPart] = c.v;
     // Visual, preview and hit-mask canvases share the screen's actual corner. The glow tab is centred
     // on it, but its hit mask is only the part outside the panel (resizecorner::LegacyTarget), so the
-    // panel's corner pixels stay pressable (user, 2026-11-21); a tiled one's is smaller (HandleSize).
+    // panel's corner pixels stay pressable (user, 2026-11-21); smaller with a panel near it (GlowDepths),
+    // and an edge's reaching in over the panel where a narrow gap leaves it too thin (GlowIn).
     u[kResizePart] = s.cornerX * s.metres / 2;
     v[kResizePart] = s.cornerY * s.heightMetres() / 2;
 }
@@ -1532,6 +1563,7 @@ void UpdateCorner(Screen &s, const Mat &p, const std::vector<Mat> &lasers) {
     bool held = false, onHit = false;
     const bool handGlow = g_handInput.params().edgeGlow;   // (hands have their own glow at the corner: UpdateHandGuides)
     const bool glowStyle = !g_resizeCorner.sharp;
+    const bandclear::Depths depths = GlowDepths(s);
     if (s.drag == Drag::Resize && !(handGlow && IsHandHolder(s.dragDevice))) {
         best = 1, held = true;   // stays where it is, lit
         Mat l;
@@ -1545,15 +1577,17 @@ void UpdateCorner(Screen &s, const Mat &p, const std::vector<Mat> &lasers) {
         for (const Mat &d : lasers) {
             double u, v;
             if (!RayOnSurface(s, p, d, &u, &v)) continue;
+            if (LaserOnOther(s, p, d)) continue;          // on another panel: that one's, not this one's edge or corner
             if (hasBar && bar.Contains(u, v)) continue;   // on its bar (in front of the edge's band, past the edge: kBarLift)
             if (glowStyle) {   // the glow's hit area (corners, then edges), else coming up to a corner or an edge
                 // (the one it's at keeps it on a tie, so it doesn't flip between two)
                 auto consider = [&](double close, int x, int y, bool hit) {
+                    if (depths.Reach(x, y) < kNoBand) return;   // (a panel beside it leaves it no band: nothing to light)
                     if (close <= best + (x == s.cornerX && y == s.cornerY ? -1e-3 : 1e-3)) return;
                     best = close, cx = x, cy = y, onHit = hit, along = x && y ? 0 : x ? v : u;
                 };
                 int hx, hy;
-                if (resizecorner::GlowHit(W, H, GlowArm(s), GlowOut(s), u, v, &hx, &hy, CornerGlowOut(s)) && !(hx < 0 && gluedLeft)) {
+                if (resizecorner::GlowHit(W, H, GlowArm(s), depths, u, v, &hx, &hy) && !(hx < 0 && gluedLeft)) {
                     consider(1, hx, hy, true);
                     continue;
                 }
@@ -1561,7 +1595,7 @@ void UpdateCorner(Screen &s, const Mat &p, const std::vector<Mat> &lasers) {
                     for (int y : {-1, 1})
                         if (!(x < 0 && gluedLeft))
                             consider(resizecorner::LegacyCloseness(std::hypot(u - x * W / 2, v - y * H / 2), s.grip, W, H), x, y, false);
-                if (const double e = resizecorner::EdgeNear(W, H, GlowOut(s), u, v, &hx, &hy); e > 0 && !(hx < 0 && gluedLeft))
+                if (const double e = resizecorner::EdgeNear(W, H, depths, u, v, &hx, &hy); e > 0 && !(hx < 0 && gluedLeft))
                     consider(e, hx, hy, false);
                 continue;
             }
@@ -1570,7 +1604,9 @@ void UpdateCorner(Screen &s, const Mat &p, const std::vector<Mat> &lasers) {
                     if (x < 0 && gluedLeft) continue;
                     const double du = u - x * W / 2, dv = v - y * H / 2;
                     const double dist = std::hypot(du, dv), canvas = HandleSize(s);
-                    const bool on = overlayregion::Contains(ResizeRegion(x, y), 0.5 + du / canvas, 0.5 + dv / canvas);
+                    const overlayregion::Region target = SharpTarget(s, x, y);
+                    if (target.empty()) continue;   // (no room there: nothing to show or take)
+                    const bool on = overlayregion::Contains(target, 0.5 + du / canvas, 0.5 + dv / canvas);
                     // (on its tab: as close as it gets, the glow tab's outer part too, past LegacyZone)
                     const double close = on ? 1 : g_resizeCorner.sharp ? 0.8 * (1 - std::clamp(dist / zone, 0.0, 1.0))
                                                                     : resizecorner::LegacyCloseness(dist, s.grip, W, H);
@@ -1635,6 +1671,7 @@ void UpdateControls() {
             lasers.push_back(d);
     }
     g_laserCorner = g_laserCornerNext, g_laserCornerNext = {};   // (last tick's: UpdateCorner fills the next)
+    UpdateBandRoom();   // (how deep each panel's resize band may go, with the others where they are now)
     for (auto &[i, s] : g_screens) {
         Mat p;
         if (!s.visible) s.barBuzz.Leave();
@@ -1652,8 +1689,10 @@ void UpdateControls() {
                 spots.push_back(Mul(p, OnSurface(s, c.u, c.v, kBarLift)));
             }
             UpdateCorner(s, p, lasers);
+            UpdateBarClear(s);   // (its bar's hit area, less what lies over another panel)
             const double reach = std::max(s.grip * 1.5, s.chrome * 0.12);
             for (const Mat &d : lasers) {
+                if (LaserOnOther(s, p, d)) continue;   // (on another panel: that one's, it brings up no bar of this one's)
                 bool close = false;
                 for (const Mat &c : spots) {
                     const double r = RayDistance(d, c);
@@ -1675,7 +1714,8 @@ void UpdateControls() {
         // not wanted: SteamVR's laser still hits them, and the hover event keeps them in.
         if (s.visible && !s.controlsUp && s.bar != vr::k_ulOverlayHandleInvalid) {
             for (auto o : s.Controls())
-                if (o != vr::k_ulOverlayHandleInvalid && !(o == s.handle && s.sizeLocked)) PinShow(o);   // (a locked one's handle stays away)
+                // (a locked one's handle stays away, and one with no room where it is: PaintResizeMask)
+                if (o != vr::k_ulOverlayHandleInvalid && !(o == s.handle && (s.sizeLocked || s.resizePaintedVersion == kResizeQuiet))) PinShow(o);
             s.controlsUp = true;
             ApplyAlpha(s);
         }
@@ -2193,8 +2233,10 @@ void RememberPlace(int i, Screen &s);       // (how far out a sent-away panel go
 void EndDragsBy(vr::TrackedDeviceIndex_t dev) {
     for (auto &[index, s] : g_screens)
         if (s.barPressMs >= 0 && s.barPressDevice == dev) s.barPressMs = -1;   // (let go before the hold: no move)
+    HoldTiles();   // (a both-resize lets two tiles go: TileResized)
     for (auto &[index, s] : g_screens)
         if (s.drag != Drag::None && s.dragDevice == dev) FinishDrag(s, index), ForgetIfPlacedFar(index, s);
+    ReleaseTiles();
 }
 
 // Only the bar's carries by `dev` let go where they are: a carry_toggle carry by the same laser stays
@@ -2886,6 +2928,7 @@ void UpdateCatcher() {
             vr::VROverlayIntersectionResults_t hit;
             if (o != vr::k_ulOverlayHandleInvalid && vr::VROverlay()->ComputeOverlayIntersection(o, &params, &hit)) {
                 if (o == s.handle && !overlayregion::Contains(s.resizeRegion, hit.vUVs.v[0], hit.vUVs.v[1])) continue;
+                if (o == s.bar && !OnBarRegion(s, hit.vUVs.v[0], hit.vUVs.v[1])) continue;   // (over another panel: that one's)
                 distance = std::max(0.05, double(hit.fDistance));
                 ShowCatcher(false);
                 return;
@@ -5467,21 +5510,23 @@ void UpdateHandGuides() {
         }
         const double W = s ? s->metres : sp->fit.width, H = s ? s->heightMetres() : sp->fit.height, curve = s ? s->curve : 0;
         double halo = std::round(softglow::Width(HeadDistance(p)) * 1000) / 1000;   // (by the mm: fewer textures)
-        if (s) halo = std::min(halo, TiledCap(*s));   // (a tile's glow stays off its neighbour: LegacyCorner)
+        // (an edge's or a corner's glow stays off a panel beside it, as its band does: GlowDepths; 1 cm at least)
+        if (s && (hg.g.kind == handinput::Guide::Corner || hg.g.kind == handinput::Guide::Edge))
+            halo = std::min(halo, std::max(0.01, s->bandRoom.At(hg.g.sx, hg.g.sy)));
         // its size and place on the panel
         double u = hg.g.u, v = hg.g.v, wm = 0, hm = 0, arm = 0, r = 0, edge = 1e9;
         int tw = 128, th = 128;
         bool curved = false;
         switch (hg.g.kind) {
             case handinput::Guide::Corner: {
-                if (k == 2 && s) halo = std::max(halo, CornerGlowSize(*s));   // (the laser's: as wide as the handle it presses)
+                if (k == 2 && s) halo = std::max(halo, GlowSize(*s, hg.g.sx, hg.g.sy));   // (the laser's: as wide as the handle it presses)
                 arm = resizecorner::GlowArm(W, H);
                 if (k == 2 && s && !g_resizeCorner.sharp) arm = resizecorner::CornerArm(arm);   // (and as long)
                 u = hg.g.sx * W / 2, v = hg.g.sy * H / 2, wm = hm = 2 * std::max(arm, halo) * 1.05, curved = true;
                 break;
             }
             case handinput::Guide::Edge: {
-                if (k == 2 && s) halo = std::max(halo, EdgeGlowSize(*s));   // (the laser's: as deep as its band)
+                if (k == 2 && s) halo = std::max(halo, GlowSize(*s, hg.g.sx, hg.g.sy));   // (the laser's: as deep as its band)
                 const double along = hg.g.sy ? W : H;
                 arm = std::clamp(0.3 * along, 0.05, 0.16);
                 if (hg.g.sy) {
@@ -6022,6 +6067,7 @@ bool ft_vr_init(void) {
     num("RESIZE_CORNER_ROUNDNESS", g_resizeCorner.roundness, 0, 100);
     g_resizeCorner.preview = handcut::Setting("RESIZE_CORNER_PREVIEW", "0") == "1";
     g_resizeCorner.haptics = handcut::Setting("RESIZE_CORNER_HAPTICS", "1") == "1";
+    SetResizeBoth(handcut::Setting("RESIZE_BOTH", "1") != "0");
     for (int corner = 0; corner < 4; ++corner)
         g_resizeCorner.always[corner] = handcut::Setting(kResizeAlwaysKeys[corner], g_resizeCorner.always[corner] ? "1" : "0") == "1";
     for (auto entry : {std::pair{"RESIZE_CORNER_COLOR", &g_resizeCorner.color},
@@ -6320,6 +6366,7 @@ void ReturnChrome(Screen &s) {
     s.controls = 0, s.controlsUp = false;
     s.barBuzz.Leave(), s.resizeBuzz.Leave();
     s.resizeRegionMessage.clear();
+    s.barRegion.clear(), s.barRegionMessage.clear(), s.barMaskPainted.clear();
 }
 
 // Set k lent to the panel: its bar and corner, painted, sized and placed for it (shown by
@@ -6345,9 +6392,11 @@ void LendChrome(Screen &s, int k) {
     s.cornerLit = false;        // (UpdateCorner lights it again while resizing)
     s.barPaintedVersion = 0;    // (PaintBar)
     s.resizePaintedVersion = 0; // (PaintResizeMask, which tells the pointer helper its tab's shape)
+    s.barRegion.clear(), s.barRegionMessage.clear(), s.barMaskPainted.clear();   // (UpdateBarClear: this set's bar had another panel's)
     s.controls = 0, s.controlsUp = false;
     std::fill(std::begin(s.hover), std::end(s.hover), false);
     PlaceChrome(s);
+    UpdateBarClear(s);   // (its mask now, not a tick on with the set's last panel's)
     ApplyAlpha(s);
 }
 
@@ -7014,6 +7063,13 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         };
         // The bar: pressed, it moves (the wheel pushes and pulls meanwhile); a tap opens its menu (BarTap).
         while (PollOverlay(s.bar, &ev)) {
+            // (off its hit area, over another panel: UpdateBarClear. A laser's never comes; the 3D mouse's may)
+            if ((ev.eventType == vr::VREvent_MouseMove || ev.eventType == vr::VREvent_MouseButtonDown) && s.drag == Drag::None && s.barPressMs < 0 &&
+                !OnBarRegion(s, ev.data.mouse.x / (barhit::Width(s.chrome, g_barPaddingX) * 1000), ev.data.mouse.y / (barhit::Height(s.chrome, g_barPaddingY) * 1000))) {
+                if (s.hover[kBarPart]) s.hover[kBarPart] = false, ApplyAlpha(s);
+                s.barBuzz.Leave(int(ev.trackedDeviceIndex));
+                continue;
+            }
             if (ev.eventType == vr::VREvent_FocusLeave) s.barBuzz.Leave(int(ev.trackedDeviceIndex));
             if (ev.eventType == vr::VREvent_FocusEnter || ev.eventType == vr::VREvent_MouseMove || ev.eventType == vr::VREvent_MouseButtonDown) {
                 // (the same controller moving on: no pulse, and no device queries per mouse move)
@@ -7063,6 +7119,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             if (ev.eventType == vr::VREvent_MouseButtonDown && ev.data.mouse.button == vr::VRMouseButton_Left) {
                 if (g_press.device == ev.trackedDeviceIndex) ReleaseAway(BTN_LEFT, handle, data);   // (as the bar's)
                 StartDrag(s, Drag::Resize, ev.trackedDeviceIndex);
+                StartResizeBoth(s, ev.trackedDeviceIndex);   // (between two panels: the other one too)
             } else if (ev.eventType == vr::VREvent_MouseButtonUp) {
                 EndDragsBy(ev.trackedDeviceIndex);
                 ReleaseAwayBy(ev.trackedDeviceIndex, ev.data.mouse.button, handle, data);
@@ -7208,6 +7265,12 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
                 PlaceChrome(s);
                 ApplyAlpha(s);
             }
+            std::snprintf(reply, size, "ok %s %s", key, word);
+            return;
+        }
+        if (!std::strcmp(key, "RESIZE_BOTH")) {
+            if (std::strcmp(word, "0") != 0 && std::strcmp(word, "1") != 0) return (void)std::snprintf(reply, size, "error handsetting RESIZE_BOTH 0|1");
+            SetResizeBoth(word[0] == '1');
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
         }

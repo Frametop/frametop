@@ -2355,6 +2355,15 @@ def apply_scales():
     return args
 
 
+def editing_panels():
+    """Held from loading the layout to saving it by a run that changes one panel in a list of them
+    ("screens", a host's "displays"): ft-screens starts two at once when a grab between two panels
+    resized both (screens/vrresizeboth.cpp), and save_layout writes a changed key whole, so the
+    later one put the other's panel back as it was. Another lock than LOCK_PATH's: `scale`, which
+    ft-screens runs after a resize too, waits on that one."""
+    return ft_store.locked(LOCK_PATH + ".panels")
+
+
 def take_lock(lock, wait=0):
     """The one-ft-layout-at-a-time lock on the open file `lock`, waiting up to `wait` seconds for
     another to finish. False: it's still held."""

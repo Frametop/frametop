@@ -68,6 +68,7 @@ def items(root, env=os.environ):
               watch=("screens/tests/screen-scale-test.c", "screens/screen-scale.h")),
         single("screens/tests/barhit-test.cpp", CXX),
         single("screens/tests/resizecorner-test.cpp", CXX),
+        single("screens/tests/bandclear-test.cpp", CXX),
         single("pointer/tests/overlayregion-test.cpp", CXX),
         P("pinlock-test", "screens/tests/pinlock-test.c", cc="gcc", flags=C11, libs="-lm"),
         P("controller-click-test", "screens/tests/controller-click-test.c", cc="gcc", flags=C11, cflags="-I.", libs="-lm"),

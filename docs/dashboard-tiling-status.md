@@ -1,7 +1,7 @@
 # Dashboard tiling: where it stands (2026-11-18)
 
 A snapshot of the `dashboard-tiling` branch for picking the work back up. The design itself is in
-[design.md](design.md); this file says what's built, what's proven, and what still needs a headset.
+[design-tiles.md](design-tiles.md); this file says what's built, what's proven, and what still needs a headset.
 
 ## State
 

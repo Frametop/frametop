@@ -275,6 +275,25 @@ int main() {
         Seen(Turned(0, 0, -2, 0, 0.6, 0.4), Turned(0.62 + 0.6 * std::cos(-10 * M_PI / 180), 0, -2 + 0.6 * std::sin(10 * M_PI / 180), -10, 0.6, 0.4), &fb);
         assert(!fb);
     }
+    {
+        // A cut lands on its line exactly: a hair past it, a piece in a corner cell lay across the edge
+        // beside it and took that edge's band (council, 2026-11-30: about half of all cuts did).
+        for (int k = 0; k < 1000; ++k) {
+            const double at = 0.6 + k * 1e-4, a = at - 0.013 * (1 + k % 7), b = at + 0.37 * (1 + k % 5);
+            bandclear::Outline tri;
+            tri.push_back({a, -0.2 - k * 1e-5}), tri.push_back({b, 0.1}), tri.push_back({a, 0.3});
+            for (const auto &q : bandclear::ClipHalf(tri, 0, at, true)) assert(q.u >= at);
+            for (const auto &q : bandclear::ClipHalf(tri, 0, at, false)) assert(q.u <= at);
+            bandclear::Outline lying;   // (the same, turned onto its side)
+            for (const auto &q : tri) lying.push_back({q.v, q.u});
+            for (const auto &q : bandclear::ClipHalf(lying, 1, at, true)) assert(q.v >= at);
+        }
+        // The nearest point of an outline that is only a line, the point off its end: the line's end.
+        bandclear::Outline line;
+        line.push_back({0.5, 0}), line.push_back({1.0, 0}), line.push_back({1.5, 0});
+        const bandclear::Point end = bandclear::Nearest(line, {0, 0});
+        assert(Near(end.u, 0.5) && Near(end.v, 0));
+    }
     std::cout << "ok footprint: behind where the panels meet, the outline cut to each side and corner, an arc's half gaps\n";
     return 0;
 }

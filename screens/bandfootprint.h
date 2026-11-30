@@ -18,14 +18,27 @@ namespace bandclear {
 struct Point {
     double u, v;
 };
-using Outline = std::vector<Point>;
+// An outline, kept on the stack: every tick, for every pair of panels, it's cut nine ways. Four corners,
+// each giving way to two points at most, and each cut adds a point per edge it crosses: 32 is far more
+// than a convex outline reaches (a point past that is dropped).
+struct Outline {
+    Point p[32];
+    int n = 0;
+    void push_back(Point q) { if (n < 32) p[n++] = q; }
+    size_t size() const { return size_t(n); }
+    bool empty() const { return n == 0; }
+    const Point &operator[](size_t i) const { return p[i]; }
+    const Point *begin() const { return p; }
+    const Point *end() const { return p + n; }
+};
 
 // The other panel's outline on this one's surface: its corners (±w, ±h on it) in order round it, each
 // along the head's line by `onto(cu, cv, &u, &v)`, false where the line never meets the surface. Such a
 // corner gives way to the farthest point toward it along each of its two edges that does (halving `steps`
-// times: far enough out, as the outline is cut to `reach` after). Empty when no corner's line meets it.
+// times, to a thousandth of the edge: a curved panel's surface ends a couple of centimetres past its edge
+// when it's curved round nearly half a circle, and a neighbour flush there must still be found). Empty when no corner's line meets it.
 template <class Onto>
-Outline Project(double w, double h, Onto onto, int steps = 6) {
+Outline Project(double w, double h, Onto onto, int steps = 10) {
     const double cu[4] = {-w, w, w, -w}, cv[4] = {-h, -h, h, h};
     Point at[4];
     bool hit[4];
@@ -63,9 +76,9 @@ inline Outline ClipHalf(const Outline &p, int axis, double at, bool above) {
     for (size_t i = 0; i < p.size(); ++i) {
         const Point &a = p[i], &b = p[(i + 1) % p.size()];
         if (in(a)) out.push_back(a);
-        if (in(a) != in(b)) {
+        if (in(a) != in(b)) {   // (on the line itself, exactly: a point a hair past it lay across the edge)
             const double t = (at - val(a)) / (val(b) - val(a));
-            out.push_back({a.u + (b.u - a.u) * t, a.v + (b.v - a.v) * t});
+            out.push_back(axis ? Point{a.u + (b.u - a.u) * t, at} : Point{at, a.v + (b.v - a.v) * t});
         }
     }
     return out;
@@ -76,7 +89,7 @@ inline Outline Clip(Outline p, double u0, double u1, double v0, double v1) {
     return p;
 }
 
-// The point of a convex outline nearest `to` (`to` itself inside it).
+// The point of a convex outline nearest `to` (`to` itself inside it; an outline that's only a line has no inside).
 inline Point Nearest(const Outline &p, Point to) {
     if (p.empty()) return to;
     bool pos = false, neg = false;
@@ -94,7 +107,7 @@ inline Point Nearest(const Outline &p, Point to) {
         const double d = (q.u - to.u) * (q.u - to.u) + (q.v - to.v) * (q.v - to.v);
         if (d < bestD) bestD = d, best = q;
     }
-    return pos && neg ? best : to;
+    return pos == neg ? best : to;
 }
 
 // The other panel (half sizes w, h) beside this one (W by H) as Others, one for each side and corner of
@@ -117,10 +130,12 @@ bool Footprint(double w, double h, double W, double H, double reach, bool bandle
     if (deeper(at.u, at.v, &d)) behind = d > kLevel;
     else behind = onto(0, 0, &u, &v) && deeper(u, v, &d) && d > kLevel;   // (the line misses it: by its middle, then)
     bool any = false;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 3; ++i) {
+        const Outline strip = ClipHalf(ClipHalf(nearby, 0, us[i], true), 0, us[i + 1], false);
+        if (strip.size() < 3) continue;
         for (int j = 0; j < 3; ++j) {
             if (i == 1 && j == 1) continue;   // (over this panel itself: no band there)
-            const Outline piece = Clip(nearby, us[i], us[i + 1], vs[j], vs[j + 1]);
+            const Outline piece = ClipHalf(ClipHalf(strip, 1, vs[j], true), 1, vs[j + 1], false);
             if (piece.size() < 3) continue;
             Other r{1e300, -1e300, 1e300, -1e300, behind, bandless};
             for (const Point &q : piece) r.u0 = std::min(r.u0, q.u), r.u1 = std::max(r.u1, q.u), r.v0 = std::min(r.v0, q.v), r.v1 = std::max(r.v1, q.v);
@@ -128,6 +143,7 @@ bool Footprint(double w, double h, double W, double H, double reach, bool bandle
             out->push_back(r);
             any = true;
         }
+    }
     return any;
 }
 

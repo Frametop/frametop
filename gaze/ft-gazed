@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """ft-gazed: the gaze service. The headset's eye tracking, corrected, for the pointer.
 
-Two settings in ~/.config/frametop.conf (the Gaze page of Frametop Settings), read
+Settings in ~/.config/frametop.conf (the Gaze page of Frametop Settings), read
 again when the file changes:
   GAZE_TRACKER=auto|own|steam
                            our own eye tracker (gaze/tracker/ft-eyes, ft-gaze's source "own";
@@ -14,6 +14,12 @@ again when the file changes:
                            calibration: a new one starts them over); left or right counts that
                            eye twice as much as the other. Either eye alone carries the gaze
                            when the other isn't seen.
+  GAZE_ONE_EYE=off|left|right
+                           One-eyed mode (gaze/oneeye.py): the gaze is that eye's alone, with
+                           either tracker, and the other is never read (the eye bias then has
+                           nothing to weigh). SteamVR's eyes are then each eye's own reading even
+                           before a calibration: its combined gaze has the other eye in it. Our
+                           tracker reads the setting at its start, so it restarts on a change.
   GAZE_FUSION=off|on       with our tracker: SteamVR's gaze too (gazecal.Fusion, fusion.json).
                            SteamVR's two eyes' mean, corrected by an affine fitted at our
                            calibration's dots, is mixed half and half with ours where both our
@@ -37,7 +43,8 @@ Runs ft-gaze (in the dev container), and for every eye tracker sample (90 Hz):
      GAZE_FUSION=on (and a fusion.json) mixed with SteamVR's (above). When one of its eyes
      drops out or comes back, gazecal.EyeBridge eases the step between the two eyes' gaze
      and the one eye's over about 0.3 s, instead of a jump of about a degree. SteamVR's eyes count
-     only when both are open and found, and not while SteamVR tracks one eye only;
+     only when both are open and found, and not while one eye is tracked alone (SteamVR's Track
+     Dominant Eye Only, or One-eyed mode);
   3. smooths it with a fixation lock (the running mean of the current fixation, 1 degree), on
      where the gaze points in the room, so a look at a screen stays put while the head turns
      (gazecal.GazeLock: ft-gaze gives each sample's head pose). With our tracker, an eye whose
@@ -158,6 +165,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gazecal import (DEFAULT_MODEL, EYE_FOUND, EYE_LOST, FUSION, MODELS, STATE, Correction, EyeBridge,  # noqa: E402
                      EyeFallback, EyeWeights, Fusion, GazeLock, LiveCorrection, SteamEyeLog, TrackedEye)
 from gazecheck import Checks  # noqa: E402
+import oneeye  # noqa: E402
 from steamlook import SteamLooks  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "models"))
@@ -246,6 +254,11 @@ def read_fusion():
     return ft_conf.read(str(CONF)).get("GAZE_FUSION", "").lower() == "on"
 
 
+def read_one_eye():
+    """GAZE_ONE_EYE from frametop.conf (oneeye.setting): "off", "left" or "right"."""
+    return oneeye.setting(ft_conf.read(str(CONF)))
+
+
 def mtime(path):
     try:
         return path.stat().st_mtime
@@ -255,6 +268,7 @@ def mtime(path):
 
 class Service:
     fusion_on, fusion = False, None   # (set in __init__; here too for tests that build one by parts)
+    one_eye_set, one_eye_by, steam_one = "off", None, None   # (the same)
 
     def __init__(self, source, verbose, to=POINTER):
         self.override, self.verbose, self.to = source, verbose, to
@@ -283,9 +297,13 @@ class Service:
         self.bridge = EyeBridge()    # our tracker: no jump when an eye drops out or comes back
         self.vergence = deque(maxlen=90)
         self.fallback = EyeFallback()
-        # SteamVR's tracker following one eye only (gazecal.tracked_eye): 0 left, 1 right, or None.
+        # The one eye the gaze goes by (0 left, 1 right, or None for both) and who said so
+        # (oneeye.choose): One-eyed mode (GAZE_ONE_EYE), else SteamVR's tracker following one eye
+        # only (gazecal.tracked_eye, kept in steam_one).
+        self.one_eye_set = read_one_eye()
         self.tracked = TrackedEye()
-        self.one_eye = self.tracked()
+        self.steam_one = self.tracked()
+        self.one_eye, self.one_eye_by = oneeye.choose(self.one_eye_set, self.steam_one)
         self.lost = [False, False]
         self.bad_at = [0.0, 0.0]    # sample time an eye was last lost or closed
         self.counts = {"samples": 0, "sent": 0, "blinks": 0, "one_eye": 0, "one_eye_used": 0, "lost_left": 0,
@@ -334,9 +352,15 @@ class Service:
             return "source"
         if self.tracker == "own":
             return "own"
+        if self.one_eye_by == oneeye.FRAMETOP:
+            return "eyes"  # before its calibration too: SteamVR's combined gaze has the other eye in it
         # With one eye tracked, that eye's own calibration is enough.
-        sides = SIDES if self.one_eye is None else (SIDES[self.one_eye],)
-        return "eyes" if all(self.models[e].samples for e in sides) else "source"
+        return "eyes" if all(self.models[e].samples for e in self.sides) else "source"
+
+    @property
+    def sides(self):
+        """SteamVR's per-eye sources in use: both, or the one eye's."""
+        return SIDES if self.one_eye is None else (SIDES[self.one_eye],)
 
     @property
     def fusing(self):
@@ -385,6 +409,14 @@ class Service:
             log(f"fusion {'on' if fusion_on else 'off'}" + ("" if not fusion_on or (self.fusion and self.fusion.ready())
                                                             else f": no fitted {FUSION} yet (our tracker's calibration makes one)"))
             self.fix.reset()
+        one_eye_set = read_one_eye()
+        if one_eye_set != self.one_eye_set:
+            self.one_eye_set = one_eye_set
+            self.note_one_eye()
+            if self.eyes_proc:
+                log("One-eyed mode changed: restarting ft-eyes, which reads it at its start")
+                self.stop_eyes()
+                self.eyes_restart_at = 0.0
         if (tracker, bias) != (self.tracker, self.bias):
             auto = ""
             if self.tracker_setting == "auto":
@@ -759,13 +791,17 @@ class Service:
                 self.counts["lost_right"] += self.lost[1] and self.one_eye != 0
         return low
 
-    def on_sample(self, s):
-        one = self.tracked()
-        if one != self.one_eye:
-            log("SteamVR now tracks both eyes" if one is None else
-                f"SteamVR tracks the {SIDES[one]} eye only (Track Dominant Eye Only): going by that eye")
-            self.one_eye = one
+    def note_one_eye(self):
+        """The one eye the gaze goes by, from One-eyed mode and SteamVR's setting as they are now."""
+        self.steam_one = self.tracked()
+        chosen = oneeye.choose(self.one_eye_set, self.steam_one)
+        if chosen != (self.one_eye, self.one_eye_by):
+            log(oneeye.says(*chosen))
+            self.one_eye, self.one_eye_by = chosen
             self.fix.reset()
+
+    def on_sample(self, s):
+        self.note_one_eye()
         self.checks.on_sample(s)
         self.feed_look(s)
         kind = self.kind
@@ -819,6 +855,10 @@ class Service:
         else:
             per = [s["src"].get(name) or {} for name in SIDES]
             eyes = [(p["hy"], p["hp"]) if "hy" in p else None for p in per]
+        out = oneeye.left_out(self.one_eye, self.one_eye_by, own)
+        if out is not None:
+            eyes[out] = None   # SteamVR ignores that eye, or One-eyed mode leaves it out: it decides nothing
+        if not own:
             if not any(eyes):
                 return
             one = self.one_eye
@@ -832,8 +872,8 @@ class Service:
             self.counts["looking_down"] += 1
             return
         if own and self.one_eye is not None:
-            # SteamVR judges only that eye's openness, and a blink closes both: ours still
-            # sees the other, so it stays in.
+            # Only that eye's openness is judged, and a blink closes both: with SteamVR's
+            # setting alone ours still sees the other, so it stays in.
             low[1 - self.one_eye] = low[self.one_eye]
         if own:
             for k in (0, 1):
@@ -843,8 +883,6 @@ class Service:
                     low[k] = True
         # Our tracker finds the pupils itself; SteamVR's openness still marks the blinks.
         bad = [eyes[k] is None or low[k] or (not own and self.lost[k]) for k in (0, 1)]
-        if not own and self.one_eye is not None:
-            bad[1 - self.one_eye] = True  # SteamVR ignores that eye
         steam = None
         if own and self.fusing and self.one_eye is None:
             per = [s["src"].get(name) or {} for name in SIDES]
@@ -853,7 +891,7 @@ class Service:
         if all(bad) and steam is None:
             self.counts["blinks"] += 1
             return
-        if any(bad):
+        if any(bad) and out is None:   # (one of two dropped out: not an eye that's left out all along)
             self.counts["one_eye"] += 1
             self.counts["one_eye_used"] += 1
         seen = [None if bad[k] else eyes[k] for k in (0, 1)]
@@ -1054,7 +1092,12 @@ class Service:
         tracker = "own" if kind == "own" else "steam"
         w = self.weights[tracker]
         st = {"tracker": tracker, "kind": kind, "source": "own" if kind == "own" else self.source if kind == "source"
-              else "left+right", "model": self.mode, "eye_bias": self.bias}
+              else "+".join(self.sides), "model": self.mode, "eye_bias": self.bias,
+              # (the count of samples sent on one eye of two is "one_eye", below)
+              "one_eyed": {"setting": self.one_eye_set, "eye": None if self.one_eye is None else SIDES[self.one_eye],
+                           "by": self.one_eye_by,
+                           "steamvr": None if self.steam_one is None else SIDES[self.steam_one],
+                           "conflict": oneeye.conflict(self.one_eye, self.one_eye_by, self.steam_one)}}
         if kind == "source":
             ly, lp = self.lives[self.source].offset()
             st.update(calibration_samples=self.models[self.source].samples, lessons=len(self.lives[self.source].samples),
@@ -1063,8 +1106,8 @@ class Service:
             st.update(eye_weights=[round(v, 3) for v in w.weights()], eye_misses=[len(m) for m in w.misses],
                       eye_rms=[None if r is None else round(r, 2) for r in w.rms()])
         if kind == "eyes":
-            st.update(calibration_samples=min(self.models[e].samples for e in SIDES),
-                      lessons=max(len(self.lives[e].samples) for e in SIDES))
+            st.update(calibration_samples=min(self.models[e].samples for e in self.sides),
+                      lessons=max(len(self.lives[e].samples) for e in self.sides))
         if kind == "own":
             own = self.own if time.monotonic() - self.own_at < 5 else {}
             cal = own.get("calibration") or {}

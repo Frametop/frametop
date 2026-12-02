@@ -1720,8 +1720,50 @@ Item {
                     color: gpage.status.own_running ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.negativeTextColor
                     font: Kirigami.Theme.smallFont
                 }
+                // One-eyed mode (GAZE_ONE_EYE, gaze/oneeye.py): the gaze is one eye's alone, and the
+                // other is left out of the calibration, the checks and the headset fit.
+                Controls.Switch {
+                    Kirigami.FormData.label: "One-eyed mode:"
+                    text: "Track one eye only"
+                    checked: backend.gazeOneEye !== "off"
+                    onToggled: backend.setGazeOneEye(checked ? "on" : "off")
+                }
+                RowLayout {
+                    visible: backend.gazeOneEye !== "off"
+                    Kirigami.FormData.label: "Eye to track:"
+                    Controls.RadioButton {
+                        text: "Left"
+                        checked: backend.gazeOneEye === "left"
+                        onToggled: if (checked) backend.setGazeOneEye("left")
+                    }
+                    Controls.RadioButton {
+                        text: "Right"
+                        checked: backend.gazeOneEye === "right"
+                        onToggled: if (checked) backend.setGazeOneEye("right")
+                    }
+                }
+                Ft.Hint {
+                    text: backend.gazeOneEye === "off"
+                          ? "For anyone who sees with one eye, or whose other eye doesn't look where they do."
+                          : "Your " + backend.gazeOneEye + " eye alone moves the pointer. The other eye is ignored "
+                            + "everywhere: calibration, checks and the headset fit. Run Calibrate above after turning this on."
+                }
+                Controls.Label {
+                    // One-eyed mode and SteamVR's Track Dominant Eye Only name different eyes (ft-gazed's
+                    // status). With the gaze pointer on, the line under its switch says so (checks.problem).
+                    readonly property var one: gpage.status.one_eyed || ({})
+                    visible: backend.gazeServiceRunning && one.conflict === true && backend.gazeMode <= 0
+                    text: "SteamVR is set to track only your " + (one.steamvr || "other") + " eye (Track Dominant Eye Only, in "
+                          + "SteamVR's settings). Turn that off, or set its dominant eye to the " + (one.eye || "same one") + "."
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    wrapMode: Text.WordWrap
+                    color: Kirigami.Theme.negativeTextColor
+                    font: Kirigami.Theme.smallFont
+                }
                 RowLayout {
                     Kirigami.FormData.label: "Dominant eye:"
+                    // The bias weighs two eyes: with one, there is nothing to weigh.
+                    enabled: backend.gazeOneEye === "off"
                     Controls.RadioButton {
                         text: "Auto"
                         checked: backend.gazeEye === "auto"
@@ -1743,7 +1785,7 @@ Item {
                     property var w: gpage.status.eye_weights
                     property var n: gpage.status.eye_misses || [0, 0]
                     property var rms: gpage.status.eye_rms || [null, null]
-                    visible: backend.gazeServiceRunning && w !== undefined
+                    visible: backend.gazeServiceRunning && w !== undefined && backend.gazeOneEye === "off"
                     text: w === undefined ? "" : "Left " + Math.round(w[0] * 100) + "% · right " + Math.round(w[1] * 100) + "%"
                           + (backend.gazeEye !== "auto" ? ""
                              : n[0] >= 5 && n[1] >= 5
@@ -1837,11 +1879,14 @@ Item {
                     property real lostR: gpage.status.lost_right_share || 0
                     visible: backend.gazeServiceRunning && gazeDiag.expanded && gpage.status.lost_left !== undefined
                     Kirigami.FormData.label: "Eye visibility:"
-                    text: lostL < 0.05 && lostR < 0.05 ? "Both eyes tracked"
+                    // With one eye tracked alone (One-eyed mode, or SteamVR's setting) the other is never counted lost.
+                    readonly property string alone: (gpage.status.one_eyed || ({})).eye || ""
+                    text: lostL < 0.05 && lostR < 0.05
+                          ? (alone ? (alone === "left" ? "Left" : "Right") + " eye tracked (the only one used)" : "Both eyes tracked")
                           : (lostL >= 0.05 ? "Left eye lost " + Math.round(lostL * 100) + "%" : "")
                             + (lostL >= 0.05 && lostR >= 0.05 ? " · " : "")
                             + (lostR >= 0.05 ? "Right eye lost " + Math.round(lostR * 100) + "%" : "")
-                            + ((lostL >= 0.05) !== (lostR >= 0.05) ? " (using other eye)" : "")
+                            + (!alone && (lostL >= 0.05) !== (lostR >= 0.05) ? " (using other eye)" : "")
                     color: lostL >= 0.05 || lostR >= 0.05 ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
                 }
                 Controls.Label {
@@ -1855,6 +1900,7 @@ Item {
             footer: Ft.HelpFooter {
                 text: "Start with Calibrate above if this is your first time. Each eye tracker keeps its own calibration. "
                       + "Dominant eye lets you favor your steadier eye (Auto balances both automatically based on recent clicks). "
+                      + "One-eyed mode tracks a single eye and ignores the other entirely. "
                       + "Use Quick check anytime if aim feels slightly off after adjusting the headset."
             }
         }

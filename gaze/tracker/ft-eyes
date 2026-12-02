@@ -89,9 +89,17 @@ start), and once a minute that it refused any, a log line says how many ("size g
 The glint jump (eyes_model.Shift, EYES_JUMP) is gone from here since 2026-11-22: the slip filter
 takes the glint estimate as one more reading. The lab tools still replay it.
 
+One-eyed mode (GAZE_ONE_EYE=left|right in frametop.conf, or FT_EYES_ONE_EYE; gaze/oneeye.py):
+only that eye's camera is read. The other's frames are never looked at, so it has no finds, no
+gaze, no slip and no part in a click, and the size guard judges the one eye against its own
+usual size. A calibration takes each dot with that eye alone and fits only it; one made with
+both eyes maps that eye as it did (the file keeps both, for when the mode goes off), and one
+that never mapped it counts as none. The status says "one_eye", and "fit" names only that
+camera. Read at start: the gaze service restarts ft-eyes when it changes.
+
 Environment, for replays (lab/ft-eyes-e2e): FT_EYES_CAMS, FT_EYES_GAZE, FT_EYES_STATE (the
-state folder), FT_EYES_SOCKET (the socket's name), FT_EYES_MODEL, FT_EYES_SIZE_GUARD. With
-FT_EYES_CAMS set, the want file isn't touched.
+state folder), FT_EYES_SOCKET (the socket's name), FT_EYES_MODEL, FT_EYES_SIZE_GUARD,
+FT_EYES_ONE_EYE. With FT_EYES_CAMS set, the want file isn't touched.
 
 /dev/shm/frametop-eyes-gaze, 128 bytes, little-endian (mirrored in ft-gaze.cpp):
    0 u32 seq      odd while it's being written: read it before and after, retry if it moved
@@ -135,6 +143,7 @@ import eyes_pupil  # noqa: E402
 import fitcoach  # noqa: E402
 import ft_conf  # noqa: E402
 import ft_store  # noqa: E402  (JSON files written safely)
+import oneeye  # noqa: E402  (One-eyed mode's setting)
 import sliplog  # noqa: E402
 import slipfilter  # noqa: E402
 
@@ -192,6 +201,17 @@ W, H = 512, 400
 FRESH = 0.03          # an eye's reading counts toward the output for this long (s)
 LOST_EVERY = 3        # while an eye is lost, search the whole frame only every 3rd frame
 EYES = ("right", "left")
+
+
+def one_eye_setting():
+    """One-eyed mode's eye as a camera here (0 right, 1 left), or None for both: GAZE_ONE_EYE in
+    ~/.config/frametop.conf (FT_EYES_ONE_EYE wins). Read at start."""
+    v = os.environ.get("FT_EYES_ONE_EYE")
+    side = oneeye.setting(ft_conf.read() if v is None else {oneeye.KEY: v})
+    return EYES.index(side) if side in EYES else None
+
+
+ONE_EYE = one_eye_setting()
 STATE = CALIBRATION.parent / "state.json"
 CLICKS = CALIBRATION.parent / "clicks.jsonl"
 SLIP_LOG = CALIBRATION.parent / "slip.jsonl"
@@ -479,6 +499,12 @@ class Tracker:
         if self.cal:
             # Saved before calibrations kept spreads and dots' extents: from its dots, refitted.
             self.cal.fill_from_dots(CALIBRATION.with_name("calibration-dots.jsonl"))
+        if self.cal and ONE_EYE is not None:
+            self.cal = self.cal.only(ONE_EYE)
+            if not self.cal.eyes():
+                print(f"ft-eyes: One-eyed mode ({EYES[ONE_EYE]}), and {CALIBRATION} never mapped that eye:"
+                      " calibrate again", file=sys.stderr, flush=True)
+                self.cal = None
         saved = learned = None
         try:
             d = json.loads(STATE.read_text())
@@ -560,10 +586,12 @@ class Tracker:
             # In frame time, which a replay's frames keep from the recording: the newest frame's,
             # plus how long ago it came (frames stopping, the headset off, empty the window).
             fed = [e.fed for e in self.eyes if e.fed]
-            if not fed:
-                return json.dumps(self.fit.summary(0.0))
-            t, at = max(fed)
-            return json.dumps(self.fit.summary(t + time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - at))
+            t = 0.0
+            if fed:
+                t, at = max(fed)
+                t += time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - at
+            # One-eyed mode: the other camera isn't read, and would read as an eye waited for.
+            return json.dumps({c: v for c, v in self.fit.summary(t).items() if ONE_EYE in (None, c)})
         if w[0] == "calib-start":
             self.dots, self.calibrating = [], True
             return "ok"
@@ -580,6 +608,15 @@ class Tracker:
                     why[c] = f"the {EYES[c]} eye was seen in only {0 if g is None else g['n']} frames"
                 elif g["spread"] > CALIB_SPREAD:
                     why[c] = f"the {EYES[c]} eye moved ({g['spread']:.1f} px)"
+            if ONE_EYE is not None:
+                # One-eyed mode: that eye is the dot, and the other isn't in it.
+                if ONE_EYE in why:
+                    return "fail " + why[ONE_EYE]
+                g = got[ONE_EYE]
+                self.dots.append(dict(truth=(yaw, pitch), eye={ONE_EYE: dict(pupil=g["pupil"], mid=g["mid"])}))
+                n, spread = [0, 0], [math.nan, math.nan]
+                n[ONE_EYE], spread[ONE_EYE] = g["n"], g["spread"]
+                return "ok {} {} {:.2f} {:.2f}".format(*n, *spread)
             if len(why) == 2:
                 moved = [c for c in (0, 1) if "moved" in why[c]]
                 if moved:
@@ -626,6 +663,7 @@ class Tracker:
                                                 for c, v in k["eye"].items()}}) + "\n")
             return (f"ok {len(self.dots)} dots, fit median {np.median(errs):.2f} deg, eyes "
                     + ", ".join(f"{EYES[c]} {cal.spread[c]:.2f} ({seen[c]} dots)" if c in cal.spread
+                                else f"{EYES[c]} not used (One-eyed mode)" if ONE_EYE is not None
                                 else f"{EYES[c]} not used ({seen[c]} dots, needs {eyes_model.MIN_CLICKS})"
                                 for c in (0, 1)))
         if w[0] == "click" and (len(w) == 4 or len(w) == 5 and w[4] == "glance"):
@@ -680,6 +718,7 @@ class Tracker:
     def status(self):
         return {"calibration": self.cal.info if self.cal else None, "calibrating": self.calibrating,
                 "mapped": [EYES[c] for c in self.cal.eyes()] if self.cal else None,
+                "one_eye": None if ONE_EYE is None else EYES[ONE_EYE],
                 "feature": FEATURE, "model": NET.folder if NET else None,
                 "dots": len(self.dots), "size_guard": None if NET else self.guard.rule,
                 "edge_margin": eyes_model.EDGE_MARGIN, "slip": "filter",
@@ -787,6 +826,7 @@ def main():
     sock.setblocking(False)
     cal = tracker.cal
     print("ft-eyes: " + (f"the eye net {NET.name} ({NET.folder}); " if NET else "")
+          + (f"One-eyed mode, the {EYES[ONE_EYE]} eye; " if ONE_EYE is not None else "")
           + (f"calibration from {cal.info.get('made')} ({cal.info.get('from', cal.info.get('capture'))})"
              + ("" if len(cal.eyes()) == 2 else f", the {' and '.join(EYES[c] for c in cal.eyes())} eye only")
              if cal else "not calibrated: run the probe's calibration with the Own tracker")
@@ -807,6 +847,8 @@ def main():
             if n == seen[c]:
                 continue
             seen[c] = n
+            if ONE_EYE not in (None, c):
+                continue   # One-eyed mode: the other eye's camera isn't read (or waited for, below)
             arrived[c] = time.monotonic()
             got = cams.frame(c, n - 1)  # only the newest: never fall behind
             if got:

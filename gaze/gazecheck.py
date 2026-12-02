@@ -141,6 +141,7 @@ from pathlib import Path
 
 import fitcoach
 import fitpill
+import oneeye
 import putonpill
 from fitcheck import MIN_REGION, FitCheck, wrap
 from gazecal import DEFAULT_MODEL, EYE_LOST, FUSION, STATE, Fusion, save_calibration, steady_samples
@@ -542,7 +543,8 @@ class Checks:
                 return None
             return bool((svc.own.get("calibration") or {}).get("dots"))
         if kind == "eyes":
-            return True
+            # (One-eyed mode reads the eye's own source before its calibration too: ft-gazed's kind)
+            return all(svc.models[e].samples for e in svc.sides)
         return svc.models[svc.source].samples > 0
 
     def eyes_seen(self, within=1.0):
@@ -597,6 +599,14 @@ class Checks:
         yet is None: Input Settings has its own line for our tracker."""
         if not self.gaze_on:
             return None
+        svc = self.svc
+        if oneeye.conflict(svc.one_eye, svc.one_eye_by, svc.steam_one):
+            # SteamVR's tracker reads nothing for the eye One-eyed mode goes by: not its gaze,
+            # and not the openness our tracker's blinks come from.
+            mine, theirs = oneeye.SIDES[svc.one_eye], oneeye.SIDES[svc.steam_one]
+            return (f"One-eyed mode goes by your {mine} eye, but SteamVR tracks only your {theirs} (Track "
+                    "Dominant Eye Only in SteamVR's settings). Turn that off, or set its dominant eye to "
+                    f"the {mine}")
         own = self.svc.kind == "own"
         if self.svc.mmap_unknown and (not own or self.calibrated() is False):
             # ft-gaze can't read SteamVR's tracker (EyeFile::Detect in ft-gaze.cpp): not its gaze,
@@ -704,10 +714,11 @@ class Checks:
         if time.monotonic() - self.sample_at > 2:
             return "error the headset is off or the eye tracker isn't sending"
         now = time.monotonic()
-        ignore = None if self.svc.one_eye is None else 1 - self.svc.one_eye  # the eye SteamVR ignores
+        # The eye SteamVR ignores, or One-eyed mode leaves out: its losses say nothing of the fit.
+        ignore = None if self.svc.one_eye is None else 1 - self.svc.one_eye
         self.check = {"kind": "fit", "reason": reason, "own": False, "dots": [], "i": 0, "started": now, "shown": now,
                       "run": [], "accept": False, "done_at": None, "tries": 0, "skipped": 0, "captured": 0,
-                      "points": {}, "fit": FitCheck(ignore=ignore), "drawn": {}, "drawn_at": 0.0, "step": None,
+                      "points": {}, "fit": FitCheck(ignore=ignore, one_eyed=self.svc.one_eye_by == oneeye.FRAMETOP), "drawn": {}, "drawn_at": 0.0, "step": None,
                       "coach": self.new_coach()}
         log(f"fit check: {reason}")
         self.pill.close(now)
@@ -797,7 +808,9 @@ class Checks:
     @staticmethod
     def coach_words(r):
         if r["state"] == "waiting":
-            return "waiting for both eyes."
+            # (One-eyed mode: ft-eyes' fit names only the eye it tracks)
+            eyes = list(r["eyes"].values())
+            return f"waiting for your {eyes[0]['name']} eye." if len(eyes) == 1 else "waiting for both eyes."
         hints = " ".join(h["text"] for h in r["hints"][:2])
         if r["state"] == "ok":
             words = "good." + (f" {hints}" if hints else "")
@@ -1084,8 +1097,10 @@ class Checks:
                 yaw, pitch, _ = c["dots"][c["i"]]
                 src = {"hy": yaw, "hp": pitch}
         else:
-            src = s["src"].get("mmap1") or {}
-            if "hy" not in src:
+            # One-eyed mode: that eye's own reading, since SteamVR's combined gaze has the other in it.
+            alone = self.svc.sides[0] if self.svc.one_eye_by == oneeye.FRAMETOP else None
+            src = s["src"].get(alone or "mmap1") or {}
+            if "hy" not in src and not alone:
                 per = [s["src"].get(n) or {} for n in ("left", "right")]
                 per = [p for p in per if "hy" in p]
                 src = {"hy": statistics.fmean(p["hy"] for p in per), "hp": statistics.fmean(p["hp"] for p in per)} if per else {}
@@ -1182,9 +1197,9 @@ class Checks:
                 if len(pts) >= 15:
                     reads[name] = (statistics.median(p[0] for p in pts), statistics.median(p[1] for p in pts))
             if one is not None:
-                # SteamVR tracks one eye (gazecal.tracked_eye): the other's reading isn't where
-                # you look, and set 2's average has it in, so mmap2 is that eye's own (as ft-gazed
-                # sends it then).
+                # One eye is tracked alone (gazecal.tracked_eye, or One-eyed mode): the other's
+                # reading isn't where you look, and set 2's average has it in, so mmap2 is that
+                # eye's own (as ft-gazed sends it then).
                 reads.pop(("left", "right")[1 - one], None)
                 reads.pop("mmap2", None)
                 if ("left", "right")[one] in reads:

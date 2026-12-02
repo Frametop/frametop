@@ -382,6 +382,8 @@ GAZE_TRACKERS = {"steam": "SteamVR's eye tracker", "own": "our own eye tracker"}
 # container, which has the host's /etc under /run/host.
 EYEGRAB = ("/etc/frametop/ft-eyegrab", "/run/host/etc/frametop/ft-eyegrab")
 GAZE_EYES = {"auto": "auto", "left": "left eye", "right": "right eye"}
+# One-eyed mode (GAZE_ONE_EYE, gaze/oneeye.py): the gaze is one eye's alone.
+GAZE_ONE_EYES = {"off": "off (both eyes)", "left": "your left eye only", "right": "your right eye only"}
 # Pointer settings: key, label, default, min, max, step, unit, group, help. The Pointer page
 # shows the "basic" group, the "follow" group while head follow is on, and "fine" on request.
 POINTER_SETTINGS = [
@@ -1927,6 +1929,23 @@ class Backend(QObject):
     def setGazeEye(self, eye):
         if eye in GAZE_EYES:
             self._set_gaze("GAZE_EYE", eye, f"Eye bias: {GAZE_EYES[eye]}")
+
+    @Property(str, notify=gazeChanged)
+    def gazeOneEye(self):
+        """One-eyed mode: "off", or the one eye the gaze goes by, "left" or "right" (GAZE_ONE_EYE)."""
+        v = read_conf().get("GAZE_ONE_EYE", "off")
+        return v if v in GAZE_ONE_EYES else "off"
+
+    @Slot(str)
+    def setGazeOneEye(self, eye):
+        """"off", "left" or "right"; "on" turns it on with the eye the bias favours, else the one
+        SteamVR tracks alone (its Track Dominant Eye Only), else the left: the page's Left and
+        Right buttons are next to the switch."""
+        if eye == "on":
+            steamvr = (self._gaze.get("one_eyed") or {}).get("steamvr")
+            eye = next((e for e in (self.gazeEye, steamvr) if e in ("left", "right")), "left")
+        if eye in GAZE_ONE_EYES and eye != self.gazeOneEye:
+            self._set_gaze("GAZE_ONE_EYE", eye, f"One-eyed mode: {GAZE_ONE_EYES[eye]}")
 
     def _set_gaze(self, key, value, done):
         """ft-gazed reads these from frametop.conf; "reload" makes it do so now."""

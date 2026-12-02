@@ -149,6 +149,14 @@ class Calibration:
     def has(self, name, eye):
         return (name, eye) in self.fits
 
+    def only(self, eye):
+        """This calibration for `eye` alone: the other's fits, spread and extent left out, so it
+        maps no gaze, takes no reading and has no slip (ft-eyes' One-eyed mode). The file keeps
+        both: this is a view, not saved."""
+        return Calibration({k: q for k, q in self.fits.items() if k[1] == eye}, self.info,
+                           {c: v for c, v in self.spread.items() if c == eye},
+                           {c: v for c, v in self.box.items() if c == eye})
+
     def eyes(self):
         """The eyes it maps (0 right, 1 left)."""
         return [c for c in (0, 1) if self.has("pupil", c)]

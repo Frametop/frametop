@@ -243,7 +243,67 @@ class Page(unittest.TestCase):
         self.assertEqual(note(), "It needs hand tracking: turn that on above first.")
         self.assertEqual(enabled(True, "frametop", {}), (True, False))
         self.assertEqual(note(), "")
+        # Toggling 60 fps ON opens the warning confirmation dialog without enabling yet;
+        # cancelling leaves it off, confirming runs handsrate on, and toggling OFF runs directly.
+        class Ran:
+            returncode, stdout, stderr = 0, "ok\n", ""
+        ran = []
+        old_host, fis.host = fis.host, lambda *cmd, timeout=20: (ran.append(cmd), Ran())[1]
+        old_cd, fis.RATE_COOLDOWN = fis.RATE_COOLDOWN, 0.02
+        self.addCleanup(setattr, fis, "host", old_host)
+        self.addCleanup(setattr, fis, "RATE_COOLDOWN", old_cd)
+
+        def wait_free():
+            for _ in range(100):
+                self.app.processEvents()
+                if not self.b.handsRate["busy"]:
+                    break
+                time.sleep(0.01)
+
+        switch = window.findChild(QObject, "handsRateSwitch")
+        dialog = window.findChild(QObject, "handsRateConfirmDialog")
+        confirm = window.findChild(QObject, "handsRateConfirmAction")
+        cancel = window.findChild(QObject, "handsRateCancelAction")
+        self.assertIsNotNone(dialog)
+        self.assertIsNotNone(confirm)
+        self.assertIsNotNone(cancel)
+        self.assertIn("disables VR controller tracking", dialog.property("subtitle"))
+        switch.setProperty("checked", True)
+        switch.toggled.emit()
+        for _ in range(5):
+            self.app.processEvents()
+        self.assertTrue(dialog.property("visible"))
+        self.assertFalse(switch.property("checked"))
+        self.assertEqual(ran, [])
+        cancel.trigger(None)
+        for _ in range(50):
+            self.app.processEvents()
+            if not dialog.property("visible"):
+                break
+            time.sleep(0.01)
+        self.assertFalse(dialog.property("visible"))
+        self.assertEqual(ran, [])
+        switch.setProperty("checked", True)
+        switch.toggled.emit()
+        for _ in range(5):
+            self.app.processEvents()
+        confirm.trigger(None)
+        wait_free()
+        for _ in range(50):
+            self.app.processEvents()
+            if not dialog.property("visible"):
+                break
+            time.sleep(0.01)
+        self.assertFalse(dialog.property("visible"))
+        self.assertEqual(ran, [("python3", fis.HANDSRATE, "on", "--now")])
+
         self.assertEqual(enabled(False, "off", fis.handsrate.HIGH), (True, True))
+        switch = window.findChild(QObject, "handsRateSwitch")
+        switch.setProperty("checked", False)
+        switch.toggled.emit()
+        wait_free()
+        self.assertEqual(ran, [("python3", fis.HANDSRATE, "on", "--now"),
+                               ("python3", fis.HANDSRATE, "off", "--now")])
         # the slider sits under "Lazy susan brings screens to you", the switches all there round it
         keys = [e["key"] for e in self.b.handInteractions]
         self.assertEqual(len(keys), len(fis.HAND_INTERACTIONS))

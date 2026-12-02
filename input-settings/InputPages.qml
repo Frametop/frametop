@@ -2023,15 +2023,48 @@ Item {
                     }
 
                     // 60 tracked frames a second (hands/handsrate.py): the cameras' no-dark mode, which stops
-                    // the controllers, and ft-hands tracking every frame. The warning always shows.
+                    // the controllers, and ft-hands tracking every frame. Enabling requires confirming a warning dialog.
                     Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Frame rate" }
                     Controls.Switch {
+                        id: handsRateSwitch
                         objectName: "handsRateSwitch"
                         Kirigami.FormData.label: "60 fps hand tracking:"
                         text: "Smoother tracking (disables VR controller tracking)"
                         checked: !!hpage.rate.on
                         enabled: !hpage.rate.busy && (!!hpage.rate.on || hpage.rateUsable)
-                        onToggled: backend.setHandsRate(checked)
+                        onToggled: {
+                            var want = checked
+                            checked = Qt.binding(function() { return !!hpage.rate.on })
+                            if (want) {
+                                handsRateConfirmDialog.open()
+                            } else {
+                                backend.setHandsRate(false)
+                            }
+                        }
+                    }
+                    Kirigami.PromptDialog {
+                        id: handsRateConfirmDialog
+                        objectName: "handsRateConfirmDialog"
+                        title: "Enable 60 fps hand tracking?"
+                        subtitle: "Turning on 60 fps hand tracking disables VR controller tracking until you turn this switch back off to re-enable 30 fps tracking. Head tracking will also restart for about 15 seconds."
+                        standardButtons: Kirigami.Dialog.NoButton
+                        customFooterActions: [
+                            Kirigami.Action {
+                                objectName: "handsRateConfirmAction"
+                                text: "Enable 60 fps"
+                                icon.name: "dialog-warning"
+                                onTriggered: {
+                                    handsRateConfirmDialog.close()
+                                    backend.setHandsRate(true)
+                                }
+                            },
+                            Kirigami.Action {
+                                objectName: "handsRateCancelAction"
+                                text: "Cancel"
+                                icon.name: "dialog-cancel"
+                                onTriggered: handsRateConfirmDialog.close()
+                            }
+                        ]
                     }
                     Kirigami.InlineMessage {
                         Layout.fillWidth: true

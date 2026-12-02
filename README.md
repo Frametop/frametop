@@ -20,7 +20,7 @@ Join the [Frametop Discord](https://discord.gg/W3X9f7z3Bc) for questions, setup 
 - **Local voice dictation & Full Keyboard**: On-device speech-to-text using Parakeet (25 languages) and whisper fallback, optional wake words, plus TaiKeid's [Full Keyboard](keyboard/FRAMETOP.md) hosted for desktop screens, remote displays, and Steam menus.
 - **Frametop Together (experimental)**: Shared rooms over Tailscale with avatars, spatial voice, and interactive screen sharing for up to four Steam Frames ([docs/together.md](docs/together.md)).
 - **Arcturus camera recording**: Capture both Arcturus colour cameras at full `2464×2464` / 60 fps with audio directly from SteamVR's stream, without opening the camera app ([camrec/README.md](camrec/README.md)).
-- **Long-session power & security**: Auto-pause for VR games, Steam PIN lock screen ([docs/steam-pin-lock.md](docs/steam-pin-lock.md)), display standby on a stand/charger, and VNC remote access over Tailscale.
+- **Long-session power & remote access**: Auto-pause for VR games, display standby on a stand/charger, and VNC remote access over Tailscale.
 
 ---
 
@@ -192,7 +192,7 @@ Browse the full documentation on [frametop.github.io/frametop](https://frametop.
 | Hand tracking, NPU & Hand Recorder | [hands/README.md](hands/README.md), [npu/README.md](npu/README.md), [hand-recorder.md](hand-recorder.md) |
 | Eye tracking / Gaze mode | [gaze/README.md](gaze/README.md) |
 | Voice dictation & Full Keyboard | [voice/README.md](voice/README.md), [keyboard/FRAMETOP.md](keyboard/FRAMETOP.md) |
-| Frametop Together & Steam PIN lock | [docs/together.md](docs/together.md), [docs/steam-pin-lock.md](docs/steam-pin-lock.md) |
+| Frametop Together | [docs/together.md](docs/together.md) |
 | Arcturus camera recording | [camrec/README.md](camrec/README.md) |
 | Config file format & Input hazards | [docs/config.md](docs/config.md), [docs/hazards.md](docs/hazards.md) |
 
@@ -275,7 +275,7 @@ After Step 1 finishes, reboot (`systemctl reboot`) and run the same command once
 | `pack/` | OCI container image (`Containerfile`), SteamOS compatibility table (`steamos.json`), and release scripts |
 | `framedrop/` | FrameDrop zip builder and PC sideload installer |
 | `screens/` | `ft-screens` nested Wayland compositor (wlroots + OpenVR DMA-BUF overlays) |
-| `session/` | Nested Plasma session launcher, autostart, PIN lock, AT-SPI, notification forwarder, VNC bridge |
+| `session/` | Nested Plasma session launcher, autostart, AT-SPI, notification forwarder, VNC bridge |
 | `layout/`, `float/`, `decoration/` | Screen arrangement/profiles (`ft-layout`), floating windows (`ft-floatd`), Breeze + float window decoration |
 | `input/`, `pointer/` | Input relay (`input-relay.py`), virtual 3D mouse SteamVR driver (`ft_pointer`), helper, and dashboard patch |
 | `settings/`, `display-settings/`, `input-settings/` | Unified **Frametop Settings** app (Kirigami/Python) and its backends |

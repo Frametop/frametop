@@ -307,6 +307,13 @@ class Update(unittest.TestCase):
         r = subprocess.run(["bash", "-n", "-c", argv[-1]], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_release_opens_flatpak_installer_when_present(self):
+        t = self.tree(".local/share/frametop/releases/0.4.0", release=True)
+        self.assertEqual(ft_menu.update_argv(t, flatpak_installed=True),
+                         ["flatpak", "run", ft_menu.INSTALLER_APP_ID])
+        fallback = ft_menu.update_argv(t, flatpak_installed=False)
+        self.assertEqual(fallback[:5], ["konsole", "-p", "tabtitle=Update Frametop", "-e", "bash"])
+
 
 class Installer(unittest.TestCase):
     """menu/install.sh with FRAME_LOCAL=1 into a temp applications folder (FT_TEST_APPS_DIR)."""

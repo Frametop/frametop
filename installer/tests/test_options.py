@@ -136,6 +136,14 @@ class Picks(unittest.TestCase):
         self.assertEqual(options.boxes(dict(self.ALL, hands=False), now)["npu"], (False, False))
         self.assertTrue(options.needs_password({k: k == "npu" or k == "hands" for k in self.ALL}, now))
 
+    def test_camera_recording_only_where_a_release_has_it(self):
+        self.assertEqual(options.availability(options.BY_KEY["camera"], EXP24), "absent")
+        self.assertNotIn("--no-camera", options.install_flags({k: False for k in self.ALL}, EXP24))
+        now = EXP24 + ("--no-npu", "--no-camera")
+        self.assertEqual(options.availability(options.BY_KEY["camera"], now), "choice")
+        self.assertIn("--no-camera", options.install_flags(dict(self.ALL, camera=False), now))
+        self.assertTrue(options.needs_password({k: k == "camera" for k in self.ALL}, now))
+
     def test_only_sudo_parts_need_the_password(self):
         picks = {k: False for k in self.ALL}
         picks.update(voice=True, gaze=True, eye_recorder=True, keyboard=True, together=True)

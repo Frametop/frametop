@@ -93,18 +93,19 @@ ask() {  # ask KEY "question" default(y|n) [SIZE]
   [[ $answer =~ ^[Yy] ]]
 }
 said() { [ "$plan" = 1 ] && printf '%s\n' "$*" >&3; return 0; }  # a --plan line
-sudo_() { if [ -n "${SUDO_ASKPASS:-}" ]; then run sudo -A "$@"; else run sudo "$@"; fi; }
+sudo_() { if [ -n "${SUDO_ASKPASS:-}" ]; then run sudo -A "$@"; elif [ "$dry" = 0 ] && [ ! -t 0 ] && { : </dev/tty; } 2>/dev/null; then run sudo "$@" </dev/tty; else run sudo "$@"; fi; }
 exists() { local f; for f in "$@"; do [ -e "$f" ] && return 0; done; return 1; }
 size() { du -shc "$@" 2>/dev/null | tail -1 | cut -f1; }
 
 # Is this folder Frametop's code? Only then is it deleted.
 is_repo() { [ "$1" != "$HOME" ] && [ -f "$1/desktops.sh" ] && [ -f "$1/session/frametop-session.sh" ]; }
 find_repo() {
-  local p
+  local p=
   [ -n "$dir" ] && { echo "$dir"; return; }
   # The launcher entry and the relay's unit point into the repo, until step 1 removes them.
-  p=$(sed -n 's#^Exec=\(.*\)/session/frametop-session\.sh.*#\1#p' "$override" 2>/dev/null | head -1)
-  [ -z "$p" ] && p=$(sed -n 's#^ExecStart=/usr/bin/python3 \(.*\)/input/input-relay\.py.*#\1#p' "$relay_unit" 2>/dev/null | head -1)
+  [ -f "$override" ] && p=$(sed -n 's#^Exec=\(.*\)/session/frametop-session\.sh.*#\1#p' "$override" 2>/dev/null | head -1 || true)
+  [ -z "$p" ] && [ -f "$relay_unit" ] && p=$(sed -n 's#^ExecStart=/usr/bin/python3 \(.*\)/input/input-relay\.py.*#\1#p' "$relay_unit" 2>/dev/null | head -1 || true)
+  [ -z "$p" ] && [ -L "$releases/current" ] && p=$(readlink -f "$releases/current" 2>/dev/null || true)
   [ -z "$p" ] && [ -f "${BASH_SOURCE[0]:-}" ] && p=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   echo "${p:-$HOME/frametop}"
 }
@@ -129,16 +130,115 @@ hands_rate_state() {  # hands_rate_state REPO
   return 0
 }
 
+# Standalone fallbacks when the repo is gone or broken (e.g. worst-case SSH uninstall).
+revert_steamvr_bool() {  # revert_steamvr_bool SECTION KEY...
+  local section=$1; shift
+  python3 - "$HOME" "$section" "$@" <<'PY'
+import json, os, subprocess, sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+section = sys.argv[2]
+keys = sys.argv[3:]
+vrcmd_dir = "/opt/steamvr/bin/linuxarm64"
+vrcmd = f"{vrcmd_dir}/vrcmd"
+env = dict(os.environ, XDG_CONFIG_HOME=str(home / ".config"), LD_LIBRARY_PATH=vrcmd_dir)
+up = subprocess.run(["pgrep", "-x", "vrserver"], capture_output=True).returncode == 0
+if up and os.access(vrcmd, os.X_OK):
+    for k in keys:
+        r = subprocess.run([vrcmd, "--set-settings-bool", f"{section}.{k}", "0"],
+                           capture_output=True, text=True, timeout=15, env=env)
+        if r.returncode != 0:
+            sys.exit(1)
+    sys.exit(0)
+files = (home / ".config/openvr/config/steamvr.vrsettings",
+         home / ".steam/steam/config/steamvr.vrsettings")
+path = next((p for p in files if p.exists()), files[0])
+try:
+    data = json.loads(path.read_text()) if path.exists() else {}
+except (OSError, ValueError):
+    sys.exit(1)
+sec = data.setdefault(section, {})
+for k in keys:
+    sec[k] = False
+path.parent.mkdir(parents=True, exist_ok=True)
+tmp = path.with_suffix(".frametop-tmp")
+tmp.write_text(json.dumps(data, indent=3) + "\n")
+tmp.replace(path)
+PY
+}
+
+revert_xr_tracking_standalone() {  # revert_xr_tracking_standalone XR_SETTINGS
+  python3 - "$1" <<'PY'
+import json, sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+try:
+    data = json.loads(path.read_text()) if path.exists() else {}
+except (OSError, ValueError):
+    sys.exit(1)
+sec = data.get("captureSessionSettings")
+if isinstance(sec, dict):
+    cam = sec.get("trackingCameras")
+    if isinstance(cam, dict):
+        cam.pop("streamingMode", None)
+        cam.pop("slamFrameFPSMode", None)
+        if not cam:
+            sec.pop("trackingCameras", None)
+    if not sec:
+        data.pop("captureSessionSettings", None)
+tmp = path.with_suffix(".frametop-tmp")
+tmp.write_text(json.dumps(data, indent=4) + "\n")
+tmp.replace(path)
+PY
+}
+
+revert_camsize_standalone() {  # revert_camsize_standalone XR_SETTINGS BEFORE_JSON
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+from pathlib import Path
+
+xr_path, before_path = Path(sys.argv[1]), Path(sys.argv[2])
+FULL = {"automaticV2H2BinningControl": False, "enableV2H2Binning": False}
+BINNED = {"automaticV2H2BinningControl": False, "enableV2H2Binning": True}
+try:
+    data = json.loads(xr_path.read_text()) if xr_path.exists() else {}
+except (OSError, ValueError):
+    sys.exit(1)
+cams = data.setdefault("captureSessionSettings", {}).setdefault("passthroughCameras", {})
+now = {k: cams[k] for k in FULL if k in cams}
+if now != FULL:
+    sys.exit(0)
+try:
+    kept = json.loads(before_path.read_text())
+    before = kept.get("before") if isinstance(kept, dict) else None
+except (OSError, ValueError):
+    before = None
+target = before if isinstance(before, dict) and before != FULL else BINNED
+for k in FULL:
+    cams.pop(k, None)
+cams.update(target)
+tmp = xr_path.with_suffix(".frametop-tmp")
+tmp.write_text(json.dumps(data, indent=4) + "\n")
+tmp.replace(xr_path)
+PY
+}
+
 # Frametop's programs that are running now (step 1 leaves them running until the restart).
 running() {
   local n out=()
-  for n in ft-screens ft-pointer ft-powerd ft-eyegrab ft-camd ft-hands ft-voiced whisper-server framekeyboard ft-together ft-roomvoice; do
+  for n in ft-screens ft-pointer ft-powerd ft-eyegrab ft-camd ft-hands ft-voiced whisper-server framekeyboard ft-together ft-roomvoice ft-stream ft-appless ft-camgrab; do
     pgrep -x "$n" >/dev/null && out+=("$n")
   done
   pgrep -f '[i]nput/input-relay\.py' >/dev/null && out+=("input relay")
   pgrep -f '[k]eyboard/host/ft-kbhost' >/dev/null && out+=("ft-kbhost")
   pgrep -f '[g]aze/ft-gazed' >/dev/null && out+=("gaze service")
   pgrep -f '[f]rametop-session\.sh' >/dev/null && out+=("desktop session")
+  pgrep -f '[f]loat/ft-floatd' >/dev/null && out+=("ft-floatd")
+  pgrep -f '[p]ointer/dashpatch/ft-dashpatch\.py' >/dev/null && out+=("dashpatch")
+  pgrep -f '[s]ession/ft-pin-lock' >/dev/null && out+=("pin lock")
+  pgrep -f '[s]ession/ft-quickaccess' >/dev/null && out+=("quick access")
   echo "${out[*]}"
 }
 
@@ -185,11 +285,19 @@ main() {
   # --plan: only its own lines, on what was stdout (fd 3)
   [ "$plan" = 1 ] && exec 3>&1 >/dev/null 2>&1
   [ "$dry" = 1 ] && echo "Dry run: nothing changes."
+  # User bus and host config, even from Konsole inside a nested Frametop desktop or a minimal SSH login.
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
   repo=$(find_repo)
   camd=$repo/hands/build/ft-camd
   camd_caps=$(getcap "$camd" 2>/dev/null || true)
   camgrab=$repo/camrec/build/ft-camgrab
   camgrab_caps=$(getcap "$camgrab" 2>/dev/null || true)
+  local extra_caps=() c
+  for c in "$releases"/*/hands/build/ft-camd "$releases"/*/camrec/build/ft-camgrab; do
+    [ "$c" = "$camd" ] || [ "$c" = "$camgrab" ] && continue
+    [ -n "$(getcap "$c" 2>/dev/null || true)" ] && extra_caps+=("$c")
+  done
 
   # Step 1: what makes Frametop start. Nothing here stops a running program.
   [ -f "$override" ] && grep -q 'Frametop' "$override" || override=
@@ -200,25 +308,30 @@ main() {
   [ -L "$cmd_link" ] || cmd_link=
   [ -L "$ondesktop_link" ] || ondesktop_link=
   grep -qF "$bashrc_mark" "$HOME/.bashrc" 2>/dev/null && bashrc_lines=1
-  [ -f "$eye_rate" ] && [ -f "$repo/gaze/eye-rate.py" ] || eye_rate=
-  [ -f "$dash_debugger" ] && [ -f "$repo/pointer/dashpatch/ft-dashpatch.py" ] || dash_debugger=
+  local eye_rate_file= dash_debugger_file= cam_size_standalone= hands_rate_standalone=
+  [ -f "$eye_rate" ] && eye_rate_file=$eye_rate
+  [ -n "$eye_rate_file" ] && [ -f "$repo/gaze/eye-rate.py" ] || eye_rate=
+  [ -f "$dash_debugger" ] && dash_debugger_file=$dash_debugger
+  [ -n "$dash_debugger_file" ] && [ -f "$repo/pointer/dashpatch/ft-dashpatch.py" ] || dash_debugger=
   # The colour cameras' full size, if Frametop turned it on (camrec/camsize.py keeps what was there before).
   cam_size=
-  [ -f "$HOME/.config/frametop/camsize.json" ] && [ -f "$repo/camrec/camsize.py" ] &&
-    python3 "$repo/camrec/camsize.py" status --json 2>/dev/null | grep -q '"on": true' && cam_size=1
+  if [ -f "$HOME/.config/frametop/camsize.json" ]; then
+    if [ -f "$repo/camrec/camsize.py" ]; then
+      python3 "$repo/camrec/camsize.py" status --json 2>/dev/null | grep -q '"on": true' && cam_size=1
+    elif grep -qs '"enableV2H2Binning":[[:space:]]*false' "$xr_settings"; then
+      cam_size_standalone=1
+    fi
+  fi
   hands_rate=$(hands_rate_state "$repo")
   if [ "$hands_rate" = manual ]; then
     hands_rate=
-    echo "note: SteamVR's tracking cameras have a mode set in $xr_settings (slamFrameFPSMode), as 60 fps hand" >&2
-    echo "  tracking sets it, and Frametop's code in $repo is gone or doesn't run, so it stays. If the controllers don't track," >&2
-    echo "  take streamingMode and slamFrameFPSMode out of captureSessionSettings.trackingCameras in that file," >&2
-    echo "  then restart SteamVR." >&2
+    hands_rate_standalone=1
   fi
   exists "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit" "$npu_tree" && sys=1
-  said sudo "$([ "$sys" = 1 ] || [ -n "$camd_caps$camgrab_caps" ] && echo yes || echo no)"
+  said sudo "$([ "$sys" = 1 ] || [ -n "$camd_caps$camgrab_caps" ] || [ ${#extra_caps[@]} -gt 0 ] && echo yes || echo no)"
 
   if [ -n "$override" ] || [ -n "$native_copy" ] || [ ${#units[@]} -gt 0 ] || [ ${#entries[@]} -gt 0 ] ||
-     [ -d "$driver" ] || [ -n "$handsctl" ] || [ -n "$cmd_link" ] || [ -n "$ondesktop_link" ] || [ "$bashrc_lines" = 1 ] || [ "$sys" = 1 ] || [ -n "$camd_caps$camgrab_caps" ] || [ -n "$cam_size" ] || [ -n "$eye_rate" ] || [ -n "$dash_debugger" ] || [ -n "$hands_rate" ]; then
+     [ -d "$driver" ] || [ -n "$handsctl" ] || [ -n "$cmd_link" ] || [ -n "$ondesktop_link" ] || [ "$bashrc_lines" = 1 ] || [ "$sys" = 1 ] || [ -n "$camd_caps$camgrab_caps" ] || [ ${#extra_caps[@]} -gt 0 ] || [ -n "$cam_size" ] || [ -n "$cam_size_standalone" ] || [ -n "$hands_rate_standalone" ] || [ -n "$eye_rate_file" ] || [ -n "$dash_debugger_file" ] || [ -n "$eye_rate" ] || [ -n "$dash_debugger" ] || [ -n "$hands_rate" ]; then
     said step1 yes
     step "Step 1 of 2: stop Frametop from starting"
     echo "This removes:"
@@ -231,12 +344,13 @@ main() {
     [ -n "$cmd_link" ] && echo "  - $cmd_link (your commands' aliases stop working)"
     [ -n "$ondesktop_link" ] && echo "  - $ondesktop_link (take it out of your Steam games' launch options)"
     [ "$bashrc_lines" = 1 ] && echo "  - the two lines in ~/.bashrc that read your commands' aliases"
-    [ -n "$eye_rate" ] && echo "  - gaze mode's SteamVR setting for 90 fps eye cameras (steamvr.gazeDepEyeToHeadEnable2, or gazeDepEyeToHeadEnable before SteamOS 0.5)"
-    [ -n "$dash_debugger" ] && echo "  - SteamVR's dashboard debugger, which the 3D mouse's window moves use (VRWebHelper.DebuggerEnabled)"
-    [ -n "$hands_rate" ] && echo "  - 60 fps hand tracking's camera mode in SteamVR's XRServiceSettings.json (the controllers track again after the restart)"
-    [ -n "$cam_size" ] && echo "  - the colour cameras' full size in SteamVR's XRServiceSettings.json (Room View goes back to what it was after the restart)"
+    [ -n "$eye_rate$eye_rate_file" ] && echo "  - gaze mode's SteamVR setting for 90 fps eye cameras (steamvr.gazeDepEyeToHeadEnable2, or gazeDepEyeToHeadEnable before SteamOS 0.5)"
+    [ -n "$dash_debugger$dash_debugger_file" ] && echo "  - SteamVR's dashboard debugger, which the 3D mouse's window moves use (VRWebHelper.DebuggerEnabled)"
+    [ -n "$hands_rate$hands_rate_standalone" ] && echo "  - 60 fps hand tracking's camera mode in SteamVR's XRServiceSettings.json (the controllers track again after the restart)"
+    [ -n "$cam_size$cam_size_standalone" ] && echo "  - the colour cameras' full size in SteamVR's XRServiceSettings.json (Room View goes back to what it was after the restart)"
     [ -n "$camd_caps" ] && echo "  - the hand camera broker's file capabilities (needs your password)"
     [ -n "$camgrab_caps" ] && echo "  - the camera recorder's file capabilities (ft-camgrab; needs your password)"
+    [ ${#extra_caps[@]} -gt 0 ] && echo "  - file capabilities on ${#extra_caps[@]} older release binary(ies) (needs your password)"
     exists "${eyegrab_files[@]}" && echo "  - our eye tracker's frame grabber (a system service: needs your password)"
     exists "${bt_files[@]}" && echo "  - the Bluetooth fixes (system files: needs your password)"
     exists "$npu_unit" "$npu_tree" && echo "  - NPU hand tracking (ft-npud, a system service: it stops now, and hand tracking goes on with the CPU; needs your password)"
@@ -250,12 +364,13 @@ main() {
     if [ ${#units[@]} -gt 0 ]; then
       for f in "${units[@]}"; do names+=("$(basename "$f")"); done
       run systemctl --user disable "${names[@]}" 2>/dev/null || true
+      run systemctl --user clean --what=fdstore frametop-input-relay.service 2>/dev/null || true
       run rm -f "${units[@]}"
       run systemctl --user daemon-reload
     fi
     if [ -d "$driver" ]; then
       if [ -x "$vrpathreg" ]; then
-        LD_LIBRARY_PATH=$(dirname "$vrpathreg") run "$vrpathreg" removedriver "$driver" ||
+        XDG_CONFIG_HOME="$HOME/.config" LD_LIBRARY_PATH=$(dirname "$vrpathreg") run "$vrpathreg" removedriver "$driver" ||
           echo "warning: SteamVR's vrpathreg couldn't unregister the driver; SteamVR may log that it's missing" >&2
       fi
       run rm -rf "$driver"
@@ -265,14 +380,34 @@ main() {
     [ -n "$cmd_link" ] && run rm -f "$cmd_link"
     [ -n "$ondesktop_link" ] && run rm -f "$ondesktop_link"
     [ "$bashrc_lines" = 1 ] && run sed -i "/^$bashrc_mark/{N;/aliases\.sh\$/d}" "$HOME/.bashrc"
-    [ -n "$eye_rate" ] && { run python3 "$repo/gaze/eye-rate.py" off ||
-      echo "warning: SteamVR's eye camera setting stays on. Turn it off with: python3 $repo/gaze/eye-rate.py off" >&2; }
-    [ -n "$dash_debugger" ] && { run python3 -I "$repo/pointer/dashpatch/ft-dashpatch.py" off ||
-      echo "warning: SteamVR's dashboard debugger stays on. Turn it off with: python3 -I $repo/pointer/dashpatch/ft-dashpatch.py off" >&2; }
-    [ -n "$cam_size" ] && { run python3 "$repo/camrec/camsize.py" off ||
-      echo "warning: the colour cameras stay at full size. Put it back with: python3 $repo/camrec/camsize.py off" >&2; }
-    [ -n "$hands_rate" ] && { run python3 "$repo/hands/handsrate.py" off ||
-      echo "warning: the tracking cameras stay in 60 fps hand tracking's mode, where the controllers don't track. Put SteamVR's own back with: python3 $repo/hands/handsrate.py off" >&2; }
+    if [ -n "$eye_rate" ]; then
+      run python3 "$repo/gaze/eye-rate.py" off ||
+        echo "warning: SteamVR's eye camera setting stays on. Turn it off with: python3 $repo/gaze/eye-rate.py off" >&2
+    elif [ -n "$eye_rate_file" ]; then
+      run revert_steamvr_bool steamvr gazeDepEyeToHeadEnable gazeDepEyeToHeadEnable2 && run rm -f "$eye_rate_file" ||
+        echo "warning: couldn't revert SteamVR's eye camera setting without the repo" >&2
+    fi
+    if [ -n "$dash_debugger" ]; then
+      run python3 -I "$repo/pointer/dashpatch/ft-dashpatch.py" off ||
+        echo "warning: SteamVR's dashboard debugger stays on. Turn it off with: python3 -I $repo/pointer/dashpatch/ft-dashpatch.py off" >&2
+    elif [ -n "$dash_debugger_file" ]; then
+      run revert_steamvr_bool VRWebHelper DebuggerEnabled && run rm -f "$dash_debugger_file" ||
+        echo "warning: couldn't revert SteamVR's dashboard debugger setting without the repo" >&2
+    fi
+    if [ -n "$cam_size" ]; then
+      run python3 "$repo/camrec/camsize.py" off ||
+        echo "warning: the colour cameras stay at full size. Put it back with: python3 $repo/camrec/camsize.py off" >&2
+    elif [ -n "$cam_size_standalone" ]; then
+      run revert_camsize_standalone "$xr_settings" "$HOME/.config/frametop/camsize.json" ||
+        echo "warning: couldn't revert the colour cameras' full-size setting in $xr_settings" >&2
+    fi
+    if [ -n "$hands_rate" ]; then
+      run python3 "$repo/hands/handsrate.py" off ||
+        echo "warning: the tracking cameras stay in 60 fps hand tracking's mode, where the controllers don't track. Put SteamVR's own back with: python3 $repo/hands/handsrate.py off" >&2
+    elif [ -n "$hands_rate_standalone" ]; then
+      run revert_xr_tracking_standalone "$xr_settings" ||
+        echo "warning: couldn't revert 60 fps hand tracking in $xr_settings; remove streamingMode and slamFrameFPSMode under captureSessionSettings.trackingCameras" >&2
+    fi
     if [ "$sys" = 1 ]; then
       echo "The system files need your password (sudo)."
       # $1 is ft-camd when it has capabilities to remove, else empty; $2 ft-npud's tree; $3 ft-camgrab, as $1; the system files follow.
@@ -280,19 +415,25 @@ main() {
         camd=$1 npu_tree=$2 camgrab=$3; shift 3
         for u in frametop-eyegrab steamframe-bt-fixups; do systemctl disable $u.service 2>/dev/null; done
         systemctl disable --now ft-npud.service 2>/dev/null
-        rm -f "$@"
+        for p in "$@"; do
+          case $p in
+            cap:*) p=${p#cap:}; [ -x "$p" ] && setcap -r "$p" 2>/dev/null ;;
+            *) rm -f "$p" ;;
+          esac
+        done
         rm -rf "$npu_tree" "$npu_tree.prev" "$npu_tree.new"
         rmdir /var/lib/ft-npud /var/lib/ft-npud.prev /var/lib/ft-npud.new 2>/dev/null
         rmdir /etc/frametop /etc/steamframe /etc/systemd/system/bluetooth.service.d 2>/dev/null
         [ -n "$camd" ] && [ -x "$camd" ] && setcap -r "$camd" 2>/dev/null
         [ -n "$camgrab" ] && [ -x "$camgrab" ] && setcap -r "$camgrab" 2>/dev/null
-        systemctl daemon-reload; true' sys "${camd_caps:+$camd}" "$npu_tree" "${camgrab_caps:+$camgrab}" "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit"; then
+        systemctl daemon-reload
+        systemctl reset-failed ft-npud.service 2>/dev/null; true' sys "${camd_caps:+$camd}" "$npu_tree" "${camgrab_caps:+$camgrab}" "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit" "${extra_caps[@]/#/cap:}"; then
         echo "warning: the system files weren't removed (no password?). Run this again to retry." >&2
         left=1
       fi
-    elif [ -n "$camd_caps$camgrab_caps" ]; then
+    elif [ -n "$camd_caps$camgrab_caps" ] || [ ${#extra_caps[@]} -gt 0 ]; then
       echo "The file capabilities of ft-camd and ft-camgrab need your password (sudo) to remove."
-      for capped in ${camd_caps:+"$camd"} ${camgrab_caps:+"$camgrab"}; do
+      for capped in ${camd_caps:+"$camd"} ${camgrab_caps:+"$camgrab"} "${extra_caps[@]}"; do
         sudo_ setcap -r "$capped" ||
           { echo "warning: $(basename "$capped") keeps its capabilities (no password?). Run this again to retry." >&2; left=1; }
       done
@@ -371,11 +512,15 @@ main() {
 
   # Rebuilt by the desktop at each start, so nothing to keep.
   run rm -rf "$HOME/.local/share/frametop/apps" "$HOME/.local/share/kwin/decorations/kwin4_decoration_qml_frametop" \
-    "$HOME/.cache/frametop" "$HOME/.cache/frametop-framedrop"
+    "$HOME/.cache/frametop" "$HOME/.cache/frametop-framedrop" "$HOME/.cache/frametop-fast" \
+    "$HOME/.cache/ft-settings" "$HOME/.cache/ft-display-settings" "$HOME/.cache/ft-input-settings" \
+    "$HOME/.cache/ft-remote-displays" "$HOME/.cache/ft-handrec" "$HOME/.cache/ft-eyerec" \
+    "$HOME/.cache/ft-gazebench" "$HOME/.cache/ft-tour"
   # The Frametop Installer's scripts, log and state; its window, running this, removes them itself.
   [ "$from_installer" = 1 ] || run rm -rf "$HOME/.cache/frametop-installer"
 
-  local settings=("$HOME"/.config/frametop.conf* "$HOME"/.config/frametop-*.json* "$HOME/.config/frametop-tiles.txt" "$HOME"/.config/frametop-palm.txt* "$HOME/.config/frametop-remote"
+  local settings=("$HOME"/.config/frametop.conf* "$HOME"/.config/frametop-*.json* "$HOME"/.config/.frametop-*.lock
+                  "$HOME"/.config/frametop-tiles.txt* "$HOME"/.config/frametop-palm.txt* "$HOME/.config/frametop-remote"
                   "$HOME"/.config/frametop-bars.txt* "$HOME"/.config/frametop-sizelock.txt* "$HOME"/.config/frametop-curveradius.txt*
                   "$HOME/.config/frametop-keyboard" "$HOME/.config/frametop" "$HOME/.local/state/frametop" "$HOME/.local/share/frametop-stream"
                   "$HOME/.local/state/frametop-trial" "$HOME/.local/share/frametop/wallpaper")

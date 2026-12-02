@@ -41,8 +41,8 @@ from .widgets import boxed_list, button, check_row, in_thread, label, vbox  # no
 
 APP_ID = "io.github.frametop.Installer"
 CHANNEL_NAMES = {"stable": "Latest stable", "experimental": "Latest experimental"}
-CHANNEL_DETAIL = {"stable": "From main: tested releases.",
-                  "experimental": "From experimental: the newest features, less tested."}
+CHANNEL_DETAIL = {"stable": "Tested releases (recommended).",
+                  "experimental": "Newest features, less tested."}
 
 
 class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage, Gtk.ApplicationWindow):
@@ -53,6 +53,7 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
         self.releases = {}
         self.release = None
         self.picked = {p.key: True for p in options.PARTS}
+        self.has_camera_module = None
         self.restart = True
         self.password = None            # bytearray, until the install ends or the window closes
         self.helper = None
@@ -147,11 +148,14 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
                   label("Looking up the newest Frametop releases on GitHub...", css=("title-3",), xalign=0.5))
         # This look shares the answers the look for a newer installer got; the next asks afresh.
         build, get, self.get = self.osr.get("BUILD_ID", ""), self.get, releases.memo()
-        in_thread(lambda: (releases.lookup_both(build, get), host.installed()), self.versions_found,
-                  self.went_wrong)
+        in_thread(lambda: (releases.lookup_both(build, get), host.installed(), host.has_camera_module()),
+                  self.versions_found, self.went_wrong)
 
     def versions_found(self, found):
-        self.releases, (inst_version, inst_channel) = found
+        if len(found) == 3:
+            self.releases, (inst_version, inst_channel), self.has_camera_module = found
+        else:
+            self.releases, (inst_version, inst_channel) = found
         osver = self.osr.get("VERSION_ID", "?")
         intro = label("Frametop turns your Steam Frame into a multi-screen desktop, with a 3D mouse, "
                       "Frametop Settings, and the optional parts on the next page. Pick the version to "
@@ -209,16 +213,22 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
             kind = options.availability(part, r.supported)
             if kind == "absent":
                 continue
-            self.wanted[part.key] = self.picked.get(part.key, True) or kind == "always"
+            no_hw = part.key == "camera" and self.has_camera_module is False and not self.dry_run
+            self.wanted[part.key] = False if no_hw else (self.picked.get(part.key, True) or kind == "always")
             check = Gtk.CheckButton(active=self.wanted[part.key])
             detail = part.detail
-            if part.sudo:
+            if no_hw:
+                check.set_sensitive(False)
+                detail = "No Arcturus camera module detected on this headset."
+            elif part.sudo:
                 detail += " Needs your password (sudo)."
-            if kind == "always":
+            if kind == "always" and not no_hw:
                 check.set_active(True)
                 check.set_sensitive(False)
                 detail += f" Frametop {r.version} always installs it."
             row, _ = check_row(check, part.title, detail)
+            if no_hw:
+                row.set_sensitive(False)
             lb.append(row)
             self.checks[part.key] = (check, row)
             check.connect("toggled", self.part_toggled, part.key)
@@ -239,7 +249,7 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
 
     def show_versions_again(self):
         if self.releases:
-            self.versions_found((self.releases, host.installed()))
+            self.versions_found((self.releases, host.installed(), self.has_camera_module))
         else:
             self.show_versions()
 

@@ -26,40 +26,40 @@ class Part:
 
 PARTS = (
     Part("voice", "Voice dictation",
-         "A Right Ctrl tap or holding the left d-pad down, and what you say is typed. Nothing leaves "
-         "the headset. Downloads about 870 MB of speech models.", off="--no-voice"),
+         "Local speech-to-text (Parakeet and whisper) via Right Ctrl or left d-pad down. Nothing leaves "
+         "the headset. Downloads ~870 MB of speech models.", off="--no-voice"),
     Part("hands", "Hand tracking (experimental)",
-         "Poke, pinch and grab the screens with your hands. It uses a lot of the headset's CPU.",
+         "Poke, pinch, and grab screens with bare hands using the headset's tracking cameras.",
          off="--no-hands", sudo=True),
     Part("npu", "NPU hand tracking (recommended)",
-         "Hand tracking's model runs on the headset's NPU, so it needs less of the CPU, which VR "
-         "needs. Hand tracking uses the CPU whenever it can't. A small system service.",
+         "Offloads the hand-tracking model to the headset's NPU to save CPU for VR, falling back to CPU "
+         "automatically if unavailable. Installs a small system service.",
          off="--no-npu", sudo=True, needs="hands", added=True),
     Part("hand_recorder", "Hand Recorder",
-         "Records your hands for Frametop's open hand dataset, which trains hand tracking. Nothing "
-         "leaves the headset until you press Upload.", off="--no-hand-recorder", sudo=True, needs="hands"),
-    Part("gaze", "Gaze mode (experimental)",
-         "The pointer goes where you look. Turn it on and calibrate it on the Eye tracking page of Frametop "
+         "Record hand rounds for Frametop's open hand-tracking dataset. Nothing leaves the headset until "
+         "you click Upload.", off="--no-hand-recorder", sudo=True, needs="hands"),
+    Part("gaze", "Eye tracking / Gaze mode (experimental)",
+         "Moves the pointer where you look. Enable and calibrate it on the Eye tracking page of Frametop "
          "Settings.", off="--no-gaze"),
-    Part("eye_tracker", "Our own eye tracker for gaze mode",
-         "More accurate than SteamVR's. Its frame grabber is a small system service.",
+    Part("eye_tracker", "Frametop eye tracker",
+         "Higher-accuracy custom eye tracker for gaze mode. Installs a small system frame-grabber service.",
          off="--no-eye-tracker", sudo=True, needs="gaze"),
     Part("eye_recorder", "Eye Recorder",
-         "Records your eyes for Frametop's eye tracking dataset. Nothing leaves the headset until "
-         "you press Upload, and uploads are encrypted.", off="--no-eye-recorder", needs="eye_tracker"),
-    Part("keyboard", "Frametop's keyboard (Full Keyboard)",
-         "The keyboard Frametop's screens open for text fields. Untick it only to keep a Full "
-         "Keyboard you installed yourself.", off="--no-keyboard"),
+         "Record eye rounds for Frametop's eye-tracking dataset. Uploads are encrypted and only sent when "
+         "you click Upload.", off="--no-eye-recorder", needs="eye_tracker"),
+    Part("keyboard", "Frametop keyboard (Full Keyboard)",
+         "On-screen keyboard for desktop screens, remote displays, and Steam menus. Uncheck only if you "
+         "maintain your own Full Keyboard install.", off="--no-keyboard"),
     Part("together", "Frametop Together (experimental)",
-         "See each other, talk, and share screens with up to three other Steam Frames. It needs "
-         "Tailscale, and stays off until you turn it on in Frametop Settings.",
+         "Shared rooms with avatars, voice, and screen sharing for up to 4 Steam Frames over Tailscale. "
+         "Stays off until enabled in Frametop Settings.",
          on="--together", off="--no-together"),
     Part("bluetooth", "Bluetooth fixes",
-         "Lets Bluetooth LE mice and keyboards, like the Swiftpoint Z3, reconnect after they sleep. "
-         "System files and a system service.", on="--bluetooth", off="--no-bluetooth", sudo=True),
-    Part("camera", "Camera recording (with the Arcturus camera module)",
-         "Start/Stop Camera Recording in the Frametop menu records the module's two colour cameras "
-         "at full size, without its camera app. Skipped on a headset without the module.",
+         "Lets Bluetooth LE mice and keyboards (such as the Swiftpoint Z3) reconnect automatically after "
+         "sleep. Installs system files and a system service.", on="--bluetooth", off="--no-bluetooth", sudo=True),
+    Part("camera", "Camera recording (Arcturus camera module)",
+         "Adds Start/Stop Camera Recording to the Frametop menu to capture both Arcturus colour cameras "
+         "at full 2464x2464 / 60 fps without opening the camera app.",
          off="--no-camera", sudo=True, added=True),
 )
 BY_KEY = {p.key: p for p in PARTS}

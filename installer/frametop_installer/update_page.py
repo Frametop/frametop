@@ -1,5 +1,6 @@
-"""The installer's own update: when the window opens it looks for a newer Frametop Installer,
-offers it, installs it and opens the new one (selfupdate.py does the work)."""
+"""Automatic self-update for Frametop Installer: on launch it checks GitHub for a newer
+FrametopInstaller.flatpak, downloads and verifies it against SHA256SUMS, installs it, and
+relaunches into the new version (selfupdate.py does the work)."""
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -13,35 +14,44 @@ class UpdatePage:
     """Mixed into the Window: uses its page(), get, dry_run, busy, close() and its application."""
 
     def look_for_installer_update(self, then):
-        """Go on with then(), after offering a newer installer if there is one. Nothing stops
-        then(): no newer one, a local build, GitHub out of reach, or Not now."""
+        """Check for a newer Frametop Installer and auto-update when one is available.
+        Nothing blocks then(): no newer version, a local build, offline, or a failed/cancelled
+        update lets the user continue with the current version."""
         own = selfupdate.own_version()
         if not own:
             return then()
         self.page("loading", Gtk.Spinner(spinning=True, height_request=48),
-                  label("Looking for a newer Frametop Installer...", css=("title-3",), xalign=0.5))
+                  label("Checking for Frametop Installer updates...", css=("title-3",), xalign=0.5))
+
+        def found(update):
+            if not update:
+                return then()
+            if self.dry_run:
+                return self.show_installer_update(update, own, then)
+            self.update_installer(update, own, then)
+
         in_thread(lambda: selfupdate.check(own, self.get, host.installed()[1] == "experimental"),
-                  lambda update: self.show_installer_update(update, own, then) if update else then(),
-                  lambda error: then())
+                  found, lambda error: then())
 
     def show_installer_update(self, update, own, then, error=""):
         where = selfupdate.installation() or "user"
-        widgets = [label("A newer Frametop Installer is out", css=("title-1",)),
-                   label(f"This is Frametop Installer {own}. Version {update.version} is out. Updating takes "
-                         "a few seconds, and the installer opens again by itself.")]
+        widgets = [label("A newer Frametop Installer is available", css=("title-1",)),
+                   label(f"You are running Frametop Installer {own}; version {update.version} is available. "
+                         "Updating takes a few seconds and relaunches the app automatically.")]
         if where == "system":
-            widgets.append(label("It's installed for every user of this headset, so SteamOS asks for your "
-                                 "password, as it did when you installed it.", css=("dim-label",)))
+            widgets.append(label("Installed system-wide: SteamOS will ask for your password to update it.",
+                                 css=("dim-label",)))
         if self.dry_run:
-            widgets.append(label("Test run: the update is downloaded and checked, not installed.",
+            widgets.append(label("Test run: the update is downloaded and verified, not installed.",
                                  css=("dim-label",)))
         if error:
-            widgets.append(label(f"The update didn't install: {error}. You can go on with this version, or "
-                                 "download FrametopInstaller.flatpak from Frametop's releases page and open "
-                                 "it.", css=("error",)))
+            widgets.append(label(f"Auto-update failed: {error}. You can continue with this version, try again, "
+                                 "or download FrametopInstaller.flatpak from the GitHub releases page.",
+                                 css=("error",)))
         self.page("update", *widgets,
                   buttons=[button("Not now", then),
-                           button("Try again" if error else "Update", lambda: self.update_installer(update, own, then),
+                           button("Try again" if error else "Update",
+                                  lambda: self.update_installer(update, own, then),
                                   css=("suggested-action",))])
 
     def update_installer(self, update, own, then):
@@ -50,8 +60,12 @@ class UpdatePage:
         self.busy = True
         dry_run = self.dry_run
         where = selfupdate.installation() or "user"
-        self.page("loading", Gtk.Spinner(spinning=True, height_request=48),
-                  label(f"Updating to Frametop Installer {update.version}...", css=("title-3",), xalign=0.5))
+        widgets = [Gtk.Spinner(spinning=True, height_request=48),
+                   label(f"Updating to Frametop Installer {update.version}...", css=("title-3",), xalign=0.5)]
+        if where == "system" and not dry_run:
+            widgets.append(label("SteamOS may ask for your password to finish the update.",
+                                 css=("dim-label",), xalign=0.5))
+        self.page("loading", *widgets)
 
         def work():
             path = selfupdate.download(update)
@@ -65,7 +79,7 @@ class UpdatePage:
             if selfupdate.reopen():
                 return self.get_application().quit()
             self.page("update", label(f"Frametop Installer {update.version} is installed", css=("title-1",)),
-                      label("Close this window and open Frametop Installer again to use it."),
+                      label("Close this window and open Frametop Installer again to use the new version."),
                       buttons=[button("Close", self.close, css=("suggested-action",))])
 
         def failed(e):

@@ -38,6 +38,7 @@ GROUPS = [("settings", "Settings"), ("screens", "Screens"), ("profiles", "Profil
 # Groups whose one entry the top menu opens itself, without a submenu of one: Frametop Settings.
 DIRECT = {"settings"}
 GET_SH = "https://frametop.github.io/frametop/get.sh"
+INSTALLER_APP_ID = "io.github.frametop.Installer"
 FLOAT = "\0" + os.environ.get("FT_FLOAT_SOCKET", "frametop_float")
 TITLE = "Frametop"
 
@@ -113,8 +114,24 @@ def update_command(tree=REPO, home=None):
     return cmd + (" -s -- " + " ".join(shlex.quote(a) for a in args) if args else "")
 
 
-def update_argv(tree=REPO):
-    """Konsole running the update command, staying open until Enter so its last lines can be read."""
+def has_flatpak_installer():
+    """Is the Frametop Installer Flatpak installed on this headset?"""
+    try:
+        r = subprocess.run(["flatpak", "info", INSTALLER_APP_ID], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=5)
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def update_argv(tree=REPO, flatpak_installed=None):
+    """For a release install with Frametop Installer installed, open the Flatpak app; otherwise
+    open Konsole running the update command, staying open until Enter so its last lines can be read."""
+    real = os.path.realpath(tree)
+    if os.path.isfile(os.path.join(real, ".frametop-release")):
+        installed = has_flatpak_installer() if flatpak_installed is None else flatpak_installed
+        if installed:
+            return ["flatpak", "run", INSTALLER_APP_ID]
     cmd = update_command(tree)
     if cmd is None:
         cmd = "echo 'This copy of Frametop is synced from a PC (scripts/sync.sh): update it there.'"

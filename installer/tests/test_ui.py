@@ -202,17 +202,19 @@ class Updates(unittest.TestCase):
             setattr(win, k, v)
         return win, seen
 
-    def test_a_newer_installer_is_offered_before_anything_else(self):
+    def test_a_newer_installer_auto_updates_on_launch(self):
         win, seen = self.window()
+        self.patch(self.selfupdate, install=lambda path, where: seen.append(("install", path, where, win.busy)))
         win.look_for_installer_update(lambda: seen.append(("then",)))
-        name, widgets, buttons = seen[-1]
-        self.assertEqual((name, list(buttons)), ("update", ["Not now", "Update"]))
-        self.assertIn("This is Frametop Installer 0.3.0-exp.26. Version 0.3.0-exp.27 is out.", widgets[1])
-        self.assertTrue(any("asks for your password" in w for w in widgets))   # installed for every user
-        self.assertFalse(any("Test run" in w for w in widgets))
+        self.assertIn(("check", True), seen)
+        # system install mentions SteamOS password while updating automatically
+        loading_pages = [s for s in seen if s[0] == "loading"]
+        self.assertTrue(any("password" in w for _, widgets, _ in loading_pages for w in widgets if isinstance(w, str)))
+        self.assertEqual(seen[-4:], [("download", "0.3.0-exp.27"),
+                                     ("install", "/c/FrametopInstaller.flatpak", "system", True),   # busy meanwhile
+                                     ("reopen",), ("quit",)])
         self.assertNotIn(("then",), seen)
-        buttons["Not now"]()
-        self.assertEqual(seen[-1], ("then",))
+        self.assertFalse(win.busy)
 
     def test_it_follows_the_experimental_releases_with_an_experimental_frametop(self):
         for frametop, follows in ((("0.3.0-exp.26", "experimental"), True), (("0.3.0", "stable"), False),
@@ -224,7 +226,8 @@ class Updates(unittest.TestCase):
     def test_for_this_user_alone_it_doesnt_mention_a_password(self):
         win, seen = self.window(where="user")
         win.look_for_installer_update(lambda: None)
-        self.assertFalse(any("password" in w for w in seen[-1][1]))
+        loading_pages = [s for s in seen if s[0] == "loading"]
+        self.assertFalse(any("password" in w for _, widgets, _ in loading_pages for w in widgets if isinstance(w, str)))
 
     def test_nothing_newer_or_no_answer_goes_straight_on(self):
         def offline(own, get, experimental):
@@ -238,12 +241,11 @@ class Updates(unittest.TestCase):
         self.assertEqual(seen, [("then",)])
 
     def test_update_installs_it_where_this_one_is_and_opens_the_new_one(self):
-        win, seen = self.window()
+        win, seen = self.window(where="user")
         self.patch(self.selfupdate, install=lambda path, where: seen.append(("install", path, where, win.busy)))
         win.look_for_installer_update(lambda: seen.append(("then",)))
-        seen[-1][2]["Update"]()
         self.assertEqual(seen[-4:], [("download", "0.3.0-exp.27"),
-                                     ("install", "/c/FrametopInstaller.flatpak", "system", True),   # busy meanwhile
+                                     ("install", "/c/FrametopInstaller.flatpak", "user", True),
                                      ("reopen",), ("quit",)])
         self.assertFalse(win.busy)
 
@@ -260,29 +262,27 @@ class Updates(unittest.TestCase):
             raise self.selfupdate.UpdateError("Not authorized") if len(tries) == 1 else OSError("no flatpak")
         win, seen = self.window(install=refused)
         win.look_for_installer_update(lambda: seen.append(("then",)))
-        seen[-1][2]["Update"]()
         name, widgets, buttons = seen[-1]
         self.assertEqual((name, list(buttons)), ("update", ["Not now", "Try again"]))
-        self.assertTrue(any("The update didn't install: Not authorized." in w for w in widgets))
+        self.assertTrue(any("Auto-update failed: Not authorized." in w for w in widgets))
         self.assertNotIn(("reopen",), seen)
         buttons["Try again"]()             # it isn't still "busy" with the try that failed
         self.assertEqual(len(tries), 2)
         name, widgets, buttons = seen[-1]
-        self.assertTrue(any("The update didn't install: OSError: no flatpak." in w for w in widgets))
+        self.assertTrue(any("Auto-update failed: OSError: no flatpak." in w for w in widgets))
         buttons["Not now"]()
         self.assertEqual(seen[-1], ("then",))
 
     def test_one_that_cant_open_itself_says_to_open_it(self):
         win, seen = self.window(reopened=False)
         win.look_for_installer_update(lambda: None)
-        seen[-1][2]["Update"]()
         self.assertEqual(seen[-1][1][0], "Frametop Installer 0.3.0-exp.27 is installed")
         self.assertNotIn(("quit",), seen)
 
     def test_a_test_run_downloads_and_checks_it_but_installs_nothing(self):
         win, seen = self.window(dry_run=True)
         win.look_for_installer_update(lambda: seen.append(("then",)))
-        self.assertTrue(any("Test run: the update is downloaded and checked, not installed." in w for w in seen[-1][1]))
+        self.assertTrue(any("Test run: the update is downloaded and verified, not installed." in w for w in seen[-1][1]))
         seen[-1][2]["Update"]()
         self.assertEqual(seen[-2:], [("download", "0.3.0-exp.27"), ("then",)])
         self.assertFalse(any(s[0] in ("install", "reopen", "quit") for s in seen))
@@ -327,7 +327,7 @@ class Updates(unittest.TestCase):
         self.patch(ui, in_thread=lambda work, done, failed: work(), Gtk=types.SimpleNamespace(Spinner=lambda **k: None),
                    label=lambda text="", **k: text)
         self.patch(ui.releases, lookup_both=lambda build, get: gets.append(get) or {})
-        self.patch(ui.host, installed=lambda: ("", ""))
+        self.patch(ui.host, installed=lambda: ("", ""), has_camera_module=lambda: True)
         win = types.SimpleNamespace(osr={}, dry_run=True, page=lambda *a, **k: None, get="the opening look's",
                                     versions_found=None, went_wrong=None)
         ui.Window.show_versions(win)

@@ -9,13 +9,14 @@
     <name>Frametop</name>
   </developer>
   <description>
-    <p>Frametop turns a Steam Frame into a multi-screen desktop. This installer downloads the newest
-    stable or experimental release of Frametop from GitHub, asks which optional parts to install, asks for
-    your SteamOS password once if a part needs it (or helps you set one), and shows the install's
-    progress.</p>
-    <p>It isn't sandboxed in any meaningful way: Frametop installs user services, a SteamVR driver and
-    containers, and some parts need sudo, so the installer runs the install on the headset's host system
-    through flatpak-spawn. Frametop is an independent project, not made by or affiliated with Valve.</p>
+    <p>Frametop turns a Steam Frame into a multi-screen KDE Plasma desktop with a 3D mouse, remote
+    displays, NPU hand tracking, eye tracking, local voice dictation, and optional Arcturus camera
+    recording. This installer downloads the latest stable or experimental release from GitHub, lets
+    you pick optional components, checks SteamOS compatibility, updates itself automatically, and
+    handles updates, uninstalls, and debug reports without a terminal.</p>
+    <p>Because Frametop installs user services, a SteamVR driver, containers, and optional system
+    services (sudo), the installer executes install and uninstall steps on the host via
+    flatpak-spawn. Frametop is an independent project, not made by or affiliated with Valve.</p>
   </description>
   <launchable type="desktop-id">io.github.frametop.Installer.desktop</launchable>
   <url type="homepage">https://frametop.github.io/frametop/</url>

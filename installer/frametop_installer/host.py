@@ -108,6 +108,17 @@ def installed():
     return (lines[0] if lines else "", lines[1] if len(lines) > 1 else "")
 
 
+def has_camera_module():
+    """Is the Arcturus colour camera module present on this headset (arcimx616 on I2C, as
+    camrec/install.sh module checks)? True, False, or None if the check couldn't run."""
+    code, _, _ = run(["bash", "-c", "shopt -s nullglob; grep -qs arcimx616 /sys/bus/i2c/devices/*/name"], timeout=10)
+    if code == 0:
+        return True
+    if code in (1, 2):
+        return False
+    return None
+
+
 def password_set():
     """Does this user have a password sudo can take? SteamOS starts without one."""
     out = text(["passwd", "-S", os.environ.get("USER") or HOME.name]).split()

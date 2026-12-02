@@ -143,6 +143,20 @@ tailf /tmp/frametop-frunner.log 30
 section "Logs: your commands (when each started and ended; not their output)"
 t 15 journalctl --user -u 'frametop-cmd-*' -n 3000 --no-pager -o short | grep -a -E ' systemd\[[0-9]+\]: ' | tail -n 30
 
+section "Logs: camera recording"
+if grep -qs arcimx616 /sys/bus/i2c/devices/*/name 2>/dev/null; then
+  echo "Arcturus camera module: detected"
+else
+  echo "Arcturus camera module: not detected"
+fi
+if [ -x "$rel/camrec/build/ft-camgrab" ]; then
+  echo "ft-camgrab caps: $(getcap "$rel/camrec/build/ft-camgrab" 2>/dev/null || echo none)"
+fi
+if [ -f "$rel/camrec/camsize.py" ]; then
+  echo "camsize: $(t 10 python3 -I "$rel/camrec/camsize.py" status)"
+fi
+ulog 40 frametop-camrec 'frametop-camrec-save-*'
+
 section "Logs: FrameDrop and the Bluetooth fixes"
 units frametop-framedrop-install
 ulog 40 frametop-framedrop-install

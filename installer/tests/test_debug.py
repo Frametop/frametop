@@ -80,6 +80,7 @@ class Script(unittest.TestCase):
                         "Logs: Frametop Together (people's names left out, yours too)", "Logs: remote displays",
                         "Logs: floating windows and frunner",
                         "Logs: your commands (when each started and ended; not their output)",
+                        "Logs: camera recording",
                         "Logs: FrameDrop and the Bluetooth fixes", "Logs: SteamVR's compositor (errors, last 30)"):
             self.assertIn(f"\n===== {section}\n", text)
         self.assertIn("this one: 9.9.9-test", text)

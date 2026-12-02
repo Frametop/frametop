@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline test of input/rules-migrate.py, the one-time changes to the input relay's rules: a
-key_bindings list of its own gets Meta+Shift+H once and Ctrl+Alt+Shift+Esc once,
-and nothing else in the file changes. Works on files in a temporary folder, never ~/.config/frametop-input.json.
+key_bindings list of its own gets Meta+Shift+H once, Ctrl+Alt+Shift+Esc once, Meta+Shift+D once,
+the dashboard tiling keys once and Meta+W once, and nothing else in the file changes. Works on files in a temporary folder, never ~/.config/frametop-input.json.
 
   input/test/rules-migrate-test.py
 """
@@ -38,7 +38,7 @@ def check(label, got, want):
 OUT = tempfile.mkdtemp(prefix="ft-rules-migrate-test-")
 LINE = '    "42+125+35": "screens_toggle",\n'
 RELEASE_LINE = '    "29+42+56+1": "release_keys",\n'
-# As Frametop Input Settings writes it (json.dump, indent 2, no newline at the end).
+# As Frametop Settings writes it (json.dump, indent 2, no newline at the end).
 CUSTOM = {"key_bindings": {"125+36": "gaze_left", "125+37": "gaze_right", "42+125+33": "float_toggle",
                            "97": "dictate", "125+35": "hands_toggle"},
           "devices": {"d1:01": {"role": "combo", "name": "Bluetooth 5.1 Keyboard"}}, "vr_keyboard": "no_keyboard"}
@@ -203,9 +203,11 @@ try:
                                                 json.loads(read(rules))["key_bindings"].get("42+125+35")),
           (True, "screens_toggle"))
 
-    # Ctrl+Alt+Shift+Esc, with every change, as an install runs them.
-    rm.MIGRATIONS = ALL_MIGRATIONS
-    check("both changes run, in order", [name for name, _ in rm.MIGRATIONS], ["screens-toggle-key", "release-keys-key"])
+    # Ctrl+Alt+Shift+Esc, with the changes before it, as an install of its day ran them.
+    check("every change runs, in order", [name for name, _ in ALL_MIGRATIONS],
+          ["screens-toggle-key", "release-keys-key", "desktopless-key", "dashboard-tile-keys", "close-app-key",
+           "dashboard-tile-nudge-keys"])
+    rm.MIGRATIONS = ALL_MIGRATIONS[:2]
     # A list that got Meta+Shift+H already (an install with the screens-toggle key change): it gets this one, once.
     with_h = {**CUSTOM, "key_bindings": {"42+125+35": "screens_toggle", **CUSTOM["key_bindings"]}}
     rules, state = case("release-after-217", with_h)
@@ -305,8 +307,118 @@ try:
         rm.main(rules, state)
     check("laid out by hand: left as it is", read(rules), before)
     check("...the note says what to add, and where",
-          any("add Ctrl+Alt+Shift+Esc (Release all keys) on its Keyboard page" in line
+          any("add Ctrl+Alt+Shift+Esc (Release all keys) on its Keyboard & shortcuts page" in line
               for line in out.getvalue().splitlines()), True)
+
+    # Meta+Shift+D (desktopless mode), with the changes before it, as an install of its day ran them.
+    rm.MIGRATIONS = ALL_MIGRATIONS[:3]
+    DESKTOPLESS_LINE = '    "42+125+32": "desktopless_toggle",\n'
+    with_both = {**with_h, "key_bindings": {"29+42+56+1": "release_keys", **with_h["key_bindings"]}}
+    rules, state = case("desktopless-after", with_both)
+    os.makedirs(os.path.dirname(state))
+    with open(state, "w") as f:
+        json.dump({rm.SCREENS_TOGGLE_KEY: True, rm.RELEASE_KEYS_KEY: True}, f)
+    before = read(rules)
+    reloads()
+    check("after the release-keys change: done", rm.main(rules, state), 0)
+    after = read(rules)
+    check("...Meta+Shift+D added first, the others in their order", list(json.loads(after)["key_bindings"]),
+          ["42+125+32", *with_both["key_bindings"]])
+    check("...every other byte as it was", after.decode().replace(DESKTOPLESS_LINE, "", 1).encode(), before)
+    check("...backed up, marked, the relay told once",
+          (read(rules + ".bak-desktopless-key"), marked(state, rm.DESKTOPLESS_KEY), reloads()), (before, True, 1))
+    with open(rules, "wb") as f:
+        f.write(before)
+    rm.main(rules, state)
+    check("...removed afterwards: not added again", read(rules), before)
+    rules, state = case("desktopless-taken", {**with_both, "key_bindings": {**with_both["key_bindings"],
+                                                                           "42+125+32": "command:notify-send hi"}})
+    os.makedirs(os.path.dirname(state))
+    with open(state, "w") as f:
+        json.dump({rm.SCREENS_TOGGLE_KEY: True, rm.RELEASE_KEYS_KEY: True}, f)
+    before = read(rules)
+    rm.main(rules, state)
+    check("Meta+Shift+D bound already: unchanged, no backup, marked",
+          (read(rules), read(rules + ".bak-desktopless-key"), marked(state, rm.DESKTOPLESS_KEY)), (before, None, True))
+
+    # The dashboard tiling keys, with every change, as an install runs them now: the ones the list
+    # lacks go first, in one change; one the user bound already stays theirs.
+    rm.MIGRATIONS = ALL_MIGRATIONS[:4]
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "conf"))
+    import ft_input_actions
+    check("the tiling keys are ft_input_actions' defaults", {**rm.TILE_COMBOS, **rm.TILE_NUDGE_COMBOS},
+          dict(ft_input_actions.TILE_KEY_BINDINGS))
+    with_three = {**with_both, "key_bindings": {"42+125+32": "desktopless_toggle", "125+53": "command:mine",
+                                                **with_both["key_bindings"]}}
+    rules, state = case("tile-keys-after", with_three)
+    os.makedirs(os.path.dirname(state))
+    with open(state, "w") as f:
+        json.dump({rm.SCREENS_TOGGLE_KEY: True, rm.RELEASE_KEYS_KEY: True, rm.DESKTOPLESS_KEY: True}, f)
+    before = read(rules)
+    reloads()
+    check("after the desktopless change: done", rm.main(rules, state), 0)
+    after = json.loads(read(rules))["key_bindings"]
+    added = [c for c in rm.TILE_COMBOS if c != "125+53"]
+    check("...the tiling keys added first, the others in their order", list(after), [*added, *with_three["key_bindings"]])
+    check("...Meta+/ bound already: the user's", after["125+53"], "command:mine")
+    tile_lines = "".join(f'    "{c}": "{rm.TILE_COMBOS[c]}",\n' for c in added)
+    check("...every other byte as it was", read(rules).decode().replace(tile_lines, "", 1).encode(), before)
+    check("...backed up, marked, the relay told once",
+          (read(rules + ".bak-dashboard-tile-keys"), marked(state, rm.TILE_KEYS_KEY), reloads()), (before, True, 1))
+    with open(rules, "wb") as f:
+        f.write(before)
+    rm.main(rules, state)
+    check("...removed afterwards: not added again", read(rules), before)
+
+    # Meta+W (close app), with every change, as an install runs them now.
+    rm.MIGRATIONS = ALL_MIGRATIONS[:5]
+    check("Meta+W is ft_input_actions' default", ft_input_actions.DEFAULT_KEY_BINDINGS.get(rm.CLOSE_APP_COMBO),
+          rm.CLOSE_APP_ACTION)
+    CLOSE_LINE = '    "125+17": "close_app",\n'
+    with_tiles = {**with_three, "key_bindings": {**{c: rm.TILE_COMBOS[c] for c in added}, **with_three["key_bindings"]}}
+    before_close = {rm.SCREENS_TOGGLE_KEY: True, rm.RELEASE_KEYS_KEY: True, rm.DESKTOPLESS_KEY: True, rm.TILE_KEYS_KEY: True}
+    rules, state = case("close-app-after", with_tiles)
+    os.makedirs(os.path.dirname(state))
+    with open(state, "w") as f:
+        json.dump(before_close, f)
+    before = read(rules)
+    reloads()
+    check("after the tiling keys change: done", rm.main(rules, state), 0)
+    after = read(rules)
+    check("...Meta+W added first, the others in their order", list(json.loads(after)["key_bindings"]),
+          ["125+17", *with_tiles["key_bindings"]])
+    check("...every other byte as it was", after.decode().replace(CLOSE_LINE, "", 1).encode(), before)
+    check("...backed up, marked, the relay told once",
+          (read(rules + ".bak-close-app-key"), marked(state, rm.CLOSE_APP_KEY), reloads()), (before, True, 1))
+    with open(rules, "wb") as f:
+        f.write(before)
+    rm.main(rules, state)
+    check("...removed afterwards: not added again", read(rules), before)
+    rules, state = case("close-app-taken", {**with_tiles, "key_bindings": {**with_tiles["key_bindings"],
+                                                                           "125+17": "command:mine"}})
+    os.makedirs(os.path.dirname(state))
+    with open(state, "w") as f:
+        json.dump(before_close, f)
+    before = read(rules)
+    rm.main(rules, state)
+    check("Meta+W bound already: unchanged, no backup, marked",
+          (read(rules), read(rules + ".bak-close-app-key"), marked(state, rm.CLOSE_APP_KEY)), (before, None, True))
+
+    # Meta+Alt+Up/Down (nudge a tile), after every other change: a list that has the tiling keys gets them too.
+    rm.MIGRATIONS = ALL_MIGRATIONS
+    with_close = {**with_tiles, "key_bindings": {"125+17": "close_app", **with_tiles["key_bindings"]}}
+    rules, state = case("tile-nudge-after", with_close)
+    os.makedirs(os.path.dirname(state))
+    with open(state, "w") as f:
+        json.dump({**before_close, rm.CLOSE_APP_KEY: True}, f)
+    before = read(rules)
+    reloads()
+    check("after Meta+W: done", rm.main(rules, state), 0)
+    after = json.loads(read(rules))["key_bindings"]
+    check("...the nudge keys added first, the others in their order", list(after),
+          [*rm.TILE_NUDGE_COMBOS, *with_close["key_bindings"]])
+    check("...backed up, marked, the relay told once",
+          (read(rules + ".bak-dashboard-tile-nudge-keys"), marked(state, rm.TILE_NUDGE_KEY), reloads()), (before, True, 1))
 finally:
     rm.MIGRATIONS = ALL_MIGRATIONS
     relay.close()

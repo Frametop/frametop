@@ -16,8 +16,8 @@
 
 A full build (`ft dev build`, then get.sh --zip; or CI) makes a release. This is the quick way
 to try commits on it while developing: seconds for Python, QML and scripts, a minute or two for
-a rebuilt component (the first build of hands, voice, stream or keyboard fetches and builds
-their libraries, which takes longer). It installs committed code only (git, not the working
+a rebuilt component (the first build of hands, voice or stream fetches and builds their
+libraries, which takes longer; keyboard's build downloads Full Keyboard's newest release). It installs committed code only (git, not the working
 tree), so what runs is a commit you can name. The full build still comes before a push or a
 release: this never runs the installers, never changes the image, and never restarts SteamVR.
 
@@ -62,41 +62,56 @@ IMAGE = {'pack/Containerfile', 'pack/pyside-runtime.py', 'uv.lock', 'pyproject.t
 # Components with a build.sh: the paths outside their folder their build reads, and the
 # outputs that go into the live tree (in COMPONENT/build; the Containerfile keeps the same).
 # Their own folder's build inputs are its sources and build files (BUILD_SUFFIXES,
-# BUILD_NAMES), or, for WHOLE ones, every file but docs and tests. Headers outside the folder
+# BUILD_NAMES), not docs and tests. Headers outside the folder
 # that those sources #include "..." count too, found from the include lines (include_graph), so
 # they aren't listed here: only what an include line doesn't name (scripts, -I folders, a source
 # built from elsewhere) is.
 OPENVR = 'scripts/openvr.sh'
 STB = 'scripts/stb.sh'           # the pinned stb headers
+OBJS = 'scripts/objs.sh'         # the object builds screens/build.sh runs through
+MODELDEPS = 'scripts/modeldeps.sh'   # the pinned libraries ft-model-import reads models with
+MODELFILE = 'avatar/modelfile.cpp'   # the model file's reader, built into ft-handview and ft-together too
+# ft-avatars, built beside ft-handview: it wears its hands, and draws a shared room's people
+AVATARS = ('avatar/bodyfile.cpp', 'avatar/pose', 'avatar/view', 'avatar/face', 'avatar/room', 'avatar/abstract')
+ROOM_CLIENT = ('avatar/room/client.cpp', 'avatar/room/people.cpp')   # a room's people as ft-together tells them, built into ft-roomvoice too
+# ft-camgrab borrows SteamVR's camera buffers with ft-camd's code, and encodes with ft-together's
+CAMGRAB_READS = ('hands/camd/tp.c', 'hands/camd/tp.h', 'hands/camd/xrcams.c', 'hands/camd/xrcams.h',
+                 'together/media/irisenc.cpp', 'together/media/irisenc.h')
 HANDS_API = 'hands/include'   # ft-hands' event and gesture structs, which its readers include
 COMPONENTS = {
-    'screens': ((HANDS_API, 'frunner/ft-spotpanel.cpp', 'frunner/reserve.h', OPENVR, STB),
-                ('ft-screens', 'ft-handtest', 'ft-handview', 'ft-spotpanel')),
+    'screens': ((HANDS_API, 'frunner/ft-spotpanel.cpp', 'frunner/reserve.h', MODELFILE, *AVATARS, OPENVR, STB, OBJS),
+                ('ft-screens', 'ft-handtest', 'ft-handview', 'ft-spotpanel', 'ft-avatars')),
     'layout/countdown': ((OPENVR, STB), ('ft-reset-timer',)),
     'pointer/helper': ((HANDS_API, 'pointer/common', OPENVR), ('ft-pointer',)),
     'pointer/driver': (('pointer/common', OPENVR), ('driver_ft_pointer.so',)),
     'gaze': (('pointer/common', OPENVR, STB), ('ft-gaze', 'ft-gazepanel')),
     'gaze/tracker': ((), ('ft-eyegrab',)),
-    'keyboard': ((OPENVR,), ('frametop/framekeyboard', 'frametop/framekeyboard-native-guard',
-                             'frametop/engines/*', 'frametop/bridge/*', 'frametop/vr/*')),
+    # Full Keyboard's newest release (keyboard/fetch.py), unpacked as it comes: a fetch is its build
+    'keyboard': (('keyboard/fetch.py',), ('release/**/*',)),
     'power': ((OPENVR,), ('ft-powerd',)),
-    'stream': ((OPENVR,), ('ft-stream',)),   # the spikes only with build.sh --spikes
+    'stream': ((OPENVR,), ('ft-stream', 'ft-appless', 'ft-clip')),   # the spikes only with build.sh --spikes
     'voice': ((), ('bin/whisper-server',)),
     'hands': ((), ('ft-hands', 'ft-camd')),
     'hands/rec': ((OPENVR, STB), ('ft-handpanel',)),
+    'camrec': ((*CAMGRAB_READS,), ('ft-camgrab',)),
+    'avatar': ((MODELDEPS, STB), ('ft-model-import',)),
+    # msquic is fetched at the commit together/build.sh pins, and stays built in the stage
+    'together': ((*ROOM_CLIENT, MODELFILE, OPENVR), ('ft-together', 'ft-sharepanel', 'ft-peerpanel', 'ft-roomvoice', 'ft-roompoints', 'libmsquic.so.2')),
 }
-WHOLE = {'keyboard'}   # its CMake build embeds layouts, languages and themes, and copies scripts
 BUILD_SUFFIXES = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.S', '.glsl', '.vert', '.frag',
-                  '.patch', '.cmake'}
+                  '.patch', '.cmake', '.xml'}   # .xml: Wayland protocols (stream/protocols)
 BUILD_NAMES = {'build.sh', 'Makefile', 'CMakeLists.txt', 'meson.build', 'Cargo.toml', 'Cargo.lock'}
 # Built programs an installer has to put in place, and the sources they're built from: a
 # rebuild changes their bytes (the build folder's path is in them), so only a source change
-# counts. hold: the component's other programs wait for it too (they share its ring layout),
+# counts: a file there the build reads (builds()), not a doc like hands/camd/fhring.md. hold: the component's other programs wait for it too (they share its ring layout),
 # and so do the components that read hands/include, when that changed too.
 INSTALLED = {
     'hands/build/ft-camd': (('hands/camd',), True,
                             'hand tracking held back: a new ft-camd needs file capabilities '
                             '(hands/run.sh caps, sudo), so test it with the full build'),
+    'camrec/build/ft-camgrab': (('camrec/grab', *CAMGRAB_READS), False,
+                                'camrec/install.sh from the live tree (sudo: a new ft-camgrab needs '
+                                'its file capabilities)'),
     'gaze/tracker/build/ft-eyegrab': (('gaze/tracker/ft-eyegrab.c',), False,
                                       'gaze/tracker/install.sh install from the live tree (sudo: it '
                                       'runs as root, from a copy under /etc)'),
@@ -110,9 +125,15 @@ EXTRA_DIRS = {
                                  'commands', 'steam', 'conf'),   # conf/: ftipc, ft_conf
     'frametop-input-relay.service': ('commands', 'conf'),
     'frametop-dashpatch.service': ('steam',),
+    'frametop-keyboard.service': ('keyboard', 'conf', 'steam'),   # ft-kbhost: the release, ft_pinlock, steamui
     'frametop-voice.service': ('input', 'commands', 'conf'),
     'frametop-gaze.service': ('models', 'conf'),
     'frametop-camwatch.service': ('conf', 'recorder'),
+    'frametop-room-panels.service': ('conf',),
+    'frametop-room-away.service': ('conf',),
+    'frametop-room-input.service': ('conf',),
+    'frametop-room-move.service': ('conf', 'input'),   # input/: vrws
+    'frametop-room-gaze.service': ('conf',),
 }
 # Units restarted for the files their processes run, not those files' folders: the desktop
 # (restarting it ends what's open on it; input/ft-textinput shouldn't restart it for all of
@@ -217,7 +238,7 @@ def builds(comp, path):
     if documentation(path):
         return False
     name = path.rsplit('/', 1)[-1]
-    return comp in WHOLE or name in BUILD_NAMES or os.path.splitext(name)[1] in BUILD_SUFFIXES
+    return name in BUILD_NAMES or os.path.splitext(name)[1] in BUILD_SUFFIXES
 
 
 def read_blobs(blobs):
@@ -327,7 +348,9 @@ def build(comp, box, cpus):
     cmd = f'cd {STAGE} && exec taskset -c {cpus} env FRAME_IN_BOX=1 OPENVR_LIB=/opt/frametop/lib ./{script}'
     log = STAGE.parent / f'build-{comp.replace("/", "-")}.log'
     with open(log, 'w') as out:
-        done = subprocess.run(['frame-job', '--local', '--', str(DISTROBOX), 'enter', box, '--',
+        # frame-job is the maintainer's job runner (AGENTS.md): without it, the command runs as is.
+        runner = ['frame-job', '--local', '--'] if shutil.which('frame-job') else []
+        done = subprocess.run([*runner, str(DISTROBOX), 'enter', box, '--',
                                'bash', '-c', cmd], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
     if done.returncode:
         tail = log.read_text(errors='replace').splitlines()[-15:]
@@ -531,7 +554,7 @@ def install(rev, dry, restart_units, worn_ok, partial):
     # programs all wait, and so do the programs that read hands/include, if it changed too.
     held = {}
     for rel, (sources, hold, step) in INSTALLED.items():
-        if any(under(p, sources) for p in changed):
+        if any(under(p, sources) and builds(component_of(p), p) for p in changed):
             steps[rel] = step
             if hold:
                 held[rel.split('/build/')[0]] = step

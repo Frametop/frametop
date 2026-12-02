@@ -30,6 +30,10 @@ constexpr double kMonoDepthGain = 0.1;
 // model's average hand, clean stereo pairs measure 0.71-1.51 times the one-view distance
 // (5-95%, median 1.16); pairs of two different hands mostly far less.
 constexpr double kSizePrior = 1.16, kRatioLo = 0.6, kRatioHi = 1.9;
+// The wearer's hand size (Tracker::user_scale) moves at most this far a clean stereo frame once
+// it has settled: 0.005 in 100 frames (about 3 s of a moving hand). 0.0005 until 2026-11-20 let
+// it swing between 1.16 and 1.34 within minutes live, which is the per-frame reading's own noise.
+constexpr double kUserScaleStep = 0.00005;
 
 double ms_since(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
@@ -170,11 +174,42 @@ std::vector<std::string> Tracker::describe_tiles() const {
     return out;
 }
 
+std::map<std::string, std::vector<profile::TileStat>> Tracker::tile_stats() const {
+    std::map<std::string, std::vector<profile::TileStat>> out;
+    for (size_t i = 0; i < tiles_.size(); ++i)
+        out[tiles_[i].cam->name].push_back(i < tile_stats_.size() ? tile_stats_[i] : profile::TileStat{});
+    return out;
+}
+
+// A camera whose tiles aren't as many as the record has (another tile layout) starts afresh.
+void Tracker::seed_tile_stats(const std::map<std::string, std::vector<profile::TileStat>> &stats) {
+    tile_stats_.assign(tiles_.size(), {});
+    std::map<std::string, size_t> count, next;
+    for (const Tile &t : tiles_) ++count[t.cam->name];
+    for (size_t i = 0; i < tiles_.size(); ++i) {
+        const std::string &cam = tiles_[i].cam->name;
+        const auto it = stats.find(cam);
+        const size_t k = next[cam]++;
+        if (it != stats.end() && it->second.size() == count[cam]) tile_stats_[i] = it->second[k];
+    }
+}
+
+double Tracker::start_scale() const {
+    if (!user_scale_on_) return 1.0;
+    double sum = 0;
+    int n = 0;
+    for (int s = 0; s < 2; ++s) {
+        const profile::Running &r = user_scale_[s].settled() ? user_scale_[s] : prior_scale_[s];
+        if (r.settled()) sum += r.value, ++n;
+    }
+    return n ? sum / n : 1.0;
+}
+
 double Tracker::interval() const {
     double fastest = -1;
     for (const auto &[id, h] : hands_)
         if (h.seen_ns == last_ns_) fastest = std::max(fastest, norm(h.dpalm));   // filtered: noise isn't speed
-    return fastest < 0 ? 1 / 5.0 : fastest > kFastSpeed ? 1 / 30.0 : 1 / 15.0;
+    return fastest < 0 ? 1 / 5.0 : full_rate_ || fastest > kFastSpeed ? 1 / max_hz_ : 2 / max_hz_;
 }
 
 bool Tracker::inside(const Camera &cam, V2 uv) const {
@@ -186,6 +221,27 @@ bool Tracker::inside(const Camera &cam, V2 uv) const {
 void Tracker::run_landmarks(const std::map<std::string, Image> &images, std::vector<View *> &views) {
     if (views.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
+    if (batch_) {
+        std::vector<const Image *> imgs;
+        std::vector<Roi> rois;
+        std::vector<int> hands;
+        std::vector<Landmarks> out;
+        for (View *v : views)
+            imgs.push_back(&images.at(v->cam->name)), rois.push_back(v->roi), hands.push_back(v->hand);
+        if (batch_->run(imgs, rois, hands, out)) {
+            for (size_t i = 0; i < views.size(); ++i) {
+                views[i]->lm = out[i];
+                views[i]->has_lm = true;
+                views[i]->fresh = true;
+            }
+            stats.npu_calls += int(views.size());
+            stats.hand_calls += int(views.size());
+            stats.hand_ms += ms_since(t0);
+            ++stats.hand_batches;
+            return;
+        }
+        stats.npu_fallbacks += int(views.size());
+    }
     std::vector<std::function<void()>> jobs;
     for (View *v : views) {
         const Image &img = images.at(v->cam->name);
@@ -288,18 +344,25 @@ bool Tracker::hand_3d(Hand &hand, std::vector<View *> views, int64_t t_ns) {
         }
         std::nth_element(t.begin(), t.begin() + t.size() / 2, t.end());
         std::nth_element(m.begin(), m.begin() + m.size() / 2, m.end());
-        if (m[m.size() / 2] > 0 && residual < 0.008)   // only from clean matches
-            hand.scale += 0.1 * (std::clamp(t[t.size() / 2] / m[m.size() / 2], 0.8, 1.6) - hand.scale);
+        if (m[m.size() / 2] > 0 && residual < 0.008) {   // only from clean matches
+            const double r = std::clamp(t[t.size() / 2] / m[m.size() / 2], profile::kScaleMin, profile::kScaleMax);
+            hand.scale += 0.1 * (r - hand.scale);
+            // and the wearer's, once the hand has been seen long enough for its side to be known
+            if (hand.frames >= 5) user_scale_[hand.right()].add(r, kUserScaleStep);
+        }
         std::copy(pts, pts + 21, hand.pts);
         hand.residual = residual;
         std::copy(res_pt, res_pt + 21, hand.res_pt);
         hand.eye = {0, 0, 0};
         for (View *v : views) hand.eye = hand.eye + v->cam->origin * (1.0 / views.size());
+        hand.ncams = std::min(int(views.size()), skel::kMaxCams);
+        for (int v = 0; v < hand.ncams; ++v) hand.cams[v] = views[v]->cam->origin;
         for (View *v : views) {
             V3 mono[21];
             if (!single_view(*v->cam, v->lm, hand.scale, mono)) continue;
             const V3 o = v->cam->origin;
             stats.mono_ratio.push_back({hand.id, norm(mono[9] - o) / norm(pts[9] - o)});
+            if (hand.frames < 10) stats.mono_ratio_new.push_back(norm(mono[9] - o) / norm(pts[9] - o));
         }
     } else {
         const Camera &cam = *views[0]->cam;
@@ -314,6 +377,7 @@ bool Tracker::hand_3d(Hand &hand, std::vector<View *> views, int64_t t_ns) {
         hand.residual = -1;
         std::fill(hand.res_pt, hand.res_pt + 21, -1.0);
         hand.eye = cam.origin;
+        hand.cams[0] = cam.origin, hand.ncams = 1;
     }
     hand.has_pts = true;
     hand.nviews = int(views.size());
@@ -426,6 +490,9 @@ void Tracker::associate() {
 std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &images, int64_t t_ns) {
     const auto t_step = std::chrono::steady_clock::now();
     ++stats.sets;
+    // the detector's palms posted last step, before this step's other NPU requests
+    const double det_blocked = rounds_ ? rounds_->blocked_ms : 0;
+    if (rounds_) rounds_->begin_step();
     // Views in cameras without a frame in this set wait, as they are, for their camera's
     // next one: the colour cameras run on their own clock, so a set can hold the mono
     // cameras, the colour ones, or both (drop_camera ends them when a camera stops being used).
@@ -554,10 +621,35 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         for (int id : tracked) ids += " " + std::to_string(id);
         note("search-blocked tracked%s", ids.c_str());
     }
-    if (tracked.size() < 2 && due) {
+    const bool det_ready = rounds_ && !rounds_->ready().empty();
+    if (tracked.size() < 2 && (due || det_ready)) {
         const bool rotation_due = (t_ns - search_ns_) / 1e9 >= kSearchInterval - 0.01;
         search_ns_ = rotation_due ? t_ns : search_ns_;
         const int budget = tracked.empty() ? search_budget_ : search_budget1_;
+        // the detector's cameras: the palms it found there last step, and no CPU tiles there while it works; a
+        // search due starts its next round (posted at the end of this step)
+        std::vector<std::pair<const Camera *, std::vector<Palm>>> detected;
+        std::vector<int> detected_tile;   // the rotation's tile each came from (-1: NPU detector or aimed tile)
+        const bool det_on = rounds_ && rounds_->healthy();
+        if (rounds_) {
+            // a camera that dropped out of this step (its frame missed) keeps its palms for the round, unused
+            for (const auto &[name, palms] : rounds_->ready()) {
+                const auto c = cams_.find(name);
+                if (c != cams_.end() && images.count(name)) {
+                    detected.push_back({c->second, palms});
+                    detected_tile.push_back(-1);
+                }
+            }
+            stats.det_rounds += int(rounds_->ready().size());
+            stats.det_fallbacks += due && !det_on;
+            if (due) {
+                std::vector<std::string> covered;
+                for (auto &[name, cam] : cams_)
+                    if (images.count(name) && rounds_->covers(name)) covered.push_back(name);
+                rounds_->start(covered);
+            }
+        }
+        auto by_detector = [&](const Camera *c) { return det_on && rounds_->covers(c->name); };
         std::vector<Tile *> picked;
         // first, tiles on where lost hands should be now
         std::vector<Tile> aimed;
@@ -567,7 +659,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
             const V3 p = l.palm + l.vel * std::min(age, 0.25);
             std::vector<std::pair<double, const Camera *>> cams;
             for (auto &[name, cam] : cams_) {
-                if (!images.count(name)) continue;
+                if (!images.count(name) || by_detector(cam)) continue;
                 double z;
                 const V2 uv = cam->project(p, &z);
                 const double m = 0.03;
@@ -590,57 +682,96 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         for (Tile &t : aimed) picked.push_back(&t);
         // aimed tiles share the budget, but the rotation keeps at least one tile (unless it's not due:
         // with every_step, aimed tiles go up between the rotation's rounds)
-        const int rotation = rotation_due ? std::max(1, budget - int(aimed.size())) : 0;
-        if (rotation_due)
-            for (Tile &t : tiles_)
-                if (images.count(t.cam->name)) t.credit += t.weight;
+        // (with the detector on, one tile: the cameras it doesn't cover hold under 1% of hands)
+        const int rotation = !rotation_due ? 0 : det_on ? 1 : std::max(1, budget - int(aimed.size()));
+        if (tile_learning_ && tile_stats_.size() != tiles_.size()) tile_stats_.assign(tiles_.size(), {});
+        if (rotation_due) {
+            // each tile's credit grows by its weight; with tile learning, more where hands turn up
+            double mean = 0;
+            if (tile_learning_) {
+                double tries = 0, finds = 0;
+                for (const profile::TileStat &s : tile_stats_) tries += s.tries, finds += s.finds;
+                mean = tries > 0 ? finds / tries : 0;
+            }
+            for (size_t i = 0; i < tiles_.size(); ++i) {
+                Tile &t = tiles_[i];
+                if (images.count(t.cam->name) && !by_detector(t.cam))
+                    t.credit += t.weight * (tile_learning_ ? profile::tile_boost(tile_stats_[i], mean) : 1.0);
+            }
+        }
         for (int b = 0; b < rotation; ++b) {
             Tile *best = nullptr;
             for (Tile &t : tiles_)
-                if (images.count(t.cam->name) && std::find(picked.begin(), picked.end(), &t) == picked.end() &&
-                    (!best || t.credit > best->credit))
+                if (images.count(t.cam->name) && !by_detector(t.cam) &&
+                    std::find(picked.begin(), picked.end(), &t) == picked.end() && (!best || t.credit > best->credit))
                     best = &t;
             if (!best) break;
             best->credit = 0;
             picked.push_back(best);
-        }
-        if (!picked.empty()) {
-            const auto t0 = std::chrono::steady_clock::now();
-            std::vector<std::vector<Palm>> found(picked.size());
-            std::vector<std::function<void()>> jobs;
-            for (size_t i = 0; i < picked.size(); ++i) {
-                Tile *t = picked[i];
-                const Image &img = images.at(t->cam->name);
-                jobs.push_back([this, t, &img, &found, i] { found[i] = nets_.palms(img, t->center, t->size, t->rotation); });
+            if (tile_learning_) {
+                // a try, unless a tracked hand is in the tile: its palm is skipped as that hand's, which
+                // says nothing about whether hands turn up here
+                bool occupied = false;
+                for (const View &v : views_)
+                    occupied = occupied || (v.cam == best->cam && std::fabs(v.roi.center[0] - best->center[0]) < best->size / 2 &&
+                                            std::fabs(v.roi.center[1] - best->center[1]) < best->size / 2);
+                if (!occupied) tile_stats_[size_t(best - tiles_.data())].tries += 1;
             }
-            pool_.run(jobs);
-            stats.palm_calls += int(picked.size());
-            stats.palm_ms += ms_since(t0);
-            ++stats.palm_batches;
+        }
+        if (!picked.empty() || !detected.empty()) {
+            if (!picked.empty()) {
+                const auto t0 = std::chrono::steady_clock::now();
+                std::vector<std::vector<Palm>> found(picked.size());
+                std::vector<std::function<void()>> jobs;
+                for (size_t i = 0; i < picked.size(); ++i) {
+                    Tile *t = picked[i];
+                    const Image &img = images.at(t->cam->name);
+                    jobs.push_back([this, t, &img, &found, i] { found[i] = nets_.palms(img, t->center, t->size, t->rotation); });
+                }
+                pool_.run(jobs);
+                stats.palm_calls += int(picked.size());
+                stats.palm_ms += ms_since(t0);
+                ++stats.palm_batches;
+                for (size_t i = 0; i < picked.size(); ++i) {
+                    const Tile *t = picked[i];
+                    detected.push_back({t->cam, std::move(found[i])});
+                    detected_tile.push_back(t >= tiles_.data() && t < tiles_.data() + tiles_.size() ? int(t - tiles_.data()) : -1);
+                }
+            }
             std::vector<View> fresh;
+            std::vector<int> fresh_tile;   // the rotation's tile each came from (-1: NPU detector or aimed tile)
             std::string tl;
-            if (trace_)
+            if (trace_) {
                 for (Tile *t : picked)
                     tl += " " + t->cam->name + "#" +
                           (t >= tiles_.data() && t < tiles_.data() + tiles_.size() ? std::to_string(t - tiles_.data()) : std::string("aim"));
+                for (size_t i = 0; i + picked.size() < detected.size(); ++i) tl += " " + detected[i].first->name + "#det";
+            }
             int nfound = 0, nnear = 0;
-            for (size_t i = 0; i < picked.size(); ++i)
-                for (const Palm &p : found[i]) {
+            for (size_t di = 0; di < detected.size(); ++di) {
+                const auto &[cam, palms] = detected[di];
+                for (const Palm &p : palms) {
                     const Roi roi = p.roi();
                     bool near = false;
                     for (auto *list : {&views_, &fresh})
                         for (View &v : *list)
-                            near = near || (v.cam == picked[i]->cam && norm(v.roi.center - roi.center) < near_frac_ * roi.size);
+                            near = near || (v.cam == cam && norm(v.roi.center - roi.center) < near_frac_ * roi.size);
                     ++nfound, nnear += near;
-                    if (!near) fresh.push_back({picked[i]->cam, roi, 0, {}, false, 0});
+                    if (!near) {
+                        fresh.push_back({cam, roi, 0, {}, false, 0});
+                        fresh_tile.push_back(detected_tile[di]);
+                    }
                 }
+            }
             note("search tracked %zu tiles%s palms %d near-tracked %d", tracked.size(), tl.c_str(), nfound, nnear);
             std::vector<View *> ptrs;
             for (View &v : fresh) ptrs.push_back(&v);
             run_landmarks(images, ptrs);
             for (View &v : fresh)
                 if (blinded(v)) v.lm.presence = 0;
-            for (View &v : fresh) {
+            std::vector<bool> tile_found(tiles_.size(), false);   // a tile finds one hand a search at most
+            for (size_t fi = 0; fi < fresh.size(); ++fi) {
+                View &v = fresh[fi];
                 // a palm crop on a hand already tracked in this camera (with set_near under 0.5, palms
                 // right beside a tracked hand get tried). Stricter than same_hand: a hand beside it has its
                 // palm about half a hand length away.
@@ -661,6 +792,12 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
                     v.roi = v.lm.next_roi();
                     v.frames = 1;
                     views_.push_back(v);
+                    if (tile_learning_ && fresh_tile[fi] >= 0 && !tile_found[size_t(fresh_tile[fi])]) {
+                        tile_found[size_t(fresh_tile[fi])] = true;
+                        profile::TileStat &s = tile_stats_[size_t(fresh_tile[fi])];
+                        s.finds += 1;
+                        s.tries = std::max(s.tries, s.finds);   // found beside a tracked hand: that try wasn't counted
+                    }
                 }
             }
         }
@@ -670,7 +807,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     for (View &v : views_) {
         if (v.hand > 0 && hands_.count(v.hand)) continue;
         V3 guess[21];
-        const bool have_guess = single_view(*v.cam, v.lm, 1.0, guess);
+        const bool have_guess = single_view(*v.cam, v.lm, start_scale(), guess);
         int best = 0;
         double dist = 0.12;
         for (auto &[id, h] : hands_) {
@@ -684,6 +821,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         if (!best) {
             best = next_id_++;
             hands_[best].id = best;
+            hands_[best].scale = start_scale();
             ++stats.created;
             note("new %d %s", best, v.cam->name.c_str());
         } else {
@@ -733,7 +871,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     for (const Hand *p : out) {
         Hand &h = hands_[p->id];
         if (skeleton_on_)
-            skel_.update(h.fit, h.pts, h.right(), h.right_score, h.nviews, h.residual, h.res_pt, h.eye, h.scale, t_ns);
+            skel_.update(h.fit, observation(h, t_ns));
         else
             h.fit.valid = false;
     }
@@ -746,9 +884,15 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         if (v.hand <= 0) {
             v.hand = next_id_++;
             hands_[v.hand].id = v.hand;
+            hands_[v.hand].scale = start_scale();
             ++stats.created;
             note("new %d %s (split off)", v.hand, v.cam->name.c_str());
         }
+    // the detector's next camera, after this step's other NPU requests
+    if (rounds_) {
+        rounds_->end_step(images);
+        stats.det_ms += rounds_->blocked_ms - det_blocked;
+    }
     last_ns_ = t_ns;
     stats.step_ms += ms_since(t_step);
     return out;

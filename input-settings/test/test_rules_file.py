@@ -1,4 +1,4 @@
-"""Frametop Input Settings' rules file (~/.config/frametop-input.json): one that doesn't
+"""Frametop Settings' rules file (~/.config/frametop-input.json): one that doesn't
 read is kept, with a .bad- copy, and never saved over; read_json gives {} for it, and before,
 the next change saved that {} over everything in it. HOME is a temporary directory; nothing
 goes to the host. Needs PySide6 (the image's python3).
@@ -155,7 +155,7 @@ class RulesFile(unittest.TestCase):
         self.path.write_text('{"key_bindings": {"125": "screens_toggle"}}')
         self.b.setDictationKeyMode("dictate_hold")
         self.assertEqual(self.path.read_text(), '{"key_bindings": {"125": "screens_toggle"}}')
-        self.assertEqual(self.said, [("Dictation has no keys: add one on the Keyboard page", True)])
+        self.assertEqual(self.said, [("Dictation has no keys: add one on the Keyboard & shortcuts page", True)])
         self.assertEqual(self.sent, [])
 
 

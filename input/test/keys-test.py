@@ -24,8 +24,10 @@ import sys
 import tempfile
 import threading
 import time
+os.environ["FT_KWIN_EI"] = "0"  # the relay's wheel sender stays off the live desktop's KWin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+os.environ["FT_STEAM_PIN_LOCK"] = "0"   # Steam's PIN lock off, whatever this machine's setting
 relay_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "input-relay.py")
 tag = f"ft_keys_test_{os.getpid()}"
 with open(relay_path) as f:
@@ -78,6 +80,20 @@ relay.game_pause.GamePause = StubPause
 for name in ("SCREENS", "HELPER", "FLOAT", "GAZED", "VOICE", "FRUNNER"):
     setattr(relay, name, f"\0{tag}_{name.lower()}")
 OUT = tempfile.mkdtemp(prefix="ft-keys-test-")
+# Native Desktop's focus is the test's, not the live gamescope's, and its layout a file of its own.
+FOCUS = {"native": False}
+
+
+class FakeFocus:
+    def __init__(self, log):
+        pass
+
+    def native(self, now):
+        return FOCUS["native"]
+
+
+relay.GamescopeFocus = FakeFocus
+relay.NATIVE_KXKBRC = os.path.join(OUT, "native-kxkbrc")
 steam_log, cmd_log = f"{OUT}/steam.log", f"{OUT}/cmd.log"
 relay.FT_STEAM = f"{OUT}/ft-steam"
 with open(relay.FT_STEAM, "w") as f:
@@ -111,8 +127,9 @@ LOG = []  # the relay's own log
 relay.log = lambda *args: LOG.append(" ".join(map(str, args)))
 bindings = {"now": None}  # the rules' key_bindings; None: the relay's defaults
 devices = {"roles": {}, "buttons": {}, "controller": {}}  # the rules' roles, per-device "buttons", controller_buttons
-vr_keyboard = {"mode": None}  # the rules' vr_keyboard (Frametop's keyboard); None: the default
+vr_keyboard = {"mode": None}  # the rules' vr_keyboard; None: the default
 meta_tap = {"on": None}  # the rules' meta_tap (Meta taps do their binding); None: not in the file
+remote_keys = {"now": None}  # the rules' remote_key_bindings (a PC's combinations); None: not in the file
 MOUSE_ID = "usb:0003:0004:test mouse"  # the fake mouse's id (Node.id)
 
 
@@ -125,6 +142,8 @@ def read_rules(path=None):
         rules["vr_keyboard"] = vr_keyboard["mode"]
     if meta_tap["on"] is not None:
         rules["meta_tap"] = meta_tap["on"]
+    if remote_keys["now"] is not None:
+        rules["remote_key_bindings"] = dict(remote_keys["now"])
     return rules
 
 
@@ -382,6 +401,13 @@ def tests():
     key(A, 1); key(META, 1); key(META, 0)
     check("a key held right through Meta's hold, no repeats: no tap", len(lines(steam_log)), menus + 1)
     key(A, 0)
+    typed()
+    key(META, 1); to_relay("notap"); time.sleep(0.1); key(META, 0)
+    check("a laser click while Meta's held (ft-screens' notap, Super+drag): no tap", len(lines(steam_log)), menus + 1)
+    check("...and the desktop gets F24 before Meta's release (no Plasma launcher)", typed(), ["key 125 1"] + F24 + ["key 125 0"])
+    key(SHIFT, 1); key(META, 1); to_relay("notap"); time.sleep(0.1); key(META, 0); key(SHIFT, 0)
+    check("...not with Shift held there too (a terminal would type it)", typed(),
+          [f"key {SHIFT} 1", "key 125 1", "key 125 0", f"key {SHIFT} 0"])
     for _ in range(3):
         key(META, 1); key(META, 0)
     check("three Meta taps in a row: three Steam menus (a cancelled hold doesn't stop the next)",
@@ -607,8 +633,9 @@ def tests():
     # combination: all down in order, then up, on the press; the release sends nothing.
     D = 32
     check("keys: specs", [relay.keys_codes(a) for a in ("keys:125+32", "keys:", "keys:115", "keys:256",
-                                                        "keys:1+2+3+4+5+6+7", "keys:a", "keys:１", "run:x", "keys:116")],
-          [[125, 32], None, None, None, None, None, None, None, None])
+                                                        "keys:1+2+3+4+5+6+7", "keys:a", "keys:１", "run:x", "keys:116",
+                                                        "keys:" + "9" * 5000)],
+          [[125, 32], None, None, None, None, None, None, None, None, None])
     devices["controller"] = {"right/b": "keys:125+32"}
     use({"29+56+32": "keys:125+32", "29+56+33": "keys:115", "29+56+20": "keys:29+20"})
     to_relay("keyboard desktop")
@@ -627,12 +654,34 @@ def tests():
     typed()
     to_relay("keyboard desktop")
     key(CTRL, 1); key(ALT, 1); key(D, 1); key(D, 0); key(ALT, 0); key(CTRL, 0)
-    check("keys: on a key combination on the desktop: its held modifiers come up around the tap", typed(),
-          ["key 29 1", "key 56 1", "key 29 0", "key 56 0"] + meta_d + ["key 29 1", "key 56 1", "key 56 0", "key 29 0"])
+    check("keys: on a key combination on the desktop: its held modifiers come up for the tap, and stay up "
+          "(put down again, each would be let go as a tap of its own: Alt's opens a menu)", typed(),
+          ["key 29 1", "key 56 1", "key 29 0", "key 56 0"] + meta_d)
     T = 20
     key(CTRL, 1); key(ALT, 1); key(T, 1); key(T, 0); key(ALT, 0); key(CTRL, 0)
     check("...one the action has too stays down: Ctrl+T, Ctrl held throughout", typed(),
-          ["key 29 1", "key 56 1", "key 56 0", "key 20 1", "key 20 0", "key 56 1", "key 56 0", "key 29 0"])
+          ["key 29 1", "key 56 1", "key 56 0", "key 20 1", "key 20 0", "key 29 0"])
+    key(CTRL, 1); key(ALT, 1); key(D, 1); key(D, 0); typed()
+    key(A, 1); key(A, 0); key(ALT, 0); key(CTRL, 0)
+    check("...still held, then a key that's typed: the desktop gets them back first, and their releases",
+          typed(), ["key 29 1", "key 56 1", f"key {A} 1", f"key {A} 0", "key 56 0", "key 29 0"])
+    key(CTRL, 1); key(ALT, 1); key(D, 1); key(D, 0); key(T, 1); key(T, 0); typed()
+    key(A, 1); key(A, 0); key(ALT, 0); key(CTRL, 0)
+    check("...a second tap that has one of them (Ctrl+T) in between: both still come back for the key",
+          typed(), ["key 29 1", "key 56 1", f"key {A} 1", f"key {A} 0", "key 56 0", "key 29 0"])
+    key(CTRL, 1); key(RCTRL, 1); key(ALT, 1); key(D, 1); key(D, 0); key(ALT, 0); key(RCTRL, 0); typed()
+    HELD[kb_r].discard(CTRL)  # the keyboard lets go of Left Ctrl, and its release never comes
+    time.sleep(1.2)  # the relay's once-a-second check (reconcile_desktop_keys)
+    key(A, 1); key(A, 0)
+    check("...one whose release never comes is forgotten: the next key is typed without it", typed(),
+          [f"key {A} 1", f"key {A} 0"])
+    key(CTRL, 1, ms_w); typed(), emitted()
+    to_relay("vrbtn right/b 1"); to_relay("vrbtn right/b 0")
+    time.sleep(0.1)
+    check("a mouse's Ctrl held, the controller's keys: action: Ctrl comes up for the tap", typed(), ["key 29 0"] + meta_d)
+    key(CTRL, 0, ms_w); typed(), emitted()
+    key(A, 1); key(A, 0)
+    check("...and once the mouse lets go of it, the next key is typed without it", typed(), [f"key {A} 1", f"key {A} 0"])
     key(CTRL, 1); key(ALT, 1); key(F, 1); key(F, 0); key(ALT, 0); key(CTRL, 0)
     check("a volume key in keys: makes it no action: the combination is typed", typed(),
           ["key 29 1", "key 56 1", "key 33 1", "key 33 0", "key 56 0", "key 29 0"])
@@ -668,6 +717,343 @@ def tests():
     pause("off")
     typed()
     check("frunner works without pointer mode", relay.needs_pointer("frunner"), False)
+    # os_menu (DEE-172; no default): frunner opens with Frametop's own actions listed, its OS menu.
+    use({"42+125+57": "os_menu"})
+    key(META, 1); key(SHIFT, 1); key(SPACE, 1); key(SPACE, 0); key(SHIFT, 0); key(META, 0)
+    check("os_menu bound to Meta+Shift+Space: frunner toggles as the OS menu", frunner_got(), ["toggle keyboard actions"])
+    use(None)
+    check("os_menu works without pointer mode, has no default, and isn't paused-safe",
+          (relay.known_action("os_menu"), relay.needs_pointer("os_menu"), "os_menu" in relay.DEFAULT_KEY_BINDINGS.values(),
+           relay.works_paused("os_menu")), (True, False, False, False))
+    check("every menu action is an action that works without pointer mode",
+          [a for a in sys.modules["ft_input_actions"].MENU_ACTION_NAMES if not relay.known_action(a) or relay.needs_pointer(a)], [])
+
+    # The dashboard tiling keys (defaults): Meta+Shift+Left goes to ft-screens as "tile left" only
+    # while it says an anchored app's tile has the focus ("tilefocus 1", renewed every 2 s);
+    # otherwise (a screen's or a remote display's tile too: those are dragged, "tilefocus 2"), and
+    # once that lapses, it's the desktop's. Meta+Alt+Up/Down nudge any tile, a display's too. Meta+arrows alone move the app's tile too, unless the rules bind
+    # them: on the desktop they'd quick-tile the window, which halves it. Meta+/ lists the key
+    # combinations in frunner.
+    LEFT, RIGHT, SLASH = 105, 106, 53
+    to_relay("keyboard desktop")
+    time.sleep(0.05)
+    typed()
+
+    def meta(*codes):
+        for c in (META, *codes):
+            key(c, 1)
+        for c in reversed((META, *codes)):
+            key(c, 0)
+        return typed()
+
+    got = meta(SHIFT, LEFT)
+    check("Meta+Shift+Left, no tile focused: the desktop gets Left", ([m for m in got if m.startswith("tile ")],
+                                                                      f"key {LEFT} 1" in got), ([], True))
+    to_relay("tilefocus 1")
+    time.sleep(0.05)
+    got = meta(SHIFT, LEFT)
+    check("Meta+Shift+Left, a tile focused: ft-screens moves it, the desktop doesn't get Left",
+          ([m for m in got if m.startswith("tile ")], f"key {LEFT} 1" in got), (["tile left"], False))
+    UP, DOWN = 103, 108
+    got = [meta(c) for c in (LEFT, RIGHT, UP, DOWN)]
+    check("Meta+arrows alone, a tile focused: ft-screens moves it, the desktop gets no arrow",
+          ([m for g in got for m in g if m.startswith("tile ")],
+           [c for c, g in zip((LEFT, RIGHT, UP, DOWN), got) if f"key {c} 1" in g]),
+          (["tile left", "tile right", "tile up", "tile down"], []))
+    check("Meta+Ctrl+Right: wider", [m for m in meta(CTRL, RIGHT) if m.startswith("tile ")], ["tile wider"])
+    check("Meta+Alt+Up/Down: nudged", [m for c in (UP, DOWN) for m in meta(ALT, c) if m.startswith("tile ")],
+          ["tile nudgeup", "tile nudgedown"])
+    # A screen's or a remote display's tile ("tilefocus 2"): it's dragged, but nudged by the keys.
+    to_relay("tilefocus 2")
+    time.sleep(0.05)
+    got = [meta(SHIFT, LEFT), meta(LEFT), meta(ALT, UP)]
+    check("tilefocus 2: only the nudge is ft-screens', the moves the desktop's",
+          ([m for g in got for m in g if m.startswith("tile ")], [f"key {LEFT} 1" in g for g in got[:2]]),
+          (["tile nudgeup"], [True, True]))
+    to_relay("tilefocus 0")
+    time.sleep(0.05)
+    check("tilefocus 0: Meta+Shift+Left is the desktop's again", [m for m in meta(SHIFT, LEFT) if m.startswith("tile ")], [])
+    check("tilefocus 0: Meta+Alt+Up too", [m for m in meta(ALT, UP) if m.startswith("tile ")], [])
+    lapse, relay.TILE_FOCUS_LAPSE = relay.TILE_FOCUS_LAPSE, 0.2
+    to_relay("tilefocus 1")
+    time.sleep(0.35)
+    check("tilefocus lapses without renewal", [m for m in meta(SHIFT, LEFT) if m.startswith("tile ")], [])
+    relay.TILE_FOCUS_LAPSE = lapse
+    got = meta(LEFT)
+    check("no tile focused: Meta+Left is the desktop's (KWin's snap, or a PC's)",
+          ([m for m in got if m.startswith("tile ")], f"key {LEFT} 1" in got), ([], True))
+    use({**relay.DEFAULT_KEY_BINDINGS, "125+105": "key"})
+    to_relay("tilefocus 1")
+    time.sleep(0.05)
+    got = meta(LEFT)
+    check("Meta+Left bound in the rules (pass through), a tile focused: the rules' own",
+          ([m for m in got if m.startswith("tile ")], f"key {LEFT} 1" in got), ([], True))
+    use(None)
+    # A PC's app window's tile: its desktop has the keys (the sixth "keyboard" word), and the
+    # tiling keys are still ft-screens'.
+    to_relay("keyboard desktop 1 0 1 1")
+    to_relay("tilefocus 1")
+    time.sleep(0.05)
+    got = [meta(SHIFT, LEFT), meta(LEFT)]
+    check("a PC has the keys, its app's tile focused: Meta+Shift+Left and Meta+Left move the tile",
+          ([m for g in got for m in g if m.startswith("tile ")], [f"key {LEFT} 1" in g for g in got]),
+          (["tile left", "tile left"], [False, False]))
+    to_relay("keyboard desktop 1 0 1 0")
+    to_relay("tilefocus 0")
+    time.sleep(0.05)
+    meta(SLASH)
+    check("Meta+/ (default): frunner lists the key combinations", frunner_got(), ["toggle keyboard keys"])
+    check("the tiling actions and keys_list work without pointer mode",
+          [a for a in (*relay.TILE_ACTIONS, "keys_list") if not relay.known_action(a) or relay.needs_pointer(a)], [])
+
+    # Meta+W (default) closes the app typing goes to: Alt+F4 tapped there, and W isn't typed.
+    W_KEY, F4 = 17, 62
+    to_relay("keyboard desktop")  # (ft-screens renews it; the checks above took a while)
+    time.sleep(0.05)
+    typed()
+    got = meta(W_KEY)
+    check("Meta+W (default): Alt+F4 tapped on the desktop, W not typed",
+          ([m for m in got if m.split()[:2] in (["key", str(ALT)], ["key", str(F4)])], f"key {W_KEY} 1" in got),
+          ([f"key {ALT} 1", f"key {F4} 1", f"key {F4} 0", f"key {ALT} 0"], False))
+    check("close_app works without pointer mode, and not while paused",
+          (relay.known_action("close_app"), relay.needs_pointer("close_app"), relay.works_paused("close_app")),
+          (True, False, False))
+
+    # A PC's desktop has the keys (ft-screens' sixth "keyboard" word: 1 the 3D mouse on it, 2 on
+    # no panel since and asleep): Meta+Space and a Meta tap are the PC's, typed through, not
+    # frunner's or Steam's menu. 0 (the 3D mouse moved off it) gives them back. While a PC has the
+    # typing, Meta's press is held back ("held": ft-screens only notes it) until the key it's for,
+    # or its release, says whose it is: the PC gets it then, with the key.
+    SPACE = 57
+    META_WAITS, META_FREE = "key 125 1 held", "key 125 0 held"
+    menus = len(lines(steam_log))
+    for word in ("1", "2"):
+        to_relay(f"keyboard desktop 1 0 1 {word}")
+        time.sleep(0.05)
+        got = meta(SPACE)
+        check(f"PC has the keys ({word}): Meta+Space is typed there, frunner hears nothing",
+              (frunner_got(), got), ([], [META_WAITS, "key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"]))
+        check(f"PC has the keys ({word}): a Meta tap is the PC's, no F24, no Steam menu",
+              (meta(), len(lines(steam_log))), ([META_WAITS, "key 125 1", "key 125 0"], menus))
+    # Pointer mode on (the Frame's usual): "2" goes by the 3D mouse being asleep, not by pointer mode.
+    conf["POINTER"] = "1"
+    use(None)
+    to_relay("keyboard desktop 1 0 1 2")
+    time.sleep(0.05)
+    got = meta(SPACE)
+    check("pointer mode, the 3D mouse asleep (2): Meta+Space is the PC's",
+          (frunner_got(), got), ([], [META_WAITS, "key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"]))
+    RELAYS[0].lease.current.active, RELAYS[0].lease.current.last_used = True, time.monotonic()
+    meta(SPACE)
+    check("pointer mode, the 3D mouse awake off the PC (2): Meta+Space is frunner's", frunner_got(), ["toggle keyboard"])
+    RELAYS[0].lease.current.active = False
+    conf["POINTER"] = "0"
+    use(None)
+    # The way out of stuck keys still works with Meta held while the PC has them (hazards.md).
+    to_relay("keyboard desktop 1 0 1 1")
+    time.sleep(0.05)
+    typed()
+    key(META, 1); key(CTRL, 1); key(ALT, 1); key(SHIFT, 1); key(1, 1); key(1, 0)
+    key(SHIFT, 0); key(ALT, 0); key(CTRL, 0); key(META, 0)
+    check("PC has the keys: Ctrl+Alt+Shift+Esc with Meta held still lets every key go",
+          [m for m in typed() if m == "keys release"], ["keys release"])
+    # Which combinations are the PC's is the rules' "remote_key_bindings" (ft_remote_keys). A file
+    # without it gets Frametop's default Meta combinations but the gaze clicks (above: Meta+Space
+    # and a Meta tap), so Meta+J still clicks where you look on a remote display.
+    check("PC has the keys: Meta+J is still Frametop's gaze click, and the PC hears nothing, no F24 either",
+          meta(J), [META_WAITS, META_FREE])
+    key(META, 1); key(J, 1)
+    check("...and Meta waits no longer once J is down: the gaze click isn't the PC's Meta+click",
+          typed(), [META_WAITS, META_FREE])
+    key(J, 0); key(META, 0)
+    check("...so its release sends nothing more", typed(), [])
+
+    def pc_table(table, key_bindings=None):
+        remote_keys["now"] = table
+        use(key_bindings)
+        to_relay("keyboard desktop 1 0 1 1")
+        time.sleep(0.05)
+        frunner_got()
+        typed()
+
+    # A table of its own: only what it names is the PC's. One sent as another combination is
+    # tapped there on the press, with the modifiers the PC holds up meanwhile.
+    pc_table({"42+125+57": "125+57", "42+125+30": "42+125+30"})
+    got = meta(SPACE)
+    check("own table without Meta+Space: it's frunner's on the PC too",
+          (frunner_got(), got), (["toggle keyboard"], [META_WAITS, META_FREE]))
+    check("Meta+Shift+Space sent as Meta+Space: Meta and Shift wait no longer, and the PC gets Meta+Space alone",
+          meta(SHIFT, SPACE),
+          [META_WAITS, f"key {SHIFT} 1 held", f"key {SHIFT} 0 held", META_FREE, "key 125 1", f"key {SPACE} 1",
+           f"key {SPACE} 0", "key 125 0"])
+    key(META, 1); key(SHIFT, 1); key(SPACE, 1); key(SPACE, 0); typed()
+    key(A, 1); key(A, 0); key(SHIFT, 0); key(META, 0)
+    check("...Meta and Shift still held, then the listed Meta+Shift+A: the PC gets them first",
+          typed(), [f"key {SHIFT} 1", "key 125 1", f"key {A} 1", f"key {A} 0", f"key {SHIFT} 0", "key 125 0"])
+    frunner_got()
+    check("it isn't frunner's, and Meta+J stays the gaze click", (frunner_got(), meta(J)), ([], [META_WAITS, META_FREE]))
+    to_relay("keyboard desktop 1 0 1 1")  # (ft-screens renews it; the checks above took a while)
+    menus = len(lines(steam_log))
+    check("own table without the Meta tap: it's the Steam menu on the PC too, and the PC hears nothing",
+          (meta(), len(lines(steam_log))), ([META_WAITS, META_FREE], menus + 1))
+    # The table is all the Meta a PC gets from a keyboard. A combination with Meta that is neither
+    # in it nor Frametop's is typed on the Frame's own desktop ("here": the screen KWin has the
+    # keyboard on), with the modifiers held, and comes up there.
+    E_KEY, C_KEY = 18, 46
+    check("Meta+E, not in the table and not Frametop's: the Frame's desktop's, the PC hears nothing",
+          meta(E_KEY), [META_WAITS, "key 125 1 here", f"key {E_KEY} 1 here", f"key {E_KEY} 0 here", "key 125 0 here", META_FREE])
+    key(META, 1); key(E_KEY, 1); typed()
+    key(E_KEY, 2); key(E_KEY, 2)
+    check("...held: its repeats are KWin's own, nothing is sent", typed(), [])
+    key(E_KEY, 0); key(META, 0); typed()
+    key(SHIFT, 1); key(META, 1); key(E_KEY, 1); key(E_KEY, 0); key(META, 0); key(SHIFT, 0)
+    check("Shift first (the PC has it), then Meta+E: the Frame's desktop gets Shift too, and both let it go",
+          typed(), [f"key {SHIFT} 1", META_WAITS, f"key {SHIFT} 1 here", "key 125 1 here", f"key {E_KEY} 1 here",
+                    f"key {E_KEY} 0 here", "key 125 0 here", META_FREE, f"key {SHIFT} 0 here", f"key {SHIFT} 0"])
+    key(META, 1); key(E_KEY, 1); key(E_KEY, 0); typed()
+    key(SHIFT, 1); key(A, 1); key(A, 0); key(SHIFT, 0); key(META, 0)
+    check("Meta still held after Meta+E, then the listed Meta+Shift+A: the PC gets Meta and Shift, and every side lets go",
+          typed(), [f"key {SHIFT} 1 held", f"key {SHIFT} 1", "key 125 1", f"key {A} 1", f"key {A} 0",
+                    f"key {SHIFT} 0", "key 125 0 here", "key 125 0"])
+    key(CTRL, 1); key(C_KEY, 1); key(C_KEY, 0); key(CTRL, 0)
+    check("no Meta: Ctrl+C is typed to the PC as ever",
+          typed(), [f"key {CTRL} 1", f"key {C_KEY} 1", f"key {C_KEY} 0", f"key {CTRL} 0"])
+    key(META, 1); typed()
+    to_relay("notap")
+    time.sleep(0.05)
+    key(META, 0)
+    check("a laser's click with Meta held back: no F24 (nothing has Meta down here), and its release is no tap",
+          (typed(), len(lines(steam_log))), ([META_FREE], menus + 1))
+    key(META, 1); key(CTRL, 1); key(ALT, 1); key(SHIFT, 1); key(1, 1); key(1, 0)
+    got = typed()
+    check("Ctrl+Alt+Shift+Esc with Meta held back: they wait no longer (it's Frametop's), and every key is let go",
+          got,
+          [META_WAITS, f"key {CTRL} 1 held", f"key {ALT} 1 held", f"key {SHIFT} 1 held", f"key {CTRL} 0 held",
+           f"key {SHIFT} 0 held", f"key {ALT} 0 held", META_FREE, "keys release"])
+    key(SHIFT, 0); key(ALT, 0); key(CTRL, 0); key(META, 0)
+    typed()
+    # The 3D mouse awake off the PC ("3"): what's typed still goes there, but no Meta combination
+    # does, in the table or not. Frametop's are Frametop's, the rest the Frame's desktop's.
+    to_relay("keyboard desktop 1 0 1 3")
+    time.sleep(0.05)
+    check("3: the listed Meta+Shift+A is the Frame's desktop's (the table rests), the PC hears nothing",
+          meta(SHIFT, A), [META_WAITS, f"key {SHIFT} 1 held", f"key {SHIFT} 1 here", "key 125 1 here", f"key {A} 1 here",
+                           f"key {A} 0 here", f"key {SHIFT} 0 here", f"key {SHIFT} 0 held", "key 125 0 here", META_FREE])
+    meta(SPACE)
+    check("3: Meta+Space is frunner's", frunner_got(), ["toggle keyboard"])
+    key(A, 1); key(A, 0)
+    check("3: a letter is typed where typing goes", typed(), [f"key {A} 1", f"key {A} 0"])
+    # A Meta tap that does nothing (Meta taps turned off) and isn't in the table: the Frame's
+    # desktop's, as it is off a PC (Plasma's launcher).
+    meta_tap["on"] = False
+    pc_table({})
+    check("Meta taps off, the tap not in the table: tapped on the Frame's desktop, not the PC's",
+          meta(), [META_WAITS, "key 125 1 here", "key 125 0 here", META_FREE])
+    meta_tap["on"] = None
+    pc_table({"42+125+57": "125+57", "42+125+30": "42+125+30"})
+    to_relay("keyboard desktop 1 0 1 0")
+    time.sleep(0.05)
+    check("no PC has the typing: Meta+Shift+Space is typed as it is (no binding of Frametop's)",
+          meta(SHIFT, SPACE), ["key 125 1", f"key {SHIFT} 1", f"key {SPACE} 1", f"key {SPACE} 0",
+                               f"key {SHIFT} 0", "key 125 0"])
+    # A tap sent as another combination: the PC never had the modifier go down (it was held
+    # back), so the other keys are tapped there alone, with no F24.
+    menus = len(lines(steam_log))
+    pc_table({"125": "29+57"})
+    check("a Meta tap sent as Ctrl+Space: tapped there, no Meta tap of the PC's, no Steam menu",
+          (meta(), len(lines(steam_log))),
+          ([META_WAITS, f"key {CTRL} 1", f"key {SPACE} 1", f"key {SPACE} 0", f"key {CTRL} 0", META_FREE], menus))
+    # Entries the relay can't use are left out; the way out of stuck keys is never the PC's.
+    pc_table({"125+57": "115", "57+125": "125+57", "29+42+56+1": "29+42+56+1"})
+    meta(SPACE)
+    check("a sent side with a volume key, and a pressed side out of order: not entries", frunner_got(), ["toggle keyboard"])
+    key(CTRL, 1); key(ALT, 1); key(SHIFT, 1); key(1, 1); key(1, 0); key(SHIFT, 0); key(ALT, 0); key(CTRL, 0)
+    check("release_keys in the table: it still lets every key go, Esc isn't typed there",
+          [m for m in typed() if m in ("keys release", "key 1 1")], ["keys release"])
+    # No key combinations of Frametop's at all: the PC's table still works.
+    remote_keys["now"] = {"42+125+57": "125+57"}
+    use({})
+    to_relay("keyboard desktop 1 0 1 1")
+    time.sleep(0.05)
+    typed()
+    check("no key_bindings: Meta+Shift+Space still sends the PC Meta+Space, without Shift",
+          meta(SHIFT, SPACE),
+          [META_WAITS, f"key {SHIFT} 1 held", f"key {SHIFT} 0 held", META_FREE, "key 125 1", f"key {SPACE} 1",
+           f"key {SPACE} 0", "key 125 0"])
+    check("no key_bindings: Meta+E, not in the table, is the Frame's desktop's",
+          meta(E_KEY), [META_WAITS, "key 125 1 here", f"key {E_KEY} 1 here", f"key {E_KEY} 0 here", "key 125 0 here", META_FREE])
+    # A combination of the user's own that the PC gets as it is: held there as long as it's held.
+    pc_table({}, {"29+125+30": "frunner"})
+    got = meta(CTRL, A)
+    check("Ctrl+Meta+A bound to frunner, not listed: frunner's on the PC, A isn't typed there",
+          (frunner_got(), f"key {A} 1" in got), (["toggle keyboard"], False))
+    pc_table({"29+125+30": "29+125+30"}, {"29+125+30": "frunner"})
+    key(META, 1); key(CTRL, 1); key(A, 1); key(A, 2)
+    check("...listed as itself: down on the PC while held (its repeats are the PC's own), no frunner",
+          (typed(), frunner_got()), ([META_WAITS, f"key {CTRL} 1 held", f"key {CTRL} 1", "key 125 1", f"key {A} 1"], []))
+    key(A, 0); key(CTRL, 0); key(META, 0)
+    check("...and up when let go", (typed(), frunner_got()), ([f"key {A} 0", f"key {CTRL} 0", "key 125 0"], []))
+    # An entry comes before a tile's keys (the rules name it), which are ft-screens' otherwise.
+    pc_table({"42+125+105": "42+125+105"})
+    to_relay("tilefocus 1")
+    time.sleep(0.05)
+    got = [meta(SHIFT, LEFT), meta(LEFT)]
+    check("a tile focused on the PC: the listed Meta+Shift+Left is the PC's, Meta+Left still moves the tile",
+          ([m for g in got for m in g if m.startswith("tile ")], [f"key {LEFT} 1" in g for g in got]),
+          (["tile left"], [True, False]))
+    to_relay("tilefocus 0")
+    # Paused, typing isn't the desktop's (a "keyboard desktop" doesn't count then), so no PC has
+    # the keys and the table rests: nothing is tapped for a combination, it's typed as it is.
+    pc_table({"42+125+57": "125+57"}, {"125+57": "frunner"})
+    pause("on")
+    to_relay("keyboard desktop 1 0 1 1")
+    time.sleep(0.05)
+    typed()
+    check("paused: Meta+Shift+Space is typed as it is, nothing sent in its place",
+          (meta(SHIFT, SPACE), frunner_got()),
+          (["key 125 1", f"key {SHIFT} 1", f"key {SPACE} 1", f"key {SPACE} 0", f"key {SHIFT} 0", "key 125 0"], []))
+    pause("off")
+    # Hold to talk on a modifier: the PC's key if the table lists its tap, Frametop's otherwise.
+    pc_table({"125": "125"}, {"125": "dictate_hold"})
+    dictation()
+    check("Meta bound to dictate_hold, its tap listed for the PC: no dictation, the PC's Meta tap",
+          (meta(), dictation()), ([META_WAITS, "key 125 1", "key 125 0"], []))
+    pc_table({}, {"125": "dictate_hold"})
+    key(META, 1)
+    check("...not listed: dictation starts on the press on the PC too", dictation(), ["start keyboard"])
+    key(META, 0)
+    check("...and stops on the release", dictation(), ["stop keyboard"])
+    # A right-hand modifier's tap: its own entry comes before the folded one, and so does its own
+    # binding of Frametop's (an entry for a Ctrl tap leaves Right Ctrl's dictation).
+    pc_table({"97": "97"}, {"29": "dictate"})
+    key(RCTRL, 1); key(RCTRL, 0)
+    check("Right Ctrl's own entry: its tap is the PC's, though a Ctrl tap is dictation",
+          (dictation(), typed()), ([], [f"key {RCTRL} 1", f"key {RCTRL} 0"]))
+    key(CTRL, 1); key(CTRL, 0)
+    check("...and Left Ctrl's still is dictation", dictation(), ["toggle keyboard"])
+    pc_table({"29": "29"}, {"97": "dictate"})
+    key(RCTRL, 1); key(RCTRL, 0)
+    check("a Ctrl tap listed, Right Ctrl bound on its own: Right Ctrl is still dictation", dictation(), ["toggle keyboard"])
+    pc_table({"29": "29"}, {"29": "dictate"})
+    key(RCTRL, 1); key(RCTRL, 0); key(CTRL, 1); key(CTRL, 0)
+    check("a Ctrl tap listed, bound by its left code: either side's tap is the PC's",
+          (dictation(), typed()), ([], [f"key {RCTRL} 1", f"key {RCTRL} 0", f"key {CTRL} 1", f"key {CTRL} 0"]))
+    remote_keys["now"] = None
+    use(None)
+    to_relay("keyboard desktop 1 0 1 0")
+    time.sleep(0.05)
+    meta(SPACE)
+    check("the 3D mouse off the PC: Meta+Space opens frunner again", frunner_got(), ["toggle keyboard"])
+    to_relay("keyboard steam 1 0 1 1")
+    time.sleep(0.05)
+    meta(SPACE)
+    check("typing to Steam: the word means nothing, Meta+Space is frunner's", frunner_got(), ["toggle keyboard"])
+    to_relay("keyboard desktop")
+    time.sleep(0.05)
+    typed()
+    to_relay("keyboard steam")
+    time.sleep(0.05)
+    typed()
 
     # Meta+Shift+H (a default): ft-screens hides or shows the screens. Hidden, they give typing to
     # Steam and the keyboards aren't grabbed, but the relay still reads them, so a second press
@@ -873,7 +1259,7 @@ def tests():
     key(RCTRL, 1)
     to_relay("type ok")
     time.sleep(0.3)
-    check("held to talk: live text reaches the desktop while Right Ctrl is held, without it",
+    check("held to talk: text reaches the desktop while Right Ctrl is held, without it",
           typed(), [f"key {c} {v}" for c, v in keys_for("ok")])
     key(RCTRL, 2); key(RCTRL, 0)
     check("...nor its repeats or release", typed(), [])
@@ -919,11 +1305,15 @@ def tests():
               [f"key {c} {v}" for c, v in keys_for("way @ f\u00fcr", de)])
         to_relay("type a\u00e9b")
         time.sleep(0.3)
-        check("...a character it has no key for (a dead key's accent) is dropped", typed(),
+        check("...an accent its dead key types: the dead key (\u00b4), then the letter", typed(),
+              ["key 30 1", "key 30 0", "key 13 1", "key 13 0", "key 18 1", "key 18 0", "key 48 1", "key 48 0"])
+        to_relay("type a\u0436b")
+        time.sleep(0.3)
+        check("...a character it has no key for is dropped", typed(),
               [f"key {c} {v}" for c, v in keys_for("ab", de)])
         check("...and the log says which", [m for m in LOG if m.startswith("typing: 1 characters")][-1:],
               ["typing: 1 characters the desktop's layout (de), with no text field taking text from the input "
-               "method, has no key for: \u00e9"])
+               "method, has no key for: \u0436"])
         to_relay("keyboard steam")
         to_relay("type way")
         time.sleep(0.3)
@@ -1113,8 +1503,9 @@ def tests():
     key(ENTER, 1); key(ENTER, 0)
     check("panel claim lapsed: Enter is typed", (cal_keys(), typed()), ([], ["key 28 1", "key 28 0"]))
 
-    # Full Keyboard (keyboard/, --frametop): it says hello, hears where typing goes and whether
-    # the screens show, and types on the desktop through the relay.
+    # Full Keyboard (keyboard/host/ft-kbhost): it says hello, hears where typing goes, whether
+    # the screens show and whether Steam's fields may open it, and types on the desktop through
+    # the relay.
     use({})
     kb = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     kb.bind("")  # autobound, as Full Keyboard's
@@ -1133,20 +1524,57 @@ def tests():
         sock.sendto(text.encode(), f"\0{tag}_relay")
         time.sleep(0.1)
 
+    # No Full Keyboard running (quit from its panel): Open/close keyboard starts it, and it opens.
     typed(), emitted()
+    LOG.clear()
+    to_relay("action keyboard_toggle")
+    to_relay("action keyboard_toggle")
+    time.sleep(0.1)
+    check("keyboard_toggle with no Full Keyboard: its unit is started, once for two quick presses",
+          (len(KB_STARTS), [m for m in typed() if m.startswith("vrkeyboard")]), (1, []))
+    check("...logged", [m for m in LOG if m.startswith("keyboard_toggle")],
+          ["keyboard_toggle: Full Keyboard isn't running (quit from its panel?): starting it"])
     from_kb("kbhello 0")
-    check("Full Keyboard's hello: the word back (Steam, nothing shown)", heard(), ["kb 0 0"])
+    check("...and its hello opens it, after ft-screens heard it's there",
+          [m for m in typed() if m.startswith(("fullkb", "vrkeyboard"))], ["fullkb 0", "vrkeyboard show"])
+    from_kb("kbhello 0")
+    check("...once", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    to_relay("action keyboard_toggle")
+    time.sleep(0.1)
+    check("keyboard_toggle with Full Keyboard there: ft-screens' toggle, no start",
+          (len(KB_STARTS), [m for m in typed() if m.startswith("vrkeyboard")]), (1, ["vrkeyboard toggle"]))
+    heard()
+    from_kb("kbhello 0")
+    check("Full Keyboard's hello: the word back (Steam, nothing shown, Steam's own keyboard shut)", heard(), ["kb 0 0 1"])
     check("...and ft-screens hears it's there", [m for m in typed() if m.startswith("fullkb")], ["fullkb 0"])
     check("...logged", [m for m in LOG if m.startswith("Full Keyboard")][-1:], ["Full Keyboard connected"])
     to_relay("keyboard desktop 1")
     time.sleep(0.1)
-    check("typing goes to the desktop, the screens show: it hears at once", heard(), ["kb 1 1"])
+    check("typing goes to the desktop, the screens show: it hears at once", heard(), ["kb 1 1 1"])
     from_kb("kbhello 1")
-    check("a hello always gets the word", heard(), ["kb 1 1"])
+    check("a hello always gets the word", heard(), ["kb 1 1 1"])
     check("...and ft-screens hears it's up", [m for m in typed() if m.startswith("fullkb")], ["fullkb 1"])
     from_kb("kbkey 30 1")
     from_kb("kbkey 30 0")
     check("its keys reach the desktop", (typed(), emitted()), (["key 30 1", "key 30 0"], []))
+    # A "keys:" action lifts the modifiers the desktop holds for its tap. A keyboard's stay up
+    # (above); Full Keyboard's goes down again at once: its release, and the next key, are its own.
+    devices["controller"] = {"right/b": "keys:125+32"}
+    use({})
+    to_relay("keyboard desktop 1")
+    from_kb(f"kbkey {SHIFT} 1")
+    typed()
+    to_relay("vrbtn right/b 1")
+    to_relay("vrbtn right/b 0")
+    time.sleep(0.1)
+    check("Shift held on Full Keyboard, a keys: action from a controller: Shift is up for the tap only",
+          typed(), [f"key {SHIFT} 0", "key 125 1", "key 32 1", "key 32 0", "key 125 0", f"key {SHIFT} 1"])
+    from_kb(f"kbkey {SHIFT} 0")
+    check("...and its release still reaches the desktop", typed(), [f"key {SHIFT} 0"])
+    devices["controller"] = {}
+    use({})
+    from_kb("kbhello 1")  # (it counts as running for a few seconds after a hello: this took a while)
+    heard(), typed()
     LOG.clear()
     from_kb("kbtext a\u00e9b")
     from_kb(f"kbkey {ENTER} 1")
@@ -1159,7 +1587,7 @@ def tests():
     from_kb(f"kbkey {SHIFT} 1")
     to_relay("keyboard steam 1")
     time.sleep(0.1)
-    check("typing goes to Steam: it hears", heard(), ["kb 0 1"])
+    check("typing goes to Steam: it hears", heard(), ["kb 0 1 1"])
     from_kb(f"kbkey {SHIFT} 0")
     from_kb("kbkey 30 1")
     from_kb("kbkey 30 0")
@@ -1197,6 +1625,59 @@ def tests():
     check("ft-screens' kbpanel show: Full Keyboard opens", heard(), ["kb show"])
     to_relay("kbpanel hide")
     check("...and hide", heard(), ["kb hide"])
+    pose = " ".join(["1.0000", "0.0000", "0.0000", "0.1000"] + ["0.0000", "1.0000", "0.0000", "1.6000"]
+                    + ["0.0000", "0.0000", "1.0000", "-0.2000"])
+    to_relay(f"kbpanel show head {pose}")
+    to_relay(f"kbpanel show dash {pose}")
+    check("...and where: the head's pose, or the dashboard's spot", heard(),
+          [f"kb show head {pose}", f"kb show dash {pose}"])
+    to_relay("kbpanel show head 1 2 3")
+    to_relay(f"kbpanel show knee {pose}")
+    to_relay("kbpanel show head " + " ".join(["1e9"] * 12))
+    to_relay("kbpanel toggle")
+    check("...malformed ones don't go on", heard(), [])
+    typed()
+    # Full Keyboard is the keyboard in Steam too: Steam's own stays shut wherever typing goes (the
+    # third word), and what Steam asks it for comes from ft-kbhost as "kbsteam 1", opening Full
+    # Keyboard by the Keyboard setting as a text field on the desktop would.
+    to_relay("keyboard steam 1")
+    time.sleep(0.1)
+    heard(), typed()
+    LOG.clear()
+    steam_said = lambda: [m for m in LOG if m.startswith("Steam asked")]
+    from_kb("kbsteam 1")
+    check("Steam asks, a keyboard connected (default setting): no keyboard, and the log says why",
+          ([m for m in typed() if m.startswith("vrkeyboard")], steam_said()),
+          ([], ["Steam asked for a keyboard: not opening Frametop's keyboard: a keyboard is connected (test keyboard), "
+                "and the Keyboard setting opens it only without one"]))
+    vr_keyboard["mode"] = "always"
+    use({})
+    from_kb("kbsteam 1")
+    check("Steam asks, setting always: ft-screens opens it over Steam",
+          [m for m in typed() if m.startswith("vrkeyboard")], ["vrkeyboard show steam"])
+    from_kb("kbsteam 1", other := socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM))
+    check("...not from an address that isn't Full Keyboard's", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    other.close()
+    from_kb("kbsteam 2")
+    from_kb("kbsteam")
+    check("...malformed ones do nothing", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    was_allowed, relay.ft_pinlock.allowed = relay.ft_pinlock.allowed, lambda: False
+    from_kb("kbsteam 1")
+    check("...and nothing opens over Steam's PIN screen", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    relay.ft_pinlock.allowed = was_allowed
+    from_kb("kbsteam 0")
+    check("Steam put its keyboard away: Frametop's stays (the default)", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    vr_keyboard["mode"] = "never"
+    use({})
+    from_kb("kbhello 0")
+    check("the rule never: Steam's keyboard is Steam's", heard()[-1:], ["kb 0 1 0"])
+    from_kb("kbsteam 1")
+    check("...and an ask opens nothing", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    vr_keyboard["mode"] = None
+    use({})
+    to_relay("keyboard desktop 1")   # ft-screens' word lasts 3 s: say it again for what follows
+    time.sleep(0.1)
+    heard(), typed()
     to_relay("kbpoke right press 0.1200 1.0500 -0.6500")
     to_relay("kbpoke left end")
     check("ft-screens' kbpoke: a fingertip's poke goes on to Full Keyboard", heard(),
@@ -1207,8 +1688,70 @@ def tests():
     check("...malformed ones don't", heard(), [])
     pause("on")
     time.sleep(0.1)
-    check("paused: typing to Steam, and not over the screens", heard(), ["kb 0 0"])
+    check("paused: typing to Steam, and not over the screens", heard(), ["kb 0 0 1"])
     pause("off")
+    # Native Desktop (SteamOS's own, in gamescope), focused, with a French layout: Full Keyboard's
+    # typing comes through the relay and goes on the virtual keyboard, as that layout's keys.
+    with open(relay.NATIVE_KXKBRC, "w") as f:
+        f.write("[Layout]\nLayoutList=fr\nUse=true\n")
+    try:
+        fr = relay.layout_keys("fr")
+    except OSError as e:
+        fr = None
+        print(f"skip  Native Desktop typing: {e}")
+    if fr:
+        to_relay("keyboard steam 1")
+        time.sleep(0.1)
+        heard()
+        FOCUS["native"] = True
+        from_kb("kbhello 1")
+        check("Native Desktop focused: its typing goes through the relay", heard()[-1:], ["kb 1 1 1"])
+        typed(), emitted()
+        from_kb("kbtext aéê")
+        from_kb(f"kbkey {ENTER} 1")
+        from_kb(f"kbkey {ENTER} 0")
+        time.sleep(0.3)
+        check("...AZERTY keys (a on Q's key, é the 2 key, ê ^ then e), then its key, on the virtual keyboard",
+              (emitted(), [m for m in typed() if not m.startswith("fullkb")]),
+              ([("keyboard", c, v) for c in (16, 3, 26, 18, ENTER) for v in (1, 0)], []))
+        to_relay("type ça")
+        time.sleep(0.3)
+        check("...dictation too", emitted(), [("keyboard", c, v) for c in (10, 16) for v in (1, 0)])
+        # Its shortcuts name their letter (Ctrl+KeyA is Ctrl+A): AZERTY's A and Z keys. Z let go
+        # after Ctrl comes up where it went down; a key with no shortcut modifier keeps its place.
+        for text in ("kbkey 29 1", "kbkey 30 1", "kbkey 30 0", "kbkey 44 1", "kbkey 29 0", "kbkey 44 0",
+                     "kbkey 30 1", "kbkey 30 0"):
+            from_kb(text)
+        time.sleep(0.2)
+        check("...Ctrl+A and Ctrl+Z as AZERTY's A and Z keys", emitted(),
+              [("keyboard", c, v) for c, v in ((29, 1), (16, 1), (16, 0), (17, 1), (29, 0), (17, 0), (30, 1), (30, 0))])
+        from_kb(f"kbkey {SHIFT} 1")
+        FOCUS["native"] = False
+        from_kb("kbhello 1")
+        check("focus elsewhere: Steam again", heard()[-1:], ["kb 0 1 1"])
+        from_kb(f"kbkey {SHIFT} 0")
+        time.sleep(0.1)
+        check("...a key held from before comes up on the virtual keyboard", emitted(),
+              [("keyboard", SHIFT, 1), ("keyboard", SHIFT, 0)])
+        typed()
+        # The Frametop desktop, its layout just made French and no text typed since: Ctrl+A goes
+        # as AZERTY's A key, and one still held when typing moves to Steam comes up there.
+        relay.KXKBRC = os.path.join(OUT, "kxkbrc-fr")
+        with open(relay.KXKBRC, "w") as f:
+            f.write("[Layout]\nLayoutList=fr\nUse=true\n")
+        to_relay("keyboard desktop 1")
+        from_kb("kbhello 1")
+        heard(), typed()
+        for text in ("kbkey 29 1", "kbkey 30 1", "kbkey 30 0", "kbkey 29 0", "kbkey 29 1", "kbkey 30 1"):
+            from_kb(text)
+        to_relay("keyboard steam 1")
+        time.sleep(0.1)
+        from_kb("kbkey 30 0")
+        from_kb("kbkey 29 0")
+        check("Frametop desktop, French, no text since: Ctrl+A as AZERTY's A key, let go there after a move to Steam",
+              ([m for m in typed() if m.startswith("key")], emitted()),
+              ([f"key {c} {v}" for c, v in ((29, 1), (16, 1), (16, 0), (29, 0), (29, 1), (16, 1), (16, 0), (29, 0))], []))
+        relay.KXKBRC = os.path.join(OUT, "no-kxkbrc")
     to_relay("keyboard desktop 1")
     from_kb("kbhello 1")
     heard()
@@ -1223,16 +1766,22 @@ def tests():
     check("gone: its keys reach nothing until it says hello again", (typed(), emitted()), ([], []))
     kb.close()
 
-    # Gamepad mode (vrpad.py): ft-screens says "gamepad desktop|remote" while SteamVR's Gamepad mode
-    # is Frametop's (the gamepad pill), and the controller reader's pad goes to that kind of panel.
+    # Gamepad mode (vrpad.py): ft-screens says "gamepad desktop|game|remote" while it is on (the
+    # gamepad pill), and the controller reader's pad goes to that kind of panel.
     pads = []
+    made = []  # each pad's identity
 
     class FakePad:
-        def __init__(self, *args):
-            pads.append([])
+        def __init__(self, log, stored, notify, identity):
+            self.sent = []
+            pads.append(self.sent)
+            made.append(identity)
 
         def send(self, pad_state):
-            pads[-1].append(pad_state)
+            self.sent.append(pad_state)
+
+        def close(self):
+            self.sent.append("removed")
 
     relay.vrpad.VirtualPad = FakePad
 
@@ -1286,9 +1835,40 @@ def tests():
     check("...and ft-screens gets the pad", typed()[-1:], ["pad 2000 0 0 0 0 0 0"])
     time.sleep(1.2)
     check("no word from the reader for a second: it lets go", typed(), ["pad off"])
+    # The way out: both grips squeezed (the reader's "vrgrips"). ft-screens is asked to end the
+    # mode, and the pad takes nothing meanwhile; its "gamepad off" ends it here.
+    to_relay("vrpad 2000 0 0 0 0 0 0")
+    time.sleep(0.05)
+    typed()
+    to_relay("vrgrips")
+    to_relay("vrpad 2000 0 0 0 0 0 0")
+    to_relay("vrgrips")
+    time.sleep(0.05)
+    check("both grips: the pad lets go and ft-screens is asked to end gamepad mode, once",
+          (typed(), pad_log(), reader()), (["pad off", "padmode off grips"], ["gamepad mode: leaving (grips)"], []))
     to_relay("gamepad off")
-    check("SteamVR's Gamepad mode ended: off", (reader(), pad_log()),
-          ([False], ["gamepad mode off (SteamVR's Gamepad mode ended)"]))
+    check("ft-screens ended it: off", (reader(), pad_log()), ([False], ["gamepad mode off (ft-screens ended it)"]))
+    typed()
+    to_relay("vrgrips")
+    time.sleep(0.05)
+    check("grips with gamepad mode off: nothing", typed(), [])
+    # Issue 105: on SteamOS 0.4.5 the helper still calls the dashboard open after the pill closed it.
+    to_relay("vrdash 1")
+    to_relay("gamepad remote")
+    to_relay("vrpad 0 0 0 0 0 0 0")
+    to_relay("vrpad 2000 0 0 0 0 0 0")
+    time.sleep(0.05)
+    check("a dashboard called open before gamepad mode came on doesn't hold the pad", typed()[-1:],
+          ["pad 2000 0 0 0 0 0 0"])
+    to_relay("vrdash 0")
+    to_relay("vrdash 1")
+    to_relay("vrpad 2000 0 0 0 0 0 0")
+    time.sleep(0.05)
+    check("...one that opens during it does", typed(), ["pad off"])
+    to_relay("gamepad off")
+    to_relay("vrdash 0")
+    time.sleep(0.05)
+    typed(), reader()
     to_relay("gamepad desktop")
     reader()
     time.sleep(3.2)
@@ -1300,6 +1880,133 @@ def tests():
         time.sleep(0.05)
         check(f"{why}: it ends", (reader(), pad_log()), ([False], [f"gamepad mode off ({why})"]))
         pause("off")
+    # A gamescope app's panel (a Steam game on a Frametop panel): a pad of its own under Steam's
+    # virtual gamepad's ids, there only while gamepad mode is on for it.
+    reader()
+    before = len(pads)
+    to_relay("gamepad game")
+    check("a gamescope app's panel: its own pad, made as gamepad mode comes on",
+          (reader(), pad_log(), len(pads) - before, made[-1], made[0]),
+          ([True], ["gamepad mode on: the controllers are a gamepad for a gamescope app's panel"], 1,
+           relay.vrpad.STEAM, relay.vrpad.XBOX))
+    to_relay("vrpad 0 0 0 0 0 0 0")
+    to_relay("vrpad 1000 0 0 0 0 0 0")
+    time.sleep(0.05)
+    check("...gets the reader's state", pads[-1], [relay.vrpad.NEUTRAL, (0x1000, 0, 0, 0, 0, 0, 0)])
+    to_relay("gamepad desktop")
+    time.sleep(0.05)
+    check("now for a desktop panel: the game's pad lets go and is removed, the desktop's is the one from before",
+          (pads[-1][-2:], len(pads) - before, pad_log()),
+          ([relay.vrpad.NEUTRAL, "removed"], 1, ["gamepad mode: now for a Frametop desktop panel"]))
+    to_relay("gamepad game")
+    time.sleep(0.05)
+    check("back on the game's panel: a new pad", (len(pads) - before, made[-1]), (2, relay.vrpad.STEAM))
+    to_relay("gamepad off")
+    check("gamepad mode ended: the game's pad is removed", (reader(), pads[-1]),
+          ([False], [relay.vrpad.NEUTRAL, "removed"]))
+    # The pointer (vrpad.GamepadMode.pointer): it steps aside as gamepad mode comes on, since an
+    # awake one keeps SteamVR's laser on, and the mouse waking it after that is the way out.
+    said = []
+
+    class FakePointer:
+        def __init__(self, active, held=False):
+            self.active, self.held, self.asked, self.again = active, held, [], []
+
+        def aside_again(self, why):
+            self.again.append(why)
+
+        def step_aside(self, why):
+            self.asked.append(why)
+            if self.held:
+                return False
+            self.active = False
+            return True
+
+    mode = relay.vrpad.GamepadMode(lambda m: None, lambda to, m: said.append(m),
+                                   lambda identity: FakePad(None, None, None, identity), lambda on: None, sound=False)
+    ptr = FakePointer(active=True)
+    mode.pointer(ptr, 0.0)
+    check("gamepad mode off: the pointer is left alone", (ptr.asked, ptr.active), ([], True))
+    mode.screens_word("remote", 10.0)
+    ptr.held = True  # the mouse clicked the pill, its button still down
+    mode.pointer(ptr, 10.0)
+    check("on, a mouse button down: the pointer can't step aside yet, and that's no way out", (ptr.asked, said), (["gamepad"], []))
+    ptr.held = False
+    mode.pointer(ptr, 10.1)
+    mode.pointer(ptr, 10.2)
+    check("the button up: it steps aside, once", (ptr.asked, ptr.active, said), (["gamepad", "gamepad"], False, []))
+    ptr.active = True  # the mouse moved on purpose: the relay woke it
+    mode.pointer(ptr, 12.0)
+    mode.pointer(ptr, 12.1)
+    check("the mouse wakes it: ft-screens is asked to end gamepad mode, once", said, ["pad off", "padmode off mouse"])
+    mode.pointer(ptr, 12.0 + relay.vrpad.LEAVING)
+    check("no answer from ft-screens: asked anew", said[2:], ["pad off", "padmode off mouse"])
+    mode.screens_word(None, 15.0)
+    del said[:]
+    mode.screens_word("desktop", 20.0)
+    mode.pointer(ptr, 20.0)
+    check("the next gamepad mode: the pointer steps aside again", (ptr.asked[2:], ptr.active, said), (["gamepad"], False, []))
+    asleep = FakePointer(active=False)
+    mode.screens_word(None, 21.0)
+    mode.screens_word("desktop", 22.0)
+    mode.pointer(asleep, 22.0)
+    asleep.active = True
+    mode.pointer(asleep, 23.0)
+    check("a pointer that was off already: nothing to step aside, and its waking is the way out",
+          (asleep.asked, said[-1:]), ([], ["padmode off mouse"]))
+    mode.pointer(None, 24.0)
+    check("no pointer mode: nothing", mode.aside, False)
+    mode.screens_word(None, 25.0)
+    # Gaze mode takes the pointer back by itself (the helper's "gazewoke"): no mouse, no way out.
+    gazed = FakePointer(active=True)
+    check("the gaze wakes the pointer with gamepad mode off: the relay's to wake", (mode.gaze_woke(gazed), gazed.again), (False, []))
+    mode.screens_word("desktop", 26.0)
+    check("...and in a mode whose pointer hasn't stepped aside yet", (mode.gaze_woke(gazed), gazed.again), (False, []))
+    early = FakePointer(active=False)
+    check("...but one that was off as the mode came on, before the relay's next turn: hidden again, and aside",
+          (mode.gaze_woke(early), early.again, mode.aside), (True, ["gamepad"], True))
+    mode.screens_word(None, 26.2)
+    mode.screens_word("desktop", 26.5)
+    mode.pointer(gazed, 26.5)
+    del said[:]
+    woke = [mode.gaze_woke(gazed), mode.gaze_woke(gazed)]
+    mode.pointer(gazed, 31.0)
+    check("the gaze takes the pointer back in gamepad mode: the helper hides it again each time, the relay's "
+          "stays off, and the mode stays", (woke, gazed.again, gazed.active, mode.on, said),
+          ([True, True], ["gamepad", "gamepad"], False, True, []))
+    gazed.active = True
+    check("...and never one that's on, aside or not: the mouse woke it, and that's the way out",
+          (mode.gaze_woke(gazed), gazed.again), (False, ["gamepad", "gamepad"]))
+    mode.screens_word(None, 32.0)
+    # uinput refuses the pad: ft-screens is told, or it would keep its lasers off and say the mode
+    # again each second.
+    del said[:]
+
+    def refused(identity):
+        raise PermissionError(13, "Permission denied", "/dev/uinput")
+
+    nopad = relay.vrpad.GamepadMode(lambda m: None, lambda to, m: said.append(m), refused, lambda on: None, sound=False)
+    nopad.screens_word("game", 40.0)
+    check("the pad can't be made: gamepad mode is off, and ft-screens is asked to end its own", (nopad.on, said), (False, ["padmode off nopad"]))
+    # The grips (game_pause.py): either device of a side counts, by its click or its value, and
+    # both sides must hold for GRIPS_HOLD.
+    gp = relay.game_pause
+    pad_reader = gp.PadReader()
+    sides = {"/c/l": "left", "/c/r": "right"}
+    pad_reader.feed("/c/l", {"/input/grip/click": True})
+    check("one grip: not both", pad_reader.grips(sides), False)
+    pad_reader.feed("/c/r", {"/input/grip/value": gp.GRIP_SQUEEZED})
+    check("the other by its value: both", pad_reader.grips(sides), True)
+    pad_reader.feed("/c/r", {"/input/grip/value": 0.5})
+    check("half squeezed: not both", pad_reader.grips(sides), False)
+    held = gp.GripsHeld()
+    check("both grips, held: said once GRIPS_HOLD has passed, and once only",
+          [held.feed(True, 0.0), held.feed(True, gp.GRIPS_HOLD / 2), held.feed(True, gp.GRIPS_HOLD), held.feed(True, 5.0)],
+          [False, False, True, False])
+    check("let go and squeezed again: said again",
+          [held.feed(False, 6.0), held.feed(True, 6.1), held.feed(True, 6.2 + gp.GRIPS_HOLD)], [False, False, True])
+    check("a clench in passing: nothing", [held.feed(False, 7.0), held.feed(True, 7.1), held.feed(False, 7.2), held.feed(True, 9.0)],
+          [False, False, False, False])
     stub["pause"].game = True
     to_relay("gamepad desktop")
     check("a VR game runs: ft-screens' word doesn't start it", (reader(), pad_log()), ([], ["gamepad mode: not on (a VR game runs)"]))
@@ -1311,6 +2018,18 @@ def tests():
     os._exit(1 if failures else 0)
 
 
+RELAYS = []  # the relay main() makes, for the tests that set its state
+KB_STARTS = []  # the times the relay started the keyboard's unit (kb_revive): never the real one here
+_relay_init = relay.Relay.__init__
+
+
+def _keep_relay(self, *a, **kw):
+    RELAYS.append(self)
+    _relay_init(self, *a, **kw)
+    self.kb_revive = relay.kb_revive.KeyboardRevive(start=lambda: KB_STARTS.append(1))
+
+
+relay.Relay.__init__ = _keep_relay
 threading.Thread(target=tests, daemon=True).start()
 sys.argv = [relay_path, "--no-grab"]
 relay.KXKBRC = os.path.join(OUT, "no-kxkbrc")  # a US desktop until the layout tests

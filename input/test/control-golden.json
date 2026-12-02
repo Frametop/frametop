@@ -1,4 +1,379 @@
 {
+ "action dock_all": {
+  "calls": [
+   [
+    "screens_sock.sendto",
+    [
+     "dock all",
+     "\u0000ft_control_test_float"
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "dock_all",
+      "t": "action"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action dock_all",
+  "log": [
+   "dock_all"
+  ],
+  "raised": null
+ },
+ "action dock_all 1, arity": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'action'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action dock_all 1",
+  "log": [],
+  "raised": null
+ },
+ "action gaze_quickcal (the palm's, not a menu one)": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not a menu action 'gaze_quickcal'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action gaze_quickcal",
+  "log": [],
+  "raised": null
+ },
+ "action keyboard_toggle (Frametop Settings' button)": {
+  "calls": [
+   [
+    "Popen",
+    [
+     "/bin/sh",
+     "-c",
+     "systemctl --user reset-failed \"$0\" 2>/dev/null; exec systemctl --user start --no-block \"$0\"",
+     "frametop-keyboard.service"
+    ]
+   ],
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "keyboard_toggle",
+      "t": "action"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action keyboard_toggle",
+  "log": [
+   "keyboard_toggle: Full Keyboard isn't running (quit from its panel?): starting it"
+  ],
+  "raised": null
+ },
+ "action keys:": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not a menu action 'keys:125+32'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action keys:125+32",
+  "log": [],
+  "raised": null
+ },
+ "action keys_list (not runnable)": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not a menu action 'keys_list'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action keys_list",
+  "log": [],
+  "raised": null
+ },
+ "action not a menu one": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not a menu action 'left'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action left",
+  "log": [],
+  "raised": null
+ },
+ "action pause_toggle": {
+  "calls": [
+   [
+    "pause.toggle",
+    [
+     "frunner",
+     100.0
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "pause_toggle",
+      "t": "action"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action pause_toggle",
+  "log": [],
+  "raised": null
+ },
+ "action pause_toggle, paused": {
+  "calls": [
+   [
+    "pause.toggle",
+    [
+     "frunner",
+     100.0
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "pause_toggle",
+      "t": "action"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action pause_toggle",
+  "log": [],
+  "paused": true,
+  "raised": null
+ },
+ "action run:": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not a menu action 'run:x'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action run:x",
+  "log": [],
+  "raised": null
+ },
+ "action screens_toggle": {
+  "calls": [
+   [
+    "screens_sock.sendto",
+    [
+     "toggle",
+     "\u0000ft_control_test_screens"
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "screens_toggle",
+      "t": "action"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action screens_toggle",
+  "log": [
+   "screens_toggle"
+  ],
+  "raised": null
+ },
+ "action screens_toggle, other user": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "another user's",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action screens_toggle",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "action screens_toggle, paused": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "paused",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action screens_toggle",
+  "log": [],
+  "paused": true,
+  "raised": null
+ },
+ "action tile_left (the key list's)": {
+  "calls": [
+   [
+    "screens_sock.sendto",
+    [
+     "tile left",
+     "\u0000ft_control_test_screens"
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "tile_left",
+      "t": "action"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action tile_left",
+  "log": [
+   "tile_left"
+  ],
+  "raised": null
+ },
+ "action unbound": {
+  "addr": "",
+  "calls": [
+   [
+    "screens_sock.sendto",
+    [
+     "dock all",
+     "\u0000ft_control_test_float"
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "",
+     {
+      "action": "dock_all",
+      "t": "action"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action dock_all",
+  "log": [
+   "dock_all"
+  ],
+  "raised": null
+ },
+ "action, arity": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'action'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "action",
+  "log": [],
+  "raised": null
+ },
  "calpanel 0": {
   "calls": [],
   "changed": {},
@@ -40,7 +415,7 @@
   "datagram": "calpanel 1",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "calpanel, arity": {
   "calls": [
@@ -100,8 +475,24 @@
        "dictate",
        "dictate_hold",
        "frunner",
+       "os_menu",
        "hands_toggle",
        "release_keys",
+       "desktopless_toggle",
+       "close_app",
+       "tile_left",
+       "tile_right",
+       "tile_up",
+       "tile_down",
+       "tile_wider",
+       "tile_narrower",
+       "tile_taller",
+       "tile_shorter",
+       "tile_nudge_up",
+       "tile_nudge_down",
+       "anchor_toggle",
+       "keys_list",
+       "desktop_start",
        "key",
        "none"
       ],
@@ -158,8 +549,24 @@
        "dictate",
        "dictate_hold",
        "frunner",
+       "os_menu",
        "hands_toggle",
        "release_keys",
+       "desktopless_toggle",
+       "close_app",
+       "tile_left",
+       "tile_right",
+       "tile_up",
+       "tile_down",
+       "tile_wider",
+       "tile_narrower",
+       "tile_taller",
+       "tile_shorter",
+       "tile_nudge_up",
+       "tile_nudge_down",
+       "anchor_toggle",
+       "keys_list",
+       "desktop_start",
        "key",
        "none"
       ],
@@ -230,7 +637,8 @@
     [
      "desktop",
      100.0,
-     "a VR game runs"
+     "a VR game runs",
+     0
     ],
     {}
    ]
@@ -259,6 +667,61 @@
   "log": [],
   "raised": null
  },
+ "gamepad game": {
+  "calls": [
+   [
+    "gamepad.screens_word",
+    [
+     "game",
+     100.0,
+     "a VR game runs",
+     0
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "gamepad game",
+  "log": [],
+  "raised": null
+ },
+ "gamepad game with its app": {
+  "calls": [
+   [
+    "gamepad.screens_word",
+    [
+     "game",
+     100.0,
+     "a VR game runs",
+     2868840
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "gamepad game 2868840",
+  "log": [],
+  "raised": null
+ },
+ "gamepad game, app no number": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'gamepad'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "gamepad game x",
+  "log": [],
+  "raised": null
+ },
  "gamepad off": {
   "calls": [
    [
@@ -266,7 +729,8 @@
     [
      null,
      100.0,
-     "a VR game runs"
+     "a VR game runs",
+     0
     ],
     {}
    ]
@@ -276,15 +740,34 @@
   "log": [],
   "raised": null
  },
+ "gamepad remote with an app": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'gamepad'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "gamepad remote 2868840",
+  "log": [],
+  "raised": null
+ },
  "gamepad remote, other user": {
   "calls": [],
   "changed": {},
   "datagram": "gamepad remote",
   "log": [
-   "gamepad from another user (1): ignored"
+   "gamepad from another user (OTHER): ignored"
   ],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "gamepad, arity": {
   "calls": [
@@ -373,7 +856,15 @@
   "raised": null
  },
  "gazewoke": {
-  "calls": [],
+  "calls": [
+   [
+    "gamepad.gaze_woke",
+    [
+     "the pointer"
+    ],
+    {}
+   ]
+  ],
   "changed": {
    "pointer": [
     true,
@@ -389,7 +880,15 @@
   "raised": null
  },
  "gazewoke 1, arity": {
-  "calls": [],
+  "calls": [
+   [
+    "gamepad.gaze_woke",
+    [
+     "the pointer"
+    ],
+    {}
+   ]
+  ],
   "changed": {
    "pointer": [
     true,
@@ -410,6 +909,24 @@
   "datagram": "gazewoke",
   "log": [],
   "no_pointer": true,
+  "raised": null
+ },
+ "gazewoke, gamepad mode has the pointer aside": {
+  "calls": [
+   [
+    "gamepad.gaze_woke",
+    [
+     "the pointer"
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "gazewoke",
+  "gamepad_returns": {
+   "gaze_woke": true
+  },
+  "log": [],
   "raised": null
  },
  "hostbye": {
@@ -481,10 +998,10 @@
   "changed": {},
   "datagram": "hostdev pc mouse",
   "log": [
-   "hostdev from another user (1): ignored"
+   "hostdev from another user (OTHER): ignored"
   ],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "hostdev pc, arity": {
   "calls": [],
@@ -622,7 +1139,7 @@
   "datagram": "kbhello 1",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "kbhello restarted": {
   "calls": [
@@ -781,7 +1298,7 @@
   "datagram": "kbpanel hide",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "kbpanel show": {
   "calls": [
@@ -883,7 +1400,7 @@
   "datagram": "kbpoke left hover",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "kbpoke press xyz": {
   "calls": [
@@ -934,7 +1451,7 @@
   "kb_addr": "\u0000ft_control_test_client",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "kbtext, arity": {
   "calls": [
@@ -953,6 +1470,53 @@
   "kb_addr": "\u0000ft_control_test_client",
   "log": [],
   "raised": null
+ },
+ "kbturn begin": {
+  "calls": [
+   [
+    "kb_tell",
+    [
+     100.0,
+     "kb turn begin"
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "kbturn begin",
+  "log": [],
+  "raised": null
+ },
+ "kbturn move": {
+  "calls": [
+   [
+    "kb_tell",
+    [
+     100.0,
+     "kb turn move 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5"
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "kbturn move 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5",
+  "log": [],
+  "raised": null
+ },
+ "kbturn move, short": {
+  "calls": [],
+  "changed": {},
+  "datagram": "kbturn move 1 2 3",
+  "log": [],
+  "raised": null
+ },
+ "kbturn, other user": {
+  "calls": [],
+  "changed": {},
+  "datagram": "kbturn begin",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
  },
  "keyboard": {
   "calls": [
@@ -1020,7 +1584,7 @@
   "datagram": "keyboard desktop 1 0",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "keyboard desktop 1 0, paused": {
   "calls": [
@@ -1081,7 +1645,7 @@
   "datagram": "keyboard desktop 1 1",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "keyboard desktop 1 1, paused": {
   "calls": [
@@ -1116,7 +1680,7 @@
   "datagram": "keyboard desktop",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "keyboard desktop, paused": {
   "calls": [
@@ -1155,7 +1719,7 @@
   "datagram": "keyboard steam 0",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "keyboard steam 0, paused": {
   "calls": [
@@ -1179,7 +1743,7 @@
   "datagram": "keyboard",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "keyboard, paused": {
   "calls": [
@@ -1195,6 +1759,430 @@
   "datagram": "keyboard",
   "log": [],
   "paused": true,
+  "raised": null
+ },
+ "palm an unknown action there": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not on the palm menu 'no_such_action'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm no_such_action",
+  "log": [
+   "palm: 'no_such_action' isn't on the palm menu"
+  ],
+  "raised": null
+ },
+ "palm desktop_start (the card's own)": {
+  "addr": "",
+  "calls": [
+   [
+    "Popen",
+    [
+     "REPO/desktops.sh",
+     "start"
+    ]
+   ],
+   [
+    "reply",
+    [
+     "",
+     {
+      "action": "desktop_start",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm desktop_start",
+  "log": [
+   "desktop_start"
+  ],
+  "raised": null
+ },
+ "palm desktop_start, other user": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "another user's",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm desktop_start",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "palm desktop_start, paused": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "paused",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm desktop_start",
+  "log": [],
+  "paused": true,
+  "raised": null
+ },
+ "palm dictate (not there)": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not on the palm menu 'dictate'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm dictate",
+  "log": [
+   "palm: 'dictate' isn't on the palm menu"
+  ],
+  "raised": null
+ },
+ "palm dock_all (hidden there)": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not on the palm menu 'dock_all'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm dock_all",
+  "log": [
+   "palm: 'dock_all' isn't on the palm menu"
+  ],
+  "raised": null
+ },
+ "palm gaze_quickcal": {
+  "addr": "",
+  "calls": [
+   [
+    "screens_sock.sendto",
+    [
+     "quickcal",
+     "\u0000ft_control_test_gazed"
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "",
+     {
+      "action": "gaze_quickcal",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm gaze_quickcal",
+  "log": [
+   "gaze_quickcal"
+  ],
+  "raised": null
+ },
+ "palm gaze_quickcal, no pointer": {
+  "addr": "",
+  "calls": [
+   [
+    "screens_sock.sendto",
+    [
+     "quickcal",
+     "\u0000ft_control_test_gazed"
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "",
+     {
+      "action": "gaze_quickcal",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm gaze_quickcal",
+  "log": [
+   "gaze_quickcal"
+  ],
+  "no_pointer": true,
+  "raised": null
+ },
+ "palm gaze_quickcal, paused": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "paused",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm gaze_quickcal",
+  "log": [],
+  "paused": true,
+  "raised": null
+ },
+ "palm profile: with a space": {
+  "calls": [
+   [
+    "Popen",
+    [
+     "REPO/layout/ft-layout",
+     "use",
+     "Work desk"
+    ]
+   ],
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "profile:Work desk",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm profile:Work desk",
+  "log": [
+   "profile:Work desk"
+  ],
+  "raised": null
+ },
+ "palm run: not there": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "not on the palm menu 'run:other'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm run:other",
+  "log": [
+   "palm: 'run:other' isn't on the palm menu"
+  ],
+  "raised": null
+ },
+ "palm run:my-cmd": {
+  "addr": "",
+  "calls": [
+   [
+    "run_named",
+    "my-cmd"
+   ],
+   [
+    "reply",
+    [
+     "",
+     {
+      "action": "run:my-cmd",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm run:my-cmd",
+  "log": [
+   "my-cmd: started"
+  ],
+  "raised": null
+ },
+ "palm run:my-cmd, other user": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "another user's",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm run:my-cmd",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "palm run:my-cmd, paused": {
+  "calls": [
+   [
+    "run_named",
+    "my-cmd"
+   ],
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "run:my-cmd",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm run:my-cmd",
+  "log": [
+   "my-cmd: started"
+  ],
+  "paused": true,
+  "raised": null
+ },
+ "palm screens_toggle": {
+  "addr": "",
+  "calls": [
+   [
+    "screens_sock.sendto",
+    [
+     "toggle",
+     "\u0000ft_control_test_screens"
+    ],
+    {}
+   ],
+   [
+    "reply",
+    [
+     "",
+     {
+      "action": "screens_toggle",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm screens_toggle",
+  "log": [
+   "screens_toggle"
+  ],
+  "raised": null
+ },
+ "palm screens_toggle, other user": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "another user's",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm screens_toggle",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "palm screens_toggle, paused": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "paused",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm screens_toggle",
+  "log": [],
+  "paused": true,
+  "raised": null
+ },
+ "palm, arity": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'palm'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm",
+  "log": [],
   "raised": null
  },
  "pause ?": {
@@ -1361,10 +2349,10 @@
   "changed": {},
   "datagram": "pause enforce",
   "log": [
-   "pause enforce from another user (1): ignored"
+   "pause enforce from another user (OTHER): ignored"
   ],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "pause off gesture": {
   "calls": [
@@ -1497,7 +2485,7 @@
   "datagram": "pause on",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "pause toggle": {
   "calls": [
@@ -1637,6 +2625,30 @@
   "no_pointer": true,
   "raised": null
  },
+ "remoteclick": {
+  "calls": [
+   [
+    "text_field",
+    [
+     true,
+     "click on a remote display"
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "remoteclick",
+  "log": [],
+  "raised": null
+ },
+ "remoteclick, other user": {
+  "calls": [],
+  "changed": {},
+  "datagram": "remoteclick",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
  "textfield 0": {
   "calls": [
    [
@@ -1733,7 +2745,7 @@
   "datagram": "textfield 1",
   "log": [],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "textfield bad": {
   "calls": [
@@ -1773,6 +2785,58 @@
   "log": [],
   "raised": null
  },
+ "tilefocus 0": {
+  "calls": [],
+  "changed": {},
+  "datagram": "tilefocus 0",
+  "log": [],
+  "raised": null
+ },
+ "tilefocus 1": {
+  "calls": [],
+  "changed": {
+   "tile_focus_until": 105.0
+  },
+  "datagram": "tilefocus 1",
+  "log": [],
+  "raised": null
+ },
+ "tilefocus 1, other user": {
+  "calls": [],
+  "changed": {},
+  "datagram": "tilefocus 1",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "tilefocus 2": {
+  "calls": [],
+  "changed": {
+   "tile_focus_until": 105.0
+  },
+  "datagram": "tilefocus 2",
+  "log": [],
+  "raised": null
+ },
+ "tilefocus bad": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'tilefocus'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "tilefocus 3",
+  "log": [],
+  "raised": null
+ },
  "type": {
   "calls": [
    [
@@ -1793,10 +2857,10 @@
   "changed": {},
   "datagram": "type hi",
   "log": [
-   "type from another user (1): ignored"
+   "type from another user (OTHER): ignored"
   ],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "type, arity": {
   "calls": [
@@ -2219,6 +3283,51 @@
   "log": [],
   "raised": null
  },
+ "vrgrips": {
+  "calls": [
+   [
+    "gamepad.leave",
+    [
+     "grips",
+     100.0
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "vrgrips",
+  "log": [],
+  "raised": null
+ },
+ "vrgrips other user": {
+  "calls": [],
+  "changed": {},
+  "datagram": "vrgrips",
+  "log": [
+   "vrgrips from another user (OTHER): ignored"
+  ],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "vrgrips with more": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'vrgrips'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "vrgrips 1",
+  "log": [],
+  "raised": null
+ },
  "vrhello": {
   "calls": [
    [
@@ -2335,10 +3444,10 @@
   "changed": {},
   "datagram": "vrpad 1 0 0 0 0 0 0",
   "log": [
-   "vrpad from another user (1): ignored"
+   "vrpad from another user (OTHER): ignored"
   ],
   "raised": null,
-  "uid": 1
+  "uid": "OTHER"
  },
  "vrpad short": {
   "calls": [

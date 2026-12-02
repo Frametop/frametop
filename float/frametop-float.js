@@ -16,6 +16,7 @@ let marking = false;   // the script itself is setting keep-below (see mark)
 const settled = {};    // id -> {output, frame, fullScreen, maximized}: where a window belongs (see putBack)
 const held = {};       // id -> {w, h, until, asked}: a size asked for, for a second (see hold)
 const moved = {};      // id -> true, or "back" once put back: it moved while KWin changed the outputs
+const late = {};       // id -> true: its size (or place) on a spare came in, to take next turn (see asItWas)
 let layout = "", layoutOutputs = {}, layoutSince = 0;  // the outputs at the last screensChanged
 const activeAt = {};   // id -> when it was last KWin's active window (ms), for frunner's most recent
 
@@ -63,6 +64,13 @@ function isMaximized(w) {
     if (!w.normalWindow || !w.output) return false;
     const a = workspace.clientArea(KWin.MaximizeArea, w), g = w.frameGeometry;
     return g.x === a.x && g.y === a.y && g.width === a.width && g.height === a.height;
+}
+
+// As maximized, one way or both: a floating window's output is bigger than it both ways. (Within a pixel:
+// the area can be fractional, the window's size is whole.)
+function fills(w) {
+    const a = workspace.clientArea(KWin.MaximizeArea, w), g = w.frameGeometry;
+    return Math.abs(g.width - a.width) < 1 || Math.abs(g.height - a.height) < 1;
 }
 
 function report(type, w) {
@@ -147,13 +155,16 @@ function hold(w, width, height) {
     holdTimer.interval = 1100;
     holdTimer.start();
 }
-// A size change while a size is held: true when it isn't that size (the script asked again).
 // (ft-floatd's sizes can be fractional, the window's are whole: within a pixel is the same.)
+function sized(w, width, height) {
+    const g = w.frameGeometry;
+    return Math.abs(g.width - width) < 1 && Math.abs(g.height - height) < 1;
+}
+// A size change while a size is held: true when it isn't that size (the script asked again).
 function holding(w) {
     const id = String(w.internalId), h = held[id], s = settled[id];
     if (!h) return false;
-    const g = w.frameGeometry;
-    if (!s || h.until < Date.now() || w.move || w.resize || (Math.abs(g.width - h.w) < 1 && Math.abs(g.height - h.h) < 1)) {
+    if (!s || h.until < Date.now() || w.move || w.resize || sized(w, h.w, h.h)) {
         delete held[id];
         return false;
     }
@@ -161,6 +172,44 @@ function holding(w) {
     h.asked = true;
     return true;
 }
+
+// A floating window stays an ordinary window, whatever KWin's snap keys (Meta+arrow), its tiles and
+// maximizing make of it: its output is its size plus a margin, so half of it (or all of it) is no size to
+// take, and the next press would halve it (or grow it) again. Its size comes in before KWin says it's
+// maximized, and in KWin 6.2 before it's in a tile, so a size on a spare is taken a turn of KWin's event
+// loop later (lateTimer), and when one of these came with it, it's asked for as it was instead.
+function asItWas(w) {
+    const id = String(w.internalId), s = settled[id];
+    if (!s || !w.output || s.output !== w.output.name || s.fullScreen) return;
+    if (!sized(w, s.frame.w, s.frame.h)) delete late[id];  // (at its size already: ft-floatd may wait for it)
+    hold(w, s.frame.w, s.frame.h);
+    w.frameGeometry = {x: s.frame.x, y: s.frame.y, width: s.frame.w, height: s.frame.h};
+}
+// True when it was in a tile.
+function untile(w) {
+    if (!isSpare(w.output) || !w.normalWindow || !w.tile) return false;
+    w.tile = null;
+    asItWas(w);
+    return true;
+}
+const lateTimer = new QTimer();
+lateTimer.singleShot = true;
+lateTimer.interval = 0;
+lateTimer.timeout.connect(() => {
+    Object.keys(late).forEach(id => {
+        delete late[id];
+        const w = byId(id), s = settled[id];
+        if (!w || w.deleted) return;
+        if (changingOutputs()) {
+            moved[id] = true;
+            return;
+        }
+        if (s && s.fullScreen !== w.fullScreen) delete held[id];  // (full screen's size, or the one after it)
+        if (untile(w) ? !(s && sized(w, s.frame.w, s.frame.h)) : holding(w)) return;
+        settle(w);
+        if (isSpare(w.output)) report("geometry", w);
+    });
+});
 
 // Runs while KWin's output change still counts as going on (nothing reported), so the steps on
 // the way don't reach ft-floatd: told only where the window ends up (see reportMoved).
@@ -172,7 +221,10 @@ function putBack(w, screensChanged) {
     // floating window that flipped forever, its output changing size with it. Ask for the
     // state it had: KWin's request hasn't reached the app yet, so it never sees it.
     w.fullScreen = s.fullScreen;
-    if (o && isSpare(o) && !s.fullScreen) w.setMaximize(false, false);
+    if (o && isSpare(o) && !s.fullScreen) {
+        w.setMaximize(false, false);
+        if (w.tile) w.tile = null;
+    }
     // Not where KWin had to move it: its output went, a screen changed, or it's full screen or
     // maximized (KWin fits those to their output).
     const back = o && !s.fullScreen && !w.fullScreen && !w.move && !w.resize && !s.maximized
@@ -208,6 +260,10 @@ workspace.screensChanged.connect(() => {
         if (before[name] !== now[name] && !(m && parseInt(m[1]) >= screens)) screensChanged = true;
     });
     const all = workspace.windowList();
+    all.forEach(w => {  // (a size the app took just before it all: not one to undo)
+        const id = String(w.internalId);
+        if (late[id] && !moved[id] && !held[id] && !w.tile) settle(w);
+    });
     all.forEach(w => putBack(w, screensChanged));
     takeLayout();
     all.forEach(reportMoved);
@@ -224,9 +280,12 @@ function watch(w) {
             moved[id] = true;
             return;
         }
-        if (holding(w)) return;
-        settle(w);
-        if (onSpare()) report("geometry", w);
+        if (onSpare()) {
+            late[id] = true;
+            lateTimer.start();
+        } else if (!holding(w)) {
+            settle(w);
+        }
     });
     w.outputChanged.connect(() => {
         if (changingOutputs()) {
@@ -255,13 +314,18 @@ function watch(w) {
             return;
         }
         if (settled[id]) settled[id].fullScreen = w.fullScreen;
+        delete held[id];  // (a size asked for before it)
         if (onSpare()) report("fullscreen", w);
     });
     w.minimizedChanged.connect(() => { if (onSpare()) report("minimized", w); });
     w.maximizedChanged.connect(() => {
-        // A floating window stays an ordinary window: its output is its size plus a margin.
-        if (onSpare() && w.normalWindow && !w.fullScreen) w.setMaximize(false, false);
+        if (!onSpare() || !w.normalWindow || w.fullScreen) return;
+        w.setMaximize(false, false);
+        // (not on its way back: that size is the app's answer. KWin 6.2 doesn't say which it is.)
+        const maximized = w.maximizeMode === undefined ? fills(w) : w.maximizeMode !== 0;
+        if (maximized && !changingOutputs()) asItWas(w);
     });
+    if (w.tileChanged) w.tileChanged.connect(() => { if (!changingOutputs()) untile(w); });
 }
 
 workspace.windowAdded.connect(w => {
@@ -275,6 +339,7 @@ workspace.windowRemoved.connect(w => {
     delete watched[id];
     delete settled[id];
     delete held[id];
+    delete late[id];
     delete moved[id];
     delete activeAt[id];
 });
@@ -365,6 +430,7 @@ function run(c) {
             if (!o) break;
             if (w.fullScreen && !c.keepFullScreen) w.fullScreen = false;
             w.setMaximize(false, false);
+            if (w.tile) w.tile = null;  // (half a screen: not half of its own output)
             expect(w, o.name, c, w.fullScreen && !!c.keepFullScreen);
             workspace.sendClientToScreen(w, o);
             w.frameGeometry = {x: c.x, y: c.y, width: c.w, height: c.h};

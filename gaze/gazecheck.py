@@ -7,7 +7,7 @@ directions: look at each one.
           EYE_LOST). SteamVR's "HMD on" can't say: it repeats every minute or so, and it can
           stay on for hours with nobody in the headset. It also opens when our own tracker asks
           for a click (its "reseat": the headset may sit differently on your face now), at most
-          once every QUICK_COOLDOWN, and on "quickcal" (Frametop Input Settings, or a mouse
+          once every QUICK_COOLDOWN, and on "quickcal" (Frametop Settings, or a mouse
           button or key combination mapped to Gaze quick check), and when a click's correction
           was past POINTER_GAZE_NUDGE_MAX (55 degrees; the helper's "recheck"): the tracker is
           far off. Ignored, it closes after QUICK_TIMEOUT and changes nothing. The headset going
@@ -18,8 +18,10 @@ directions: look at each one.
           wider than quick's, to hold them (PANEL_DEG).
   full    the calibration, as the gaze probe's: three rounds, dark, medium and bright (pupil
           size, and the tracker's error with it, changes with brightness), each the middle and
-          a ring of six (SteamVR's tracker) or eight (ours, whose fit goes wrong past its dots)
-          RING degrees out, half that in the middle round, turned 20 degrees a round. It opens
+          a ring of six (SteamVR's tracker, RING degrees out) or eight (ours, whose fit goes wrong
+          past its dots: OWN_RING, an oval 30 degrees out across and 18 up and down, near where the
+          panel ends, since that's where its clicks miss most), half that in the middle round,
+          turned 20 degrees a round. It opens
           whenever gaze mode is on without a calibration for the tracker in use and someone's
           in the headset, and on "calibrate". One that closes unfinished (ignored, too few
           dots) opens again only once the headset comes off and on, or gaze mode off and on.
@@ -28,7 +30,7 @@ directions: look at each one.
           calibration turns gaze mode off (POINTER_GAZE=0); turning it on again reopens it.
           Why gaze mode can't work yet goes in the status ("problem"), for Input Settings.
 
-  fit     the headset fit check (on "fitcheck", Check headset fit on the Gaze page): live, a
+  fit     the headset fit check (on "fitcheck", Check headset fit on the Eye tracking page): live, a
           card per eye (tracked or lost, the tracker's signal, how much of the last 10 s it was
           seen) and hints, from the gaze probe's Headset fit (gaze/fitcheck.py), while you
           adjust the headset. A left click, Enter, a pinch or Meta+J runs its guided check (dots, then looks
@@ -42,7 +44,7 @@ directions: look at each one.
 
 The fit watch (GAZE_FIT_WATCH=1 in frametop.conf, off by default until it's been tried; read
 again when the file changes) adds two things, with our tracker installed, its reference
-(gaze/fit-reference.json) and a saved fit:
+(gaze/fit-reference.json) and a saved fit (a full calibration of our tracker saves one):
   put-on  the quick check that opens when the headset goes on first reads the fit coach while
           you look at its dot, against your saved fit, and holds the dot meanwhile (at most
           PUTON_READ). If the headset sits more than fitcoach.MOVED_DEG from it, or the IPD
@@ -50,11 +52,21 @@ again when the file changes) adds two things, with our tracker installed, its re
           until it's back; then the dot is taken as usual. A left click, Enter, a pinch or Meta+J takes it as
           it sits, and after PUTON_TIMEOUT it's taken anyway. So the click teaches our tracker
           the headset where you meant it to be, not where it landed.
-  slip    while gaze mode is on with our tracker, ft-eyes' glint jump (the headset slipped
-          since the last click; "jump_px" in its status) past fitcoach.MOVED_DEG for SLIP_HOLD
-          shows a small note low in view for NOTE_SECONDS (the panel's "note" strip: "Your
-          headset slipped" and which way to push it), at most once every NOTE_COOLDOWN, and
-          never over a check. It goes sooner once the slip is gone.
+          With our tracker in use there's no quick check when the headset goes on (or when
+          ft-eyes reseats): its slip filter and your clicks keep the gaze right as it sits. The
+          put-on pill (gaze/putonpill.py) reads the same fit coach instead, while you look
+          straight ahead, and says which way to move the headset until it's back, or "Looks
+          good". GAZE_PUTON_QUICK=1 in frametop.conf brings the quick check back.
+  pill    while gaze mode is on with our tracker and no check runs, a small pill low in view
+          (the panel's "pill"; gaze/fitpill.py decides what it says) says which way to nudge
+          the headset once it has sat more than fitpill.SHOW_DEG off the seating our tracker was
+          calibrated at for fitpill.SHOW_HOLD, follows you as you move it, then says "Looks
+          good" and goes. It reads ft-eyes' slip filter (each eye's "slip_deg" in its status,
+          gaze/tracker/slipfilter.py), the one estimate the tracker corrects its gaze by, once
+          that's sure to PILL_SD (PILL_FOLLOW_SD while it shows); ft-gazed's steady SteamVR
+          looks and the glints keep it current (steamlook.py).
+          While the pill is open, ft-eyes hears the headset is being moved ("adjusting"), and is
+          asked for its status every PILL_EVERY.
 
 A check asked for while the gaze service idles (quickcal, calibrate, fitcheck) wakes it and
 waits until the tracker sends, at most ft-gazed's WAKE_SETTLE; then it opens, or logs why not.
@@ -128,6 +140,9 @@ from collections import deque
 from pathlib import Path
 
 import fitcoach
+import fitpill
+import oneeye
+import putonpill
 from fitcheck import MIN_REGION, FitCheck, wrap
 from gazecal import DEFAULT_MODEL, EYE_LOST, FUSION, STATE, Fusion, save_calibration, steady_samples
 
@@ -168,6 +183,8 @@ FIVE_LIMIT = 2.0
 FIVE_COUNT = 3
 DONE_PAUSE = 0.35      # seconds the filled dot shows before the next
 RING = 20.0
+OWN_RING = (30.0, 18.0)   # yaw, pitch: our tracker's ring (was 20 x 18 until 2026-11-22: clicks
+                          # past 30 degrees missed by 4.7 median, its fit guessing out there)
 ROUND_BG = (0.03, 0.33, 0.8)
 ROUND_NAMES = ("dark", "medium", "bright")
 RING_SCALE = (1.0, 0.5, 1.0)
@@ -182,9 +199,12 @@ PUTON_REASON = "the headset went on"
 PUTON_READ = 4.0       # seconds the put-on check holds the dot for a straight-ahead reading
 PUTON_TIMEOUT = 30.0   # seconds it says what to move before the dot is taken as it sits
 PUTON_GONE = 5.0       # seconds without eyes that close it meanwhile (adjusting loses them)
-SLIP_HOLD = 2.0        # seconds a slip lasts before its note
-NOTE_SECONDS = 8.0
-NOTE_COOLDOWN = 120.0
+PILL_EVERY = 0.4       # seconds between the fit pill's readings (ft-eyes' status)
+PILL_SD = 2.5          # degrees: an eye's slip counts for the pill once its filter is this sure
+PILL_FOLLOW_SD = 4.5   # ...and while it shows: the lease's fast slip keeps slip_sd near 2.5-3, and
+                       # up to 4 on glints alone (no SteamVR looks: the pill sits past RAW_DEG);
+                       # with no readings at all it climbs past this within seconds
+PILL_ADJUST = 2.0      # seconds of "adjusting" told ft-eyes at a time while the pill is open
 
 
 def log(msg):
@@ -201,10 +221,11 @@ def check_dots(kind, own):
     n = 8 if own else 6
     for rnd in range(3):
         out.append((0.0, 0.0, rnd))
-        r = RING * RING_SCALE[rnd]
+        rx, ry = OWN_RING if own else (RING, RING)
+        rx, ry = rx * RING_SCALE[rnd], ry * RING_SCALE[rnd]
         for i in range(n):
             a = math.radians(-90 + rnd * 20 + i * 360 / n)  # as the probe: x right, y down
-            x, y = r * math.cos(a), r * math.sin(a) * (0.9 if own else 1.0)
+            x, y = rx * math.cos(a), ry * math.sin(a)
             out.append((-x, -y, rnd))
     return out
 
@@ -317,6 +338,17 @@ def show_screens(mode, gen):
     return ask(SCREENS, "show", 0.5) or "no reply"
 
 
+def pill_terms(own, sd=PILL_SD):
+    """The fit pill's reading from ft-eyes' status: {"up", "left"} degrees (fitcoach.assess's
+    terms), the headset's slip (each eye's own part left out: slipfilter.py) once its filter
+    is sure to `sd`; None till then (just put on, before a steady look or a click: "Look
+    straight ahead")."""
+    h = own.get("headset") or {}
+    if not h.get("slip_deg") or h.get("slip_sd") is None or h["slip_sd"] > sd:
+        return None
+    return {"up": h["slip_deg"][1], "left": h["slip_deg"][0]}
+
+
 class Checks:
     def __init__(self, svc, sel):
         self.svc = svc
@@ -348,10 +380,9 @@ class Checks:
         self.last_progress = 0.0
         self.asking = None       # (socket, deadline, done): a command to ft-eyes waiting for its reply
         self.watch = (None, False)  # (frametop.conf's mtime, GAZE_FIT_WATCH on)
-        self.slip_ref = None     # the fit coach's reference, for the slip note (loaded once)
-        self.slip_since = None   # a slip past MOVED_DEG since then
-        self.note_until = None   # the slip note shows until then
-        self.note_next = 0.0     # and not again before
+        self.pill = fitpill.Pill()
+        self.puton = None        # (putonpill.PutOnPill, its coach) just after the headset went on
+        self.pill_at = 0.0           # last read
         if SCREENS_HIDDEN.exists():
             # An ft-gazed before this one died during a full calibration, with the screens
             # hidden: nothing else shows them (ft-screens' hide has no lease). One that isn't
@@ -512,7 +543,8 @@ class Checks:
                 return None
             return bool((svc.own.get("calibration") or {}).get("dots"))
         if kind == "eyes":
-            return True
+            # (One-eyed mode reads the eye's own source before its calibration too: ft-gazed's kind)
+            return all(svc.models[e].samples for e in svc.sides)
         return svc.models[svc.source].samples > 0
 
     def eyes_seen(self, within=1.0):
@@ -567,6 +599,14 @@ class Checks:
         yet is None: Input Settings has its own line for our tracker."""
         if not self.gaze_on:
             return None
+        svc = self.svc
+        if oneeye.conflict(svc.one_eye, svc.one_eye_by, svc.steam_one):
+            # SteamVR's tracker reads nothing for the eye One-eyed mode goes by: not its gaze,
+            # and not the openness our tracker's blinks come from.
+            mine, theirs = oneeye.SIDES[svc.one_eye], oneeye.SIDES[svc.steam_one]
+            return (f"One-eyed mode goes by your {mine} eye, but SteamVR tracks only your {theirs} (Track "
+                    "Dominant Eye Only in SteamVR's settings). Turn that off, or set its dominant eye to "
+                    f"the {mine}")
         own = self.svc.kind == "own"
         if self.svc.mmap_unknown and (not own or self.calibrated() is False):
             # ft-gaze can't read SteamVR's tracker (EyeFile::Detect in ft-gaze.cpp): not its gaze,
@@ -596,7 +636,7 @@ class Checks:
         self.start("quick", reason)
 
     def fit_watch(self):
-        """GAZE_FIT_WATCH=1 in frametop.conf: the put-on check and the slip note (see the top)."""
+        """GAZE_FIT_WATCH=1 in frametop.conf: the put-on check and the fit pill (see the top)."""
         try:
             m = CONF.stat().st_mtime_ns
         except OSError:
@@ -645,7 +685,9 @@ class Checks:
                       "own_at": now, "run_blind": blind, "went_blind": False}
         log(f"{kind} check: {reason}" + (" (our tracker's first: no gaze yet, so each click takes the look "
                                          "up to it)" if blind else ""))
-        self.note_until = None   # the check's panel replaces the slip note
+        self.pill.close(now)   # the check's panel replaces the fit pill
+        self.end_puton("a check opened")
+        self.drop_ask()        # (a pill's reading: the check's clicks wait while one is out)
         if kind == "quick" and reason == PUTON_REASON:
             self.start_puton(now)
         if kind == "full":
@@ -672,13 +714,15 @@ class Checks:
         if time.monotonic() - self.sample_at > 2:
             return "error the headset is off or the eye tracker isn't sending"
         now = time.monotonic()
-        ignore = None if self.svc.one_eye is None else 1 - self.svc.one_eye  # the eye SteamVR ignores
+        # The eye SteamVR ignores, or One-eyed mode leaves out: its losses say nothing of the fit.
+        ignore = None if self.svc.one_eye is None else 1 - self.svc.one_eye
         self.check = {"kind": "fit", "reason": reason, "own": False, "dots": [], "i": 0, "started": now, "shown": now,
                       "run": [], "accept": False, "done_at": None, "tries": 0, "skipped": 0, "captured": 0,
-                      "points": {}, "fit": FitCheck(ignore=ignore), "drawn": {}, "drawn_at": 0.0, "step": None,
+                      "points": {}, "fit": FitCheck(ignore=ignore, one_eyed=self.svc.one_eye_by == oneeye.FRAMETOP), "drawn": {}, "drawn_at": 0.0, "step": None,
                       "coach": self.new_coach()}
         log(f"fit check: {reason}")
-        self.note_until = None
+        self.pill.close(now)
+        self.drop_ask()
         if self.check["coach"]:
             self.check["coach"]["ipd"] = self.panel_ipd()
         self.to_helper("calpanel 1")
@@ -695,11 +739,18 @@ class Checks:
         if ref is None:
             log(f"fit coach: no reference ({fitcoach.REFERENCE})")
             return None
-        return {"ref": ref, "baseline": fitcoach.load_baseline(), "reading": None, "summary": None,
+        baseline = fitcoach.load_baseline()
+        return {"ref": fitcoach.own_reference(baseline, ref), "baseline": baseline, "reading": None, "summary": None,
                 "looks": deque(), "centred": False, "logged": None, "ipd": None, "good": None}
 
+    def coach(self):
+        """The fit coach running: the check's, or the put-on pill's (None without either)."""
+        if self.check:
+            return self.check.get("coach")
+        return self.puton[1] if self.puton else None
+
     def coach_feed(self, s, now):
-        k = self.check["coach"]
+        k = self.coach()
         m1 = s["src"].get("mmap1") or {}
         if k is None or "hy" not in m1:
             return
@@ -709,7 +760,7 @@ class Checks:
 
     def coach_tick(self, now):
         """Keeps ft-eyes running and asks it for the last second of finds; judged when centred."""
-        k = self.check["coach"]
+        k = self.coach()
         if k is None:
             return
         svc = self.svc
@@ -733,7 +784,7 @@ class Checks:
                 k["summary"] = None
                 return
             k["summary"] = summary
-            if centred and self.check and self.check.get("coach") is k:
+            if centred and self.coach() is k:
                 k["reading"] = fitcoach.assess(summary, k["ref"], ipd=k["ipd"], baseline=k["baseline"],
                                                previous=k["reading"])
                 if k["reading"]["state"] == "ok":
@@ -757,7 +808,9 @@ class Checks:
     @staticmethod
     def coach_words(r):
         if r["state"] == "waiting":
-            return "waiting for both eyes."
+            # (One-eyed mode: ft-eyes' fit names only the eye it tracks)
+            eyes = list(r["eyes"].values())
+            return f"waiting for your {eyes[0]['name']} eye." if len(eyes) == 1 else "waiting for both eyes."
         hints = " ".join(h["text"] for h in r["hints"][:2])
         if r["state"] == "ok":
             words = "good." + (f" {hints}" if hints else "")
@@ -844,42 +897,107 @@ class Checks:
         if c["puton"]["lines"]:
             self.to_panel("text Look at the dot")
 
-    # --- The slip note (the fit watch: see the top) ---
+    # --- The fit pill (the fit watch: see the top) ---
 
-    def slip_watch(self, now):
+    def pill_tick(self, now):
+        """While no check runs: where the headset sits (ft-eyes' slip) and the pill (gaze/fitpill.py)."""
+        if self.asking and now >= self.asking[1]:
+            self.drop_ask()
+        if now - self.pill_at < PILL_EVERY:
+            return
+        self.pill_at = now
+        if self.puton:
+            self.puton_pill_tick(now)
+            return
         svc = self.svc
         own = svc.own if now - svc.own_at < 3 else {}
         on = (svc.kind == "own" and svc.eyes_proc is not None and own and self.gaze_on
               and self.headset is not False and not self.check and self.fit_watch())
-        hint = None
-        if on:
-            if self.slip_ref is None:
-                self.slip_ref = fitcoach.Reference.load() or False
-            jumps = {}
-            for cam, name in enumerate(fitcoach.EYES):
-                j = (own.get("eyes") or {}).get(name, {}).get("jump_px")
-                if j and any(j):
-                    jumps[cam] = j
-            hint = fitcoach.position_hint(fitcoach.slip_terms(jumps, self.slip_ref or None))
-        if hint is None:
-            self.slip_since = None
-            if self.note_until is not None and not self.check:
-                self.to_panel("hide")
-            self.note_until = None
+        if not on:
+            self.pill_send(self.pill.close(now))
             return
-        if self.note_until is not None:
-            if now >= self.note_until:
-                self.to_panel("hide")
-                self.note_until = None
+        if self.pill.shown:
+            svc.tell_own(f"adjusting {PILL_ADJUST}")   # you're moving it: the slip may change fast
+            svc.tell_own("status")                      # (read again next tick: closer than each second)
+        self.pill_send(self.pill.step(now, pill_terms(own, PILL_FOLLOW_SD if self.pill.shown else PILL_SD)))
+
+    # --- The put-on pill (the fit watch, our tracker: putonpill.py) ---
+
+    def pill_first(self):
+        """With our tracker and the fit watch, the put-on pill replaces the quick check when the
+        headset goes on (or ft-eyes reseats): the slip filter and clicks keep the gaze right as
+        it sits. GAZE_PUTON_QUICK=1 keeps the quick check."""
+        return (self.svc.kind == "own" and self.fit_watch()
+                and ft_conf.read(str(CONF)).get("GAZE_PUTON_QUICK") != "1")
+
+    def went_on(self, now):
+        if not self.pill_first():
+            self.auto_quick(PUTON_REASON)
             return
-        if self.slip_since is None:
-            self.slip_since = now
-        if now - self.slip_since >= SLIP_HOLD and now >= self.note_next:
-            self.to_panel("show note")
-            self.to_panel("title Your headset slipped")
-            self.to_panel(f"text {hint['text']}")
-            self.note_until, self.note_next = now + NOTE_SECONDS, now + NOTE_COOLDOWN
-            log(f"slip note: {hint['text']} ({hint['amount']:+.1f} deg)")
+        if self.check or not self.gaze_on or self.calibrated() is not True:
+            return
+        k = self.new_coach()
+        if k is None or not k["baseline"]:
+            log("put-on: no saved fit to compare with (a full calibration saves one); clicks set the slip")
+            return
+        k["ipd"] = self.panel_ipd()
+        self.pill_send(self.pill.close(now))
+        self.end_puton("put on again")
+        self.puton = (putonpill.PutOnPill(now), k)
+        log("put-on: the fit pill reads the fit against your saved one (GAZE_PUTON_QUICK=1 for the quick check)")
+
+    def puton_pill_tick(self, now):
+        p, k = self.puton
+        if not self.eyes_seen(PUTON_GONE) or not self.gaze_on:
+            self.end_puton("the eyes went or gaze mode went off")
+            return
+        self.coach_tick(now)
+        if p.moved:
+            self.svc.tell_own(f"adjusting {PILL_ADJUST}")   # you're moving it: the slip may change fast
+        for change in p.step(now, k["reading"] if k["centred"] and k["summary"] is not None else None):
+            self.pill_send(change)
+        if p.done:
+            self.end_puton(p.why)
+
+    def end_puton(self, why):
+        if not self.puton:
+            return
+        p = self.puton[0]
+        for change in p.close():
+            self.pill_send(change)
+        self.puton = None
+        self.drop_ask()
+        log(f"put-on pill: {p.why or why}")
+
+    def pill_send(self, change):
+        if change is None:
+            return
+        if change[0] == "hide":
+            log("fit pill: closed")
+            self.to_panel("hide")
+            return
+        if change[0] == "show":
+            self.to_panel("show pill")
+        self.to_panel(f"mark {change[2] or 'none'}")
+        self.to_panel(f"text {change[1]}")
+        log(f"fit pill: {change[1]}")
+
+    def save_seating(self):
+        """After a full calibration of our tracker: its seating as your saved fit (fitcoach)."""
+        own = self.svc.own if time.monotonic() - self.svc.own_at <= 5 else {}
+        if own.get("feature", "pupil") != "pupil":
+            log("saved fit: the calibration's seating needs the pupil finder (an eye net's dots aren't pupils)")
+            return
+        seating = fitcoach.seating_from_dots(fitcoach.read_dots(), ipd=self.panel_ipd())
+        if seating is None:
+            log("saved fit: no seating from the calibration's dots")
+            return
+        try:
+            fitcoach.save_baseline(seating)
+        except OSError as e:
+            log(f"saved fit: can't save the calibration's seating: {e}")
+            return
+        log(f"saved fit: the calibration's seating saved as your fit ({fitcoach.BASELINE})")
 
     def fit_tick(self, now):
         c = self.check
@@ -955,7 +1073,7 @@ class Checks:
             c["fit"].feed(s, self.sample_at)
             self.coach_feed(s, self.sample_at)
             return
-        if c and self.puton_holds(c):
+        if c and self.puton_holds(c) or not c and self.puton:
             self.coach_feed(s, self.sample_at)
         if not c or c["done_at"] or self.asking:
             return  # (asking: ft-eyes has this dot's look, or the fit)
@@ -979,8 +1097,10 @@ class Checks:
                 yaw, pitch, _ = c["dots"][c["i"]]
                 src = {"hy": yaw, "hp": pitch}
         else:
-            src = s["src"].get("mmap1") or {}
-            if "hy" not in src:
+            # One-eyed mode: that eye's own reading, since SteamVR's combined gaze has the other in it.
+            alone = self.svc.sides[0] if self.svc.one_eye_by == oneeye.FRAMETOP else None
+            src = s["src"].get(alone or "mmap1") or {}
+            if "hy" not in src and not alone:
                 per = [s["src"].get(n) or {} for n in ("left", "right")]
                 per = [p for p in per if "hy" in p]
                 src = {"hy": statistics.fmean(p["hy"] for p in per), "hp": statistics.fmean(p["hp"] for p in per)} if per else {}
@@ -1077,9 +1197,9 @@ class Checks:
                 if len(pts) >= 15:
                     reads[name] = (statistics.median(p[0] for p in pts), statistics.median(p[1] for p in pts))
             if one is not None:
-                # SteamVR tracks one eye (gazecal.tracked_eye): the other's reading isn't where
-                # you look, and set 2's average has it in, so mmap2 is that eye's own (as ft-gazed
-                # sends it then).
+                # One eye is tracked alone (gazecal.tracked_eye, or One-eyed mode): the other's
+                # reading isn't where you look, and set 2's average has it in, so mmap2 is that
+                # eye's own (as ft-gazed sends it then).
                 reads.pop(("left", "right")[1 - one], None)
                 reads.pop("mmap2", None)
                 if ("left", "right")[one] in reads:
@@ -1223,10 +1343,10 @@ class Checks:
             self.full_failed = main
             log(f"calibration failed: only {c['captured']} of {n} dots; the old one stays"
                 + (f". Not taken: {', '.join(f'{r} ({k})' for r, k in reasons.items())}" if reasons else ""))
-            self.to_panel(f"text Calibration failed: only {c['captured']} of {n} dots. Try again from Input Settings")
+            self.to_panel(f"text Calibration failed: only {c['captured']} of {n} dots. Try again from Frametop Settings")
             if main:
                 fit = main in c["fit_reasons"]
-                self.note(f"Most dots: {main}" + (". Check headset fit on the Gaze page" if fit else ""))
+                self.note(f"Most dots: {main}" + (". Check headset fit on the Eye tracking page" if fit else ""))
             self.to_panel("dot 0 0 off")
             c["done_at"] = time.monotonic() + (8.0 if main else 3.0)  # time to read why
             c["closing"] = True
@@ -1243,6 +1363,7 @@ class Checks:
                     own = svc.own if time.monotonic() - svc.own_at <= 5 else {}
                     svc.own = dict(own, calibration=dict(own.get("calibration") or {}, dots=c["captured"]))
                     svc.own_at = time.monotonic()
+                    self.save_seating()
                 self.close()
 
             self.to_panel("text Saving the calibration")
@@ -1293,7 +1414,9 @@ class Checks:
             r = k["reading"]
             log(f"fit coach, last reading: {r['state']} against the {r['against']}, terms "
                 + ", ".join(f"{n} {v:+.1f}" for n, v in r["terms"].items()))
-        if k and k["good"] and self.check["kind"] == "fit":
+        if k and k["good"] and self.check["kind"] == "fit" and fitcoach.from_calibration(fitcoach.load_baseline()):
+            log("fit coach: a good fit; your calibration's seating stays your saved fit")
+        elif k and k["good"] and self.check["kind"] == "fit":
             try:
                 fitcoach.save_baseline(fitcoach.make_baseline(k["good"], k["ipd"]))
                 log(f"fit coach: a good fit, saved as yours ({fitcoach.BASELINE})")
@@ -1384,8 +1507,8 @@ class Checks:
         return "error unknown command"
 
     def after_lesson(self, rec):
-        if self.after_quick is None or "refused" in rec:
-            return
+        if self.after_quick is None or "refused" in rec or rec.get("how") == "glance":
+            return   # (a glance is within the helper's 8 degrees by its gate: no sign of the check's miss)
         self.after_quick.append(rec.get("lesson_deg", 0.0))
         if len(self.after_quick) < FIVE_COUNT:
             return
@@ -1398,9 +1521,10 @@ class Checks:
 
     def tick(self):
         c = self.check
-        if not c:
-            return
         now = time.monotonic()
+        if not c:
+            self.pill_tick(now)
+            return
         if c["kind"] == "fit":
             # Not closed when the eyes go: adjusting the headset loses them.
             if now - c["started"] > FIT_TIMEOUT:
@@ -1450,6 +1574,7 @@ class Checks:
         svc = self.svc
         now = time.monotonic()
         if not self.panel_proc and now >= self.panel_restart_at:
+            self.pill.close(now)   # (a new panel shows nothing: the pill opens again from the start)
             self.start_panel()
         self.to_helper("gaze ? headset")
         if now - self.gaze_heard > 5:
@@ -1469,16 +1594,16 @@ class Checks:
                 # coming on wakes our tracker, so its eyes come back just as the calibration
                 # opens, and re-arming then opened a second one when the first ended.
                 self.full_armed = True
-            self.auto_quick("the headset went on")
+            self.went_on(now)
         if svc.kind == "own" and now - svc.own_at < 5:
             reseat = any(e.get("reseat") for e in (svc.own.get("eyes") or {}).values())
             if not reseat:
                 self.reseat_seen = False
             elif not self.reseat_seen and self.can_run():
                 self.reseat_seen = True
-                self.auto_quick("our tracker asked for a click")
+                if not self.pill_first():   # (else the put-on pill and the clicks have it)
+                    self.auto_quick("our tracker asked for a click")
         self.need_full("gaze mode is on without a calibration")
-        self.slip_watch(now)
 
     def status(self):
         c = self.check
@@ -1487,7 +1612,8 @@ class Checks:
               "problem": self.problem(),
               "panel": self.panel_proc is not None,
               "last_quick_s": round(time.monotonic() - self.last_quick) if self.last_quick else None,
-              "fit_watch": self.watch[1], "slip_note": self.note_until is not None}
+              "fit_watch": self.watch[1], "fit_pill": self.pill.said[0] if self.pill.said else None,
+              "puton_pill": self.puton[0].shown[0] if self.puton and self.puton[0].shown else None}
         if c:
             st["check"] = {"kind": c["kind"], "dot": c["i"] + 1, "dots": len(c["dots"]), "captured": c["captured"],
                            "skipped": c["skipped"], "reason": c["reason"]}

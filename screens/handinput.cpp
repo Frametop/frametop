@@ -1,7 +1,9 @@
 // Near hand input on Frametop's panels (see handinput.h).
 #include "handinput.h"
+#include "handclear.h"
 
 #include "handshape.h"
+#include "posemath.h"
 
 #include <cstdlib>
 #include <algorithm>
@@ -231,16 +233,10 @@ void LimitTurn(const Mat &from, Mat *to, double maxDeg, const double at[3], cons
 Hit Locate(const Panel &p, const double pt[3]) {
     double q[3];
     ToLocal(p.pose, pt, q);
+    double s[3];
+    posemath::OnPanel(p.curve, q, s);   // (vr.cpp's OnSurface, RayOnSurface)
     Hit h;
-    if (p.curve <= 0) {
-        h.u = q[0], h.v = q[1], h.d = q[2];
-    } else {
-        // the cylinder's axis at (0, *, r), the viewer inside (vr.cpp's OnSurface, RayOnSurface)
-        const double r = p.curve;
-        h.d = r - std::hypot(q[0], q[2] - r);
-        h.u = r * std::atan2(q[0], r - q[2]);
-        h.v = q[1];
-    }
+    h.u = s[0], h.v = s[1], h.d = s[2];
     return h;
 }
 
@@ -281,20 +277,14 @@ bool ToBuffer(const Panel &p, double u, double v, double *x, double *y) {
     return true;
 }
 
-Control ControlAt(const Panel &p, double u, double v, double margin, double buttonMin) {
+Control ControlAt(const Panel &p, double u, double v, double margin) {
     Control best = Control::None;
     double key = 1e9;
-    bool bestRound = false;
     for (const Spot &s : p.controls) {
-        // the round ones (not the bar or the corner tab) grown for a fingertip or a pinch
-        const bool round = s.kind != Control::Bar && s.kind != Control::Tab;
-        const double hw = round ? std::max(s.hw, buttonMin) : s.hw, hh = round ? std::max(s.hh, buttonMin) : s.hh;
         const double du = std::fabs(u - s.u), dv = std::fabs(v - s.v);
-        if (du > hw + margin || dv > hh + margin) continue;
-        // the nearest by its own rectangle: a tap 3 mm past the bar's end and 1 mm short of the curve
-        // button is the button's
-        const double d = std::hypot(std::max(0.0, du - s.hw), std::max(0.0, dv - s.hh));
-        if (d < key - 1e-9 || (d < key + 1e-9 && round && !bestRound)) key = d, best = s.kind, bestRound = round;
+        if (du > s.hw + margin || dv > s.hh + margin) continue;
+        const double d = std::hypot(std::max(0.0, du - s.hw), std::max(0.0, dv - s.hh));   // (by its own rectangle)
+        if (d < key - 1e-9) key = d, best = s.kind;
     }
     return best;
 }
@@ -302,13 +292,7 @@ Control ControlAt(const Panel &p, double u, double v, double margin, double butt
 const char *ControlName(Control c) {
     switch (c) {
         case Control::Bar: return "the bar";
-        case Control::Curve: return "the curve button";
-        case Control::Roll: return "the roll button";
         case Control::Tab: return "the resize tab";
-        case Control::Dock: return "the dock button";
-        case Control::Close: return "the close button";
-        case Control::Reset: return "the reset button";
-        case Control::Pin: return "the pin button";
         default: return "nothing";
     }
 }
@@ -334,16 +318,21 @@ Zone GrabZone(const Panel &p, const Hit &h, const Params &k, int *sx, int *sy, d
     const double W = p.width / 2, H = p.height / 2, depth = std::fabs(h.d) - k.bandDepth;
     struct Cand { Zone z; double e; int sx, sy; };
     std::vector<Cand> c;   // in priority order
+    // (a panel whose size is locked has no resize zones: its corners are its border's, which moves it)
     for (const Spot &s : p.controls)   // (the resize handle: at whichever corner vr.cpp has it now)
-        if (s.kind == Control::Tab)
+        if (s.kind == Control::Tab && !p.fixed)
             c.push_back({Zone::Tab, std::max(std::hypot(h.u - s.u, h.v - s.v) - k.cornerReach, depth), s.u >= 0 ? 1 : -1, s.v >= 0 ? 1 : -1});
     for (int cx : {1, -1})
         for (int cy : {-1, 1}) {
+            if (p.fixed) continue;
             c.push_back({Zone::Corner, std::max(std::hypot(h.u - cx * W, h.v - cy * H) - k.cornerReach, depth), cx, cy});
         }
     for (const Spot &s : p.controls)
         if (s.kind == Control::Bar) {
-            const double du = std::max(0.0, std::fabs(h.u - s.u) - s.hw), dv = h.v - s.v;
+            // along its length, the bar's own half; across, from its line (a bar down a side stands on end)
+            const bool upright = s.hh > s.hw;
+            const double du = std::max(0.0, std::fabs(h.u - s.u) - (upright ? 0 : s.hw));
+            const double dv = std::max(0.0, std::fabs(h.v - s.v) - (upright ? s.hh : 0));
             c.push_back({Zone::Bar, std::max(std::hypot(du, dv) - k.barReach, depth), 0, 0});
         }
     if (p.floating && p.titleH > 0 && p.cropH > 0) {
@@ -896,6 +885,12 @@ void HandInput::Near(int s, const Input &in, const std::vector<Panel> &panels, c
             if (k < key) key = k, best = P.index;
         }
     }
+    // (the index tip off that one's content and on a close neighbour's, in the touch zone: a tap there is the
+    // neighbour's, though the palm or the knuckles were nearer the first. Two panels level and a gap apart)
+    if (best >= 0 && best != joinPanel)
+        if (const Panel *bp = Find(panels, best))
+            if (const Panel *q = ContentUnder(panels, *bp, h->p[8], p_.nearBack, sd.resting ? std::min(p_.nearFront, p_.restFront) : p_.nearFront))
+                best = q->index;
     if (best >= 0) {
         if (sd.state == State::Idle || (sd.state == State::Hover && sd.panel != best)) {
             EndAttempt(s);
@@ -997,8 +992,9 @@ void HandInput::Poke(int s, const Input &in, const std::vector<Panel> &panels, c
     for (int f : {9, 13, 17}) straightest = std::max(straightest, FingerExtension(*h, f));
     const bool nearest = t.d + p_.nearest <= others || ext - straightest >= p_.pointing;
     double x = 0, y = 0;
-    bool over = ToBuffer(*P, t.u, t.v, &x, &y);
-    const Control ctl = over ? Control::None : ControlAt(*P, t.u, t.v, 0.01, p_.buttonReach);
+    // a control before the content under it: the bar row can sit inside the panel's edge (barside.h's In)
+    const Control ctl = ControlAt(*P, t.u, t.v, 0.01);
+    bool over = ctl == Control::None && ToBuffer(*P, t.u, t.v, &x, &y);
     // just past the content's edge (not on a control): at the edge
     const bool edge = !over && ctl == Control::None && FromBorder(*P, t.u, t.v) <= p_.edgeSlack &&
                       ToBuffer(*P, std::clamp(t.u, -P->width / 2, P->width / 2), std::clamp(t.v, -P->height / 2, P->height / 2), &x, &y);
@@ -1129,7 +1125,7 @@ void HandInput::Poke(int s, const Input &in, const std::vector<Panel> &panels, c
     // off the content and its buttons (a hand reaching for the bar or a corner): counted, logged
     // once, no poke
     Side::Attempt &a = sd.attempt;
-    const bool button = PressableButton(ctl);
+    const bool button = PokeButton(ctl);
     if (crossed && !a.on && !over && !button) {
         if (sd.below == 1) {
             ++stats.offContent;
@@ -1384,12 +1380,11 @@ void HandInput::BarPinch(int s, const Input &in, const std::vector<Panel> &panel
         const Hit b = Locate(P, h->contact);
         int x, y;
         double e;
-        if (GrabZone(P, b, kz, &x, &y, &e) == Zone::Bar && e <= 0 && std::fabs(b.d) < key) key = std::fabs(b.d), bestP = &P, sx = x, sy = y;
+        // (not where the bar lies over another panel: that one's, handclear.h)
+        if (GrabZone(P, b, kz, &x, &y, &e) == Zone::Bar && e <= 0 && std::fabs(b.d) < key && !OthersGround(panels, P, h->contact, kz.bandDepth))
+            key = std::fabs(b.d), bestP = &P, sx = x, sy = y;
     }
     if (!bestP) return;
-    // at a round button on the bar (the curve, roll...): left to ft-hands' pinch, which presses it
-    const Hit b = Locate(*bestP, h->contact);
-    if (p_.pinchButtons && PressableButton(ControlAt(*bestP, b.u, b.v, 0.005, p_.buttonReach))) return;
     sd.barArmed = false;
     StartGrab(s, in, *bestP, Zone::Bar, sx, sy, h, h->pinchPoint, false);
     if (sd.state != State::Grab) return;
@@ -1660,8 +1655,6 @@ void HandInput::PinchBegin(int s, const Input &in, const std::vector<Panel> &pan
     const Hand *h = HandFor(s, in.hands->seen(), g.handId ? g.handId : sd.handId);
     // where the fingers meet (the gestures file's point is the knuckles, 5-8 cm behind)
     const float *c = h ? h->contact : g.beginPoint;
-    // a round button there (the curve, reset, dock, close): pressed
-    if (h && PinchButton(s, in, panels, *h)) return;
     // the card pinch: the thumb and index tips were either side of a panel's plane at its border, and
     // the middle finger is with the index (or all four bunched): a plain pinch there is a border move,
     // a card if the middle joins it soon (cardCandidate)
@@ -1671,8 +1664,9 @@ void HandInput::PinchBegin(int s, const Input &in, const std::vector<Panel> &pan
         for (const Panel &P : panels) {
             if (P.held || P.foreign) continue;
             const Hit b = Locate(P, c);
+            // (not out past its edge on another panel's ground: that's that panel's, as below)
             if (std::fabs(b.d) <= p_.bandDepth && std::fabs(FromBorder(P, b.u, b.v)) <= p_.cardBand + 0.01 &&
-                Straddled(s, P, h->captureNs) && std::fabs(b.d) < key)
+                Straddled(s, P, h->captureNs) && std::fabs(b.d) < key && !OthersGround(panels, P, c, p_.bandDepth + p_.pinchSlack))
                 key = std::fabs(b.d), straddled = &P;
         }
         const char *how = nullptr;
@@ -1697,7 +1691,8 @@ void HandInput::PinchBegin(int s, const Input &in, const std::vector<Panel> &pan
         int x, y;
         double e;
         const Zone z = GrabZone(P, b, kz, &x, &y, &e);
-        if (e <= 0 && std::fabs(b.d) < key) key = std::fabs(b.d), bestP = &P, zone = z, sx = x, sy = y;
+        // (out past its edge on another panel's ground, it's that panel's: its content, or its half of the gap; handclear.h)
+        if (e <= 0 && std::fabs(b.d) < key && !OthersGround(panels, P, c, kz.bandDepth)) key = std::fabs(b.d), bestP = &P, zone = z, sx = x, sy = y;
     }
     if (bestP) {
         StartGrab(s, in, *bestP, zone, sx, sy, h, g.point, false);
@@ -1727,43 +1722,19 @@ void HandInput::PinchBegin(int s, const Input &in, const std::vector<Panel> &pan
     PinchClick(s, in, panels, c);
 }
 
-bool HandInput::PinchButton(int s, const Input &in, const std::vector<Panel> &panels, const Hand &h) {
-    Side &sd = side_[s];
-    if (!p_.pinchButtons) return false;
-    const Panel *best = nullptr;
-    Control ctl = Control::None;
-    double key = 1e9;
-    for (const Panel &P : panels) {
-        if (P.held) continue;
-        const Hit b = Locate(P, h.contact);
-        double x, y;
-        if (std::fabs(b.d) > p_.bandDepth + p_.pinchSlack || ToBuffer(P, b.u, b.v, &x, &y)) continue;
-        const Control c = ControlAt(P, b.u, b.v, 0.005, p_.buttonReach);
-        if (PressableButton(c) && std::fabs(b.d) < key) key = std::fabs(b.d), best = &P, ctl = c;
-    }
-    if (!best) return false;
-    EndAttempt(s);
-    sd.state = State::Press, sd.byPinch = true, sd.control = ctl, sd.panel = best->index, sd.dragging = false, sd.upFrames = 0;
-    sd.pressedNs = in.nowNs;
-    Event e;
-    e.type = Event::Control, e.side = s, e.panel = best->index, e.control = ctl;
-    events_.push_back(e);
-    ++stats.controls, ++stats.buttonPinches;
-    const Hit b = Locate(*best, h.contact);
-    Did("pinch", "done", s, best->index + 1, "%s pinch pressed %s of screen %d (%+.1f, %+.1f cm from its centre, %+.1f cm)", SideName(s), ControlName(ctl),
-        best->index + 1, b.u * 100, b.v * 100, b.d * 100);
-    return true;
-}
-
 void HandInput::PinchClick(int s, const Input &in, const std::vector<Panel> &panels, const float c[3]) {
     Side &sd = side_[s];
     const handcut::Gesture &g = in.hands->pinch(s);
     const Hand *h = HandFor(s, in.hands->seen(), g.handId ? g.handId : sd.handId);
     const Panel *P = Find(panels, sd.panel);
     if (!P) return;
+    // (out past its edge, on another panel's content: that one's click, from where the fingers are; the
+    // hand moves to it only with the press, below)
+    const Panel *other = ContentUnder(panels, *P, c, p_.nearBack, p_.nearFront);
+    if (other) P = other;
     const Hit t = Locate(*P, c);
     double u = t.u, v = t.v, x, y;
-    if (sd.hoverNs >= 0 && in.nowNs - sd.hoverNs <= int64_t(p_.pinchCursorMs * 1e6) &&
+    if (!other && sd.hoverNs >= 0 && in.nowNs - sd.hoverNs <= int64_t(p_.pinchCursorMs * 1e6) &&
         std::hypot(sd.hoverU - t.u, sd.hoverV - t.v) <= p_.pinchCursor)
         u = sd.hoverU, v = sd.hoverV;
     if (!p_.pinchClick || !h) return;
@@ -1784,6 +1755,10 @@ void HandInput::PinchClick(int s, const Input &in, const std::vector<Panel> &pan
         return;
     }
     EndAttempt(s);
+    if (other) {   // (onto the other panel, as Near's move to another: what it had of this one goes)
+        sd.panel = other->index, sd.below = 0, sd.hoverX = sd.hoverY = -1, sd.hoverNs = -1;
+        sd.spent = false, sd.rearmed = true;
+    }
     const Hit k = Locate(*P, h->pinchPoint);
     sd.state = State::Press, sd.byPinch = true, sd.control = Control::None, sd.dragging = false, sd.upFrames = 0;
     sd.lockU = u, sd.lockV = v, sd.pinchU0 = k.u, sd.pinchV0 = k.v, sd.lastX = x, sd.lastY = y, sd.deepest = t.d;
@@ -2270,17 +2245,17 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
             if (p_.fistResizeOnly && (side_[0].byGrip || side_[1].byGrip)) {
                 // a fist among them: scale only, about the panel's centre where it was (Params::fistResizeOnly)
                 StretchPose(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, p_.stretchDead, p_.minWidth,
-                            p_.maxWidth, true, &c.width);
+                            p_.maxWidth, !P->fixed, &c.width);
                 c.pose = stretch_.start;
             } else if (p_.stretchTurn) {
                 const double v[3] = {r[0] - l[0], r[1] - l[1], r[2] - l[2]}, n = std::sqrt(Dot(v, v));
                 const double u[3] = {n > 1e-6 ? v[0] / n : 1, n > 1e-6 ? v[1] / n : 0, n > 1e-6 ? v[2] / n : 0};
                 const double twist = p_.grabRotate ? StretchTwist(in, u) : 0;
                 c.pose = StretchTurn(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, twist, p_.stretchDead,
-                                     p_.minWidth, p_.maxWidth, !P->floating, p_.grabRotate ? p_.rollSnap : 0, &c.width);
+                                     p_.minWidth, p_.maxWidth, !P->floating && !P->fixed, p_.grabRotate ? p_.rollSnap : 0, &c.width);
             } else {
                 c.pose = StretchPose(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, p_.stretchDead,
-                                     p_.minWidth, p_.maxWidth, !P->floating, &c.width);
+                                     p_.minWidth, p_.maxWidth, !P->floating && !P->fixed, &c.width);
             }
             if (p_.maxTurn > 0 && stretch_.haveLast) {   // (about the hands' midpoint)
                 const double mid[3] = {(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2};
@@ -2651,7 +2626,7 @@ void HandInput::Glows(const Input &in, const std::vector<Panel> &panels) {
         int sx, sy;
         double excess;
         const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-        if (excess > p_.glowReach) continue;
+        if (excess > p_.glowReach || OthersGround(panels, *P, h->contact, p_.bandDepth)) continue;   // (another panel's there: handclear.h)
         if (z == Zone::Bar) hovered_[P->index] |= 1u << int(Control::Bar);
         if (z == Zone::Tab) hovered_[P->index] |= 1u << int(Control::Tab);
         const double alpha = 0.35 + 0.55 * (1 - std::clamp(excess / p_.glowReach, 0.0, 1.0));
@@ -2707,23 +2682,6 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
         }
         const Hand *h = HandFor(s, in.hands->shown(), sd.handId);
         if (!h || in.typing[s] || sd.resting) continue;
-        // a round button under the pointing fingertip, or where the fingers meet
-        Control bc = Control::None;
-        double bs = 0;
-        auto atButton = [&](const float pt[3], double front, double back) {
-            const Hit t = Locate(*P, pt);
-            double x, y;
-            if (t.d > front || t.d < back || ToBuffer(*P, t.u, t.v, &x, &y)) return;
-            const Control c = ControlAt(*P, t.u, t.v, 0.005, p_.buttonReach);
-            const double k = std::clamp(1 - std::max(0.0, t.d) / std::max(1e-3, front), 0.0, 1.0);
-            if (PressableButton(c) && 0.4 + 0.6 * k > bs) bc = c, bs = 0.4 + 0.6 * k;
-        };
-        if (Extension(*h) >= p_.extended - 0.1) atButton(h->p[8], p_.nearFront, p_.nearBack);
-        atButton(h->contact, p_.bandDepth, -p_.bandDepth);
-        if (bc != Control::None) {
-            button(bc, bs, false);
-            continue;
-        }
         // a corner a pinch here would resize from, the fingers in its zone: that first (a hand by a corner
         // is reaching for it, even pointing)
         {
@@ -2731,7 +2689,7 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
             int sx, sy;
             double excess;
             const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-            if ((z == Zone::Corner || z == Zone::Tab) && excess <= 0) {
+            if ((z == Zone::Corner || z == Zone::Tab) && excess <= 0 && !OthersGround(panels, *P, h->contact, p_.bandDepth)) {
                 corner(sx, sy, strength(excess, p_.cornerReach), false);
                 continue;
             }
@@ -2756,7 +2714,7 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
         int sx, sy;
         double excess;
         const Zone z = GrabZone(*P, q, p_, &sx, &sy, &excess);
-        if (excess > p_.glowReach) continue;
+        if (excess > p_.glowReach || OthersGround(panels, *P, h->contact, p_.bandDepth)) continue;
         if (z == Zone::Corner || z == Zone::Tab) {
             corner(sx, sy, strength(excess, p_.cornerReach), false);
         } else if (z == Zone::Edge || z == Zone::Title) {

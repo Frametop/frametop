@@ -94,6 +94,8 @@ if has system; then
   done
   echo "failed user units: $(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | xargs | grep . || echo none)"
   echo "desktop: $(pgrep -x ft-screens >/dev/null && echo running || echo 'not running'), plasmashell: $(pgrep -c plasmashell || true)"
+  # (the palm's Steam menu with the desktop closed, HANDS_MODE=always: session/quickaccess.sh)
+  echo "quick access without the desktop: $(pgrep -x ft-quickaccess >/dev/null && echo running || echo 'not running'), unit $(systemctl --user is-enabled frametop-quickaccess.service 2>/dev/null || true)"
   echo "paused for VR games: $(cat /run/user/$(id -u)/frametop-pause.json 2>/dev/null || echo 'no (never paused since boot)')"
   # SteamVR's config folder: a terminal in the desktop has the session's own (docs/design.md).
   XDG_CONFIG_HOME=$HOME/.config LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 /opt/steamvr/bin/linuxarm64/vrpathreg show 2>/dev/null | sed -n '/xternal/,$p'
@@ -114,8 +116,15 @@ if has system; then
   echo "the busiest processes now:"
   top -b -n 1 -w 160 2>/dev/null | sed -n '7,17p'
 
-  section "/tmp/frametop-session.log (last 60 lines)"
-  tail -n 60 /tmp/frametop-session.log 2>/dev/null || echo "missing"
+  # (all the session's programs' stderr goes there, apps' too: only Frametop's own lines, D-Bus
+  # starting services without who asked, and the portals')
+  section "/tmp/frametop-session.log: Frametop's, D-Bus's and the portals' lines (last 60)"
+  if [ -f /tmp/frametop-session.log ]; then
+    grep -a -E '^(frametop|Frametop|ft-[a-z-]+|remote desktop|window drag|Steam PIN|Error EACCES|dbus-daemon\[|\((/usr/lib/)?(xdg-desktop-portal|flatpak-portal)[a-z-]*:)' \
+      /tmp/frametop-session.log | sed -E 's/comm="[^"]*"?/comm="<hidden>"/' | tail -n 60
+  else
+    echo "missing"
+  fi
   section "SteamVR server: Frametop and errors (last 60 lines)"
   grep -a -i -E 'ft_pointer|frametop|\[error\]' $logs/vrserver.txt 2>/dev/null | tail -n 60
 fi
@@ -157,10 +166,10 @@ try:
     rules = json.load(open(os.path.expanduser("~/.config/frametop-input.json")))
 except (OSError, ValueError):
     rules = {}
-print("Keyboard setting (Input Settings > Keyboard):", rules.get("vr_keyboard", "no_keyboard (the default)"),
+print("Keyboard setting (Frametop Settings > Keyboard):", rules.get("vr_keyboard", "no_keyboard (the default)"),
       "| keep it open:", rules.get("vr_keyboard_persist", True))
 kb = rules.get("key_bindings")
-print("Meta tap (Input Settings > Keyboard):", "on" if rules.get("meta_tap", True) else "off",
+print("Meta tap (Frametop Settings > Keyboard):", "on" if rules.get("meta_tap", True) else "off",
       "| bound to:", (kb.get("125") if isinstance(kb, dict) else "steam_menu (the defaults)") or "nothing",
       "| right Meta:", (kb.get("126") if isinstance(kb, dict) else None) or "as Meta")
 print("the relay's devices (with the default setting, a pass-through keyboard keeps ours closed):")
@@ -271,8 +280,9 @@ import sys
 sys.path.insert(0, sys.argv[1] + "/voice")
 import voice_settings as v
 s = v.load()
+engine = v.engine_for(s['language'], (s['advanced'].get('dictation') or {}).get('engine', 'parakeet'))
 print(f"settings ({v.PATH}{'' if v.PATH.exists() else ', not there: the defaults'}): controller {s['controller']} "
-      f"{s['controller_mode']}, live typing {s['live_typing']}, sounds {s['sounds']}, wake word {s['wake_word']} "
+      f"{s['controller_mode']}, language {s['language']} (recognised by {engine}), sounds {s['sounds']}, wake word {s['wake_word']} "
       f"({len(s['wake_phrases'])} phrase(s)), {len(s['commands'])} command(s), advanced: {sorted(s['advanced']) or 'none'}")
 PY
   [ -x "$repo/voice/models.sh" ] && timeout 60 "$repo/voice/models.sh" check 2>&1 | tail -n 4
@@ -347,7 +357,7 @@ PY
   journalctl --user -u pipewire -u wireplumber -n 3000 --no-pager -o short 2>/dev/null | grep -a -i -E 'error|cannot|failed' | tail -n 15 | sed 's/^/  /'
   section "Voice dictation (last 30 lines, without what was said)"
   journalctl --user -u frametop-voice -u frametop-voice-whisper -u frame-voice -u frame-voice-whisper -n 200 --no-pager -o short 2>/dev/null | grep -a -v -E "$noise" |
-    grep -v -E 'transcribed|voice command|wake word:|window [0-9.]+s|decode skipped|line up with' | tail -n 30
+    grep -v -E 'transcribed|voice command|wake word:|window [0-9.]+s|short window|decode skipped|line up with' | tail -n 30
 fi
 EOF
 
@@ -407,7 +417,7 @@ fi
 if has voice; then
   printf '\n===== Frametop Voice while watching (without what was said)\n'
   journalctl --user -u frametop-voice -u frametop-voice-whisper -u frame-voice -u frame-voice-whisper --since "$since" --no-pager -o short 2>/dev/null |
-    grep -a -v -E "$noise" | grep -v -E 'transcribed|voice command|wake word:|window [0-9.]+s|decode skipped|line up with' | tail -n 200
+    grep -a -v -E "$noise" | grep -v -E 'transcribed|voice command|wake word:|window [0-9.]+s|short window|decode skipped|line up with' | tail -n 200
   log "PipeWire, WirePlumber and proxmicmute" pipewire wireplumber steamvr-proxmicmute
 fi
 EOF

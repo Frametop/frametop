@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Frunner, offline: the search's ranking (spotsearch.py), then ft-frunner itself against a
 fake ft-screens and ft-floatd (sockets of its own, so it's safe next to the live desktop), with
-made-up apps and remote displays in a temporary home. No panel, no SteamVR.
+made-up apps and remote displays in a temporary home, and a fake ft-layout for a PC's apps and
+windows. No panel, no SteamVR.
 
   frunner/test/frunner-test.py
 """
@@ -103,7 +104,39 @@ with open(os.path.join(home, ".config", "frametop-layout.json"), "w") as f:
     json.dump({"screens": [{}, {}], "hosts": [
         {"name": "desk-pc", "address": "10.0.0.2", "displays": [
             {"id": "desk-oled", "label": "OLED", "client": "c", "app": "primary"},
-            {"id": "desk-side", "label": "Side", "client": "c", "app": "primary", "hidden": True}]}]}, f)
+            {"id": "desk-side", "label": "Side", "client": "c", "app": "primary", "hidden": True}]},
+        {"name": "linuxpc", "address": "192.0.2.30", "windows": {"port": 48989}, "displays": [
+            {"id": "linuxpc-window-55aa20", "label": "GIMP", "client": "frametop-linuxpc-win1", "app": "window:0x55aa20",
+             "window": True, "port": 48989, "screen": 102}]}]}, f)
+# ft-layout window, faked: linuxpc's catalog, and launch adding a window panel to the layout as the real one does
+FAKE_LAYOUT = os.path.join(home, "fake-ft-layout")
+with open(FAKE_LAYOUT, "w") as f:
+    f.write(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+with open({os.path.join(home, "layout-calls")!r}, "a") as f:
+    f.write(" ".join(args) + "\\n")
+if args[:2] == ["window", "catalog"]:
+    print("forgot linuxpc-window-1: its window closed on linuxpc")
+    print(json.dumps({{"host": "linuxpc", "locked": False, "apps": [{{"id": "foot.desktop", "name": "Foot", "icon": "foot"}},
+                                                               {{"id": "broken.desktop", "name": "Broken"}}],
+                      "windows": [{{"address": "0x55aa10", "class": "foot", "title": "a terminal", "output": None,
+                                   "panel": None, "screen": None}},
+                                  {{"address": "0x55aa20", "class": "gimp", "title": "GIMP", "output": "FT-W1",
+                                   "panel": "linuxpc-window-55aa20", "screen": 102}}]}}))
+elif args[:2] == ["window", "launch"] and args[3] == "broken.desktop":
+    print("error: linuxpc: no app broken.desktop")
+    sys.exit(1)
+elif args[:2] == ["window", "launch"]:
+    path = {os.path.join(home, ".config", "frametop-layout.json")!r}
+    layout = json.load(open(path))
+    layout["hosts"][1]["displays"].append({{"id": "linuxpc-window-77", "client": "frametop-linuxpc-win2", "app": "window:0x77",
+                                           "window": True, "port": 48989, "screen": 107}})
+    json.dump(layout, open(path, "w"))
+    print("arranged 1 remote display(s)")
+    print("linuxpc-window-77")
+""")
+os.chmod(FAKE_LAYOUT, 0o755)
 
 
 class Fake:
@@ -166,13 +199,20 @@ def float_answer(text):
     return "ok"
 
 
+def relay_answer(text):
+    if text == "action pause_toggle":
+        return json.dumps({"t": "error", "error": "paused"})
+    return json.dumps({"t": "action", "action": text.split()[1]})
+
+
 screens = Fake(f"{tag}_screens", screens_answer)
 floatd = Fake(f"{tag}_float", float_answer)
+relay = Fake(f"{tag}_relay", relay_answer)
 env = dict(os.environ, HOME=home, XDG_DATA_HOME=os.path.join(home, "share"), XDG_DATA_DIRS=os.path.join(home, "none"),
            XDG_CONFIG_HOME=os.path.join(home, ".config"), XDG_CACHE_HOME=os.path.join(home, ".cache"),
-           FT_COMMANDS_NO_SYSTEMD="1")
+           FT_COMMANDS_NO_SYSTEMD="1", FT_FRUNNER_LAYOUT=FAKE_LAYOUT)
 daemon = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(HERE), "ft_frunner.py"), "--no-panel",
-                           "--socket", f"{tag}_sw", "--screens", f"{tag}_screens", "--float", f"{tag}_float"],
+                           "--socket", f"{tag}_sw", "--screens", f"{tag}_screens", "--float", f"{tag}_float", "--relay", f"{tag}_relay"],
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 me = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 me.bind("")
@@ -356,13 +396,160 @@ try:
         time.sleep(0.05)
     check("...in the background", os.path.exists(ran), True)
 
+    # The desktop's layout changes while it runs (Input Settings or System Settings): the next
+    # open types on the new one. Key 21 is Y on a US layout and Z on German QWERTZ.
+    ask("open")
+    press(21)
+    check("a US layout without kxkbrc", ask("status"), "ok open list y")
+    press(ESC)
+    with open(os.path.join(home, ".config", "kxkbrc"), "w") as f:
+        f.write("[Layout]\nLayoutList=de\nUse=true\nVariantList=\n")
+    ask("open")
+    press(21)
+    check("...and the desktop's new layout from the next open", ask("status"), "ok open list z")
+    press(ESC)
+    os.remove(os.path.join(home, ".config", "kxkbrc"))
+    ask("open")
+    press(21)
+    check("...and back to US when it goes", ask("status"), "ok open list y")
+    press(ESC)
+
     with open(os.path.join(home, ".config", "frametop-frunner.json")) as f:
         counts = json.load(f)["usage"]
     check("usage is counted", sorted(counts), ["command:stop-framecorder", "editor", "firefox", "remote:desk-oled"])
+
+    # Frametop's own actions (DEE-172): in the search, and as the OS menu.
+    ask("open")
+    check("an empty query lists nothing", json.loads(ask("rows")[3:]), [])
+    type_text("hand")
+    check("Frametop's actions are found by name", json.loads(ask("rows")[3:]), ["Hand tracking on or off"])
+    relay.take()
+    press(ENTER)
+    check("Enter asks the input relay to do it", relay.take(), ["action hands_toggle"])
+    check("...and closes", ask("status").split()[1], "closed")
+
+    screens.take()
+    check("toggle ... actions opens the OS menu", ask("toggle left actions"), "ok")
+    check("...Frametop's keyboard too, from a controller", "vrkeyboard show" in screens.take(), True)
+    check("...with every action listed, in the menu's order", json.loads(ask("rows")[3:]),
+          ["Steam menu", "Hide or show the screens", "Spin to the next panel", "Spin to the previous panel",
+           "Put every floating window back", "Desktopless mode on or off", "Hand tracking on or off", "Pause for a VR game", "Let go of every key"])
+    type_text("spin")
+    check("typing searches as usual", json.loads(ask("rows")[3:]),
+          ["Spin to the next panel", "Spin to the previous panel"])
+    for _ in range(4):
+        press(BACKSPACE)
+    check("...and back to an empty query, the menu again", len(json.loads(ask("rows")[3:])), 9)
+    press(SHIFT, ENTER)
+    check("Shift+Enter: its menu", json.loads(ask("rows")[3:]), ["Steam menu", "Do it"])
+    press(ESC)
+    relay.take()
+    press(DOWN)
+    press(ENTER)
+    check("Down, Enter: the second action", relay.take(), ["action screens_toggle"])
+    check("...and it closed", ask("status").split()[1], "closed")
+    ask("toggle keyboard actions")
+    check("toggle again closes it", ask("toggle keyboard actions"), "ok closed")
+
+    ask("open mouse actions")
+    for _ in range(7):
+        press(DOWN)
+    relay.take()
+    press(ENTER)
+    check("an action the relay refuses (paused): asked once, and closed", (relay.take(), ask("status").split()[1]),
+          (["action pause_toggle"], "closed"))
+    ask("open")
+    check("a plain open after the OS menu lists nothing again", json.loads(ask("rows")[3:]), [])
+    press(ESC)
+
+    # The key list (the relay's keys_list, Meta+/; frunner/keylist.py): every key combination by what
+    # it does (its keys are the row's small line), the Rebind row first; Enter does a tiling key or
+    # a menu action, and only says which keys for the rest.
+    with open(os.path.join(home, ".config", "frametop-input.json"), "w") as f:
+        json.dump({"key_bindings": {"125+105": "tile_left", "42+125+33": "float_toggle", "125+53": "keys_list",
+                                    "29": "none"}}, f)
+    check("toggle ... keys opens the key list", ask("toggle keyboard keys"), "ok")
+    check("...Rebind first, then each binding by its action's name, none left out", json.loads(ask("rows")[3:]),
+          ["Rebind keys in Frametop Settings", "Dashboard tile: move left", "Float window in VR / put it back",
+           "List the key combinations (frunner)"])
+    type_text("shift")
+    check("typing a key finds its combination first", json.loads(ask("rows")[3:])[0], "Float window in VR / put it back")
+    press(ESC)
+    ask("open keyboard keys")
+    type_text("tile")
+    check("...and by what it does", json.loads(ask("rows")[3:]), ["Dashboard tile: move left"])
+    relay.take()
+    press(ENTER)
+    check("Enter on a tiling key: the relay does it", relay.take(), ["action tile_left"])
+    check("...and closes", ask("status").split()[1], "closed")
+    ask("open keyboard keys")
+    type_text("float")
+    press(ENTER)
+    check("Enter on one it can't do from here: nothing asked, closed", (relay.take(), ask("status").split()[1]),
+          ([], "closed"))
+    ask("open")
+    check("a plain open after the key list lists nothing again", json.loads(ask("rows")[3:]), [])
+    press(ESC)
+
+    # A PC's apps and windows (DEE-351): linuxpc has a Frametop windows instance.
+    calls = os.path.join(home, "layout-calls")
+
+    def layout_calls():
+        for _ in range(40):
+            if os.path.exists(calls):
+                break
+            time.sleep(0.05)
+        with open(calls) as f:
+            got = f.read().splitlines()
+        os.remove(calls)
+        return got
+    layout_calls()  # the opens before this one asked too
+    ask("open")
+    time.sleep(0.5)  # its catalog, asked in the background
+    check("each open asks the PC for its apps and windows", layout_calls(), ["window catalog linuxpc"])
+    type_text("foot")
+    check("its apps and windows are found, by name and by the window's app", json.loads(ask("rows")[3:]),
+          ["Foot", "a terminal"])
+    screens.take()
+    press(ENTER)
+    check("Enter on a PC app launches it as a panel", layout_calls(), ["window launch linuxpc foot.desktop"])
+    time.sleep(0.3)
+    check("...and spins to its panel", [m for m in screens.take() if m.startswith("spin")], ["spin to 107"])
+    ask("open")
+    time.sleep(0.3)
+    layout_calls()
+    type_text("terminal")
+    press(ENTER)
+    check("Enter on a PC window opens it as a panel", layout_calls(), ["window open linuxpc 0x55aa10"])
+    ask("open")
+    time.sleep(0.3)
+    layout_calls()
+    type_text("gimp")
+    check("a PC window's panel isn't also listed as a remote display", json.loads(ask("rows")[3:]), ["GIMP"])
+    screens.take()
+    press(ENTER)
+    check("Enter on a PC window with a panel spins to it", [m for m in screens.take() if m.startswith("spin")],
+          ["spin to 102"])
+    check("...and asks ft-layout nothing", os.path.exists(calls), False)
+    ask("open")
+    time.sleep(0.3)
+    layout_calls()
+    type_text("gimp")
+    press(SHIFT, ENTER)
+    check("its menu", json.loads(ask("rows")[3:]), ["GIMP", "Go to its panel", "Back to linuxpc"])
+    press(DOWN)
+    press(ENTER)
+    check("Back to linuxpc closes its panel", layout_calls(), ["window close linuxpc-window-55aa20"])
+    ask("open")
+    time.sleep(0.3)
+    layout_calls()
+    type_text("broken")
+    press(ENTER)
+    check("a launch the PC refuses: tried once", layout_calls(), ["window launch linuxpc broken.desktop"])
 finally:
     daemon.terminate()
     out = daemon.communicate(timeout=5)[0]
-    screens.stop = floatd.stop = True
+    screens.stop = floatd.stop = relay.stop = True
 if failed:
     print(out)
 print("all passed" if not failed else f"{failed} failed")

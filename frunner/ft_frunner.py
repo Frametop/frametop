@@ -3,17 +3,26 @@
 
 Meta+Space (the input relay's frunner action) opens a search pill straight ahead of where your
 head points. Type to find an app, a remote display ("{host} - {display}") or one of your commands
-(Frametop Input Settings, Commands; commands/ft_commands.py); Tab, Shift+Tab,
+(Frametop Settings, Commands; commands/ft_commands.py); Tab, Shift+Tab,
 and the arrow keys move through what's found, and Enter or a click opens it:
   - an app that's running: its most recent window comes to the front. The lazy susan spins the
     panel it's on (a screen or its floating window) to straight ahead, and it gets typing. A
     pinned panel doesn't spin: it gets typing where it is, with a word on where that is.
   - an app that isn't: it starts, its first window floating (ft-floatd's launch).
   - a remote display: connected first if it isn't, then spun to.
+  - a PC's app or window (a host with a Frametop windows instance, `ft-layout window`): the app
+    starts there as a panel of its own; the window becomes one, or its panel is spun to.
   - a command: it runs in the background (a transient systemd user unit), with a word on the panel.
+  - one of Frametop's own actions (ft_input_actions.MENU_ACTIONS): the input relay does it
+    ("action NAME" to @frametop_relay). Opened as the OS menu (the relay's os_menu action),
+    an empty query lists them.
+Opened as the key list (the relay's keys_list, Meta+/; frunner/keylist.py) it lists every key
+combination instead, and typing filters them: Enter on a dashboard tiling key or a menu action does
+it, on any other says which keys to press, and the first row opens Frametop Settings' Keyboard
+page to rebind them.
 Shift+Enter or a right click opens the item's menu: an app's own actions (a browser's private
 window), Open new window, Open docked on this screen, and its windows; a display's Go to and
-Disconnect. Esc goes back from a menu, and closes the search.
+Disconnect; a PC window's Back to the PC. Esc goes back from a menu, and closes the search.
 
 Runs inside the Frametop desktop's Plasma session (its autostart, like ft-floatd), so it's up
 exactly while the desktop is, and starts apps with the desktop's environment. The pill is
@@ -23,9 +32,11 @@ second; see compositor.c), from keyboards and Frametop's keyboard alike, so noth
 app or Steam meanwhile.
 
 Datagrams on @ft_frunner (--socket NAME); a sender with an address gets "ok ..." or "error":
-  toggle [keyboard|mouse|left|right]   the input relay's frunner action, and what pressed it:
-                                       from a mouse or controller, Frametop's keyboard opens too
-  open [SOURCE] | close | status       (status -> "ok open|closed list|menu <query>")
+  toggle [keyboard|mouse|left|right] [actions|keys]   the input relay's frunner action, and what
+                                       pressed it: from a mouse or controller, Frametop's keyboard
+                                       opens too; actions: its os_menu, the OS menu; keys: its
+                                       keys_list, the key list
+  open [SOURCE] [actions|keys] | close | status   (status -> "ok open|closed list|menu <query>")
   rows                                 -> "ok [titles]" (JSON): what's listed now, for tests
   key <code> <value>                   ft-screens: typing, while the search has it
   dismiss <why>                        ft-screens: something else took the typing (a click
@@ -39,7 +50,7 @@ the icons, rasterized for the panel, in ~/.cache/frametop/frunner. Log:
 /tmp/frametop-frunner.log.
 
 Usage: ft-frunner [--socket NAME] [--panel-socket NAME] [--screens NAME] [--float NAME]
-                    [--no-panel]
+                    [--relay NAME] [--no-panel]
 """
 import argparse
 import ctypes
@@ -52,6 +63,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 import gi
@@ -66,13 +78,16 @@ sys.path.insert(0, HERE)
 import ft_layout  # noqa: E402  (the layout: remote displays)
 import ftipc  # noqa: E402  (questions to the datagram sockets; conf/, on the path from ft_layout)
 import ft_store  # noqa: E402  (files written by a temp file of their own and a rename; conf/ too)
+from ft_input_actions import MENU_ACTIONS  # noqa: E402  (Frametop's own actions; conf/ too)
+from ft_desktopapps import DesktopAppInfo  # noqa: E402  (GioUnix's or Gio's; conf/ too)
 sys.path.insert(0, os.path.join(REPO, "commands"))
 import ft_commands  # noqa: E402  (your commands)
 import spotsearch  # noqa: E402
+import keylist  # noqa: E402  (the key list)
 
 PANEL = os.path.join(REPO, "screens", "build", "ft-spotpanel")
 IN_BOX = os.path.join(REPO, "scripts", "in-box")  # runs a program in the container it was built in
-FT_LAYOUT = os.path.join(REPO, "layout", "ft-layout")
+FT_LAYOUT = os.environ.get("FT_FRUNNER_LAYOUT") or os.path.join(REPO, "layout", "ft-layout")  # (tests: a fake)
 STANDALONE_ACTION = "frametop-standalone"  # Launch as Standalone (float/ft_apps.py): what Enter does anyway
 USAGE_PATH = os.path.expanduser("~/.config/frametop-frunner.json")
 OLD_USAGE_PATH = os.path.expanduser("~/.config/frametop-spotwatch.json")  # read until the first save (its name before 2026-10-20)
@@ -87,7 +102,11 @@ KEY_ESC, KEY_ENTER, KEY_KPENTER, KEY_TAB, KEY_BACKSPACE = 1, 28, 96, 15, 14
 KEY_UP, KEY_DOWN, KEY_LEFT, KEY_PAGEUP, KEY_PAGEDOWN, KEY_U = 103, 108, 105, 104, 109, 22
 REMOTE_ICON = "video-display"
 COMMAND_ICON = "utilities-terminal"
+ACTION_ICON = "preferences-system"
+SETTINGS_ICON = "input-keyboard"
+SETTINGS = os.path.join(REPO, "settings", "ft-settings")  # Frametop Settings [SECTION]
 WINDOW_ICON = "window"
+PC_ICON = "computer"
 
 
 def log(*args):
@@ -121,7 +140,8 @@ class Xkb:
                     ("variant", ctypes.c_char_p), ("options", ctypes.c_char_p)]
 
     def __init__(self):
-        self.lib = self.keymap = self.state = None
+        self.lib = self.ctx = self.keymap = self.state = None
+        self.stamp = self.file_stamp()  # kxkbrc as it was read: changed() makes a new Xkb
         layout, variant, options = self.layout()
         try:
             lib = ctypes.CDLL(ctypes.util.find_library("xkbcommon") or "libxkbcommon.so.0")
@@ -139,19 +159,35 @@ class Xkb:
             keymap = lib.xkb_keymap_new_from_names(ctx, ctypes.byref(names), 0) if ctx else None
             if not keymap:
                 raise OSError(f"no keymap for layout {layout!r}")
-            self.lib, self.keymap = lib, keymap
+            self.lib, self.ctx, self.keymap = lib, ctx, keymap
             self.reset()
             log(f"typing: layout {layout}{'(' + variant + ')' if variant else ''}")
         except (OSError, AttributeError) as e:
             log(f"typing: libxkbcommon: {e}; a US layout instead")
 
     @staticmethod
-    def layout():
+    def path():
+        return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kxkbrc")
+
+    @classmethod
+    def file_stamp(cls):
+        try:
+            st = os.stat(cls.path())
+            return st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+
+    def changed(self):
+        """kxkbrc changed since this keymap was made (the desktop's System Settings, or Frametop
+        Input Settings' Keyboard page, picked another layout)."""
+        return self.file_stamp() != self.stamp
+
+    @classmethod
+    def layout(cls):
         """The desktop's first keyboard layout (Plasma's kxkbrc in this session's config)."""
         kf = GLib.KeyFile()
-        path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kxkbrc")
         try:
-            kf.load_from_file(path, GLib.KeyFileFlags.NONE)
+            kf.load_from_file(cls.path(), GLib.KeyFileFlags.NONE)
         except GLib.Error:
             return "us", "", ""
 
@@ -165,6 +201,17 @@ class Xkb:
         except GLib.Error:
             options = ""
         return first("LayoutList") or "us", first("VariantList"), options or ""
+
+    def close(self):
+        """Let go of the keymap (before a new Xkb takes over)."""
+        if self.lib:
+            if self.state:
+                self.lib.xkb_state_unref(self.state)
+            self.lib.xkb_keymap_unref.argtypes = [ctypes.c_void_p]
+            self.lib.xkb_keymap_unref(self.keymap)
+            self.lib.xkb_context_unref.argtypes = [ctypes.c_void_p]
+            self.lib.xkb_context_unref(self.ctx)
+        self.lib = self.ctx = self.keymap = self.state = None
 
     def reset(self):
         if self.lib:
@@ -323,10 +370,23 @@ class Frunner:
         self.float_sock.setblocking(False)
         self.xkb = Xkb()
         self.icons = Icons()
-        self.apps = []          # spotsearch.Item, kind "app"; data: Gio.DesktopAppInfo
+        self.apps = []          # spotsearch.Item, kind "app"; data: DesktopAppInfo
         self.profiles = []      # spotsearch.Item, kind "profile"; data: {"name", "info"}
         self.remotes = []       # spotsearch.Item, kind "remote"; data: {"n", "id", "host", "label", "off"}
         self.commands = []      # spotsearch.Item, kind "command"; data: {"name", "run"}
+        # A PC's apps and windows (ft-layout window catalog, asked at each open in the background):
+        # kinds "pcapp" (data: {"host", "id", "icon"}) and "pcwindow" (data: the catalog's window and
+        # "host"; "screen" and "panel" when it's a panel already).
+        self.pc = {}            # host name -> its last catalog
+        self.pc_asking = set()  # hosts asked, not answered yet
+        self.pc_items = []
+        # Frametop's own actions, kind "action"; data: {"name"}, the input relay's action.
+        # No "Frametop" among their words: a search for frame-anything would list them all.
+        self.actions = [spotsearch.Item("action", "action:" + name, title, "", keywords, "", {"name": name})
+                        for name, title, keywords in MENU_ACTIONS]
+        self.actions_menu = False  # opened as the OS menu: an empty query lists the actions
+        self.keys_menu = False     # opened as the key list: only key_items, every one with no query
+        self.key_items = []        # keylist.items(), read at each such open
         self.running_remotes = {}  # screen number -> state, from ft-screens
         self.windows = []       # ft-floatd's spotlist
         self.usage = self.load_usage()
@@ -410,7 +470,7 @@ class Frunner:
     def load_apps(self):
         apps, profiles = [], []
         for info in Gio.AppInfo.get_all():
-            if not isinstance(info, Gio.DesktopAppInfo) or not info.should_show():
+            if not isinstance(info, DesktopAppInfo) or not info.should_show():
                 continue
             app_id = (info.get_id() or "").removesuffix(".desktop")
             if not app_id:
@@ -450,7 +510,8 @@ class Frunner:
         return False
 
     def load_remotes(self):
-        """The layout's remote displays, without hidden ones, and which are running (ft-screens)."""
+        """The layout's remote displays, without hidden ones or PC windows' panels (they're among the
+        PC's windows), and which are running (ft-screens)."""
         try:
             layout = ft_layout.load_layout()
         except (OSError, ValueError) as e:
@@ -458,7 +519,7 @@ class Frunner:
             layout = {}
         out = []
         for n, host, d in ft_layout.remote_displays(layout):
-            if d.get("hidden") or not d.get("id"):
+            if d.get("hidden") or d.get("window") or not d.get("id"):
                 continue
             hname = host.get("name") or host.get("address") or "?"
             label = d.get("label") or d["id"]
@@ -474,6 +535,73 @@ class Frunner:
                 self.running_remotes[int(parts[0])] = parts[2]
         for r in self.remotes:
             r.running = r.data["n"] in self.running_remotes
+
+    def load_pc(self):
+        """Each host with a Frametop windows instance is asked for its apps and windows, in a thread
+        of its own (a PC that's off takes seconds to fail). Until it answers, its last answer is listed."""
+        try:
+            layout = ft_layout.load_layout()
+        except (OSError, ValueError):
+            layout = {}
+        hosts = [h["name"] for h in layout.get("hosts", []) if isinstance(h.get("windows"), dict) and h.get("name")]
+        for gone in set(self.pc) - set(hosts):
+            del self.pc[gone]
+        for name in hosts:
+            if name not in self.pc_asking:
+                self.pc_asking.add(name)
+                threading.Thread(target=self.ask_catalog, args=(name,), daemon=True).start()
+        self.build_pc_items()
+
+    def ask_catalog(self, name):
+        """(Its own thread.) The host's catalog, to got_catalog in the main loop."""
+        answer, why = None, ""
+        try:
+            p = subprocess.run([FT_LAYOUT, "window", "catalog", name], stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, timeout=20)
+            lines = p.stdout.strip().splitlines()
+            if p.returncode == 0 and lines:
+                answer = json.loads(lines[-1])  # (lines before it: panels it forgot)
+            else:
+                why = (lines or p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1]
+        except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+            why = str(e)
+        GLib.idle_add(self.got_catalog, name, answer if isinstance(answer, dict) else None, why)
+
+    def got_catalog(self, name, answer, why):
+        self.pc_asking.discard(name)
+        if answer is None:
+            log(f"{name}: no apps or windows ({why})")
+            if name in self.pc:
+                self.pc[name] = dict(self.pc[name], windows=[])  # its apps stay; its windows may have gone
+        else:
+            self.pc[name] = answer
+        self.build_pc_items()
+        if self.is_open:
+            self.refilter(keep=True)
+        return False
+
+    def build_pc_items(self):
+        items = []
+        for host, cat in self.pc.items():
+            on = f"on {host}" + (", locked" if cat.get("locked") else "")  # (a locked PC's panels are black)
+            for a in cat.get("apps", []):
+                if isinstance(a, dict) and a.get("id") and a.get("name"):
+                    items.append(spotsearch.Item("pcapp", f"pc:{host}:{a['id']}", clean(a["name"]), f"App {on}",
+                                                 [host], "", {"host": host, "id": a["id"], "icon": a.get("icon") or ""}))
+            for w in cat.get("windows", []):
+                if not isinstance(w, dict) or not w.get("address"):
+                    continue
+                cls = str(w.get("class") or "")
+                items.append(spotsearch.Item("pcwindow", f"pc-window:{host}:{cls}", clean(w.get("title") or cls),
+                                             f"Window {on}", [host, cls], "", dict(w, host=host)))
+        self.pc_items = items
+
+    @staticmethod
+    def pc_icon(item):
+        """The PC's own icon name for it when the desktop's theme has one, else a computer."""
+        names = [item.data.get("icon") or "", item.data.get("id", "").removesuffix(".desktop"),
+                 str(item.data.get("class") or "").lower(), PC_ICON]
+        return Gio.ThemedIcon.new_from_names([n for n in names if n and "/" not in n])
 
     def load_commands(self):
         """Your commands, read again at each open (a small file)."""
@@ -544,12 +672,29 @@ class Frunner:
     # ------------------------------------------------------------ the rows
 
     def result_entry(self, item):
+        if item.kind == "keybind":
+            if item.key == keylist.REBIND_KEY:
+                return Entry("item", item.title, item.generic, SETTINGS_ICON, "Open", run=self.open_key_settings, item=item)
+            # what it does in the row's large line, its keys in the small one under it
+            return Entry("item", keylist.label(item.data["action"]), item.data["keys"], ACTION_ICON,
+                         "Do" if item.data["runnable"] else "", run=lambda: self.run_keybind(item), item=item)
+        if item.kind == "action":
+            return Entry("item", item.title, "Frametop", ACTION_ICON, "Do", run=lambda: self.run_action(item), item=item)
         if item.kind == "command":
             return Entry("item", item.title, f"Command · {item.data['run']}", COMMAND_ICON, "Run",
                          run=lambda: self.run_command(item), item=item)
         if item.kind == "profile":
             return Entry("item", item.title, "Profile · its screens, remote displays and apps",
                          item.data["info"].get_icon(), "Open", run=lambda: self.open_profile(item), item=item)
+        if item.kind == "pcapp":
+            return Entry("item", item.title, item.generic, self.pc_icon(item), "Open",
+                         run=lambda: self.launch_pc(item), item=item)
+        if item.kind == "pcwindow":
+            on = item.data.get("screen")
+            sub = item.generic + (f" · {clean(str(item.data['class']))}" if item.data.get("class") else "") + \
+                (" · a panel" if on else "")
+            return Entry("item", item.title, sub, self.pc_icon(item), "Go to" if on else "Open",
+                         run=lambda: self.go_pc_window(item), item=item)
         if item.kind == "remote":
             state = self.running_remotes.get(item.data["n"])
             return Entry("item", item.title, f"Remote display · {state}" if state else "Remote display · not connected",
@@ -571,7 +716,14 @@ class Frunner:
         was = self.entries[self.sel].item if keep and 0 <= self.sel < len(self.entries) else None
         for a in self.apps:
             a.running = bool(self.windows_of(a)) if self.windows else False
-        found = spotsearch.search(self.apps + self.profiles + self.remotes + self.commands, self.query, self.usage)
+        if self.keys_menu:
+            q = self.query.strip()
+            found = spotsearch.search(self.key_items, q, self.usage) if q else list(self.key_items)
+        elif self.actions_menu and not self.query.strip():
+            found = list(self.actions)  # the OS menu, in its own order
+        else:
+            found = spotsearch.search(self.apps + self.profiles + self.remotes + self.commands + self.actions +
+                                      self.pc_items, self.query, self.usage)
         self.entries = [self.result_entry(it) for it in found]
         self.sel = next((i for i, e in enumerate(self.entries) if e.item is was), 0) if was else 0
         self.top = 0
@@ -580,6 +732,14 @@ class Frunner:
     def menu_for(self, entry):
         item = entry.item
         rows = [Entry("header", item.title, "", entry.icon)]  # (a click on it goes back)
+        if item.kind == "action":
+            rows.append(Entry("item", "Do it", "Frametop", run=lambda: self.run_action(item)))
+            return rows
+        if item.kind == "keybind":
+            if item.data["runnable"]:
+                rows.append(Entry("item", "Do it", item.data["keys"], run=lambda: self.run_keybind(item)))
+            rows.append(Entry("item", "Rebind", "Frametop Settings, Keyboard", run=self.open_key_settings))
+            return rows
         if item.kind == "command":
             rows.append(Entry("item", "Run", item.data["run"], run=lambda: self.run_command(item)))
             rows.append(Entry("item", "Stop", "where it still runs", run=lambda: self.stop_command(item)))
@@ -587,6 +747,20 @@ class Frunner:
         if item.kind == "profile":
             rows.append(Entry("item", "Open profile", "Its screens, remote displays and apps, as saved",
                               run=lambda: self.open_profile(item)))
+            return rows
+        if item.kind == "pcapp":
+            rows.append(Entry("item", "Open as a panel", item.generic, run=lambda: self.launch_pc(item)))
+            return rows
+        if item.kind == "pcwindow":
+            host = item.data["host"]
+            if item.data.get("screen"):
+                rows.append(Entry("item", "Go to its panel", f"Screen {item.data['screen']}",
+                                  run=lambda: self.go_pc_window(item)))
+                rows.append(Entry("item", f"Back to {host}", "The panel goes, the window goes back",
+                                  run=lambda: self.pc_window_back(item)))
+            else:
+                rows.append(Entry("item", "Open as a panel", f"It leaves {host}'s monitor",
+                                  run=lambda: self.go_pc_window(item)))
             return rows
         if item.kind == "remote":
             state = self.running_remotes.get(item.data["n"])
@@ -657,7 +831,9 @@ class Frunner:
 
     # ------------------------------------------------------------ open and close
 
-    def open(self, source="keyboard"):
+    def open(self, source="keyboard", actions=False, keys=False):
+        """Open the search; actions: as the OS menu, Frametop's own actions listed until you type;
+        keys: as the key list, only the key combinations."""
         if self.is_open:
             return "ok open"
         if not self.panel and not self.args.no_panel:
@@ -667,6 +843,9 @@ class Frunner:
             return "error ft-screens didn't answer"
         self.is_open, self.query, self.mode, self.entries, self.sel, self.top = True, "", "list", [], 0, 0
         self.held.clear()
+        if self.xkb.changed():
+            self.xkb.close()
+            self.xkb = Xkb()
         self.xkb.reset()
         self.stop_repeat()
         if self.toast_timer:
@@ -675,7 +854,11 @@ class Frunner:
         self.refresh_windows()
         self.load_remotes()
         self.load_commands()
-        self.render()
+        self.load_pc()
+        self.actions_menu = actions
+        self.keys_menu = keys
+        self.key_items = keylist.items(keylist.bindings()) if keys else []
+        self.refilter()
         reply = self.ask(self.args.panel_socket, "show") if not self.args.no_panel else "ok"
         if not reply or not reply.startswith("ok"):
             log(f"ft-spotpanel: show: {reply or 'no answer'}")
@@ -684,7 +867,7 @@ class Frunner:
         self.renew = GLib.timeout_add(RENEW_MS, self.renew_lease)
         # Opened from a mouse or controller button: maybe no keyboard at hand.
         self.opened_keyboard = source != "keyboard" and self.screens("vrkeyboard show") == "ok opened"
-        log(f"open (from the {source})")
+        log(f"open (from the {source}{', the OS menu' if actions else ', the key list' if keys else ''})")
         return "ok"
 
     def renew_lease(self):
@@ -777,6 +960,10 @@ class Frunner:
             self.toast(f"{name} is on your {pin} wrist")
         elif pin == "head":
             self.toast(f"{name} is pinned to your view")
+        elif pin == "dashboard":
+            self.toast(f"{name} is pinned to the dashboard")
+        elif pin == "tiled":
+            self.toast(f"{name} is on the dashboard's tiles")
 
     def launch(self, item, action=None, screen=None):
         self.close("launch")
@@ -786,6 +973,8 @@ class Frunner:
         reply = self.floatd(cmd)
         if reply is not None:
             log(f"{cmd}: {reply}")
+            if not reply.startswith("ok"):   # (else nothing seems to happen)
+                self.toast(f"Couldn't start {item.title}")
             return
         # No ft-floatd (no floating slots): the desktop opens it as it would from its menu.
         try:
@@ -803,6 +992,40 @@ class Frunner:
         ok, message = ft_commands.run_named(item.data["name"])
         log(message)
         self.toast(f"Running {item.title}" if ok else message)
+
+    def run_action(self, item):
+        """One of Frametop's own actions: the input relay runs it, as a button would."""
+        self.close("action")
+        self.used(item.key)
+        reply = self.ask(self.args.relay, f"action {item.data['name']}")
+        try:
+            answer = json.loads(reply) if reply else {}
+        except ValueError:
+            answer = {}
+        if answer.get("t") == "action":
+            log(f"action {item.data['name']}")
+            return
+        why = answer.get("error") or "the input relay didn't answer"
+        log(f"action {item.data['name']}: {why}")
+        self.toast(f"{item.title}: {why}")
+
+    def run_keybind(self, item):
+        """A row of the key list: the relay does it if it can from here, else a word on its keys."""
+        if not item.data["runnable"]:
+            self.close("key list")
+            self.toast(f"Press {item.data['keys']}")
+            return
+        self.run_action(spotsearch.Item("action", item.key, keylist.label(item.data["action"]), data={"name": item.data["action"]}))
+
+    def open_key_settings(self):
+        """Frametop Settings on its Keyboard page, where key combinations are bound."""
+        self.close("rebind keys")
+        try:
+            subprocess.Popen([SETTINGS, "keyboard"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            log(f"Frametop Settings: {e}")
+            self.toast("Frametop Settings didn't start")
 
     def stop_command(self, item):
         self.close("command")
@@ -829,6 +1052,45 @@ class Frunner:
         else:
             log(f"remote display {n}: no panel after connecting")
 
+    def launch_pc(self, item):
+        self.close("pc app")
+        self.used(item.key)
+        host = item.data["host"]
+        self.toast(f"Opening {item.title} on {host}")
+        log(f"launching {item.data['id']} on {host}")
+        self.layout_command(["window", "launch", host, item.data["id"]], self.pc_panel_done(item.title), output=True)
+
+    def go_pc_window(self, item):
+        self.close("pc window")
+        self.used(item.key)
+        d = item.data
+        if d.get("screen"):
+            self.bring(d["screen"], item.title)
+            return
+        log(f"opening {d['host']}'s window {d['address']}")
+        self.layout_command(["window", "open", d["host"], d["address"]], self.pc_panel_done(item.title), output=True)
+
+    def pc_window_back(self, item):
+        self.close("pc window back")
+        title = item.title
+        self.layout_command(["window", "close", item.data["panel"]],
+                            lambda ok, _out, why: ok or self.toast(f"{title}: {why or 'not closed'}"), output=True)
+
+    def pc_panel_done(self, title):
+        """After ft-layout window open or launch: spin to the new panel (its id is the last line)."""
+        def done(ok, out, why):
+            if not ok:
+                self.toast(f"{title}: {why or 'not opened'}")
+                return
+            panel = (out.strip().splitlines() or [""])[-1]
+            try:
+                n = ft_layout.find_display(ft_layout.load_layout(), panel)[0]
+            except (RuntimeError, OSError, ValueError) as e:
+                log(f"{title}: {e}")
+                return
+            self.await_remote(n, title)
+        return done
+
     def open_profile(self, item):
         self.close("profile")
         self.used(item.key)
@@ -840,18 +1102,28 @@ class Frunner:
         self.close("disconnect")
         self.layout_command(["remote", "disconnect", item.data["id"]], lambda ok: None)
 
-    def layout_command(self, args, done):
+    def layout_command(self, args, done, output=False):
+        """ft-layout ARGS in the background, then done(ok); with output, done(ok, its output, why
+        it failed: its last line, where ft-layout says "error: ..."). Its few lines fit in the
+        pipe until it exits."""
         try:
-            p = subprocess.Popen([FT_LAYOUT, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 start_new_session=True)
+            p = subprocess.Popen([FT_LAYOUT, *args], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE if output else subprocess.DEVNULL,
+                                 stderr=subprocess.STDOUT if output else None, text=True, start_new_session=True)
         except OSError as e:
             log(f"ft-layout: {e}")
+            if output:
+                done(False, "", str(e))
             return
 
         def exited(_pid, status):
             if status:
                 log(f"ft-layout {' '.join(args)}: exit {status}")
-            done(status == 0)
+            if not output:
+                return done(status == 0)
+            out = p.communicate()[0] or ""
+            last = (out.strip().splitlines() or [""])[-1]
+            done(status == 0, out, "" if status == 0 else last.removeprefix("error: "))
         GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, exited)
 
     def activate(self):
@@ -958,13 +1230,15 @@ class Frunner:
             except ValueError:
                 return "error key CODE VALUE"
             return None
-        if cmd == "toggle":
-            if self.is_open:
+        if cmd in ("toggle", "open"):
+            # "toggle|open [SOURCE] [actions|keys]": actions, the OS menu (the relay's os_menu);
+            # keys, the key list (its keys_list).
+            actions, keys = "actions" in rest, "keys" in rest
+            source = next((w for w in rest if w not in ("actions", "keys")), "keyboard")
+            if cmd == "toggle" and self.is_open:
                 self.close("toggle")
                 return "ok closed"
-            return self.open(rest[0] if rest else "keyboard")
-        if cmd == "open":
-            return self.open(rest[0] if rest else "keyboard")
+            return self.open(source, actions and not keys, keys)
         if cmd == "close":
             self.close("asked")
             return "ok"
@@ -1029,6 +1303,7 @@ def main():
     p.add_argument("--panel-socket", default="ft_spotpanel")
     p.add_argument("--screens", default="ft_screens")
     p.add_argument("--float", default="frametop_float")
+    p.add_argument("--relay", default="frametop_relay", help="the input relay's control socket (Frametop's actions)")
     p.add_argument("--no-panel", action="store_true", help="no ft-spotpanel (tests)")
     args = p.parse_args()
     try:

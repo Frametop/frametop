@@ -1,7 +1,7 @@
 // ft-handreplay: run a recording (ft-hands --record) through the tracker offline, with the
 // live scheduling, and report how well it kept the hands.
 //
-//   ft-handreplay DIR [--oracle N] [--slow F] [--timeline FILE] [--threads N] [--models DIR]
+//   ft-handreplay DIR [--oracle N] [--slow F] [--timeline FILE] [--threads N] [--models DIR] [--npu DIR] [--npu-det]
 //             [--from S] [--to S] [--contrast MODE|PALM/HAND] (clahe[:CLIP], none, stretch)
 //             [--sides file|0|1|auto]
 //
@@ -18,6 +18,8 @@
 // --keep-presence P: landmark presence a tracked view needs to stay (default 0.5, as new ones).
 // --reacquire S, --reacquire-tiles N, --reacquire-fast: aim the palm search at hands lost within S s
 //             (Tracker::set_reacquire; default off, tiles 2).
+// --views N: a hand's landmark views a step at most (2). --hand-budget N: Tracker::set_hand_budget (4).
+// --full-rate 0|1: Tracker::set_full_rate (0), ft-hands' HANDS_FULL_RATE.
 // --near F: Tracker::set_near (0.5). --hold S: Tracker::set_hold (0.3). --search-budget N: palm tiles per round with one hand tracked (2).
 // --drop-every S: the re-acquire test. Every S s, while two hands are tracked, one of them (left and
 //             right in turn) is made invisible for 0.35 s (Tracker::blind: just past the 0.3 s the tracker
@@ -25,10 +27,16 @@
 //             the time to find a hand that never left the view.
 // --pair-sides: two hands seen at once get one left and one right (Tracker::set_pair_sides).
 // --misread-guard: the tracker's guards for fine-tuned landmark models (Tracker::set_misread_guard).
+// --npu DIR: landmarks from the NPU student through ft-npud in DIR (/run/ft-npud; track/npulandmarks.h), the
+//             --models hand model where it refuses a call. --npu-det: the side cameras' palm search on the NPU
+//             detector too (track/npudetector.h), the CPU tiles where it refuses a round. --npu-cpu-landmarks:
+//             only the detector on the NPU, the landmarks on the CPU (to score the detector alone).
+// --cpus LIST: the cores the replay and its model threads run on (5,6,7: ft-hands' default, off ft-npud's 2-4).
 // --pinch-begin M, --pinch-end M, --pinch-triangulated, --pinch-palm-down MAX, --pinch-dip 0|1,
-//             --pinch-fist-curl R: the pinch detector (track/pinch.h; --pinch-dip 1: PinchParams::dip, as
-//             HANDS_PINCH_DIP=1; --pinch-fist-curl: PinchParams::fist_curl, 1.2 as ft-hands, 0 off, as
-//             HANDS_PINCH_FIST_CURL); the timeline gets its begin/end/lost events, both distance measures
+//             --pinch-fist-curl R, --pinch-early S[,MAX[,RATE[,WIN]]]: the pinch detector (track/pinch.h;
+//             --pinch-dip 1: PinchParams::dip, as HANDS_PINCH_DIP=1; --pinch-fist-curl: PinchParams::fist_curl,
+//             1.2 as ft-hands, 0 off, as HANDS_PINCH_FIST_CURL; --pinch-early: PinchParams::early's lead_s, as
+//             HANDS_PINCH_EARLY, then max_m, min_rate and win_s to try others); the timeline gets its begin/end/lost events, both distance measures
 //             and each side's finger curls (index, middle, ring, little) per set.
 // --grip-begin R, --grip-end R: the grip detector (a closed hand; track/pinch.h); the timeline
 //             gets its events and each side's finger curl per set.
@@ -61,12 +69,14 @@
 //             against the head's up.
 // --publish-dump FILE: what ft-hands would have published after each processed set, for
 //             Frametop's offline tests (screens/tests): a header (FHDUMP02, then the sizes of
-//             fh_hands_v2_t and fh_gestures_t as two uint32), then per set the hands file's and
+//             fh_hands_v4_t and fh_gestures_t as two uint32), then per set the hands file's and
 //             the gestures file's bytes and the set's dequeue time (int64, CLOCK_MONOTONIC: the
 //             clock of a hand-recorder take's poses.jsonl; capture_ns is the cameras' clock).
 //             publish_ns is the set's time plus the step's busy time.
 // --skeleton-dump FILE: with --labels, a line per hand matched to a label: time, id, stereo, then
 //             the measured, fitted (unfiltered) and labelled landmarks.
+// --fit-dump FILE: what the skeleton fit was given, a record per hand per processed set
+//             (track/fitdump.h), for ft-fitreplay: the fit and its measures again in seconds.
 // --pinch-fitted: also run a second pinch detector on the fitted tips, and report its count.
 // The middle pinch (thumb to middle fingertip) runs beside the pinch as in ft-hands; the timeline
 // gets its events as "pinch2".
@@ -99,8 +109,12 @@
 //             cameras, triangulation residual, hand scale, measured and published palm, and
 //             each view's one-view palm (Tracker::single_view at the hand's scale). The
 //             header has each camera's centre and focal length.
+#include "cpus.h"
+#include "fitdump.h"
 #include "flagbuf.h"
 #include "io.h"
+#include "npudetector.h"
+#include "npulandmarks.h"
 #include "pinch.h"
 #include "record.h"
 #include "sides.h"
@@ -108,6 +122,7 @@
 #include "tracker.h"
 
 #include <json/json.h>
+#include <sched.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -150,6 +165,7 @@ int main(int argc, char **argv) {
     }
     const std::string dir = argv[1];
     int oracle = 0, threads = 2;
+    std::vector<int> cpus = {5, 6, 7};   // as ft-hands: not ft-npud's cores 2-4
     double slow = 1.0, from = 0, to = 1e9;
     bool cost = false;
     double cost_hand = 10, cost_palm = 18;
@@ -162,18 +178,21 @@ int main(int argc, char **argv) {
     double drop_every = 0;   // seconds; 0: off
     double reacquire_clear = 0.12;
     double near_frac = 0.5, hold = 0.3;
-    int search_budget1 = 2;
+    int search_budget1 = 2, max_views = 2, hand_budget = 4;
     bool skeleton = true, pinch_fitted = false;
     skel::Params skel_params;
-    std::string labels, hmd_poses, skeleton_dump, publish_dump;
+    std::string labels, hmd_poses, skeleton_dump, publish_dump, fit_dump;
+    std::string profile_in, profile_out;   // the hand profile to start from, and where to write this replay's
     PinchParams pinch_params;
     GripParams grip_params;
     std::string use = "mono", color_left = "color_video0", color_crop = "subtract", sides = "file";
     std::string ray_out, tips_out;
     double fixed_rate = 0, want_hz = 0;
+    bool full_rate = false;
     double flag_every = 0;
     std::vector<double> flag_at;
-    std::string flag_out;
+    std::string flag_out, npu_dir;
+    bool npu_det = false, npu_cpu_landmarks = false;
     FlagConfig flag_cfg;
     flag_cfg.max_bytes = size_t(400) << 20, flag_cfg.writer_cpus.clear();
     // as ft-hands: the fine-tuned models (models/student) when hands/models.sh fetched them, else the stock ones
@@ -196,6 +215,13 @@ int main(int argc, char **argv) {
         else if (a == "--want-hz" && more) want_hz = std::min(30.0, std::atof(argv[++i]));
         else if (a == "--threads" && more) threads = std::atoi(argv[++i]);
         else if (a == "--models" && more) models = argv[++i];
+        else if (a == "--npu" && more) npu_dir = argv[++i];
+        else if (a == "--npu-det") npu_det = true;
+        else if (a == "--cpus" && more) {
+            cpus = parse_cpus(argv[++i]);
+            if (cpus.empty()) return std::fprintf(stderr, "--cpus: a list such as 5,6,7 or 5-7\n"), 1;
+        }
+        else if (a == "--npu-cpu-landmarks") npu_cpu_landmarks = true;
         else if (a == "--cost") cost = true;
         else if (a == "--cost-hand" && more) cost_hand = std::atof(argv[++i]);
         else if (a == "--cost-palm" && more) cost_palm = std::atof(argv[++i]);
@@ -209,28 +235,25 @@ int main(int argc, char **argv) {
         else if (a == "--drop-every" && more) drop_every = std::atof(argv[++i]);
         else if (a == "--near" && more) near_frac = std::atof(argv[++i]);
         else if (a == "--hold" && more) hold = std::atof(argv[++i]);
+        else if (a == "--full-rate" && more) full_rate = std::atoi(argv[++i]) != 0;
         else if (a == "--search-budget" && more) search_budget1 = std::atoi(argv[++i]);
+        else if (a == "--views" && more) max_views = std::max(1, std::atoi(argv[++i]));
+        else if (a == "--hand-budget" && more) hand_budget = std::atoi(argv[++i]);
         else if (a == "--no-skeleton") skeleton = false;
+        else if (a == "--profile" && more) profile_in = argv[++i];
+        else if (a == "--profile-out" && more) profile_out = argv[++i];
         else if (a == "--pinch-fitted") pinch_fitted = true;
         else if (a == "--labels" && more) labels = argv[++i];
         else if (a == "--hmd-poses" && more) hmd_poses = argv[++i];
         else if (a == "--skeleton-dump" && more) skeleton_dump = argv[++i];
         else if (a == "--publish-dump" && more) publish_dump = argv[++i];
+        else if (a == "--fit-dump" && more) fit_dump = argv[++i];
         else if (a == "--skel" && more) {
             const std::string kv = argv[++i];
             const size_t eq = kv.find('=');
             const std::string k = kv.substr(0, eq);
             const double v = eq == std::string::npos ? NAN : std::atof(kv.c_str() + eq + 1);
-            double *f = k == "pos_min" ? &skel_params.pos_min : k == "pos_beta" ? &skel_params.pos_beta
-                      : k == "rot_min" ? &skel_params.rot_min : k == "rot_beta" ? &skel_params.rot_beta
-                      : k == "ang_min" ? &skel_params.ang_min : k == "ang_beta" ? &skel_params.ang_beta
-                      : k == "d_cutoff" ? &skel_params.d_cutoff : k == "limits" ? &skel_params.limits
-                      : k == "depth_ratio" ? &skel_params.depth_ratio
-                      : k == "glitch" ? &skel_params.glitch
-                      : k == "warm" ? &skel_params.warm : nullptr;
-            if (k == "iterations") skel_params.iterations = int(v);
-            else if (f && v == v) *f = v;
-            else return std::fprintf(stderr, "--skel NAME=VALUE: %s?\n", kv.c_str()), 1;
+            if (!skel::set_param(skel_params, k, v)) return std::fprintf(stderr, "--skel NAME=VALUE: %s?\n", kv.c_str()), 1;
         }
         else if (a == "--cams" && more) use = argv[++i];
         else if (a == "--sides" && more) sides = argv[++i];
@@ -239,6 +262,10 @@ int main(int argc, char **argv) {
         else if (a == "--pinch-triangulated") pinch_params.triangulated = true;
         else if (a == "--pinch-palm-down" && more) pinch_params.palm_down_max = std::atof(argv[++i]);
         else if (a == "--pinch-dip" && more) pinch_params.dip = std::atoi(argv[++i]) != 0;
+        else if (a == "--pinch-early" && more) {
+            closing::Params &e = pinch_params.early;
+            std::sscanf(argv[++i], "%lf,%lf,%lf,%lf", &e.lead_s, &e.max_m, &e.min_rate, &e.win_s);
+        }
         else if (a == "--pinch-fist-curl" && more) pinch_params.fist_curl = std::atof(argv[++i]);
         else if (a == "--grip-begin" && more) grip_params.begin = std::atof(argv[++i]);
         else if (a == "--grip-end" && more) grip_params.end = std::atof(argv[++i]);
@@ -267,6 +294,13 @@ int main(int argc, char **argv) {
         else if (a == "--to" && more) to = std::atof(argv[++i]);
         else return std::fprintf(stderr, "unknown option %s\n", a.c_str()), 1;
     }
+    cpu_set_t set;   // first, so every thread made from here on (the NPU client on this one) runs there, as in ft-hands
+    CPU_ZERO(&set);
+    for (int c : cpus) CPU_SET(c, &set);
+    if (sched_setaffinity(0, sizeof set, &set) < 0) return std::perror("--cpus"), 1;   // a replay measures: never unpinned
+    cpu_set_t got;   // the kernel drops CPUs this machine doesn't have and keeps the rest: never measure on fewer
+    if (sched_getaffinity(0, sizeof got, &got) < 0 || !CPU_EQUAL(&got, &set))
+        return std::fprintf(stderr, "--cpus: not every CPU listed is online here\n"), 1;
     std::string err;
     std::map<std::string, Camera> calib;
     Nets nets;
@@ -312,8 +346,19 @@ int main(int argc, char **argv) {
         const bool color = std::string(c.name).rfind("color_", 0) == 0;
         if (calib.count(c.name) && (use == "all" || color == (use == "color"))) used[c.name] = calib[c.name];
     }
-    Pool pool(threads, {2, 3, 4});
-    Tracker tracker(used, nets, pool);
+    Pool pool(threads, cpus);
+    std::unique_ptr<NpuSession> npu_session;
+    std::unique_ptr<NpuLandmarks> npu;
+    std::unique_ptr<NpuDetector> npu_detector;
+    // after the NPU backends it points at, so it goes first on the way out
+    Tracker tracker(used, nets, pool, max_views);
+    tracker.set_hand_budget(hand_budget);
+    if (!npu_dir.empty()) {
+        npu_session = std::make_unique<NpuSession>(npu_dir);
+        if (!npu_cpu_landmarks)
+            tracker.set_landmark_batch((npu = std::make_unique<NpuLandmarks>(nets, *npu_session)).get());
+        if (npu_det) tracker.set_palm_detector((npu_detector = std::make_unique<NpuDetector>(nets, *npu_session)).get());
+    }
     // The side cameras (see the top): names_swapped exchanges slam_left's and slam_right's names
     // as sets are read.
     bool names_swapped = sides == "1";
@@ -335,6 +380,7 @@ int main(int argc, char **argv) {
     tracker.set_pair_sides(pair_sides);
     tracker.set_near(near_frac);
     tracker.set_hold(hold);
+    tracker.set_full_rate(full_rate);
     tracker.set_search_budget(3, search_budget1);
     std::vector<std::string> trace;
     if (tl) {
@@ -343,10 +389,43 @@ int main(int argc, char **argv) {
     }
     tracker.set_skeleton(skeleton);
     tracker.skeleton().set_params(skel_params);
+    // The hand profile (track/profile.h), off unless asked for so old replays repeat. --profile
+    // FILE starts from one, as ft-hands starts from the wearer's; --profile-out FILE writes what
+    // this replay learned. A replay into a file and a second one from it are the before and after.
+    profile::Profile loaded;   // the --profile one, which --profile-out merges this replay into
+    if (!profile_in.empty() || !profile_out.empty()) {
+        tracker.set_user_scale(true);
+        tracker.set_tile_learning(true);
+        if (!profile_in.empty()) {
+            profile::Profile &prof = loaded;
+            std::string perr;
+            if (!profile::load(profile_in, prof, perr) || prof.empty())
+                return std::fprintf(stderr, "--profile %s: %s\n", profile_in.c_str(), perr.empty() ? "no profile there" : perr.c_str()), 1;
+            for (int s = 0; s < 2; ++s) {
+                skel::Shape sh;
+                if (profile::prior_shape(prof.side[s], sh)) tracker.skeleton().set_prior(s, sh);
+                tracker.set_scale_prior(s, prof.side[s].scale);
+                std::printf("hand profile: %s size %.2f (%ld frames), shape %d/%d settled\n", s ? "right" : "left ",
+                            prof.side[s].scale.value, prof.side[s].scale.n, prof.side[s].settled(), skel::kQuantities);
+            }
+            tracker.seed_tile_stats(prof.tiles);
+        }
+    }
     skeval::Eval eval;
     eval.dump = skeleton_dump;
     if (!labels.empty() && !eval.load_labels(labels)) return std::fprintf(stderr, "%s: can't read it\n", labels.c_str()), 1;
     std::vector<std::pair<int64_t, int>> label_hits;   // processed sets' times
+    fitdump::Writer fitw;
+    if (!fit_dump.empty()) {
+        std::vector<fitdump::Cam> fc;
+        for (auto &[name, cam] : used) {
+            fitdump::Cam c{};
+            std::snprintf(c.name, sizeof c.name, "%s", name.c_str());
+            for (int k = 0; k < 3; ++k) c.origin[k] = cam.origin[k];
+            fc.push_back(c);
+        }
+        if (!fitw.open(fit_dump, fc)) return std::fprintf(stderr, "%s: can't write it\n", fit_dump.c_str()), 1;
+    }
     std::vector<std::pair<int64_t, V3>> ups;            // the head's up (head frame) by CLOCK_MONOTONIC
     if (!hmd_poses.empty()) {
         std::ifstream f(hmd_poses);
@@ -402,6 +481,7 @@ int main(int argc, char **argv) {
     middle_params.finger = 12, middle_params.other_finger = 8, middle_params.other_margin = 0.01;
     middle_params.extended_finger = 8, middle_params.min_frames = 5;
     middle_params.dip = false;
+    middle_params.early.lead_s = 0;
     pinch_params.other_finger = 12;
     Pinch pinch(pinch_params);
     Pinch middle(middle_params);
@@ -416,7 +496,7 @@ int main(int argc, char **argv) {
     // --publish-dump: the files ft-hands would write, in memory, appended per set
     FILE *pubf = publish_dump.empty() ? nullptr : std::fopen(publish_dump.c_str(), "wb");
     if (!publish_dump.empty() && !pubf) return std::fprintf(stderr, "%s: can't write it\n", publish_dump.c_str()), 1;
-    static fh_hands_v2_t pub_hands;
+    static fh_hands_v4_t pub_hands;
     static fh_gestures_t pub_gestures;
     Publisher pub;
     GesturePublisher pub_g;
@@ -578,6 +658,8 @@ int main(int argc, char **argv) {
                     if (it != ups.end() && std::llabs(it->first - int64_t(dq)) < 50'000'000) up = it->second;
                 }
                 for (const Hand *h : out) eval.add(*h, ts, up);
+                if (fitw)
+                    for (const Hand *h : out) fitw.add(h->id, observation(*h, int64_t(t)));
                 eval.calibration(tracker.skeleton(), ts);
                 label_hits.push_back({int64_t(t), int(out.size())});
             }
@@ -827,6 +909,13 @@ int main(int argc, char **argv) {
                 s.handoff_miss, s.dups, s.splits, s.created, s.merged, s.forgotten);
     std::printf("model calls: palm %d (%.1f/s), hand %d (%.1f/s)\n", s.palm_calls, s.palm_calls / std::max(secs, 1e-9),
                 s.hand_calls, s.hand_calls / std::max(secs, 1e-9));
+    if (npu)
+        std::printf("npu: %d landmark calls in %d requests (%s), %d on the CPU, %d failures\n", s.npu_calls,
+                    npu->times.requests, npu->times.summary().c_str(), s.npu_fallbacks, npu_session->failures);
+    if (npu_detector)
+        std::printf("npu detector: %d cameras searched (%.2f ms of the steps each), %d searches on the CPU tiles, %d requests (%s)\n",
+                    s.det_rounds, s.det_rounds ? s.det_ms / s.det_rounds : 0.0, s.det_fallbacks,
+                    npu_detector->times.requests, npu_detector->times.summary().c_str());
     {
         std::vector<double> r, step;
         std::map<int, double> prev;
@@ -840,6 +929,14 @@ int main(int argc, char **argv) {
         if (!r.empty())
             std::printf("single-view distance / stereo: 10%% %.2f, median %.2f, 90%% %.2f; change between frames median %.3f, 90%% %.3f\n",
                         r[r.size() / 10], r[r.size() / 2], r[r.size() * 9 / 10], step[step.size() / 2], step[step.size() * 9 / 10]);
+        std::vector<double> fresh = s.mono_ratio_new;
+        std::sort(fresh.begin(), fresh.end());
+        if (!fresh.empty()) {
+            double off = 0;
+            for (double x : fresh) off += std::fabs(x - 1) / double(fresh.size());
+            std::printf("  in a hand's first 10 frames (%zu readings): 10%% %.2f, median %.2f, 90%% %.2f; off by %.1f%% on average\n",
+                        fresh.size(), fresh[fresh.size() / 10], fresh[fresh.size() / 2], fresh[fresh.size() * 9 / 10], 100 * off);
+        }
     }
     std::printf("palms within 20 cm of the eyes: %d of %d hand updates\n", near_face, hand_updates);
     for (int k = 0; k < 2; ++k) std::sort(pinch_len[k].begin(), pinch_len[k].end());
@@ -854,6 +951,10 @@ int main(int argc, char **argv) {
                 pinch_params.fist_curl, pinch.fist_held[0], pinch.fist_held[1]);
     if (pinch_params.dip)
         std::printf("pinches begun on a dip (--pinch-dip): left %d, right %d\n", pinch.dip_begins[0], pinch.dip_begins[1]);
+    if (pinch_params.early.lead_s > 0)
+        std::printf("pinches begun early (--pinch-early %.3f s, from under %.3f m closing at %.2f m/s or faster): left %d, right %d\n",
+                    pinch_params.early.lead_s, pinch_params.early.max_m, pinch_params.early.min_rate, pinch.early_begins[0],
+                    pinch.early_begins[1]);
     for (int k = 0; k < 2; ++k) std::sort(grip_len[k].begin(), grip_len[k].end());
     std::printf("grips (curl under %.2f, open over %.2f): left %zu (median %.2f s), right %zu (median %.2f s)\n",
                 grip_params.begin, grip_params.end, grip_len[0].size(),
@@ -885,6 +986,41 @@ int main(int argc, char **argv) {
         std::printf("\n");
     }
     if (skeleton) eval.report(tracker.skeleton(), int64_t(t0), label_hits);
+    if (!profile_in.empty() || !profile_out.empty())
+        std::printf("hand profile: the wearer's hand size at the end: left %.3f (%ld frames) right %.3f (%ld frames); a new hand "
+                    "starts at %.3f\n",
+                    tracker.user_scale(0).value, tracker.user_scale(0).n, tracker.user_scale(1).value, tracker.user_scale(1).n,
+                    tracker.start_scale());
+    if (!profile_in.empty() || !profile_out.empty()) {
+        // the search's tiles, most boosted first: where this wearer's hands turned up
+        const auto tiles = tracker.tile_stats();
+        const double mean = profile::mean_rate(tiles);
+        std::vector<std::pair<double, std::string>> rows;
+        for (const auto &[cam, stats] : tiles)
+            for (size_t k = 0; k < stats.size(); ++k) {
+                char buf[120];
+                std::snprintf(buf, sizeof buf, "%s#%zu %.0f/%.0f x%.2f", cam.c_str(), k, stats[k].finds, stats[k].tries,
+                              profile::tile_boost(stats[k], mean));
+                rows.push_back({-profile::tile_boost(stats[k], mean), buf});
+            }
+        std::sort(rows.begin(), rows.end());
+        std::printf("hand profile: the search's tiles (finds/tries, weight), %.3f finds a try over all:", mean);
+        for (size_t k = 0; k < rows.size() && k < 8; ++k) std::printf("  %s", rows[k].second.c_str());
+        std::printf("\n");
+    }
+    if (!profile_out.empty()) {
+        profile::Profile prof = loaded;
+        for (int s = 0; s < 2; ++s) {
+            profile::Side run;
+            tracker.skeleton().calibration(s).quantities(run.q, run.n);
+            run.scale = tracker.user_scale(s);
+            profile::merge(loaded.side[s], run, prof.side[s]);
+        }
+        prof.tiles = tracker.tile_stats();
+        std::string perr;
+        if (!profile::save(profile_out, prof, perr)) return std::fprintf(stderr, "--profile-out: %s\n", perr.c_str()), 1;
+        std::printf("hand profile: written to %s\n", profile_out.c_str());
+    }
     if (flags) {
         flags->finish();
         flags->wait();

@@ -19,6 +19,7 @@ import socket
 import sys
 import tempfile
 import types
+os.environ["FT_KWIN_EI"] = "0"  # the relay's wheel sender stays off the live desktop's KWin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOLDEN = os.path.join(HERE, "control-golden.json")
@@ -82,6 +83,10 @@ relay.log = lambda *a: LOG.append(" ".join(map(str, a)))
 relay.read_config = lambda path=None: {}
 real_read_rules = relay.read_rules
 relay.read_rules = lambda path=None: real_read_rules(os.path.join(OUT, "no-rules.json"))
+relay.ft_palm_menu.PATH = os.path.join(OUT, "frametop-palm.txt")
+with open(relay.ft_palm_menu.PATH, "w") as palm_file:
+    palm_file.write("menu\t1\tscreens_toggle\tScreens\nmenu\t0\tdock_all\tHidden\nmenu\t1\trun:my-cmd\tMine\n"
+                    "quick\t1\tprofile:Work desk\tDesk\nquick\t1\tno_such_action\tBad\neyes\t1\tgaze_quickcal\tEyes\n")
 control = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 screens_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK)
 
@@ -98,6 +103,8 @@ def plain(v):
         return [plain(x) for x in v]
     if isinstance(v, float):
         return round(v, 6)
+    if isinstance(v, types.SimpleNamespace):
+        return "the pointer"  # (new_relay's, handed to a recorded part)
     return v
 
 
@@ -124,11 +131,11 @@ HANDOFFS = ("vr_button", "vr_bind", "text_field", "host_message", "type_text", "
             "load_config", "apply_roles")
 
 
-def new_relay():
+def new_relay(gamepad_returns=None):
     r = relay.Relay(FakeVirtual(), FakeVirtual(), control, screens_sock, can_grab=False, stored={})
     calls = []
     r.pause = Recorder("pause", calls, returns={"status": {"t": "pause", "paused": False}}, paused=False)
-    r.gamepad = Recorder("gamepad", calls)
+    r.gamepad = Recorder("gamepad", calls, returns=gamepad_returns)
     r.screens_sock = Recorder("screens_sock", calls)
     for name in HANDOFFS:
         setattr(r, name, (lambda n: lambda *a, **k: calls.append([n, plain(list(a)), plain(k)]))(name))
@@ -145,20 +152,25 @@ def state(r, pointer, sent):
         "desktop_until": r.desktop_until, "shown_until": r.shown_until,
         "text_input": plain(r.text_input), "text_input_until": r.text_input_until,
         "calpanel_until": r.calpanel_until, "vr_capture_until": r.vr_capture_until,
+        "tile_focus_until": r.tile_focus_until,
         "watchers": plain(r.watchers),
         "kb": [plain(r.kb.addr), r.kb.until, r.kb.said], "typing_queue": plain(r.typing.queue),
         "pointer": [pointer.active, pointer.last_used, pointer.gaze_awake_until, sent],
     }
 
 
-def run(text, uid=UID, addr=ADDR, kb_addr=None, paused=False, no_pointer=False):
-    """One datagram, text, on a new relay: what it did."""
-    r, calls, pointer, sent = new_relay()
+def run(text, uid=UID, addr=ADDR, kb_addr=None, paused=False, no_pointer=False, gamepad_returns=None):
+    """One datagram, text, on a new relay: what it did. gamepad_returns: what its gamepad mode's
+    methods give back, by name (nothing, else)."""
+    r, calls, pointer, sent = new_relay(gamepad_returns)
     r.pause.paused = paused
     if kb_addr is not None:
         r.kb.addr = kb_addr
     if no_pointer:
         r.lease.current = None
+    # Programs and your commands: recorded, not run.
+    relay.subprocess.Popen = lambda argv, **k: calls.append(["Popen", [str(a).replace(relay.REPO, "REPO") for a in argv]])
+    relay.ft_commands.run_named = lambda name: (calls.append(["run_named", name]), (0, f"{name}: started"))[1]
     before = state(r, pointer, sent)
     data = text.encode()
     words = data.decode(errors="replace").split()
@@ -185,10 +197,13 @@ CASES += [
     ("vrhello", "vrhello", {}), ("vrhello unbound", "vrhello", {"addr": b""}),
     ("vrgame 1", "vrgame 1", {}), ("vrgame 0", "vrgame 0", {}), ("vrgame bare", "vrgame", {}),
     ("vrdash 1", "vrdash 1", {}), ("vrdash 0", "vrdash 0", {}), ("vrdash long", "vrdash 1 2", {}),
-    ("gamepad desktop", "gamepad desktop", {}), ("gamepad off", "gamepad off", {}),
+    ("gamepad desktop", "gamepad desktop", {}), ("gamepad game", "gamepad game", {}), ("gamepad off", "gamepad off", {}),
     ("gamepad remote, other user", "gamepad remote", {"uid": OTHER}), ("gamepad bad", "gamepad nope", {}),
+    ("gamepad game with its app", "gamepad game 2868840", {}), ("gamepad game, app no number", "gamepad game x", {}),
+    ("gamepad remote with an app", "gamepad remote 2868840", {}),
     ("vrpad ok", "vrpad 1 0 0 0 0 0 0", {}), ("vrpad other user", "vrpad 1 0 0 0 0 0 0", {"uid": OTHER}),
     ("vrpad junk", "vrpad a b c d e f g", {}), ("vrpad short", "vrpad 1 0", {}),
+    ("vrgrips", "vrgrips", {}), ("vrgrips other user", "vrgrips", {"uid": OTHER}), ("vrgrips with more", "vrgrips 1", {}),
     ("pause on", "pause on", {}), ("pause off gesture", "pause off gesture", {}),
     ("pause toggle", "pause toggle", {}), ("pause ?", "pause ?", {}), ("pause ? unbound", "pause ?", {"addr": b""}),
     ("pause on, other user", "pause on", {"uid": OTHER}),
@@ -199,6 +214,12 @@ CASES += [
     ("textfield 1", "textfield 1", {}), ("textfield 0", "textfield 0", {}),
     ("textfield 1 renew", "textfield 1 renew", {}), ("textfield 1 unbound", "textfield 1", {"addr": b""}),
     ("textfield 1, other user", "textfield 1", {"uid": OTHER}), ("textfield bad", "textfield 2", {}),
+    ("remoteclick", "remoteclick", {}), ("remoteclick, other user", "remoteclick", {"uid": OTHER}),
+    ("kbturn begin", "kbturn begin", {}), ("kbturn move", "kbturn move " + " ".join(["0.5"] * 12), {}),
+    ("kbturn move, short", "kbturn move 1 2 3", {}), ("kbturn, other user", "kbturn begin", {"uid": OTHER}),
+    ("tilefocus 1", "tilefocus 1", {}), ("tilefocus 0", "tilefocus 0", {}),
+    ("tilefocus 1, other user", "tilefocus 1", {"uid": OTHER}), ("tilefocus bad", "tilefocus 3", {}), ("tilefocus 2", "tilefocus 2", {}),
+    ("action tile_left (the key list's)", "action tile_left", {}), ("action keys_list (not runnable)", "action keys_list", {}),
     ("hostdev ok", "hostdev pc.1 mouse x", {}), ("hostev keyboard", "hostev pc-2 keyboard 1 30 1", {}),
     ("hostbye", "hostbye pc mouse", {}), ("hostdev bad id", "hostdev pc/1 mouse", {}),
     ("hostdev bad kind", "hostdev pc pad", {}), ("hostdev other user", "hostdev pc mouse", {"uid": OTHER}),
@@ -218,25 +239,62 @@ CASES += [
     ("gazeawake 1", "gazeawake 1", {}), ("gazeawake 0", "gazeawake 0", {}),
     ("gazeawake no pointer", "gazeawake 1", {"no_pointer": True}),
     ("gazewoke", "gazewoke", {}), ("gazewoke no pointer", "gazewoke", {"no_pointer": True}),
+    # (gamepad mode keeps the pointer aside: the relay's stays off, where the one above comes on)
+    ("gazewoke, gamepad mode has the pointer aside", "gazewoke", {"gamepad_returns": {"gaze_woke": True}}),
     ("devices", "devices", {}), ("devices unbound", "devices", {"addr": b""}),
     ("watch", "watch", {}), ("watch 5", "watch 5", {}), ("watch long", "watch 9999", {}), ("watch junk", "watch x", {}),
     ("reload", "reload", {}), ("reload no pointer", "reload", {"no_pointer": True}),
     ("vrcapture", "vrcapture", {}), ("vrcapture 0", "vrcapture 0", {}), ("vrcapture long", "vrcapture 500", {}),
+    ("action screens_toggle", "action screens_toggle", {}), ("action dock_all", "action dock_all", {}),
+    ("action pause_toggle", "action pause_toggle", {}),
+    ("action screens_toggle, paused", "action screens_toggle", {"paused": True}),
+    ("action pause_toggle, paused", "action pause_toggle", {"paused": True}),
+    ("action screens_toggle, other user", "action screens_toggle", {"uid": OTHER}),
+    ("action not a menu one", "action left", {}), ("action run:", "action run:x", {}),
+    ("action keys:", "action keys:125+32", {}), ("action unbound", "action dock_all", {"addr": b""}),
+    ("action keyboard_toggle (Frametop Settings' button)", "action keyboard_toggle", {}),
+    ("action gaze_quickcal (the palm's, not a menu one)", "action gaze_quickcal", {}),
+    ("palm screens_toggle", "palm screens_toggle", {"addr": b""}),
+    ("palm screens_toggle, paused", "palm screens_toggle", {"paused": True}),
+    ("palm screens_toggle, other user", "palm screens_toggle", {"uid": OTHER}),
+    ("palm dock_all (hidden there)", "palm dock_all", {}),
+    ("palm dictate (not there)", "palm dictate", {}),
+    ("palm run: not there", "palm run:other", {}),
+    ("palm run:my-cmd", "palm run:my-cmd", {"addr": b""}),
+    ("palm run:my-cmd, paused", "palm run:my-cmd", {"paused": True}),
+    ("palm run:my-cmd, other user", "palm run:my-cmd", {"uid": OTHER}),
+    ("palm profile: with a space", "palm profile:Work desk", {}),
+    ("palm an unknown action there", "palm no_such_action", {}),
+    ("palm gaze_quickcal", "palm gaze_quickcal", {"addr": b""}),
+    ("palm gaze_quickcal, no pointer", "palm gaze_quickcal", {"addr": b"", "no_pointer": True}),
+    ("palm gaze_quickcal, paused", "palm gaze_quickcal", {"paused": True}),
+    # Open Frametop: ft-screens adds it to the card without the desktop, with no line in the file
+    ("palm desktop_start (the card's own)", "palm desktop_start", {"addr": b""}),
+    ("palm desktop_start, paused", "palm desktop_start", {"paused": True}),
+    ("palm desktop_start, other user", "palm desktop_start", {"uid": OTHER}),
 ]
 # Wrong word counts: each command with a word too many or too few.
 for w in ("vrbtn left/view 1 2", "vrhello 1", "vrgame 1 2", "vrdash", "gamepad", "gamepad desktop 1", "vrpad",
           "vrpad 1 0 0 0 0 0 0 0", "pause on off", "textfield", "textfield 1 renew 2", "hostdev pc", "hostev pc",
           "hostbye", "type", "kbhello 1 2", "kbkey 30", "kbkey 30 1 2", "kbtext", "kbpanel", "kbpanel show 1",
           "kbpoke left", "kbpoke right press 0.1 0.2", "calpanel", "calpanel 1 2", "gazeawake", "gazeawake 1 2",
-          "gazewoke 1", "devices 1", "watch 5 6", "reload 1", "vrcapture 1 2"):
+          "gazewoke 1", "devices 1", "watch 5 6", "reload 1", "vrcapture 1 2", "action",
+          "action dock_all 1", "palm"):
     CASES.append((w + ", arity", w, {"kb_addr": ADDR} if w.startswith("kb") else {}))
+
+
+def any_uid(case):
+    """The case with the other user's uid as OTHER: the fixture holds whoever runs the test."""
+    text = json.dumps(case, ensure_ascii=False)
+    text = text.replace(f'"uid": {OTHER}', '"uid": "OTHER"').replace(f"another user ({OTHER})", "another user (OTHER)")
+    return json.loads(text)
 
 
 def results():
     out = {}
     for label, text, opts in CASES:
         assert label not in out, label
-        out[label] = {"datagram": text, **{k: plain(v) for k, v in opts.items()}, **run(text, **opts)}
+        out[label] = any_uid({"datagram": text, **{k: plain(v) for k, v in opts.items()}, **run(text, **opts)})
     return out
 
 

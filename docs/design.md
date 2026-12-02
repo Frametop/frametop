@@ -9,6 +9,17 @@ Why Frametop is built the way it is, and what we learned about SteamVR on the St
 - Controllers stay fully usable, and VR games aren't disturbed.
 - Everything runs on the Frame itself, installed from a terminal on the headset.
 
+## More design notes
+
+| Topic | File |
+|---|---|
+| A panel's grab bar, its menu, Lock Size, resize bands between panels, resizing two at once | [design-controls.md](design-controls.md) |
+| When SteamVR loses the room, pinning, the dashboard's frame | [design-room.md](design-room.md) |
+| The dashboard tiles | [design-tiles.md](design-tiles.md) |
+| Gamescope apps, Steam's dashboard window | [design-gamescope.md](design-gamescope.md) |
+| The 3D mouse, the input relay | [design-input.md](design-input.md) |
+| The desktop session, displays off on a stand, pausing for VR games, SteamOS updates | [design-session.md](design-session.md) |
+
 ## Screens
 
 ### Why our own compositor
@@ -26,9 +37,9 @@ Frames go to SteamVR the same way gamescope sends them: OpenVR's `IVRIPCResource
 
 The small textures ft-screens draws itself (the controls, the hand glows, "grab that"'s halo, the carousel) go the same way, through `screens/overlaytex.cpp`: one linear DMA-BUF per distinct image, imported once and shared. Not `SetOverlayRaw`: the Frame's SteamVR never gives back the memory block each call takes, so a process's 201st call fails ("Refusing to create memory block because 201 blocks are already outstanding" in the journal) and the overlay keeps its old texture at its new size. That was the glow bug of 2026-10-15, after about 40 minutes of hand use. Other programs call it only a few times, or as a fallback.
 
-Before settling on this, we tried KWin's screencast virtual outputs. KWin 6.2.5 crashed (`std::out_of_range` in `textureForOutput`) streaming one while nested in gamescope, and its headless backend doesn't implement virtual outputs at all.
-
 A few wlroots details worth knowing: `wlr_shm_create` wants DRM format codes, not `wl_shm` ones, and KWin asks for server-side decorations before its first commit, when setting the mode would assert, so ft-screens answers on the first commit.
+
+KWin 6.6 takes a nested output's scale from the host's `wp_fractional_scale_v1.preferred_scale` and applies it when an `xdg_toplevel.configure` resizes the output. `kscreen-doctor` can't change that scale, and from 6.6 it reports the output's stored setting, which stays 1. So ft-screens advertises `wp_fractional_scale_manager_v1` and, once KWin has made a `wp_fractional_scale_v1` object, sends the preferred scale before the logical size, at startup and when the scale changes. Resolutions stay in pixels: the configure divides them by the scale rounded to 120ths, keeping the pixel size divisible by the whole buffer scale KWin needs. KWin 6.2.5 makes no such object and keeps the first configure's pixels and the scale `kscreen-doctor` sets, so there ft-screens configures a screen in pixels once. ft-floatd sizes spares itself, after enabling and scaling them. ft-layout sends ft-screens the layout's scales, never the ones KWin reports (which would put a scaled screen back at 1), and ft-floatd and `ft-layout remote-view` take screens' scales from the layout too (`kwin_scales` in `layout/ft_layout.py`), so a window floated off a screen at 200% floats at 200%. `qdbus6 org.kde.KWin /KWin supportInformation` shows the scale an output really has.
 
 ### Placing and sizing
 
@@ -46,25 +57,9 @@ Wherever ft-screens needs to know where a laser points (showing the controls, th
 
 What SteamVR hits isn't the texture's shape but the mouse scale's: an overlay is as tall, for SteamVR's laser and `ComputeOverlayIntersection`, as its width times the mouse scale's height over its width, and the default scale is 1 × 1. With it, the grab bar (a 256 × 24 texture) took hits in a square as tall as the bar is wide, so it caught clicks meant for the bottom tenth or so of the screen above it. Measured with a 0.2 m wide 256 × 24 overlay: a hit area 199 mm tall at the default scale, 18 mm at 256 × 24 (the bar itself is 18.8 mm), and no change from an intersection mask. `MakeChrome` sets each control's mouse scale to its texture size.
 
-### When SteamVR loses the room
+A curved screen's radius is its distance from the head when it's curved or let go of (`FitCurve`), which changes the curve every time a screen is placed from somewhere else, close up most of all (user, 2026-11-29: "Particularly a struggle for me when trying to pixel-perfect screens by going close to them"). A radius set by hand takes its place: `Screen::curveSet`, from the Curve Radius slider in a curved panel's bar menu (`screens/vrbarmenu.cpp`; `screens/vrcurveradius.cpp` keeps it: `ft-layout curve-radius` for a desktop screen or a remote display, `~/.config/frametop-curveradius.txt` by its tile key for an app window or a game, which the layout doesn't hold), Frametop Settings' Curve radius on a desktop screen's card (the layout's `curve_radius`, which a profile keeps) or `curveset <screen> <radius>`, 0.25 to 20 m, 0 for automatic again. While one is set, Curved, a move's end and ft-layout's `curve` all use it, and `SCREEN_CURVE_MAX_DEG` doesn't widen it: the radius is the user's, however far round the screen then bends. ft-screens keeps it only while it runs, so ft-layout sends each screen's when it arranges and when the desktop starts with auto-arrange off.
 
-Every screen sits in SteamVR's standing space, so it stays put in the room only while standing does. When the Frame loses tracking, vrserver switches to its dummy universe (424242) and, once tracking is back in a new tracking world without relocalizing, to a new universe with a guessed floor ("default floor height without bounds": standing at (0, 1.6, 0), yaw 0, in `~/.config/openvr/config/chaperone_info.vrchap`). When it relocalizes, it restores the saved room, and standing jumps: vrserver logged three such restores on 2026-10-27 and 2026-10-28, and with the room's floor about 1.07 m under raw tracking's origin on this Frame, a guessed 1.6 m floor puts standing about 0.5 m off. Screens placed while the temporary universe was in use (the desktop starting, a reset, a carry) jumped with it, mostly up. The SteamVR dashboard doesn't show it, because it's placed in front of you each time it opens.
-
-So ft-screens remembers, for each screen, the universe it was placed in (`screens/universefix.h`). It reads the HMD's `Prop_CurrentUniverseId_Uint64` every tick (a cached read: about 0.1 µs), and when it changes, the screens placed in the universe it left move by standing's jump, if that one was temporary, so they stay where you saw them. The jump is the head's: standing changes in one tick while the head hardly moves, so it's the one head step around the switch, within three ticks either side, that the head's own motion (the median step there) doesn't explain, turned about the vertical only. Screens placed in the room stay put, since the restore puts the room back where they were in it. A recenter keeps the universe, so screens follow a recenter as before. The front slot's home and parked remote displays follow with their screens. A universe the file doesn't list counts as a room, which leaves things as they were before the fix.
-
-`ft-layout capture` and `save` ask ft-screens' `universe` first and refuse in a temporary universe: a layout is saved relative to the head, and in a temporary universe the screens placed in the room aren't where they are from it.
-
-ft-screens' tracking watch (`screens/trackwatch.h`) logs standing and chaperone events, raw->standing moves, universe changes, and head jumps in standing, with wall-clock times to line up with `vrserver.txt`, and the fix logs each switch it handles (`universe A (temporary) -> B (room): standing jumped ...; moved screen(s) ...`). The log is `~/.local/state/frametop/screens.log`, kept across desktop starts and reboots and rotated at 8 MB (`screens.log.1`, `.2`). It was `/tmp/frametop-screens.log`, which is in RAM and was emptied at every desktop start.
-
-### Pinning
-
-Pinning started as "bring the screen to your wrist", which doesn't work for big screens, because their centre is far from the edge you bring close. It became aiming: while a screen is carried, the line from the carrying device to its bar is tested against the other hand controllers. Crossing a controller's 6 cm ring arms the pin (leaving past 9 cm, so it doesn't flicker), and crossing it again disarms it. The pin happens on release, with the screen's pose at that moment, so you can arm it and then turn the screen. An earlier version pinned the moment the laser touched the wrist, which left the screen at whatever angle the carrying hand had while pointing there.
-
-A pinned screen's alpha follows the angle between its front and the direction to your head, fully visible inside the wrist angle and fading over the last 10°.
-
-A head pin is the same pin on the headset (device index 0): the screen's transform is relative to the headset, so SteamVR keeps it rigidly in your view with no lag from us. It skips the facing rule, since a screen on your head always faces you the way it did when pinned. There's no aiming gesture for it: the line from the carrying device can't sensibly pass through your own head, and a ring in front of your face would be in the way. So it's set from Frametop Display Settings or `ft-layout`, and it pins the screen where it is. Carrying a head-pinned screen re-pins it on release, like a wrist pin, so it can be adjusted in VR.
-
-A level head pin (`SCREEN_PIN_LEVEL=1`, "Pin only follows horizontal movement" in Display Settings) follows the head turning and walking, but not looking up or down, tilting, or crouching. SteamVR can only pin an overlay rigidly to a device, so a level pin is an overlay in the room that ft-screens moves every tick: its frame is on the floor under the head, turned with the head's forward laid flat (tilting doesn't change it; looking up or down only shortens it, and near straight up or down a little of the right vector takes over smoothly: `screens/levelpin.h`), and the pin's offset holds the height. The head pose is predicted for when the next frame shows (vsync to photons), since SteamVR moves device-pinned overlays with its own prediction and an unpredicted one trails a turn. It moves only shown level pins, and only when the frame moved by 0.2 mm or about 0.003 degrees, so a still head costs nothing; a turning head costs one pose read and about ten transform calls per pinned screen per tick. Outside ft-screens it's still a head pin: `get` reports it relative to the headset and `pin N head REL` takes it so, so profiles keep working either way, and switching the setting changes existing head pins over where they are. A walking head pin (`SCREEN_PIN_LEVEL=2`, "Pin follows walking only, not turning") is moved the same way on a frame with the room's axes under the head (`levelpin::WalkFrame`): only the head's floor position counts, so the screen keeps its height and its facing in the room while you walk, and turning, looking or crouching leave it where it is. Display Settings sends it as `handsetting SCREEN_PIN_LEVEL 2`.
+The grab bar and its menu, Lock Size, and how resize bands share the gap between panels are in [design-controls.md](design-controls.md).
 
 ### Named layouts
 
@@ -90,7 +85,7 @@ In a game, Frametop's panels work like SteamVR's own floating windows: point a c
 - Each output's host window is titled `KDE Wayland Compositor WL-<n>`, with `- Output disabled` appended while it's disabled (`WaylandOutput::updateWindowTitle`, on every `enabledChanged`). ft-screens reads the title to tell screens (`WL-0` to `WL-<SCREENS-1>`) from spares, and to see a spare turn on and off.
 - A spare resized while it's disabled comes up at the new size on its first frame, so floating a window needn't blink. Outputs with gaps between them are accepted, so ft-floatd places spares apart from the screens and from each other: a grid below them, 4000 logical pixels a cell. Xwayland's coordinates are the layout's times its largest output scale, and they wrap past 32767, so an X11 window on a spare past that took no clicks (Brave on the 4th spare at x 27000 and scale 1.25 sat at x -31506; KWin still focused it). The grid ends at 20000 for 16 spares, within the limit up to scale 1.6.
 - KWin keeps a Wayland popup inside its parent's output (`XdgPopupWindow::updateRelativePlacement` uses the output's placement area), and X11 apps place their menus within the monitor. That's why a floating window's output has a margin around the window: menus and dropdowns open past the window's edges, into the margin.
-- KWin makes a nested output the size it's configured to times its scale, rounded (at 1.5 it lays out 1067 × 667 on a 1600 × 1000 buffer), and gives the buffer a whole buffer scale (1.2 becomes 2). A buffer whose size isn't a multiple of that is a protocol error that disconnects KWin, so ft-floatd sizes spares in multiples of it. After a scale change, ft-floatd asks for the output's size again in the new scale's terms, or the next configure would make it the old size times the scale.
+- KWin makes a nested output the size it's configured to times its scale, rounded (at 1.5 it lays out 1067 × 667 on a 1600 × 1000 buffer), and gives the buffer a whole buffer scale (1.2 becomes 2). A buffer whose size isn't a multiple of that is a protocol error that disconnects KWin, so ft-floatd sizes spares in multiples of it. A spare starts at 720 × 480, a multiple of every whole scale up to 6, because KWin 6.2 starts it at the scale it saved for that output, before ft-floatd has sized it. After a scale change, ft-floatd asks for the output's size again in the new scale's terms, or the next configure would make it the old size times the scale.
 - **Virtual outputs don't work.** `createVirtualOutput` makes an output window but never adds it to the backend's `m_outputs`, so `findOutput()` returns null when the pointer enters it, and the next line dereferences it (`Q_ASSERT` is compiled out). A click on such a panel would crash KWin. This rules out virtual outputs (`stream_virtual_output`) for floating windows without a patched KWin.
 
 ### The pointer
@@ -119,40 +114,17 @@ So the KWin script keeps where each window belongs: where ft-floatd put it, or w
 
 KWin also ends an interactive move or resize whenever the outputs change. So during a resize by a floating window's edge, ft-floatd only crops the panel to the window, and resizes the output when the drag ends. The margin is the room to grow until then.
 
-## The 3D mouse
-
-Moved to [design-input.md](design-input.md#the-3d-mouse).
-
-## Input relay
-
-Moved to [design-input.md](design-input.md#input-relay).
-
-## The desktop session
-
-Moved to [design-session.md](design-session.md#the-desktop-session).
-
-## Displays off on a stand
-
-Moved to [design-session.md](design-session.md#displays-off-on-a-stand).
-
-## Pausing for VR games
-
-Moved to [design-session.md](design-session.md#pausing-for-vr-games).
-
-## SteamOS updates
-
-Moved to [design-session.md](design-session.md#steamos-updates).
-
 ## Approaches we dropped
 
 - WayVR, an existing Wayland desktop for VR. It built and connected to SteamVR on the Frame, but nothing showed in the headset. It has no bindings for the Frame's controllers, and its KDE screen capture needs `xdg-desktop-portal-kde`, which SteamOS doesn't ship.
 - gamescope in `PerWindow` mode, for the reasons above. Frametop still supports it as `BACKEND=gamescope`. In that mode SteamVR's dashboard owns the panels, so `ft-layout` floats each one with `vrcmd --dock-overlay` and the pointer helper carries it into place with the virtual controller, hovering first and then sliding at 0.5 m/s, because the dashboard exaggerates fast movements.
 - A capture pipeline from a headless KWin through KWin's screencast protocol. It's workable, but ft-screens gets the frames directly with less code.
+- KWin's screencast virtual outputs. KWin 6.2.5 crashed (`std::out_of_range` in `textureForOutput`) streaming one while nested in gamescope, and its headless backend has no virtual outputs.
 
 ## Open questions
 
 - A controller button that shows the screens during a game. Games own the controllers, so this needs SteamVR input actions for ft-screens.
-- Drawing KWin's cursor on the screens.
+- Drawing KWin's cursor on the screens by default. `DESKTOP_CURSOR=1` has KWin draw it itself, for input that isn't the 3D mouse or a laser (Deskflow), but then it shows under the 3D mouse's dot too; ft-screens drawing it only while the 3D mouse and the lasers are away is not built.
 - Frame pacing and GPU cost with several busy screens haven't been measured.
 - Whether the screen-jump fix (`screens/universefix.h`) catches every screen jump after walking away. It was built from vrserver's logs, not a logged repro of a jump; the tracking watch's lines and the fix's `universe` lines in `~/.local/state/frametop/screens.log` show the next one. A recenter saved per tracking world can also differ from a universe's own standing (the Room Setup origin) when tracking comes back in a new tracking world; screens follow that like any recenter.
-- Real standby on a stand, with rendering and tracking paused, not just the backlight off. SteamVR has no call for it, and its activity level follows the proximity sensor.
+- Whether the forced standby (`DISPLAY_OFF_STANDBY`, design-session.md, "Displays off on a stand") holds on a mount that really covers the proximity sensor. It was built with the sensor clear and the headset's "worn" written by our driver; ft-powerd falls back to the backlight if SteamVR wakes by itself.

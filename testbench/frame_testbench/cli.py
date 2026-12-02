@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 import uuid
-from . import controller_inputs, desktop, fakes, handshape, hostinput, install, pose, record, transport
+from . import controller_inputs, desktop, fakes, handshape, hostinput, install, peer_cli, peers, pose, record, transport
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKES_UNIT = 'frame-testbench-fakes'
@@ -216,7 +216,8 @@ def parser():
         pointers.add_parser(name, help={'recenter': 'the cursor back in front'}.get(name))
     power = commands.add_parser('power', help="ft-powerd: the headset displays' state, or turn them on or off")
     power.add_argument('state', choices=desktop.POWER_COMMANDS)
-    commands.add_parser('release', help='restore physical HMD pose/proximity, disconnect synthetic controllers, stop fake trackers')
+    peer_cli.add_parser(commands)
+    commands.add_parser('release', help='restore physical HMD pose/proximity, disconnect synthetic controllers, stop fake trackers and fake peers')
     capture = commands.add_parser('capture', help='fresh compositor stereo PNGs and metadata')
     capture.add_argument('--output', help='new output directory, on headset when using --host')
     capture.add_argument('--fetch', help='with --host, download PNGs into this new local directory')
@@ -287,7 +288,7 @@ def dispatch(args, bench):
     if args.command == 'worn':
         if args.state != 'on':
             result = bench.control('worn 0' if args.state == 'off' else 'worn-release')
-            hostinput.clear_flag()
+            hostinput.settle_and_clear_flag()
             return result
         if args.allow_host_input:
             hostinput.set_flag(True, time.time())   # a guard sees it isn't named and lets go
@@ -298,7 +299,10 @@ def dispatch(args, bench):
             # The guard holds every input host's lock before the wearer is faked, so no stream,
             # live or started later, can lease.
             flag = hostinput.read_flag()
-            if not (flag and flag.get('allow_host_input') is False and hostinput.guard_alive(flag)):
+            if flag and flag.get('allow_host_input') is False and hostinput.guard_alive(flag):
+                # a command that just released the wearer mustn't clear it (settle_and_clear_flag)
+                hostinput.set_flag(False, time.time(), pid=flag['pid'])
+            else:
                 if flag and flag.get('allow_host_input') is False:
                     # drop_unsafe_worn couldn't confirm its release. start_guard would clear this
                     # flag, and a guard that then fails to start would leave the wearer faked
@@ -348,18 +352,22 @@ def dispatch(args, bench):
         for kind, path in files.items():
             reply = bench.fakes(f"replay-{kind} {path} {'loop' if args.loop else 'once'}", start=True)
         return reply
+    if args.command == 'peer':
+        return peer_cli.dispatch(args)
     if args.command == 'release':
         # The fake trackers first: they don't need SteamVR, so they go even when it's down. A
         # daemon that doesn't answer is stopped (it cleans up on SIGTERM), and the input proxy
         # is released either way.
+        gone = peers.stop_all()   # like the fake trackers, they don't need SteamVR
         try:
             faked = bench.fakes('release') or {'running': False}
         except (OSError, RuntimeError) as error:
             subprocess.run(['systemctl', '--user', 'stop', FAKES_UNIT], timeout=20)
             faked = {'running': False, 'stopped': FAKES_UNIT, 'error': str(error)}
         result = bench.control('release')
-        hostinput.clear_flag()
+        hostinput.settle_and_clear_flag()
         result['fakes'] = faked
+        result['peers'] = gone
         return result
     if args.command in ('pose', 'controller'):
         controller = args.command == 'controller'

@@ -181,6 +181,28 @@ int main() {
         check("no head pose around the switch: not measured", !sw.measured && !sw.moved);
     }
     {
+        // tracking ran away before the switch (2026-11-23: the head 13.2 m off, then at the new
+        // world's origin, turned 161.5 degrees)
+        const double off[3] = {3.387, 1.640, 12.712}, back[3] = {0.069, 1.591, -0.098};
+        const Pose runaway = Jump(-161.5 * M_PI / 180, off, back);
+        Tracker t;
+        Switch sw;
+        const int n = run(t, runaway, 40, 40, 60, &sw);
+        // (within 3 cm: the head's own motion is taken from steps on both sides, and the turn reverses it)
+        check("a step of 13 m is wild, and still the jump", n == 1 && sw.wild && sw.moved && apart(sw.jump, runaway) < 0.03);
+        check("...and says how far it was", sw.metres > 12 && sw.metres < 14);
+        const double origin[3] = {0, 0, 0}, under[3] = {8.9, 0, 0}, over[3] = {9.1, 0, 0};
+        Tracker u;
+        run(u, Jump(0, origin, under), 40, 40, 60, &sw);
+        check("8.9 m isn't wild", sw.moved && !sw.wild);
+        Tracker v;
+        run(v, Jump(0, origin, over), 40, 40, 60, &sw);
+        check("9.1 m is", sw.moved && sw.wild);
+        Tracker w;
+        run(w, Identity(), 40, 40, 60, &sw);
+        check("no jump isn't wild", !sw.moved && !sw.wild);
+    }
+    {
         Tracker t;
         Switch sw;
         const Pose h = head(0, 1, 0, 0);

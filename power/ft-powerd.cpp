@@ -16,33 +16,50 @@
 // moves that much in 10 s now and then. The headset, the Frame controllers, trackers, and
 // the 3D mouse's virtual controller count; the last moves only when the mouse or the gaze
 // moves it.
-// Input: every /dev/input device with keys or relative axes (mice, keyboards, the headset's
-// buttons, the relay's virtual devices), read without grabbing and rescanned every few
-// seconds for new ones. Keyboards the relay grabs for the desktop aren't seen, but typing
-// in the headset moves it anyway.
+// Input: every /dev/input device with keys or relative axes (inputs.h).
 //
 // The displays: /sys/class/backlight/ae94000.dsi.0/brightness, the file SteamVR's own driver
 // writes for standby ("cv: Set displays off" in vrserver.txt); 0 turns both panels'
 // backlights off. The value from before goes back when they wake. The GPU keeps rendering
 // and tracking keeps running, which is why they can wake the moment the headset moves, but
 // it also means this saves the panels' power and light, not the whole headset's.
+//
+// So with DISPLAY_OFF_STANDBY=1 (the default) ft-powerd also asks SteamVR for its own standby
+// as it turns the backlight off: the ft_pointer driver tells SteamVR the headset came off
+// ("worn 0" on @ft_pointer, pointer/driver/worn.h), and 5 s later SteamVR pauses tracking, the
+// cameras and the compositor (about 5 W instead of 17, with the desktop, the services and
+// remote access all still up). standby.h has the rules: what ends it, and when the backlight
+// alone is used. ~/.cache/frametop/powerd-standby is there while a standby ft-powerd asked for
+// is under way, so the next start ends one that a kill left behind.
 // If something else turns the backlight back on while it's off (SteamVR leaving standby,
 // the brightness setting), that counts as use. While SteamVR has the headset in standby
-// (taken off), SteamVR owns the displays and ft-powerd waits. The value to put back is
+// (taken off), SteamVR owns the displays and ft-powerd waits, unless they are still lit
+// 10 s into it, whatever DISPLAY_OFF_MIN says: then ft-powerd turns them off itself. SteamVR
+// can light them during its standby without leaving it (SteamOS 0.5.9, 2026-11-17: another
+// device, index 1 in vrserver.txt's "1 - leaving standby", woke and the driver logged "cv: Set
+// displays on" while the headset stayed in standby, then the panels stayed lit for 40 min
+// with the compositor paused). Lit after dark, or any use, starts the 10 s again, so SteamVR
+// waking them as the headset goes on isn't undone. The value to put back is
 // also kept in ~/.cache/frametop/powerd-brightness until the displays wake, so a crash or
 // a stop while they're off doesn't leave them dark: the next start puts it back.
 //
 // Control (datagrams on @ft_powerd; the reply goes to the sender's address):
-//   status -> "ok on|off|away <seconds since use> <timeout seconds, 0 = never>"
-//             (away: SteamVR has the headset in standby)
-//   off    -> "ok": the displays off now, to try it (for 2 s nothing counts as use)
+//   status -> "ok on|off|standby|away <seconds since use> <timeout seconds, 0 = never>"
+//             (off: the backlight is off and tracking runs; standby: SteamVR's standby, asked
+//             for by ft-powerd, has paused tracking; away: SteamVR's standby because the
+//             headset came off, whoever has the backlight off)
+//   off    -> "ok": the displays off now, to try it (for 2 s nothing counts as use); also
+//             "ok" while a standby ft-powerd asked for is under way
 //   on     -> "ok": back on
 // Settings (~/.config/frametop.conf, re-read when the file changes): DISPLAY_OFF_MIN (0 =
-// never, the default), DISPLAY_MOVE_MM (5), DISPLAY_MOVE_DEG (0.5).
+// never, the default; displays SteamVR's standby leaves lit go off either way),
+// DISPLAY_OFF_STANDBY (1), DISPLAY_MOVE_MM (5), DISPLAY_MOVE_DEG (0.5).
 #include <openvr.h>
 
 #include "../conf/ftsock.h"
 #include "../conf/ft_conf.h"
+#include "inputs.h"
+#include "standby.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -57,11 +74,7 @@
 #include <string>
 #include <vector>
 
-#include <dirent.h>
-#include <fcntl.h>
-#include <linux/input.h>
 #include <poll.h>
-#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -69,6 +82,10 @@
 
 namespace {
 
+using ft_power::DrainInputs;
+using ft_power::InputDev;
+using ft_power::ScanInputs;
+using ft_power::Standby;
 using Clock = std::chrono::steady_clock;
 
 const char *kBacklight = "/sys/class/backlight/ae94000.dsi.0/brightness";
@@ -80,6 +97,34 @@ std::string Home() {
 
 std::string ConfPath() { return Home() + "/.config/frametop.conf"; }
 std::string SavedPath() { return Home() + "/.cache/frametop/powerd-brightness"; }
+std::string StandbyPath() { return Home() + "/.cache/frametop/powerd-standby"; }
+
+void MakeCacheDir() {
+    mkdir((Home() + "/.cache").c_str(), 0755);
+    mkdir((Home() + "/.cache/frametop").c_str(), 0755);
+}
+
+// Has the ft_pointer driver tell SteamVR the headset is worn or not (pointer/driver/worn.h).
+// False: nobody is listening (SteamVR without the driver).
+bool AskWorn(int sock, bool worn) {
+    sockaddr_un addr;
+    const socklen_t len = ft_sock_addr(FT_SOCK_POINTER, &addr);
+    const char *cmd = worn ? "worn 1" : "worn 0";
+    return sendto(sock, cmd, std::strlen(cmd), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&addr), len) >= 0;
+}
+
+// The testbench keeps this file while it fakes a wearer (testbench/README.md): in the runtime
+// dir, or in the session's when ours is a nested desktop's.
+bool TestbenchFakesWorn() {
+    const char *xdg = std::getenv("XDG_RUNTIME_DIR");
+    for (const std::string &dir : {std::string(xdg ? xdg : ""), "/run/user/" + std::to_string(getuid())})
+        if (!dir.empty() && access((dir + "/frametop-fake-worn.json").c_str(), F_OK) == 0) return true;
+    return false;
+}
+
+double Secs(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double>(t.time_since_epoch()).count();
+}
 
 std::map<std::string, std::string> ReadConfig() { return ft_conf::Read(ConfPath()); }
 
@@ -98,76 +143,6 @@ bool WriteInt(const std::string &path, int v) {
     out << v << "\n";
     out.flush();
     return bool(out);
-}
-
-// --- input devices ---------------------------------------------------------------------
-
-struct InputDev {
-    int fd;  // -1: not open (no keys or relative axes, or it stopped reading)
-    std::string name;
-    bool ignored;  // no keys or relative axes: not opened again
-};
-
-bool HasBit(const unsigned long *bits, int bit) {
-    return bits[bit / (8 * sizeof(long))] & (1UL << (bit % (8 * sizeof(long))));
-}
-
-// Opens /dev/input/event* nodes we don't have open yet that have keys or relative axes.
-void ScanInputs(std::map<std::string, InputDev> &devs) {
-    DIR *dir = opendir("/dev/input");
-    if (!dir) return;
-    while (dirent *e = readdir(dir)) {
-        if (std::strncmp(e->d_name, "event", 5) != 0) continue;
-        const std::string path = std::string("/dev/input/") + e->d_name;
-        const auto known = devs.find(path);
-        if (known != devs.end() && (known->second.fd >= 0 || known->second.ignored)) continue;
-        const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
-        unsigned long ev[(EV_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
-        char name[128] = "?";
-        ioctl(fd, EVIOCGNAME(sizeof name), name);
-        if (ioctl(fd, EVIOCGBIT(0, sizeof ev), ev) < 0 || !(HasBit(ev, EV_KEY) || HasBit(ev, EV_REL))) {
-            close(fd);
-            devs[path] = {-1, name, true};
-            continue;
-        }
-        devs[path] = {fd, name, false};
-        std::printf("watching %s (%s)\n", path.c_str(), name);
-    }
-    closedir(dir);
-    // Forget nodes that went away, so a new device reusing the number gets opened.
-    for (auto it = devs.begin(); it != devs.end();) {
-        if (access(it->first.c_str(), F_OK) != 0) {
-            if (it->second.fd >= 0) close(it->second.fd);
-            it = devs.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    std::fflush(stdout);
-}
-
-// Reads everything waiting; returns the name of a device that sent a key or relative
-// motion, or "".
-std::string DrainInputs(std::map<std::string, InputDev> &devs) {
-    std::string used;
-    input_event evs[64];
-    for (auto &[path, d] : devs) {
-        if (d.fd < 0) continue;
-        while (true) {
-            const ssize_t n = read(d.fd, evs, sizeof evs);
-            if (n <= 0) {
-                if (n < 0 && errno != EAGAIN) {  // unplugged: the next scan forgets it or opens it again
-                    close(d.fd);
-                    d.fd = -1;
-                }
-                break;
-            }
-            for (size_t i = 0; i < size_t(n) / sizeof(input_event); ++i)
-                if (evs[i].type == EV_KEY || evs[i].type == EV_REL) used = d.name;
-        }
-    }
-    return used;
 }
 
 // --- poses ---------------------------------------------------------------------------------
@@ -233,7 +208,15 @@ int main() {
     }
     vr::IVRSystem *sys = vr::VRSystem();
 
+    // End a standby that a run which was killed asked for: nothing else would on a key or a button.
+    if (access(StandbyPath().c_str(), F_OK) == 0) {
+        AskWorn(ctl, true);
+        std::remove(StandbyPath().c_str());
+        std::printf("standby ended (asked for by an earlier run)\n");
+    }
+
     double offAfter = 0, moveMetres = 0.005, moveDegrees = 0.5;
+    bool standbyWanted = true;
     timespec confTime{};
     auto loadConfig = [&](bool force) {
         struct stat st{};
@@ -245,9 +228,12 @@ int main() {
         offAfter = std::max(0.0, ConfDouble(conf, "DISPLAY_OFF_MIN", 0)) * 60;
         moveMetres = std::max(0.001, ConfDouble(conf, "DISPLAY_MOVE_MM", 5) / 1000);
         moveDegrees = std::max(0.05, ConfDouble(conf, "DISPLAY_MOVE_DEG", 0.5));
-        if (force || was != offAfter)
-            std::printf("displays off after %s; moving means %.1f mm or %.2f deg\n",
+        const bool wasWanted = standbyWanted;
+        standbyWanted = ConfDouble(conf, "DISPLAY_OFF_STANDBY", 1) != 0;
+        if (force || was != offAfter || wasWanted != standbyWanted)
+            std::printf("displays off after %s, %s; moving means %.1f mm or %.2f deg\n",
                         offAfter > 0 ? (std::to_string(int(offAfter)) + " s without use").c_str() : "never (DISPLAY_OFF_MIN=0)",
+                        standbyWanted ? "with SteamVR's standby" : "backlight only (DISPLAY_OFF_STANDBY=0)",
                         moveMetres * 1000, moveDegrees);
     };
     loadConfig(true);
@@ -263,14 +249,16 @@ int main() {
     auto lastUse = now, lastScan = now, lastClasses = now - std::chrono::hours(1), lastConf = now;
     auto graceUntil = now;  // after "off", nothing counts as use until then
     auto awaySince = now;  // when the headset's activity level last agreed with `away`
-    bool off = false, away = false;
+    auto awayAt = now;     // when SteamVR's standby began, or the last use during it
+    bool off = false, away = false, wasDark = false;
     int restore = 0;  // the brightness to put back
+    Standby standby;  // SteamVR's standby, when ft-powerd asked for it
+    bool paused = false;  // that standby has begun: SteamVR paused tracking and the cameras
 
     auto turnOff = [&](const char *why) {
         const int b = ReadInt(kBacklight, -1);
         if (b <= 0) return;  // already dark (SteamVR standby) or unreadable
-        mkdir((Home() + "/.cache").c_str(), 0755);
-        mkdir((Home() + "/.cache/frametop").c_str(), 0755);
+        MakeCacheDir();
         WriteInt(SavedPath(), b);
         if (!WriteInt(kBacklight, 0)) {
             std::printf("couldn't write %s\n", kBacklight);
@@ -287,6 +275,48 @@ int main() {
         if (ReadInt(kBacklight, -1) == 0) WriteInt(kBacklight, restore);
         std::remove(SavedPath().c_str());
         std::printf("displays on: %s\n", why.c_str());
+    };
+    // The displays are due to go dark: SteamVR's standby if it can be had, or else the backlight.
+    // True: one of the two is under way.
+    auto darken = [&](const char *why) {
+        if (standby.Active()) return true;
+        if (!away) {
+            switch (standby.Start(Secs(now), standbyWanted, TestbenchFakesWorn())) {
+            case Standby::Begin::Ask:
+                // The file first: a kill between the two still leaves the next start a standby to end.
+                MakeCacheDir();
+                if (!WriteInt(StandbyPath(), 1)) {
+                    std::printf("no standby: %s can't be written\n", StandbyPath().c_str());
+                } else if (AskWorn(ctl, false)) {
+                    // The backlight too, now: SteamVR's standby only darkens them 5 s later.
+                    std::printf("standby asked for: %s\n", why);
+                    turnOff(why);
+                    return true;
+                } else {
+                    std::remove(StandbyPath().c_str());
+                    std::printf("no standby: the ft_pointer driver isn't listening\n");
+                }
+                standby.Abort();
+                break;
+            case Standby::Begin::Testing:
+                std::printf("no standby: the testbench fakes a wearer\n");
+                break;
+            case Standby::Begin::Unheld:
+                std::printf("no standby: SteamVR left the last one by itself and nobody has used the headset since\n");
+                break;
+            case Standby::Begin::Disabled:
+            case Standby::Begin::Busy:
+                break;
+            }
+        }
+        turnOff(why);
+        return off;
+    };
+    // A driver that isn't listening has gone with its SteamVR, and the standby with it.
+    auto endStandby = [&](const std::string &why) {
+        const bool told = AskWorn(ctl, true);
+        std::remove(StandbyPath().c_str());
+        std::printf("standby ended: %s%s\n", why.c_str(), told ? "" : " (the ft_pointer driver isn't listening)");
     };
 
     // SteamVR is asked every 100 ms (events, the activity level, poses: IPC calls to
@@ -305,9 +335,13 @@ int main() {
         now = Clock::now();
         const bool grace = now < graceUntil;
         std::string use;  // why this tick counts as use
+        bool person = false;  // use only a person causes (input, movement): it ends a standby we asked for
 
         const std::string dev = DrainInputs(inputs);
-        if (!dev.empty() && !grace) use = "input from " + dev;
+        if (!dev.empty() && !grace) {
+            use = "input from " + dev;
+            person = true;
+        }
         if (now - lastScan > std::chrono::seconds(3)) {
             ScanInputs(inputs);
             lastScan = now;
@@ -345,9 +379,32 @@ int main() {
             if (awayNow == away) awaySince = now;
             if (awayNow != away && now - awaySince >= std::chrono::seconds(1)) {
                 away = awayNow;
+                awayAt = now;
                 std::printf("SteamVR: headset %s\n", away ? "off (SteamVR's standby has the displays)" : "on");
                 if (!away) use = "headset on again";
             }
+            switch (standby.Tick(Secs(now), away)) {
+            case Standby::Step::Holds:
+                std::printf("standby: SteamVR has the headset as off\n");
+                break;
+            case Standby::Step::Failed:
+                // The backlight has been off since the ask, and stays off. Lit since (the
+                // brightness setting) is someone's doing: not dark again before the next timeout.
+                endStandby("SteamVR didn't take it");
+                if (!off) lastUse = now;  // or it couldn't be written: no new ask every tick
+                break;
+            case Standby::Step::Woke:
+                std::remove(StandbyPath().c_str());
+                std::printf("standby: SteamVR left it by itself\n");
+                break;
+            case Standby::Step::None:
+                break;
+            }
+            // Idle comes within a second of the write, the standby proper 5 s after it, or
+            // later while something keeps SteamVR awake (a new client, an awake pointer).
+            const bool pausedNow = standby.Holding() && level == vr::k_EDeviceActivityLevel_Standby;
+            if (pausedNow && !paused) std::printf("standby: tracking and cameras paused\n");
+            paused = pausedNow;
 
             // Raw poses: recentering or a new play area doesn't move anything.
             sys->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseRawAndUncalibrated, 0, poses, vr::k_unMaxTrackedDeviceCount);
@@ -369,6 +426,7 @@ int main() {
                 Distance(anchors[i], p.mDeviceToAbsoluteTracking, metres, degrees);
                 if (metres > moveMetres || degrees > moveDegrees) {
                     SetAnchor(anchors[i], p.mDeviceToAbsoluteTracking, now);
+                    person = true;
                     if (use.empty()) {
                         char why[96];
                         std::snprintf(why, sizeof why, "%s %u moved %.1f mm, %.2f deg",
@@ -378,24 +436,40 @@ int main() {
                 }
             }
 
-            if (off && ReadInt(kBacklight, -1) > 0) {
+            // Lit after dark (SteamVR leaving standby lights them a moment before its activity
+            // level says so): the 10 s before a standby's lit displays go off start again.
+            const int lit = ReadInt(kBacklight, -1);
+            if (lit > 0 && wasDark) awayAt = now;
+            wasDark = lit == 0;
+
+            if (off && lit > 0) {
                 // Something else lit them (SteamVR leaving standby, the brightness setting).
                 off = false;
                 std::remove(SavedPath().c_str());
                 use = "turned on elsewhere";
                 std::printf("displays on: turned on elsewhere\n");
             }
+
+            // Lit 10 s into SteamVR's standby: off. Here, on the same reading as the lit-after-
+            // dark check above, so nothing else waking the loop (a status request, input that
+            // isn't use) can land between SteamVR lighting them and that check. awayNow too: the
+            // headset going on in the second before `away` follows it doesn't count.
+            if (!off && away && awayNow && use.empty() && lit > 0 && now - awayAt >= std::chrono::seconds(10)) {
+                turnOff("SteamVR's standby left them lit");
+                if (!off) awayAt = now;  // couldn't: try again in 10 s, not every tick
+            }
         }
+        if (person && standby.Use(Secs(now))) endStandby(use);
         if (!use.empty()) {
             lastUse = now;
+            awayAt = now;  // use during SteamVR's standby: its 10 s start again
             turnOn(use);
         }
-        if (!off && !away && offAfter > 0 && now - lastUse >= std::chrono::duration<double>(offAfter)) {
+        if (!off && !away && !standby.Active() && offAfter > 0 && now - lastUse >= std::chrono::duration<double>(offAfter)) {
             char why[64];
             if (offAfter >= 60) std::snprintf(why, sizeof why, "%g min without use", offAfter / 60);
             else std::snprintf(why, sizeof why, "%.0f s without use", offAfter);
-            turnOff(why);
-            if (!off) lastUse = now;  // couldn't: try again after another timeout, not every tick
+            if (!darken(why)) lastUse = now;  // couldn't: try again after another timeout, not every tick
         }
 
         // Control socket.
@@ -409,15 +483,20 @@ int main() {
             while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == ' ')) cmd.pop_back();
             if (cmd == "status") {
                 char s[96];
-                std::snprintf(s, sizeof s, "ok %s %.0f %.0f", off ? "off" : away ? "away" : "on",
-                              std::chrono::duration<double>(now - lastUse).count(), offAfter);
+                // SteamVR's own standby comes before a backlight ft-powerd turned off in it:
+                // tracking is paused there, and "off" says it runs.
+                const char *state = standby.Holding() && paused ? "standby"
+                                    : away && !standby.Active() ? "away"
+                                    : off ? "off" : away ? "away" : "on";
+                std::snprintf(s, sizeof s, "ok %s %.0f %.0f", state, std::chrono::duration<double>(now - lastUse).count(),
+                              offAfter);
                 reply = s;
             } else if (cmd == "off") {
                 graceUntil = now + std::chrono::seconds(2);
-                turnOff("asked to");
-                if (!off) reply = "error the displays are already off, or the backlight can't be written";
+                if (!darken("asked to")) reply = "error the displays are already off, or the backlight can't be written";
             } else if (cmd == "on") {
                 lastUse = now;
+                if (standby.Use(Secs(now))) endStandby("asked to");
                 turnOn("asked to");
             } else {
                 reply = "error unknown command: " + cmd;
@@ -428,6 +507,7 @@ int main() {
         }
     }
 
+    if (standby.Active()) endStandby("stopping");
     turnOn("stopping");
     std::printf("stopped (signal %d)\n", int(stopSignal));
     vr::VR_Shutdown();

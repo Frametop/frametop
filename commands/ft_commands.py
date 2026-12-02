@@ -11,7 +11,7 @@ NAME` stops it. Without systemd-run it starts in a session of its own instead.
 
 Where a name works (docs/commands.md):
   - the input relay's action "run:NAME", for mouse and controller buttons and key combinations
-    (Frametop Input Settings), also while Frametop is paused for a game;
+    (Frametop Settings), also while Frametop is paused for a game;
   - frunner's search (Meta+Space): type the name, Enter runs it;
   - Frametop Voice: the wake word, then "run NAME" (dashes and dots said as spaces);
   - a terminal: `ft-cmd NAME`, and NAME itself, an alias from ~/.config/frametop/aliases.sh, which
@@ -37,9 +37,13 @@ CLI_LINK = os.path.expanduser("~/.local/bin/ft-cmd")
 HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 FT_CMD = os.path.join(HERE, "ft-cmd")
-# Commands find Frametop's own tools (ft-layout, ft-float, ft-steam, ft-voice) on their PATH, as
+# steam/ft-ondesktop, which a Steam game's launch options name by this path (a release update
+# moves the install, the link stays).
+ONDESKTOP_LINK = os.path.expanduser("~/.local/bin/ft-ondesktop")
+ONDESKTOP = os.path.join(REPO, "steam", "ft-ondesktop")
+# Commands find Frametop's own tools (ft-layout, ft-float, ft-steam, ft-voice, ft-room, ft-camrec) on their PATH, as
 # the relay's "command:CMD" always did.
-TOOL_DIRS = [os.path.join(REPO, d) for d in ("layout", "float", "steam", "voice", "commands")]
+TOOL_DIRS = [os.path.join(REPO, d) for d in ("layout", "float", "steam", "voice", "together", "camrec", "commands")]
 UNIT_PREFIX = "frametop-cmd-"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
 # bash's reserved words and builtins: an alias by one of these names would hide it.
@@ -53,7 +57,7 @@ test times trap true type typeset ulimit umask unalias unset wait
 # ft-cmd's own words (ft-cmd list, ft-cmd stop NAME...): no command can have them as its name.
 RESERVED = {"run", "list", "add", "remove", "stop", "log", "help"}
 BASHRC_MARK = "# Frametop commands as shell aliases"
-BASHRC_LINES = [BASHRC_MARK + " (Frametop Input Settings, Commands; uninstall.sh removes these lines)",
+BASHRC_LINES = [BASHRC_MARK + " (Frametop Settings, Commands; uninstall.sh removes these lines)",
                 '[ -f ~/.config/frametop/aliases.sh ] && . ~/.config/frametop/aliases.sh']
 
 
@@ -184,7 +188,7 @@ def quote(text):
 
 def aliases_text(commands, ft_cmd=None):
     ft_cmd = ft_cmd or CLI_LINK
-    lines = ["# Frametop commands (Frametop Input Settings, Commands). Frametop writes this file:",
+    lines = ["# Frametop commands (Frametop Settings, Commands). Frametop writes this file:",
              "# change the commands there, or in ~/.config/frametop-commands.json, not here.",
              "# Each runs in the background; ft-cmd stop NAME stops it."]
     lines += [f"alias {c['name']}={quote(ft_cmd + ' ' + c['name'])}" for c in commands]
@@ -254,27 +258,35 @@ def remove_bashrc_lines(bashrc=None):
     return changed
 
 
-def link_cli(link=None):
-    """~/.local/bin/ft-cmd -> this checkout's ft-cmd (the aliases call it there). True if changed."""
-    link = link or CLI_LINK
-    if os.path.islink(link) and os.readlink(link) == FT_CMD:
+def link_cli(link=None, target=None):
+    """~/.local/bin/ft-cmd -> this checkout's ft-cmd (the aliases call it there), or LINK ->
+    TARGET. True if changed."""
+    link, target = link or CLI_LINK, target or FT_CMD
+    if os.path.islink(link) and os.readlink(link) == target:
         return False
     if os.path.exists(link) and not os.path.islink(link):
         return False  # someone's own file: leave it
     os.makedirs(os.path.dirname(link), exist_ok=True)
     tmp = f"{link}.tmp{os.getpid()}"
-    os.symlink(FT_CMD, tmp)
+    os.symlink(target, tmp)
     os.replace(tmp, link)
     return True
 
 
 def refresh():
-    """At the relay's start: the CLI link points at this install, and the aliases file matches
-    the list (a release update moves the install)."""
-    link_cli()
+    """At the relay's start: the CLI links (ft-cmd, ft-ondesktop) point at this install, and the
+    aliases file matches the list (a release update moves the install)."""
+    failed = None
+    for link, target in ((CLI_LINK, FT_CMD), (ONDESKTOP_LINK, ONDESKTOP)):
+        try:
+            link_cli(link, target)
+        except OSError as e:  # one link that can't be made doesn't keep the rest back
+            failed = failed or e
     commands = load()
     if commands or os.path.exists(ALIASES_PATH):
         write_aliases(commands)
+    if failed:
+        raise failed
 
 
 def unit_name(name, now=None):

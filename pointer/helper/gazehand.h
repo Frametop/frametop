@@ -29,9 +29,10 @@
 // once it has moved. A middle pinch (the right button) never becomes a press.
 //
 // Frametop's drag controls (2026-10-10, Vision Pro-style resize from any corner): a pinch whose
-// pointer is on a screen's resize handle or grab bar (frametop.screen.N.resize, frametop.remote.N.bar,
-// ...; FrameControl in ft-pointer.cpp) is a press after controlHold (0.12 s,
-// POINTER_GAZE_CONTROL_HOLD) still, not hold: there's nothing to click on them, and the hand drags.
+// pointer is on a screen's resize handle or grab bar (frametop.controls.K.resize, frametop.controls.K.bar;
+// FrameControl in ft-pointer.cpp) is a press after controlHold (0.12 s,
+// POINTER_GAZE_CONTROL_HOLD) still, not hold, and the hand drags; one let go sooner still clicks (a
+// click on the bar opens its menu, Option C).
 //
 // Two-hand press (user, 2026-10-11: "tap nudge into the right spot, and then tap with the other hand to
 // drag"): while one hand's pinch is held back (aiming, or nudged into place), the other hand's index tap
@@ -135,6 +136,21 @@ public:
         if (!pick) return false;
         out = *pick, age = tBegin - pick->t;
         return true;
+    }
+    // How far the raw gaze strayed (degrees, the largest from its mean) over [t0, t1], or < 0
+    // with fewer than n samples there: a mouse click's glance lesson wants the eyes held still on
+    // what it clicked (ft-pointer.cpp, "Glance").
+    double Spread(double t0, double t1, int n = 3) const {
+        double sy = 0, sp = 0;
+        int k = 0;
+        for (const GazeSample &s : h_)
+            if (s.t >= t0 - 1e-9 && s.t <= t1 + 1e-9) sy += s.rhy, sp += s.rhp, ++k;
+        if (k < n) return -1;
+        sy /= k, sp /= k;
+        double worst = 0;
+        for (const GazeSample &s : h_)
+            if (s.t >= t0 - 1e-9 && s.t <= t1 + 1e-9) worst = std::max(worst, std::hypot(s.rhy - sy, s.rhp - sp));
+        return worst;
     }
     void Clear() { h_.clear(); }
 

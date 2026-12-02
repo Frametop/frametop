@@ -1,355 +1,313 @@
 # Frametop
 
-Frametop is a desktop for the Steam Frame that runs on the headset itself, with no PC. Put several monitors around you, pull app windows out to float on their own, and point with a mouse, or with your eyes.
+**Frametop** is a multi-screen KDE Plasma desktop and universal 3D input layer that runs directly on the **Valve Steam Frame**—no PC required. Arrange real monitors around you, float individual windows in VR, stream displays from Windows, Linux, or macOS, and drive everything with a Bluetooth mouse, controllers, bare hands, eyes, or voice.
 
-- **Screens that are real monitors.** Each KDE Plasma screen has its own resolution and shape: an ultrawide in front, portrait screens beside it. Move, resize, curve, and roll them, or pin one to your wrist or your head. They come back to your layout when the desktop starts.
-- **Windows that float on their own.** Take any app window off the screens into a panel of its own with Meta+Shift+F, its title bar button, or Launch as Standalone. It stays part of the desktop, so drag and drop and the clipboard still work between floating windows and the screens.
-- **Your other computers' monitors.** Stream a Windows PC's, a Linux PC's or a Mac's monitors, or a virtual monitor at any size, as screens of their own, with the same controls. See [Remote displays](#remote-displays).
-- **Profiles.** Save where your screens are, which ones show, and which apps are open where. Switch to a profile from Display Settings, a key, or its launcher entry, or start the desktop in one.
-- **One mouse for all of SteamVR.** A Bluetooth mouse drives a small dot anchored in the room. It works the screens, the dashboard, Steam, and overlays, and hands the laser back when you pick up a controller.
-- **Your hands (experimental).** Hand tracking from the headset's own cameras: poke a screen to click, pinch and grab screens to move, resize, and throw them, and see your hands over the screens.
-- **Look and click (experimental).** In gaze mode the pointer goes where you look. Meta+J and Meta+K, or the mouse buttons, click and fine-tune, and each correction teaches the tracker. Calibration runs in the headset.
-- **Made for long sessions.** The displays turn off when the headset isn't used, even on a stand that makes it seem worn. It stays awake on the charger, and you can reach the desktop remotely over VNC.
+> Tested on **SteamOS 0.5.11 (Stable)** (build `20261201.6121205`, SteamVR `2.19.5`). Frametop is an independent project, not made by or affiliated with Valve.
 
-Two settings apps come with it: Frametop Display Settings for the screens, profiles, and power, and Frametop Input Settings for mice, keyboards, gaze, and button mappings. Optional fixes let Bluetooth LE mice and keyboards like the Swiftpoint Z3 reconnect after they sleep. Install it with one command: see [Install on the headset](#install-on-the-headset).
+Join the [Frametop Discord](https://discord.gg/W3X9f7z3Bc) for questions, setup help, and updates. Source, releases, and issues live at [Frametop/frametop](https://github.com/Frametop/frametop).
 
-Frametop is an independent project, not made by or affiliated with Valve.
+---
 
-Frametop lives at [Frametop/frametop](https://github.com/Frametop/frametop): code, releases, issues, and pull requests. It moved there from DeeJanuz/frametop on 2026-10-09; the old links and clones still work.
+## Highlights
 
-Join the [Frametop Discord](https://discord.gg/W3X9f7z3Bc) for questions, ideas, and help with your setup.
+- **Real multi-screen desktop**: Place KDE Plasma monitors at any size or aspect ratio (ultrawide, portrait, stacked). Move, resize, curve with custom or automatic radius, lock panel sizes, roll, or drag between two adjacent panels to resize both together.
+- **Floating windows, dashboard tiling & Desktopless mode**: Pop any app window into its own VR panel (`Meta+Shift+F`, title bar button, or *Launch as Standalone*), tile windows cleanly alongside the SteamVR dashboard, or run in [Desktopless mode](docs/desktopless.md) where every app opens as its own panel.
+- **Remote displays**: Stream monitors or virtual displays from Windows, Linux ([Frametop/frametop-vibepollo](https://github.com/Frametop/frametop-vibepollo)), macOS (built-in Screen Sharing or Sunshine), or stock Sunshine/Moonlight hosts with hardware decoding, shared clipboard, PC display control, and separate dongle/network stream profiles.
+- **One settings app**: **Frametop Settings** brings displays, layouts, profiles, remote displays, input, gaze, hands, voice, Together, power, and custom commands into one searchable window.
+- **Universal 3D mouse & gamepad mode**: Any Bluetooth or USB mouse drives a room-anchored pointer across screens, the SteamVR dashboard, and Steam overlays, seamlessly handing off to controllers when you pick them up.
+- **Hand tracking with NPU offload (experimental)**: Track bare hands from the headset's cameras with optional NPU offload (`ft-npud`), 3D hand models or Room View cutouts, near-touch pokes and pinches, far rays, and a customizable palm Quick Access menu.
+- **Eye tracking / Gaze mode (experimental)**: Aim with your eyes and refine/click with keyboard, mouse, or hand pinches—powered by SteamVR or Frametop's custom eye tracker, with slip compensation, calibration, and one-eyed mode.
+- **Local voice dictation & Full Keyboard**: On-device speech-to-text using Parakeet (25 languages) and whisper fallback, optional wake words, plus TaiKeid's [Full Keyboard](keyboard/FRAMETOP.md) hosted for desktop screens, remote displays, and Steam menus.
+- **Frametop Together (experimental)**: Shared rooms over Tailscale with avatars, spatial voice, and interactive screen sharing for up to four Steam Frames ([docs/together.md](docs/together.md)).
+- **Arcturus camera recording**: Capture both Arcturus colour cameras at full `2464×2464` / 60 fps with audio directly from SteamVR's stream, without opening the camera app ([camrec/README.md](camrec/README.md)).
+- **Long-session power & remote access**: Auto-pause for VR games, display standby on a stand/charger, and VNC remote access over Tailscale.
+
+---
 
 ## Install on the headset
 
-> **SteamOS 0.4:** SteamOS 0.4 moved the eye tracker's data that gaze mode reads. This version of Frametop reads both SteamOS 0.3's and 0.4's, and it's tested on 0.4.5. Run `scripts/doctor.sh` after the update: it says whether the eye tracker's layout is one Frametop knows. It also says whether the update deleted the Bluetooth fixes or our eye tracker's frame grabber, which happens when they were installed by Frametop 0.3.0-exp.3 or older. Reinstall what it names (`setup/bluetooth/install.sh install`, `gaze/tracker/install.sh`). From then on they're kept through updates.
+You need a Steam Frame running **SteamOS 0.5** (tested on **0.5.11 Stable**), an internet connection, and about 3–4 GB of free space.
 
-You need a Steam Frame with an internet connection, a keyboard (Bluetooth, or the on-screen one), and about 3 GB of free space.
+### Recommended: Frametop Installer (Flatpak, no terminal)
 
-1. In the launcher, choose Launch a program → Desktop.
-2. In the application menu, open System → Konsole.
-3. Run:
+1. In SteamVR, open **Launch a program → Desktop**.
+2. Open a browser on the headset and download **[FrametopInstaller.flatpak](https://github.com/Frametop/frametop/releases/latest/download/FrametopInstaller.flatpak)** (also listed on the [Releases](https://github.com/Frametop/frametop/releases) page).
+3. Double-click `FrametopInstaller.flatpak` in Downloads. Discover installs **Frametop Installer** (and the GNOME 51 runtime from Flathub if needed, ~300 MB).
+4. Open **Frametop Installer** from the application menu.
 
-   ```
-   curl -fsSL https://frametop.github.io/frametop/get.sh | bash
-   ```
+What the installer does:
+- **Auto-updates itself** on launch whenever a newer `FrametopInstaller.flatpak` is published (verified against `SHA256SUMS`).
+- Lets you choose **Latest stable** or **Latest experimental** (both prebuilt—nothing compiles on the headset) and checks SteamOS compatibility before downloading.
+- Lets you toggle optional components:
+  - **Voice dictation** (~870 MB of local speech models)
+  - **Hand tracking** (`sudo`), **NPU hand tracking** (`sudo`, recommended), and **Hand Recorder** (`sudo`)
+  - **Eye tracking / Gaze mode**, **Frametop eye tracker** (`sudo`), and **Eye Recorder**
+  - **Frametop keyboard (Full Keyboard)**
+  - **Frametop Together** (requires Tailscale; off until enabled in Settings)
+  - **Bluetooth fixes** (`sudo`, lets BLE mice/keyboards reconnect after sleep)
+  - **Camera recording** (`sudo`, automatically enabled on headsets with the Arcturus camera module)
+- Prompts for your SteamOS password once if any selected component needs `sudo` (or helps you set a password if your headset doesn't have one yet).
+- Runs the install as a background systemd user service—closing the window won't interrupt it, and reopening resumes progress.
+- Restarts SteamVR when finished (or lets you reboot manually).
 
-   It asks which version you want: stable (the `main` branch, tested releases) or experimental (the `experimental` branch, the newest features, less tested). Then it clones the repo into `~/frametop` and runs `install.sh`. To choose without the question, add `-s -- --stable` or `-s -- --experimental` after `bash`. By hand, the same is `git clone https://github.com/Frametop/frametop.git ~/frametop`, then `cd ~/frametop` and `./install.sh` (add `--branch experimental` to the clone for experimental).
+See [installer/README.md](installer/README.md) for architecture, sandbox permissions, and troubleshooting.
 
-   The third and fourth choices, stable release and experimental release, download Frametop already built (`Frametop.zip`, about 1.2 GB, from the [releases](https://github.com/Frametop/frametop/releases)) and install it without compiling anything. `-s -- --release` picks the stable release without the question, and `-s -- --release --experimental` the experimental one.
+### Other install methods (terminal & FrameDrop)
 
-   The installer sets up distrobox in your home folder (the system files aren't touched), a Fedora build container, and everything else. The first run downloads 1–2 GB. It asks along the way whether to install each optional part: voice dictation (yes by default; it downloads about 320 MB of speech models), hand tracking (experimental, yes by default), in a release the [Hand Recorder](https://frametop.github.io/frametop/hand-recorder) (yes by default; it records your hands for Frametop's open hand dataset), gaze mode (experimental, yes by default), our own eye tracker for it (yes by default), in a release the Eye Recorder (yes by default, with our eye tracker; it records your eyes for Frametop's eye tracking dataset), and the Bluetooth fixes, then whether to restart SteamVR. The stable version asks only about gaze mode, the eye tracker, and the Bluetooth fixes. Hand tracking, the Hand Recorder, the eye tracker, and the Bluetooth fixes need your `sudo` password; if you've never set one, run `passwd` first, or skip them for now. SteamVR has to restart once at the end, which closes everything open in VR, including the terminal. Rebooting the headset works too.
+- **Prebuilt release via terminal or SSH** (no compiling):
+  ```bash
+  curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release
+  ```
+  Add `--experimental` for the latest experimental release, or pass flags such as `--no-npu`, `--no-camera`, `--no-voice`, `--no-hands`, `--no-gaze`, `--no-keyboard`, `--together`, or `--bluetooth` (`bash -s -- --release ...`).
+- **Build from source via terminal**:
+  ```bash
+  curl -fsSL https://frametop.github.io/frametop/get.sh | bash
+  ```
+  Clones into `~/frametop`, sets up distrobox and a Fedora build container, and runs `./install.sh`.
+- **FrameDrop from a Windows PC**: Download `Frametop.zip` from [Releases](https://github.com/Frametop/frametop/releases), drop it onto your paired headset in [FrameDrop](https://framedropvr.com), and press **Play** on Frametop in your Steam library ([framedrop/README.md](framedrop/README.md)).
 
-After the restart, Launch a program → Desktop opens the multi-screen desktop, with its screens arranged around where you're facing. Frametop Display Settings and Frametop Input Settings are in the desktop's application menu, under Settings. In Launch a program, Frametop's apps and commands are in one entry, Frametop, with submenus (Settings, Screens, Profiles, Help, Recorders and tools) and Update Frametop. SteamOS's own single-screen desktop is still there, as Native Desktop in the same list.
+### After installing
 
-The first time the desktop starts, Frametop Tour opens: a page at a time on the screens and the 3D mouse, floating windows, frunner, the keyboard shortcuts, eye tracking, hand tracking (up close and from a distance), pins, profiles, pausing for VR games, and what each page of Frametop's settings is for. Most pages start with short looping videos from a headset, and have buttons to try each thing or open its settings. A page list jumps to any topic, so it doubles as a reference. Closing it, skipping it, or finishing it keeps it from opening again. It's in the application menu, in frunner, under Frametop → Help in SteamVR's Launch a program list, and in Frametop Input Settings' menu for whenever you want it again, and `tour/ft-tour --reset` has it open at the desktop's next start.
+Restart SteamVR (or reboot the headset). Then open **Launch a program → Desktop** to launch the Frametop desktop.
 
-If you work in the desktop for long stretches, or leave the headset on a stand, open Frametop Display Settings → Power. Turn on Stay awake while plugged in: by default Steam puts the Frame to sleep after an hour without input, even while it charges. And choose when the displays turn off while the headset isn't used. SteamVR turns them off a few seconds after you take the headset off, but a stand or mount that covers the proximity sensor inside it makes the headset seem worn, and its displays stay on all night.
+- **Frametop Tour** opens automatically on first launch with short headset videos and quick-try buttons. Reopen it anytime from **Frametop → Help** or **Frametop Settings**.
+- **Frametop Settings** is available in the desktop menu, `frunner` (`Meta+Space`), and **Launch a program → Frametop**.
+- SteamOS's stock single-screen desktop stays available as **Native Desktop**.
+- **Pair a Bluetooth mouse or keyboard**: Pair it in Steam (**Settings → Bluetooth**). If you installed the Bluetooth fixes, run **Frametop Settings → Bluetooth → Apply Bluetooth fixes** once so it reconnects after sleep. For non-US layouts, set your language in **Frametop Settings → Keyboard & shortcuts → Desktop layout**.
 
-### Add a Bluetooth mouse or keyboard
+---
 
-1. Pair it in Steam, under Settings → Bluetooth.
-2. If you installed the Bluetooth fixes, apply them once for the new device with Frametop Input Settings → Bluetooth → Apply Bluetooth fixes (or `setup/bluetooth/install.sh run`). After that it reconnects on its own.
-3. Move the mouse, and the dot appears where you're looking.
+## Using Frametop
 
-## Use
+### Screens & panels
 
-### Screens
-
-| Do this | To get this |
+| Action | Result |
 | --- | --- |
-| Point near the bottom of a screen | Its controls fade in: the bar, the curve and roll buttons, and, near a corner, a soft glow round it: press there and drag to resize |
-| Drag the bar under a screen | Moves the screen; scroll while dragging to push it away or pull it closer. With the mouse, hold right while dragging to tilt it |
-| Drag the tab on a screen's bottom right corner | Resizes the screen |
-| Click the curve button (next to the bar) | Curves the screen around you, or flattens it |
-| Drag the roll button sideways, or scroll on it | Rolls the screen; it snaps level near straight |
-| While carrying a screen, sweep its laser across your other controller's ring, then let go | Pins it to that wrist, at its size and distance, as you hold it when you let go; it shows while you see its front. Grab its bar to adjust it (it stays pinned); sweep across the ring again to take it off |
-| Set a screen to On your head (Frametop Display Settings, Visibility & pins) | Pins it to your head where it is, like a HUD. Grab its bar to move it; it stays on your head |
-| Meta+Shift+R in the desktop | Shows a three-second countdown, then puts the screens back in their layout around you, leaving app windows, fullscreen and streams as they are (also Reset Screen Layout in the menu, and mappable to a button). Screens on a wrist stay there. To bring back a profile's apps too, open the profile: its name in frunner, or Open profile in Display Settings |
-| Carry the panel under the pointer (map it in Frametop Input Settings: a key combination such as Meta+A, or a button) | The panel under the 3D mouse (with the pointer on no panel, the panel nearest the middle of your view) moves with the pointer, facing you, until you click or press Enter; the pointer goes to its centre first. An aqua border with a small gap round it shows it's carried, and pulses outward every 5 seconds; let go, it pulses once more and fades. The click doesn't reach the window. Press it again to turn carry-all on or off: the other panels in the room and the pointer follow your head, each with a fuchsia border. A faint grid round the carried panel shows how it moves: a sphere round where your head was when the carry began (moving your head doesn't move the panel; only the pointer does); with Ctrl held, a flat plane, as it moves sideways in its own plane without turning; with Alt held, red, green and blue rings round its three axes, as it turns where it is, keeping its angle in the room (the pointer stays put; it keeps that turn as you carry it on). Space levels it about its centre, so its bottom edge is parallel to the floor; press Space twice to also turn it to face you. In carry-all, Space does the same to every panel that follows your head. Hold Space to lock the carried panel to your head (it and the pointer follow your head, as in carry-all, but alone) until you let Space go. While your head carries it (Space held, or carry-all), the grid is fuchsia. Tab and Shift+Tab carry the next panel on your right or left instead, with the pointer at its centre (in carry-all, only the panels in view). Scroll to push it away or pull it closer, even with another panel in front of it. Esc or Backspace ends the carry and puts every panel it moved back where it was. Ctrl, Alt, Shift, Tab, Space, Enter, Esc and Backspace pressed while carrying don't reach the window either. With Carry floated windows on (Frametop Input Settings, Keyboard; off by default), a window you float from the desktop (its title bar's button, or the float shortcut) is carried at once, the same way. Floating windows and remote displays carry too; SteamVR's and Steam's own panels don't |
-| Meta+Alt+Tab, or Meta+Alt+Shift+Tab | Spins every screen and floating window around you together, like a lazy susan, so the next one on your right (or left) glides to straight ahead, with the pointer and typing going to it. Their arrangement stays the same: the room turns instead of you. Tap again to keep going; Meta+Shift+R puts the screens back. Pinned screens stay where they are |
-| Meta+Space, on any keyboard | Opens frunner, a search pill in front of you: type an app's, a profile's or a remote display's name and press Enter. A running app's window spins to the front, an app that isn't running opens floating, a profile opens with its screens and apps, and a remote display connects and spins to the front. Shift+Enter (or a right click) has more: a private window, a new window, docked on this screen, or one of its windows. Esc closes it. It finds your commands too. See [docs/frunner.md](docs/frunner.md) |
-| Add a command (Frametop Input Settings, Commands) | Saves a shell command of yours under a name, such as `stop-framecorder` for `killall framecorder`. Run it in the background from a controller button, a mouse button, a key combination, frunner, your voice ("run stop framecorder"), or a terminal, where the name is an alias. See [docs/commands.md](docs/commands.md) |
-| Meta+H, on any keyboard | Turns hand tracking off, or back on. It stays that way until the desktop or SteamVR starts again; your Hands setting in Frametop Input Settings is left as it is. Change the combination, or put it on a mouse or controller button, in Frametop Input Settings (Hand tracking on/off) |
-| Meta+Shift+H, on any keyboard | Hides or shows all screens (also in the menu as Hide/Show Screens). Change the combination, or put it on a mouse or controller button, in Frametop Input Settings (Hide/show desktop screens). If you have a key combination list of your own, installing or updating adds Meta+Shift+H to it once, unless you use that combination for something else; remove it there and it stays removed. The Visibility & pins tab of Frametop Display Settings can instead show them only with the dashboard open, or while you look at your wrist |
-| Ctrl+Alt+Shift+Esc, on any keyboard | Lets go of every key the desktop holds, for when a key seems stuck: clicks move windows (a stuck Meta) or every key types something odd. It works with the screens hidden and while Frametop is paused. Change it, or put it on a mouse or controller button, in Frametop Input Settings (Release all keys). If you have a key combination list of your own, installing or updating adds Ctrl+Alt+Shift+Esc to it once, unless you use that combination for something else; remove it there and it stays removed |
-| Tap Meta, on any keyboard | Opens the Steam menu in the SteamVR dashboard, or closes the dashboard, wherever you are. The desktop's launcher is still on the taskbar and Alt+F1. Change it in Frametop Input Settings (Keyboard page), where any key combination or modifier tap can do a Frametop or Steam action, open a profile, or run a command of your own |
-| Switch a screen to Hidden (Frametop Display Settings, Visibility & pins → Screens shown) | Hides just that screen until you switch it back, whatever the other visibility settings say; new windows that would open on it float instead |
-| Play a VR game | Frametop pauses so the game gets the headset to itself (see [Pause for VR games](#pause-for-vr-games)): the screens hide and your controllers stay in the game. Click both thumbsticks together twice to bring Frametop back (with one controller, click its thumbstick twice). With the automatic pause off, the screens still hide, and the SteamVR dashboard or Meta+Shift+H shows them; to keep them visible over games, change During VR games on the Visibility & pins tab |
+| Point near a panel's edge or corner | Grab bar and resize corner/edge indicators appear |
+| Drag the grab bar | Move the panel (scroll to push/pull; right-drag with mouse to tilt) |
+| Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
+| Right-click the grab bar | Jump directly to **Bar Position** (bottom, top, left, right; inside or outside) |
+| Drag a corner / desktop edge | Corners scale any panel; dragging a desktop screen's edge changes its pixel resolution. Dragging the gap between two adjacent panels resizes both together |
+| Sweep grab-bar laser across other controller's ring | Pin or unpin the panel to that wrist |
+| `Meta+Shift+R` | 3-second countdown, then recenter all room panels around your current pose |
+| `Meta+Space` | Open **frunner** to search and launch apps, profiles, remote displays, and custom commands ([docs/frunner.md](docs/frunner.md)) |
+| `Meta+Shift+F` (or title bar float button) | Float the focused window into its own VR panel, or dock it back |
+| `Meta+Alt+Tab` / `Meta+Alt+Shift+Tab` | Spin panels around you like a lazy susan |
+| `Meta+Shift+H` | Hide or show all screens |
+| `Meta+H` | Temporarily toggle hand tracking on/off |
+| `Meta+W` | Close the active app (passes through to PC when focused on a remote display) |
+| `Meta+/` | Open the searchable shortcut reference in frunner |
+| `Ctrl+Alt+Shift+Esc` | Release all stuck keys (works even while hidden or paused) |
+| Tap `Meta` | Open or close the Steam menu / SteamVR dashboard |
 
-Restarting the desktop (Restart desktop in Frametop Display Settings) closes its windows, but background work you started in it, such as servers, tmux sessions, or builds, keeps running.
-
-### Mouse and controllers
-
-| Do this | To get this |
-| --- | --- |
-| Move the mouse | The dot moves around you and snaps onto whatever panel it's over |
-| Click, right-click, scroll | Acts on the panel under the dot |
-| Pick up a controller | The controller gets its laser back; move the mouse to take over again |
-
-You can map the mouse's extra buttons to actions such as Toggle SteamVR dashboard, Recenter pointer, or Head follow on/off on the Buttons page of Frametop Input Settings, and the Frame controllers' buttons on its Controllers page. Pointer speed, dot size, and the rest are on its Pointer page and take effect immediately, with a switch for SteamVR's travel mode (tracking in a moving car, train or plane; off by default). If a panel you only look at, such as a performance overlay that follows your view, keeps catching the dot, tick it (or its whole app) on the Ignored panels page, and the pointer passes through it. Head follow, which is experimental and off by default, makes the pointer come along when you turn your head: it stays put until your head turns past the leash angle, then glides back to its place in your view, and a leash of 0 keeps it fixed in your view. It's only lightly tested and not polished; tuning its settings, or improving how it feels, is open to anyone who wants to take it further.
-
-### Floating windows
-
-Any desktop window can float in VR as a panel of its own. It stays a window of the same desktop, so drag and drop and the clipboard work between floating windows and the screens, and it's still in the taskbar and Alt+Tab.
-
-| Do this | To get this |
-| --- | --- |
-| Meta+Shift+F over a desktop window | Floats that window, or puts it back on its screen if it floats. It acts on the window under the pointer, or the active one if the pointer is over the wallpaper. Rebind it, or map it to a mouse or controller button, in Frametop Input Settings (Keyboard page, or Buttons and Controllers as Float window in VR) |
-| Click the float button, left of Close in a window's title bar | The same. Float in VR is also in every window's menu (Alt+F3). Apps that draw their own title bar, like Chromium and Electron apps, don't have the button: use Meta+Shift+F |
-| Right-click an app in the Application Launcher (or the taskbar) and pick Launch as Standalone | Starts the app with its window floating, where that app last floated, or in front of you the first time. From a terminal: `float/ft-float launch org.kde.dolphin`, or `float/ft-float run <command>` |
-| Meta+scroll over a floating window | Scales it up or down |
-| Set Apps from the SteamVR dashboard to Open as Frametop floating windows (Frametop Display Settings, Visibility & pins), then pick an app in the dashboard's Launch a program list | The app opens in the Frametop desktop, floating, instead of as a SteamVR window. When the desktop isn't running, Frametop is paused, or all floating windows are in use, it opens as a SteamVR window as before |
-
-### Profiles
-
-A profile is a named setup: where the screens are, with their sizes and pins, which ones are hidden, and which apps are open and where their windows are, on a screen or floating.
-
-| Do this | To get this |
-| --- | --- |
-| Save as profile… (Frametop Display Settings, Layout & profiles) | Saves the current setup under a name, or updates the profile you're in |
-| Pick a profile under Arrangement and press Open profile | Switches to it: the screens move, open windows of its apps go to their places, and the apps that aren't open start. Nothing closes |
-| Pick a profile under Start in profile, or run its entry (Frametop: NAME) from SteamVR's Launch a program list | The desktop starts in that profile, or switches to it if it's running. A profile can also go on a key combination, mouse button, or controller button in Frametop Input Settings |
+For full panel controls, carry-toggle mode, dashboard tiling shortcuts, and desktopless mode, see [docs/reference.md](docs/reference.md), [docs/floating-windows.md](docs/floating-windows.md), [docs/desktopless.md](docs/desktopless.md), and [docs/resize-corners.md](docs/resize-corners.md).
 
 ### Remote displays
 
-Remote displays bring another computer's monitors into Frametop. Each one is a panel with a screen's controls: move it, resize it, curve it, pin it, and save it in a profile. The mouse, the keyboard and the lasers work on it, and its sound plays on the Frame. The computer streams with Sunshine's protocol, and the Frame decodes the streams in hardware.
+Stream monitors or virtual displays from other computers as native Frametop panels with full mouse, keyboard, laser, audio, and profile support.
 
-Each computer streams with software you set up once:
-
-| Computer | What it streams | Streams with |
+| Host OS | What it streams | Host software |
 | --- | --- | --- |
-| Windows PC | Its monitors, and virtual monitors at any size | Frametop's build of Vibepollo |
-| Mac with Apple silicon | Its monitors | Sunshine, one instance per monitor, and Frametop Streams in the menu bar to turn them on and off: [host/macos/README.md](host/macos/README.md) |
-| Linux PC (Arch, CachyOS) | Its monitors, and virtual monitors | Frametop's build of Vibepollo |
+| **Windows** | Physical monitors + virtual displays at any resolution | [Frametop/frametop-vibepollo](https://github.com/Frametop/frametop-vibepollo) ([host/windows/README.md](host/windows/README.md)) |
+| **Linux** (Arch, CachyOS, etc.) | Physical + virtual displays; per-window streaming (KDE / Hyprland) | [Frametop/frametop-vibepollo](https://github.com/Frametop/frametop-vibepollo) ([host/linux/README.md](host/linux/README.md)) |
+| **macOS** (Apple silicon) | Main display or Retina/ultrawide virtual display, or all monitors via Sunshine | Built-in macOS Screen Sharing or Sunshine ([host/macos/README.md](host/macos/README.md)) |
+| **Other Moonlight hosts** | Standard Sunshine / Moonlight streams | Pair via PIN (*Pair with a PIN instead* in Add computer) |
 
-To add a computer:
+**Setup:**
+1. Install the host software on your PC or Mac (see the table above).
+2. On the Frame, open **Frametop Settings → Remote displays → Add computer**.
+3. Sign in (or pair by PIN) and pick the displays you want.
 
-1. Install Vibepollo on your PC from our fork: [Frametop/frametop-vibepollo](https://github.com/Frametop/frametop-vibepollo). For a Mac, follow [host/macos/README.md](host/macos/README.md) instead.
-2. On the Frame, open Frametop Remote Displays (in the app menu, or Remote displays in Display Settings) and choose Add computer.
-3. Sign in with the computer's Web UI login, and pick its displays.
+Key features: separate **Dongle / direct** and **Network** stream settings (auto-switches to direct route when available), **Shared clipboard** for text and images ([docs/shared-clipboard.md](docs/shared-clipboard.md)), **PC display control** (automatically toggles physical monitors while streaming), **Remote PC shortcuts** (choose which `Meta` combos pass through to the PC), and automatic stream pause when you take the headset off. See [docs/reference-apps.md](docs/reference-apps.md#remote-displays).
 
-Each display has a Connected switch, a Shown switch, and its stream's resolution, frame rate and bitrate. Meta+Space finds a remote display by name and brings it to the front. A PC with a Steam Link dongle can stream over it, which skips your router.
+### Profiles & flatscreen Steam games
 
-A monitor you stream switches to the stream's resolution while it streams (Windows), so pick a size the monitor has, or one with the same shape. A computer that's asleep can't be reached. [docs/reference.md](docs/reference.md#frametop-remote-displays) has the details.
+- **Profiles**: Save panel positions, sizes, curve radii, hidden states, remote displays, and open apps in **Frametop Settings → Layout & profiles**. Launch any profile from Settings, `frunner`, a hotkey/button, or SteamVR's **Launch a program** list ([docs/profiles.md](docs/profiles.md)).
+- **Flatscreen Steam games on a Frametop screen**: Set a game's Steam Launch Options to:
+  ```bash
+  /home/steamos/.local/bin/ft-ondesktop %command%
+  ```
+  While Frametop is running, the game opens as a desktop window you can put on a portrait screen or float and rotate. Click the window and press **Enter Gamepad Mode** above it to send controller buttons/sticks to the game; squeeze both grips to exit.
 
 ### Pause for VR games
 
-Frametop pauses while a VR game runs, so the game gets the headset's CPU and GPU, and comes back a few seconds after the game ends. Paused, the screens hide and the desktop nearly stops drawing, but its windows stay open. Gaze mode's eye tracking stops, and so do remote desktop and hand tracking if they run. The mouse works as a plain mouse in SteamVR.
+Frametop automatically pauses when a VR game launches (hiding screens and suspending eye/hand tracking so the game gets full CPU/GPU) and resumes 5 seconds after the game exits.
 
-| Do this | To get this |
-| --- | --- |
-| Click both thumbsticks together, twice | Pauses Frametop, or brings it back, in a game or not. You hear a short sound. The game sees the clicks too. With only one controller connected, click its thumbstick twice |
-| Start a VR game | Frametop pauses, and comes back 5 seconds after the game ends. Bring it back during the game, and it stays on until that game ends |
-| Map Pause/resume Frametop to a mouse button, key combination, or controller button | The same, from that button (Frametop Input Settings) |
-
-The Game optimization page of Frametop Input Settings turns the automatic pause off, changes the gesture, closes the desktop instead of hiding it (more for the game, but its windows close), and turns the sound off. From a terminal: `input/ft-pause on`, `off`, or `status`.
-
-### Gaze mode (experimental)
-
-In gaze mode the pointer goes where you look, and the mouse or the keyboard does the last bit. The installer offers it (or run `gaze/run.sh install` later), and then our own eye tracker for it, which is more accurate than SteamVR's (or run `gaze/tracker/install.sh` later; it needs `sudo`). Gaze mode uses ours once it's installed, and SteamVR's until then. Turn it on and calibrate it on the Gaze page of Frametop Input Settings.
-
-| Do this | To get this |
-| --- | --- |
-| Tap Meta+J, or Meta+K | A left or right click where you look |
-| Hold Meta+J, turn your head onto what you meant, and let go | A click there. Held still for half a second, it becomes a press, and turning your head drags |
-| Hold the left mouse button, move the mouse onto what you meant, and let go | A click there. The right button does the same for a right click. Held still, the left button drags |
-| Double right click (or double Meta+K) while dragging a screen's bar | Pans and tilts the screen |
-| Put the headset on | A quick check: look at the dot for a moment, and the pointer lines up again |
-
-By default the mouse only corrects: while the gaze has the pointer, moving the mouse does nothing until you hold a button. Each correction before a click teaches the tracker where it was off. A correction past the learning limit (55 degrees by default, about half of what you can see) starts a quick check instead. Calibrate, on the Gaze page, runs a full calibration in a panel in front of you: look at each dot and click. Check headset fit shows how well the eye tracker sees your eyes. [gaze/README.md](gaze/README.md) has the details.
+- **Manual toggle**: Double-click both thumbsticks together (or one thumbstick twice with a single controller).
+- Configure auto-pause, hide vs. close desktop, PC Steam Link behavior, and sound cues in **Frametop Settings → VR games**.
 
 ### Hand tracking (experimental)
 
-Hand tracking uses the headset's own cameras, with no controllers. The installer offers it (or run `hands/run.sh install` later; it needs `sudo` once, to let its camera broker read the cameras). Installed, it runs while the Frametop desktop does, and parks while Frametop is paused for a VR game. It uses a lot of the headset's CPU.
+Runs on the headset's tracking cameras with optional **NPU offload** (`ft-npud`, recommended) so hand tracking uses far less CPU, falling back to CPU automatically when needed.
 
-| Do this | To get this |
+| Gesture | Result |
 | --- | --- |
-| Poke a screen with your index finger | A click there |
-| Pinch a screen's bar, edge, or corner, and move | Moves or resizes the screen |
-| Hold a screen like a card (an edge between index and middle finger, or all fingertips) | Carries it; turn your wrist to turn it. Flick it away, or let go fast to throw it |
-| Close both hands into fists near a screen | Resizes it (fists don't move screens) |
-| Hold both hands on a screen and pull them apart | Stretches it |
-| Hold an open hand out to a far screen, then make a fist and pull it back ("grab that") | Brings it to arm's reach |
-| Turn a hand palm up toward your face, look at it, and pinch the ring that shows | Opens the Steam menu |
+| Poke a screen with your index finger | Click |
+| Pinch a grab bar, edge, or corner | Move or resize |
+| Card grip (edge between fingers) & flick | Carry, rotate with wrist, or throw |
+| Two hands / both fists on a screen | Resize or stretch |
+| Open hand at a far screen → fist & pull back | Pull screen to arm's reach (*Grab that*) |
+| Turn palm toward face and look at it | **Quick Access** menu (customizable tiles, live CPU/GPU/RAM/temp/battery readouts, and Quick Settings toggles) |
 
-The Hands page of Frametop Input Settings sets when it runs (with Frametop, always with SteamVR, or off) and switches each hand interaction on or off, live. `ft-handsctl status` shows how it's doing. [hands/README.md](hands/README.md) has the details.
+Configure tracking mode (*with Frametop*, *always*, *off*), NPU vs. CPU, 3D hand models or Room View cutouts, optional **60 fps mode** (disables controller tracking while enabled), and individual gestures in **Frametop Settings → Hands** and **Hands & avatar**. See [hands/README.md](hands/README.md) and [npu/README.md](npu/README.md).
 
-### Leave the headset on a stand and reach it remotely
+### Eye tracking / Gaze mode (experimental)
 
-To keep the Frame on and connected while you're not wearing it, for SSH, remote desktop, or anything else running on it, open the Power tab in Frametop Display Settings:
+In gaze mode the 3D pointer follows your eyes, with fine corrections via keyboard, mouse, or hand pinches—and every correction teaches the tracker.
 
-- Turn off when unused for: how long the headset can go unused before its displays turn off (Never by default). Unused means the headset and controllers haven't moved and no mouse, keyboard, or button was used. SteamVR normally turns the displays off when its proximity sensor says the headset came off, but a stand or mount that covers the sensor makes the headset seem worn, so the displays stay on all night. This setting doesn't depend on the sensor. Pick the headset up or use any input, and the displays come back on.
-- Stay awake while plugged in: stops Steam from putting the Frame to sleep while it charges. By default Steam puts it to sleep after an hour without input, even on the charger, which ends remote sessions. This is Steam's own Settings → Power → When Plugged In and Idle setting, so the power button still puts the Frame to sleep, and Steam's battery setting still applies.
+- **Click & refine**: Tap `Meta+J` / `Meta+K` (or left/right mouse button, or index/middle pinch) to click where you look. Hold and nudge with your head, mouse, or hand, then release to click precisely; hold still 0.5 s to drag.
+- **Setup**: Enable and calibrate in **Frametop Settings → Eye tracking** (*Calibrate*, *Quick check*, *Check headset fit*). Supports both SteamVR's tracker and Frametop's higher-accuracy custom eye tracker, plus **One-eyed mode** (`GAZE_ONE_EYE`). See [gaze/README.md](gaze/README.md).
 
-With the displays off, the headset keeps tracking and rendering, so it uses about as much power as in use. Leave it on a charger that keeps up with that: a USB-C PD charger, not a 5 V one.
+### Voice dictation & Full Keyboard
 
-## Known limitations
+- **Voice dictation**: Tap **Right Ctrl** (or hold **left d-pad down** on the controller), speak, and stop. Parakeet transcribes 25 languages locally on-device (with whisper GPU fallback for other languages) and types directly into the focused window or Steam. Optional wake words can trigger custom voice commands ([voice/README.md](voice/README.md)).
+- **Full Keyboard**: Opens automatically for desktop text fields (and replaces Steam's built-in keyboard in Steam menus/games unless configured otherwise in **Frametop Settings → Keyboard & shortcuts**). Supports fingertip pokes and controller lasers ([keyboard/FRAMETOP.md](keyboard/FRAMETOP.md)).
 
-This is an early release, tested on one Steam Frame (SteamOS 0.4.5 build 20261007, SteamVR 2.18.2; before that SteamOS 0.3.0 build 20260922, SteamVR 2.17.10).
+### Camera recording (Arcturus camera module)
 
-- A SteamOS or SteamVR update can break parts of it until Frametop catches up. After an update, run `cd ~/frametop && scripts/doctor.sh` in a terminal. It checks what Frametop needs from SteamOS, and says what changed since the versions you last marked as working and what to try. Once everything works, `scripts/doctor.sh --mark-good` records the versions. If something stops working, please report it.
-- The first install downloads 1–2 GB for the build container and compiles everything on the headset, which takes several minutes.
-- During a VR game, mapped controller buttons belong to the game, so they can't bring the screens up. The pause gesture still works: Frametop reads it without taking the thumbsticks from the game. With the automatic pause off, open the SteamVR dashboard, press Meta+Shift+H, or use a mapped mouse button instead.
-- Flatscreen games aren't detected as games, so they don't pause Frametop by themselves: click both thumbsticks twice to pause it. If your controllers end up working the screens instead of the game, set Controllers on the screens to "Only with the SteamVR dashboard open" (Frametop Display Settings, Visibility & pins tab).
-- Typing follows your last click. A controller click on a panel other than the screens (the dashboard, a Steam app) doesn't move typing there; click it with the mouse, or click a screen to bring typing back.
-- The screens don't draw a mouse cursor of their own. The 3D mouse's dot or SteamVR's laser shows where you're pointing.
-- Profiles reopen apps, not what the apps had open. Tabs, files, and folders are left to each app's own restore.
-- Dragging something from one panel to another (a screen and a floating window) works, but the dragged item's icon doesn't show while the pointer is between panels.
-- Gaze mode is only as good as its calibration, and that depends on how the headset sits on your face. If the pointer lands off after you adjust the headset, run Quick check or Calibrate on the Gaze page of Frametop Input Settings.
-- On SteamVR's Settings page, the 3D mouse shows a laser beam and a larger hit dot, like a controller. SteamVR doesn't tell other programs where that page is (unlike Steam's pages, such as Library), so the mouse used to miss most of it: clicks went through to a desktop screen behind, and the dot disappeared. As a workaround, on that page only, the laser starts near your eye and SteamVR finds the page itself. See docs/design.md.
-- Remote desktop over VNC (Frametop Remote Access in the app menu, or `./desktops.sh remote on`) needs Tailscale on the Frame. It shows the primary screen only. The app turns it on and off, shows the address, and shows, copies, or changes the VNC password. The password is made at random on the Frame and kept in `~/.config/frametop-remote` (only you can read it); VNC limits it to 8 characters, and the tailnet encrypts the connection. Turning it on in a desktop that started with it off takes a desktop restart. It costs almost nothing until a viewer connects; the picture then takes a few seconds to appear.
-- The desktop has no blur behind panels and menus, and no window animations, so it leaves the headset's GPU to SteamVR. Turn them back on in the Frametop desktop's System Settings (Desktop Effects, and Animation speed under General Behavior); Frametop won't turn them off again.
-- Turning the displays off on a stand only turns their backlight off. SteamVR has no way for other programs to put the headset in standby, so tracking and rendering keep running, and the headset draws nearly its full power.
+On headsets with the Arcturus camera module, **Frametop → Recorders and tools → Start/Stop Camera Recording** (or `camrec/ft-camrec toggle`, bindable to any button, palm tile, or voice command) records both colour cameras at full `2464×2464` / 60 fps HEVC + AAC audio into `~/Videos/Frametop/` without launching the camera app. See [camrec/README.md](camrec/README.md).
 
-## Reporting problems
+### Power, standby & remote access
 
-The easiest way is the Frametop Installer's Debug button. In a browser on the headset, download [FrametopInstaller.flatpak](https://github.com/Frametop/frametop/releases/download/v0.3.0-exp.29/FrametopInstaller.flatpak) and open it from Downloads with a double-click (Discover installs it). Open Frametop Installer from the application menu and press Debug at the top of its window. It works with this stable version, from a release or a git checkout, and without Frametop installed too. It saves `frametop-debug-<date>.txt` in Downloads; send that file to `Deej__` on Discord (a direct message), or email it to dj_anuz@protonmail.com, with what you did, what you expected, and what happened.
+Open **Frametop Settings → Power & startup** to:
+- **Stay awake while plugged in**: Prevents SteamOS from sleeping after an hour of idle time while charging.
+- **Turn displays off when unused**: Turns off displays and optionally enters SteamVR standby even if a stand covers the proximity sensor.
 
-Or, in a terminal on the headset, run:
+Open **Frametop Settings → Remote access** to serve your primary screen over VNC on your Tailscale address.
 
-```
-cd ~/frametop && scripts/report.sh
-```
+---
 
-From a release, start in `~/.local/share/frametop/releases/current` instead of `~/frametop`.
+## Documentation
 
-This writes `frametop-report-<date>.txt` with version numbers, settings, service states, CPU, memory and heat, and the state and recent logs of every part: the desktop (Frametop's keyboard, the Steam menu, the screens), gaze, hand tracking (its models, cameras, and how often it sees each hand), and voice (its models, the microphone, and whether whisper-server transcribes). It takes up to half a minute, because it starts the gaze service for a moment to see whether the eye tracker sends. Bluetooth addresses and the headset's serial number are masked, and what you said to Frametop Voice is left out.
+Browse the full documentation on [frametop.github.io/frametop](https://frametop.github.io/frametop/) or directly in the repo:
 
-To report on one part only, name it: `--system`, `--desktop`, `--gaze`, `--hands` or `--voice` (several are fine, for example `scripts/report.sh --hands --voice`).
+| Topic | Guide |
+| --- | --- |
+| Complete reference | [docs/reference.md](docs/reference.md), [docs/reference-apps.md](docs/reference-apps.md), [docs/reference-features.md](docs/reference-features.md) |
+| Architecture & SteamVR design notes | [docs/design.md](docs/design.md), [docs/charts/README.md](docs/charts/README.md) |
+| Frametop Installer (Flatpak) | [installer/README.md](installer/README.md) |
+| Floating windows & Desktopless mode | [docs/floating-windows.md](docs/floating-windows.md), [docs/desktopless.md](docs/desktopless.md), [docs/resize-corners.md](docs/resize-corners.md) |
+| Profiles, Frunner & Custom commands | [docs/profiles.md](docs/profiles.md), [docs/frunner.md](docs/frunner.md), [docs/commands.md](docs/commands.md) |
+| Remote displays & Host kits | [docs/remote-displays.md](docs/remote-displays.md), [docs/shared-clipboard.md](docs/shared-clipboard.md), [host/windows/README.md](host/windows/README.md), [host/linux/README.md](host/linux/README.md), [host/macos/README.md](host/macos/README.md) |
+| Hand tracking, NPU & Hand Recorder | [hands/README.md](hands/README.md), [npu/README.md](npu/README.md), [hand-recorder.md](hand-recorder.md) |
+| Eye tracking / Gaze mode | [gaze/README.md](gaze/README.md) |
+| Voice dictation & Full Keyboard | [voice/README.md](voice/README.md), [keyboard/FRAMETOP.md](keyboard/FRAMETOP.md) |
+| Frametop Together | [docs/together.md](docs/together.md) |
+| Arcturus camera recording | [camrec/README.md](camrec/README.md) |
+| Config file format & Input hazards | [docs/config.md](docs/config.md), [docs/hazards.md](docs/hazards.md) |
 
-If the problem is something you can make happen, like a window that won't drag, a pinch that doesn't register, or dictation that types nothing, add `--watch`. After the report it records for 60 seconds (`--watch 120` for longer) while you make it happen in the headset, and keeps the logs from that time:
-
-- desktop: when the Steam menu opens and closes, which laser drags what, where typing goes, and when Frametop's keyboard opens or why it doesn't
-- gaze: which eye tracker the gaze service uses, and whether its samples come in
-- hands: each second, how many frames hand tracking made, how often it saw each hand, and how close the fingertips came
-- voice: what Frametop Voice did (the number of words, not the words) and the microphone's level each second (no sound is kept)
-- system: every 5 seconds, the CPU's load, clocks and heat, and the busiest programs
-
-If gaze or its calibration doesn't work, run the report while you wear the headset. `scripts/gaze-report.py` prints only the gaze part, with what looks wrong first. Then [open an issue](https://github.com/Frametop/frametop/issues), describe what you did, what you expected, and what happened, and attach the file. Quick questions can go to [Discord](https://discord.gg/W3X9f7z3Bc) instead.
+---
 
 ## Update
 
-Run the same command again. It updates `~/frametop` to the latest of the version you have (or switches, if you pick the other one) and installs it:
+- **With Frametop Installer (recommended)**: Open **Frametop Installer** from the application menu—or pick **Frametop → Update Frametop…** in SteamVR. The app auto-updates itself when needed, shows whether a newer Frametop release is out, and updates cleanly while keeping your settings.
+- **From a terminal or SSH**:
+  ```bash
+  curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release
+  ```
+  (Omit `-s -- --release` for a source checkout in `~/frametop`, or run `cd ~/frametop && git pull && ./install.sh`.)
 
-```
-curl -fsSL https://frametop.github.io/frametop/get.sh | bash
-```
+If an update is interrupted partway, simply run it again—downloads resume and completed steps are skipped.
 
-Or by hand: `cd ~/frametop && git pull && ./install.sh`. Launch a program → Frametop → Update Frametop opens Konsole and runs the same command for you (with `--release` for a release).
-
-If an install or update stops part-way (an error, Ctrl-C, a closed terminal, the headset powering off), run the same command again: it finishes it. Until then some services may run from the new version and some from the old one; `install.sh` says so when it stops early.
+---
 
 ## Uninstall
 
-In a terminal on the headset, run:
+Frametop uninstalls in two safe steps so it never kills the desktop, keyboard, or mouse you're actively using:
 
+1. **Step 1 (disable & revert system changes)**: Restores the stock **Desktop** entry, removes **Native Desktop**, all Frametop user services, menu entries, helper symlinks, `~/.bashrc` alias hooks, and the `ft_pointer` SteamVR driver; reverts SteamVR / `XRServiceSettings.json` tweaks (90 fps eye cameras, dashboard debugger, 60 fps tracking camera mode, full-size colour camera binning); and (with `sudo`) removes all system services/files (`ft-npud`, `frametop-eyegrab`, `steamframe-bt-fixups`, `/etc/atomic-update.conf.d/` entries) and file capabilities (`setcap -r` on `ft-camd` and `ft-camgrab`).
+2. **Step 2 (after reboot)**: Deletes installed releases, containers, images, rebuilt caches, and optionally your settings, voice models, imported avatars, recordings, build container, and distrobox.
+
+### With Frametop Installer
+
+Open **Frametop Installer** and click **Uninstall Frametop** on the first page (works offline too). Choose what to remove, restart the headset when prompted, and reopen the installer after reboot to finish Step 2.
+
+To remove the installer app itself afterward:
+```bash
+flatpak uninstall --delete-data io.github.frametop.Installer
 ```
+
+### Over SSH or terminal (recovery / worst-case)
+
+`uninstall.sh` is completely self-contained—it works even if Frametop won't boot or `~/frametop` / the release directory has already been deleted:
+
+```bash
+# Interactive (use ssh -t when running over SSH):
 curl -fsSL https://frametop.github.io/frametop/uninstall.sh | bash
+
+# Non-interactive (takes defaults; add --delete settings to wipe configs too):
+curl -fsSL https://frametop.github.io/frametop/uninstall.sh | bash -s -- --yes
 ```
 
-It works in two steps, so it never takes away the keyboard, mouse, or desktop you're using while it runs:
+After Step 1 finishes, reboot (`systemctl reboot`) and run the same command once more to complete Step 2. Add `--dry-run` to preview what would be removed without changing anything.
 
-1. It stops Frametop from starting. Launch a program → Desktop opens the stock desktop again, and the Native Desktop entry, Frametop's services, its SteamVR driver, and its menu entries are removed, along with the system files of our eye tracker and the Bluetooth fixes and the file capabilities of hand tracking's camera broker (those need your `sudo` password). Everything running now keeps running until you restart the headset, and it offers to restart it for you.
-2. After the restart, run the same command again. It deletes the code in `~/frametop`, and asks whether to delete your settings, any eye or hand recordings, and the build container (1–2 GB) too.
+---
 
-To see what it would do without changing anything, add `-s -- --dry-run` after `bash`. If the code isn't in `~/frametop`, add `-s -- --dir <folder>`. From the repo, the same script is `./uninstall.sh`.
+## Reporting problems
 
-Don't delete `~/frametop` by hand before you uninstall and restart: the desktop and the input relay run from it, and without it Launch a program → Desktop no longer opens anything. If you've already deleted it, the command above still works, since it doesn't need the repo.
+1. **Easiest**: Open **Frametop Installer** and click **Debug** in the top bar. It saves a scrubbed diagnostic report (`frametop-debug-<date>.txt`) in `Downloads` (passwords, tokens, IPs, Wi-Fi/Bluetooth addresses, serial numbers, voice transcripts, and app output are masked or excluded). Send it to `Deej__` on Discord or `dj_anuz@protonmail.com`, or attach it to a [GitHub issue](https://github.com/Frametop/frametop/issues).
+2. **From a terminal**:
+   ```bash
+   ~/.local/share/frametop/releases/current/scripts/report.sh
+   ```
+   (Use `~/frametop/scripts/report.sh` on a source install.) Pass `--watch` to capture 60 seconds of live logs while reproducing an issue, or filter by subsystem (`--system`, `--desktop`, `--gaze`, `--hands`, `--voice`).
 
-Unless you ask for them to go, your settings stay: `~/.config/frametop.conf`, `frametop-input.json` (button maps and key combinations), `frametop-layout.json` (the layout and profiles), `frametop-float.json`, and `frametop-remote/` in `~/.config`, the gaze calibration and where the screens were last arranged from in `~/.local/state/frametop`, and the desktop's own Plasma setup in `~/.config/frametop`. A later install picks them up again.
+---
 
-## How it works
+## Known limitations
 
-A Plasma session runs nested inside ft-screens (`screens/`), a small Wayland compositor. KWin opens one window per screen, ft-screens sets each window's size, and each frame goes to SteamVR as an overlay without being copied. An input relay (`input/`) keeps Bluetooth mice working in SteamVR and feeds the mouse to the 3D pointer, which drives a virtual SteamVR controller (`pointer/`). A power service (`power/`) turns the displays off while the headset isn't used. [docs/reference.md](docs/reference.md) covers each piece, and [docs/design.md](docs/design.md) explains the design and what we learned about SteamVR on the Frame. [docs/hazards.md](docs/hazards.md) lists known ways the input handling can go wrong.
+- **SteamOS / SteamVR updates**: OS updates can occasionally change internal SteamVR or KWin behavior. Run `scripts/doctor.sh` (from your release or checkout) after an OS update to check compatibility, and `scripts/doctor.sh --mark-good` once confirmed working.
+- **VR games & controllers**: Mapped controller buttons belong to the running VR game; use the double-thumbstick pause gesture (or a mapped mouse button / `Meta+Shift+H`) to bring screens back. Flatscreen games in Steam's theater aren't detected as VR scene apps—pause manually or launch them with `ft-ondesktop`.
+- **Typing focus**: Typing follows your last mouse/laser click. Controller clicks on non-Frametop SteamVR panels don't always move keyboard focus there; click with the mouse or click a screen to return focus.
+- **Profiles**: Reopen apps in their saved positions, but leave open tabs/files to each app's own session restore.
+- **Cross-panel drag and drop**: Works between screens and floating windows, though the dragged item preview isn't drawn in the empty space between panels.
+- **VNC remote access**: Serves the primary screen only over Tailscale (`REMOTE=1`), requires a desktop restart when toggled on, and uses an 8-character random password stored in `~/.config/frametop-remote`.
+- **Desktop visual effects**: Blur and window animations are disabled on first start to save GPU headroom for SteamVR; re-enable them in KDE System Settings if desired.
 
-| Folder | What it is |
+---
+
+## Repository layout
+
+| Path | Purpose |
 | --- | --- |
-| `get.sh` | The one-line installer: picks stable or experimental, clones or updates the repo, and runs `install.sh`; or installs a built release (`--release`). |
-| `install.sh` | The one-step installer. Safe to re-run. |
-| `uninstall.sh` | The uninstaller: run it, restart the headset, and run it again. It doesn't need the rest of the repo. |
-| `desktops.sh` | Start, stop, and configure the desktop, and install the input relay. |
-| `screens/` | ft-screens, the compositor (wlroots and OpenVR). |
-| `session/` | The desktop session script and its config example. |
-| `layout/` | ft-layout: where the screens float, and their sizes. |
-| `float/` | Floating windows: ft-floatd and the KWin script that float a desktop window in VR. |
-| `decoration/` | The desktop's window decoration: Breeze's look plus the float button. |
-| `input/` | The input relay (Bluetooth mice and keyboards, button maps). |
-| `keyboard/` | Frametop's keyboard: Full Keyboard for Steam Frame by TaiKeid, on the screens and in place of Steam's keyboard. See [keyboard/FRAMETOP.md](keyboard/FRAMETOP.md). |
-| `pointer/` | The 3D mouse: SteamVR driver, helper service, and a probe tool. |
-| `power/` | ft-powerd: turns the displays off while the headset isn't used. |
-| `voice/` | Frametop Voice: dictation and wake words, recognised on the headset; the input relay types the text. See [voice/README.md](voice/README.md). |
-| `gaze/` | Gaze mode (experimental): the gaze service, its calibration panel, our own eye tracker, and the gaze probe. See [gaze/README.md](gaze/README.md). |
-| `hands/` | Hand tracking (experimental): the camera broker and the tracker. See [hands/README.md](hands/README.md). |
-| `display-settings/`, `input-settings/` | The two settings apps (Kirigami, Python). |
-| `menu/` | The Frametop menu: one Launch a program entry for Frametop's apps and commands, and Update Frametop. |
-| `remote/` | Frametop Remote Access, the app that turns remote desktop over VNC on and off. |
-| `remote-displays/` | Frametop Remote Displays, the app that adds other computers' monitors as screens. |
-| `stream/` | ft-stream, one per remote display: receives and decodes its stream for ft-screens. |
-| `host/` | The host kits for remote displays: Windows, macOS and Linux. |
-| `setup/` | The build container and the Bluetooth fixes. See [setup/README.md](setup/README.md). |
-| `commands/` | Frametop commands: your own shell commands, saved under a name and run in the background (`ft-cmd`). |
-| `frunner/` | frunner, the search for apps, remote displays and your commands (Meta+Space). See [docs/frunner.md](docs/frunner.md). |
-| `tour/` | Frametop Tour, the walk through what Frametop does, and the recenter help. |
-| `steam/` | ft-steam: Steam's menu and checks, through Steam's own UI. |
-| `models/` | The hand and eye model versions you pick from, and their catalog. See [models/README.md](models/README.md). |
-| `recorder/` | What the hand and eye recorders share: encryption, uploads, the bounty board, privacy checks. |
-| `conf/` | The shared readers and writers of Frametop's config and stored files (`ft_conf`, `ft_store`) and its socket helpers. See [docs/config.md](docs/config.md). |
-| `pack/` | The OCI image and the release zip (see Packaging below). |
-| `framedrop/` | Installing a release with FrameDrop (proof of concept). See [framedrop/README.md](framedrop/README.md). |
-| `testbench/` | Frame Testbench, the development tool that fakes the headset, controllers and gaze for tests. See [testbench/README.md](testbench/README.md). |
-| `docs/` | The reference, the design notes, and the charts of how the parts fit (`docs/charts`). |
-| `scripts/` | Helpers the installers use. They run commands locally on the Frame, or over SSH from a PC. |
+| `installer/` | **Frametop Installer** Flatpak app (GTK 4 / libadwaita, auto-update, install, uninstall, debug reports) |
+| `get.sh`, `install.sh`, `uninstall.sh` | Terminal/SSH installer, component installer, and standalone two-step uninstaller |
+| `pack/` | OCI container image (`Containerfile`), SteamOS compatibility table (`steamos.json`), and release scripts |
+| `framedrop/` | FrameDrop zip builder and PC sideload installer |
+| `screens/` | `ft-screens` nested Wayland compositor (wlroots + OpenVR DMA-BUF overlays) |
+| `session/` | Nested Plasma session launcher, autostart, AT-SPI, notification forwarder, VNC bridge |
+| `layout/`, `float/`, `decoration/` | Screen arrangement/profiles (`ft-layout`), floating windows (`ft-floatd`), Breeze + float window decoration |
+| `input/`, `pointer/` | Input relay (`input-relay.py`), virtual 3D mouse SteamVR driver (`ft_pointer`), helper, and dashboard patch |
+| `settings/`, `display-settings/`, `input-settings/` | Unified **Frametop Settings** app (Kirigami/Python) and its backends |
+| `menu/`, `frunner/`, `commands/`, `tour/`, `quicksettings/` | Frametop menu, `frunner` search launcher, custom commands (`ft-cmd`), Frametop Tour, palm Quick Settings |
+| `remote-displays/`, `stream/`, `host/`, `remote/` | Remote displays UI, `ft-stream`/`ft-appless`/`ft-clip`, PC/Mac host kits, and VNC remote access |
+| `hands/`, `npu/`, `avatar/` | Hand tracking (`ft-camd`, `ft-hands`), NPU offload daemon (`ft-npud`), 3D hand/avatar importer |
+| `gaze/`, `models/`, `recorder/` | Gaze mode (`ft-gazed`), custom eye tracker (`ft-eyegrab`), model catalog, shared recorder/uploader |
+| `voice/`, `keyboard/` | Local voice dictation (Parakeet + whisper.cpp) and hosted Full Keyboard integration |
+| `together/` | Frametop Together shared rooms, voice, pointers, and panel sharing |
+| `camrec/` | Arcturus colour camera recorder (`ft-camrec`, `ft-camgrab`) |
+| `power/`, `steam/`, `setup/`, `conf/`, `scripts/`, `docs/`, `testbench/` | Display standby (`ft-powerd`), Steam helpers (`ft-ondesktop`), Bluetooth fixes, shared config/store helpers, tooling, docs/TLA+ charts, and Frame Testbench |
 
-## Packaging
+---
 
-`pack/` builds Frametop as an OCI image: the toolchain, the native binaries, and the locked Python environment (via [uv](https://docs.astral.sh/uv/)), built and tested by GitHub Actions. Releases ship it: `Frametop.zip` holds the image, and `get.sh --release` or FrameDrop installs it without building anything on the headset. For development, `./ft dev build` builds the image and `./ft dev test` runs the tests inside it. [pack/design.md](pack/design.md) explains why an image and what is still open, and [pack/README.md](pack/README.md) documents the image itself.
+## Packaging & developing from a PC
 
-## Developing from a PC
+- **OCI release image**: `pack/Containerfile` builds Frametop's pinned toolchain, native binaries, and locked `uv` Python environment on arm64. Run `./ft dev build` to build locally and `./ft dev test` (or `just test` inside the container) to run the test suite. See [pack/README.md](pack/README.md) and [AGENTS.md](AGENTS.md).
+- **Developing over SSH**: Enable Developer Mode and SSH on the Frame (`passwd`, `sudo systemctl enable --now sshd`), add host `frame` to `~/.ssh/config`, and run:
+  ```bash
+  scripts/doctor.sh                  # check headset readiness & SteamOS compatibility
+  scripts/sync.sh                    # one-way sync to ~/dev/frametop on the Frame
+  scripts/frame.sh -C <dir> '<cmd>'  # run inside the dev container on the Frame
+  scripts/frame.sh --host '<cmd>'    # run directly on the SteamOS host
+  ```
+  Edit only on the PC—`scripts/sync.sh` overwrites `~/dev/frametop` on the headset. To deploy a commit onto a live release quickly, use `scripts/fast-install`.
 
-The scripts also work from a Linux or WSL PC over SSH, which is easier for editing code. On the Frame they use the local checkout; on a PC they sync the repo to `~/dev/frametop` on the Frame and run there.
+---
 
-1. On the Frame, turn on developer mode, set a password with `passwd`, and enable SSH with `sudo systemctl enable --now sshd`. Add your public key to `~/.ssh/authorized_keys`. [deck-tailscale](https://github.com/tailscale-dev/deck-tailscale) lets you reach it from anywhere.
-2. On the PC, add the Frame to `~/.ssh/config` as host `frame`, or set `FRAME_HOST`:
+## License & credits
 
-   ```
-   Host frame
-       HostName <the Frame's address>
-       User steamos
-       IdentityFile ~/.ssh/<your-key>
-   ```
+MIT. See [LICENSE](LICENSE). `testbench/` is MIT, copyright Donn Green ([testbench/LICENSE](testbench/LICENSE)).
 
-3. The Bluetooth fixes need `sudo` on the Frame. The installer asks for the password in your terminal (over `ssh -t`). To skip the question, or to install with no terminal, put it in `.env` at the repo root instead. It's gitignored and never synced:
-
-   ```
-   steamos_root_pwd="<password>"
-   ```
-
-Then run `./install.sh` from the PC. If SteamVR isn't running on the Frame, the services that need it start with it later. Daily use:
-
-```
-scripts/doctor.sh                  # is the Frame reachable and ready?
-scripts/doctor.sh --mark-good      # and record the versions Frametop works with
-scripts/sync.sh                    # copy the repo to ~/dev/frametop on the Frame
-scripts/frame.sh '<cmd>'           # run in the dev container, in the Frame's copy
-scripts/frame.sh -C <dir> '<cmd>'  # same, in a folder of the repo
-scripts/frame.sh --host '<cmd>'    # run on the SteamOS host
-```
-
-The sync only goes one way. It makes the Frame's copy match your checkout, deleting files there that you've removed, and skips `.git`, `build/`, `.env`, and anything gitignored. Edit on the PC only, since the next sync overwrites changes made in `~/dev/frametop` on the Frame.
-
-Programs built in the `dev` container link against its glibc, which is newer than the host's, so they run inside the container. The SteamVR driver and the testbench are the exceptions and are built to run on the host (see `pointer/driver/build.sh`). [AGENTS.md](AGENTS.md) has the working rules, including what not to restart while someone is using the headset.
-
-[testbench/](testbench/README.md) fakes the headset's pose and worn state, adds synthetic controllers, and takes SteamVR screenshots, through a CLI and an MCP server, so a change can be tried without wearing the headset. It's a development tool and never ships with Frametop.
-
-## License
-
-MIT. See [LICENSE](LICENSE). `testbench/` is MIT too, copyright Donn Green: see [testbench/LICENSE](testbench/LICENSE).
-
-Frametop's keyboard is [Full Keyboard for Steam Frame](https://github.com/TaiKeid/steam-frame-full-keyboard) by TaiKeid and contributors (MIT, Copyright (c) 2026 TaiKeid and contributors), in `keyboard/` with Frametop's changes. [keyboard/FRAMETOP.md](keyboard/FRAMETOP.md) lists what Frametop changed, and [keyboard/third_party/README.md](keyboard/third_party/README.md) the parts it includes.
-
-The rendered hands' 3D models in `screens/assets/hands` (see its [README](screens/assets/hands/README.md); each folder has its licence) are from:
-
-- the W3C Immersive Web Working Group's WebXR Input Profiles, `generic-hand` (MIT, Copyright (c) 2019 Amazon), the default;
-- Babylon.js's hand meshes by Patrick Ryan, https://github.com/BabylonJS/Assets (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), unchanged;
-- the Mixed Reality Toolkit: MRTK3's OpenXR hand (BSD-3-Clause, Copyright (c) 2025, Mixed Reality Toolkit Contributors) and MRTK2's rigged hand (MIT, Copyright (c) Microsoft Corporation), converted to glTF;
-- Godot XR Tools' hands by DigitalN8m4r3 (Miodrag Sejic), CC0 1.0.
+- Dashboard panel anchoring began from Yoshey's [dashboard-anchor branch](https://github.com/Yoshey/frametop-dashboardanchor/tree/dashboard-anchor).
+- On-screen keyboard is [Full Keyboard for Steam Frame](https://github.com/TaiKeid/steam-frame-full-keyboard) by TaiKeid and contributors (MIT), fetched unmodified at build time ([keyboard/FRAMETOP.md](keyboard/FRAMETOP.md)).
+- 3D hand meshes in [screens/assets/hands](screens/assets/hands/README.md): W3C WebXR Input Profiles `generic-hand` (MIT, Amazon), Babylon.js hand meshes by Patrick Ryan (CC BY 4.0), Microsoft MRTK3 (BSD-3-Clause) and MRTK2 (MIT), and Godot XR Tools hands by DigitalN8m4r3 (CC0 1.0).

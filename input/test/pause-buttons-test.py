@@ -11,6 +11,7 @@ reaches the helper, SteamVR, or the running relay.
 import importlib.util
 import os
 import sys
+os.environ["FT_KWIN_EI"] = "0"  # the relay's wheel sender stays off the live desktop's KWin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 relay_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "input-relay.py")
@@ -133,6 +134,47 @@ p.action("gaze_drag", 1, 10.1, "mouse")
 mark = len(p.sock.sent)
 p.stand_down()
 check("gaze holds: stand_down sends only hide (the helper ends them)", since(p, mark), ["hide pause"])
+
+# A tiling key steps the pointer aside (ft-screens keeps the moved tile focused) until the mouse
+# moves on purpose again; not with a button held.
+p = pointer()
+p.motion(relay.REL_X, 50, 10.0)
+mark = len(p.sock.sent)
+check("tiling key: the pointer steps aside", (p.step_aside("tilekey"), since(p, mark), p.active), (True, ["hide tilekey"], False))
+check("...already off: nothing", (p.step_aside("tilekey"), since(p, mark)), (False, ["hide tilekey"]))
+again = len(p.sock.sent)
+p.aside_again("gamepad")
+check("the helper woke by itself while it's to stay off: told to hide again, and still off", (since(p, again), p.active), (["hide gamepad"], False))
+p.motion(relay.REL_X, 5, 10.5)
+check("...a twitch doesn't bring it back", p.active, False)
+p.motion(relay.REL_X, 60, 10.6)
+check("...a nudge does, recentred", (p.active, "show" in since(p, mark), "recenter" in since(p, mark)), (True, True, True))
+p = pointer()
+p.action("left", 1, 10.0)
+check("...a drag held: it stays", (p.step_aside("tilekey"), p.active), (False, True))
+p = pointer()
+p.motion(relay.REL_X, 50, 10.0)
+p.wheel_to = lambda notches, hwheel=0: False  # (off a Frametop panel: the joystick push)
+p.scroll(3, 0, 10.1)
+mark = len(p.sock.sent)
+p.step_aside("tilekey")
+for t in (10.2, 10.5, 12.0):
+    p.tick(t)
+check("...a scroll under way ends, and nothing more goes to the hidden pointer (council, 2026-11-20)",
+      since(p, mark), ["scroll 0 0", "hide tilekey"])
+p = pointer()
+p.motion(relay.REL_X, 50, 10.0)
+p.step_aside("tilekey")
+p.dashboard(20.0)  # (woken: its press 0.4 s later)
+p.motion(relay.REL_X, 60, 20.1)
+mark = len(p.sock.sent)
+aside = p.step_aside("tilekey")  # a tiling key right after the dashboard key
+for t in (20.5, 20.6, 21.0):
+    p.tick(t)
+sent = since(p, mark)
+check("...a dashboard key just before it: it stays on, and the dashboard still toggles (council, 2026-11-20)",
+      (aside, p.active, "btn system 1" in sent, any(c.startswith("hide") for c in sent)), (False, True, True, False))
+check("...and once the press is let go, the next tiling key steps aside", (p.step_aside("tilekey"), p.active), (True, False))
 
 print()
 if failures:

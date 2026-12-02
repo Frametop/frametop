@@ -48,8 +48,8 @@ class Paths(unittest.TestCase):
         base = {p: ('100644', p) for p in (
             'screens/vr.cpp', 'screens/README.md', 'screens/tests/t.cpp', 'frunner/ft-spotpanel.cpp',
             'frunner/reserve.h', 'frunner/ft_frunner.py', 'scripts/openvr.sh', 'gaze/tracker/grab.c',
-            'hands/include/fh_hands.h', 'hands/handsmode.py', 'keyboard/layouts/us.json',
-            'keyboard/bridge/native_bridge.py', 'keyboard/docs/x.md', 'voice/build.sh', 'stream/mic.patch',
+            'hands/include/fh_hands.h', 'hands/handsmode.py', 'keyboard/fetch.py',
+            'keyboard/host/host.py', 'keyboard/build.sh', 'keyboard/FRAMETOP.md', 'voice/build.sh', 'stream/mic.patch',
             'screens/glyphs.h', 'layout/countdown/ft-reset-timer.cpp')}
         includes = {'layout/countdown/ft-reset-timer.cpp': b'#include "../../screens/glyphs.h"\n'}
 
@@ -69,16 +69,34 @@ class Paths(unittest.TestCase):
         self.assertEqual(rebuilt('gaze/tracker/grab.c'), {'gaze/tracker'})
         self.assertEqual(rebuilt('hands/include/fh_hands.h'), {'hands', 'screens', 'pointer/helper'})
         self.assertEqual(rebuilt('hands/handsmode.py'), set())       # Python runs as it is
-        self.assertEqual(rebuilt('keyboard/layouts/us.json'), {'keyboard'})   # built in
-        self.assertEqual(rebuilt('keyboard/bridge/native_bridge.py'), {'keyboard'})   # copied by CMake
-        self.assertEqual(rebuilt('keyboard/docs/x.md'), set())
+        self.assertEqual(rebuilt('keyboard/fetch.py'), {'keyboard'})   # what it downloads
+        self.assertEqual(rebuilt('keyboard/build.sh'), {'keyboard'})
+        self.assertEqual(rebuilt('keyboard/host/host.py'), set())   # ft-kbhost runs as it is
+        self.assertEqual(rebuilt('keyboard/FRAMETOP.md'), set())
         self.assertEqual(rebuilt('stream/mic.patch'), {'stream'})
+        self.assertEqual(rebuilt('stream/protocols/wlr-data-control-unstable-v1.xml'), {'stream'})
+        self.assertEqual(rebuilt('stream/ft-clip.c'), {'stream'})
         self.assertEqual(rebuilt('voice/build.sh'), {'voice'})
         openvr = rebuilt('scripts/openvr.sh')
-        self.assertTrue({'screens', 'power', 'keyboard'} <= openvr)
-        self.assertFalse({'voice', 'hands', 'gaze/tracker'} & openvr)
-        self.assertEqual(rebuilt('scripts/stb.sh'), {'screens', 'layout/countdown', 'gaze', 'hands/rec'})
+        self.assertTrue({'screens', 'power'} <= openvr)
+        self.assertFalse({'voice', 'hands', 'gaze/tracker', 'keyboard'} & openvr)
+        self.assertEqual(rebuilt('scripts/stb.sh'), {'screens', 'layout/countdown', 'gaze', 'hands/rec', 'avatar'})
         self.assertEqual(rebuilt('screens/glyphs.h'), {'screens', 'layout/countdown'})   # its include line
+        self.assertEqual(rebuilt('avatar/modelfile.cpp'), {'avatar', 'screens', 'together'})   # built into ft-handview and ft-together too
+        self.assertEqual(rebuilt('avatar/import/main.cpp'), {'avatar'})
+        for path in ('avatar/bodyfile.cpp', 'avatar/pose/bodypose.cpp', 'avatar/view/bodygpu.cpp', 'avatar/face/micear.cpp', 'avatar/face/face.h'):   # ft-avatars is built with ft-handview
+            self.assertEqual(rebuilt(path), {'avatar', 'screens'})
+        self.assertEqual(rebuilt('avatar/ftmodel.py'), set())
+        self.assertEqual(rebuilt('avatar/tests/test_import.py'), set())
+        self.assertEqual(rebuilt('scripts/modeldeps.sh'), {'avatar'})
+        for path in ('avatar/room/room.cpp', 'avatar/abstract/abstract.cpp'):   # a shared room's people, in ft-avatars
+            self.assertEqual(rebuilt(path), {'avatar', 'screens'})
+        self.assertEqual(rebuilt('avatar/room/client.cpp'), {'avatar', 'screens', 'together'})   # built into ft-roomvoice too
+        self.assertEqual(rebuilt('together/net/quiclinks.cpp'), {'together'})
+        self.assertEqual(rebuilt('together/build.sh'), {'together'})
+        for path in ('together/ft-roompanels', 'together/roomaway/teller.py', 'together/roominput/giver.py', 'together/ft-roommove', 'together/roommove/grab.py', 'together/ft-roomgaze', 'together/roomgaze/feeder.py', 'together/tests/voice-test.cpp', 'together/README.md'):
+            self.assertEqual(rebuilt(path), set())
+        self.assertIn('together', openvr)
 
     def test_included_headers_are_build_inputs(self):
         # DEE-329: a header another component's sources include, found from the include lines.
@@ -125,7 +143,7 @@ class Paths(unittest.TestCase):
             self.assertIsNotNone(fi.install_step(path), path)
 
     def test_what_runs(self):
-        for path in ('input/relay.py', 'screens/build/ft-screens', 'keyboard/layouts/us.json'):
+        for path in ('input/relay.py', 'screens/build/ft-screens', 'keyboard/build/release/bin/framekeyboard'):
             self.assertTrue(fi.runs(path), path)
         for path in ('screens/README.md', 'screens/vr.cpp', 'hands/include/fh.h', 'float/test/t.py',
                      'docs/design.md'):
@@ -140,8 +158,23 @@ class Paths(unittest.TestCase):
                                           roots), {'pointer/helper'})
             self.assertEqual(fi.dirs_used(tree, 'frametop-gaze.service', ['python3', '/r/0.1/gaze/ft-gazed'],
                                           roots), {'gaze', 'models', 'conf'})
-            self.assertEqual(fi.dirs_used(tree, 'frametop-keyboard.service', ['--data-dir', '/r/0.1/keyboard'],
-                                          roots), {'keyboard'})
+            self.assertEqual(fi.dirs_used(tree, 'frametop-keyboard.service',
+                                          ['/usr/bin/python3', '-I', '/r/0.1/keyboard/host/ft-kbhost'],
+                                          roots), {'keyboard', 'keyboard/host', 'conf', 'steam'})
+            self.assertEqual(fi.dirs_used(tree, 'frametop-room-away.service', ['python3', '/r/0.1/together/ft-roomaway'],
+                                          roots), {'together', 'conf'})
+            self.assertEqual(fi.dirs_used(tree, 'frametop-room-input.service', ['python3', '/r/0.1/together/ft-roominput'],
+                                          roots), {'together', 'conf'})
+            self.assertEqual(fi.dirs_used(tree, 'frametop-room-move.service', ['python3', '/r/0.1/together/ft-roommove'],
+                                          roots), {'together', 'conf', 'input'})
+            self.assertEqual(fi.dirs_used(tree, 'frametop-room-gaze.service', ['python3', '/r/0.1/together/ft-roomgaze'],
+                                          roots), {'together', 'conf'})
+            self.assertEqual(fi.dirs_used(tree, 'frametop-room-points.service',
+                                          ['/r/0.1/scripts/in-box', '/r/0.1/together/build/ft-roompoints'],
+                                          roots), {'together'})
+            self.assertEqual(fi.dirs_used(tree, 'frametop-room-people.service',
+                                          ['/r/0.1/scripts/in-box', '/r/0.1/screens/build/ft-avatars', '--room'],
+                                          roots), {'screens'})
             desktop = fi.dirs_used(tree, fi.DESKTOP, ['/r/current/session/../input/ft-textinput'], roots)
             self.assertIn('input/ft-textinput', desktop)   # that file only, not all of input/
             self.assertNotIn('input', desktop)
@@ -435,6 +468,25 @@ class Builds(Release):
         self.assertIn('hands/build/ft-camd', fi.load_state(self.tree)['steps'])
         self.assertNotIn('hands', fi.load_state(self.tree)['built'])
         self.assertNotIn('hands', self.builds)
+
+    def test_camd_docs_dont_hold_hands_back(self):
+        self.commit({'hands/camd/fhring.md': 'ring spec\n', 'hands/camd/LICENSE.x': 'l\n',
+                     'hands/track/main.cpp': 'track2\n', 'hands/include/fh_hands.h': 'api2\n'})
+        self.outputs = {'hands/build/ft-hands': b'hands2', 'hands/build/ft-camd': b'camd1-other-path',
+                        'screens/build/ft-screens': b's2'}
+        self.assertEqual(self.install(dry=True), 0)
+        self.assertEqual(self.install(), 0)
+        self.assertEqual((self.tree / 'hands/build/ft-hands').read_bytes(), b'hands2')
+        self.assertEqual((self.tree / 'screens/build/ft-screens').read_bytes(), b's2')   # its readers too
+        self.assertEqual((self.tree / 'hands/build/ft-camd').read_bytes(), b'camd1')     # caps kept
+        self.assertNotIn('hands/build/ft-camd', fi.load_state(self.tree)['steps'])
+
+    def test_camd_header_change_holds_hands_back(self):
+        self.commit({'hands/camd/fhring.h': 'ring2\n', 'hands/camd/fhring.md': 'ring spec\n'})
+        self.assertEqual(self.install(dry=True), 3)
+        self.assertEqual(self.install(), 3)
+        self.assertNotIn('hands', self.builds)
+        self.assertIn('hands/build/ft-camd', fi.load_state(self.tree)['steps'])
 
     def test_rerun_after_an_interrupt_keeps_steps_and_restarts(self):
         self.commit({'input/frametop-relay.service': '[Service]\n', 'input/zz.py': 'new\n'})

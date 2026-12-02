@@ -45,6 +45,16 @@ class RemoteHost(unittest.TestCase):
         self.m.remote_command(["host", "linuxpc", "input=off"])
         self.assertIs(self.host()["input"], False)
 
+    def test_input_for_one_kind(self):
+        self.m.remote_command(["host", "linuxpc", "input=keyboard"])
+        self.assertEqual(self.host()["input"], "keyboard")
+        self.m.remote_command(["host", "linuxpc", "input=mouse"])
+        self.assertEqual(self.host()["input"], "mouse")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.m.remote_command(["list"])
+        self.assertIn("route auto input-mouse", out.getvalue())
+
     def test_input_needs_no_restart(self):
         # ft-stream reads the switch from the layout every 3 s: nothing asks ft-screens to start over.
         self.m.remote_command(["host", "linuxpc", "input=on", "mic=on"])
@@ -53,8 +63,8 @@ class RemoteHost(unittest.TestCase):
         self.assertIs(self.host()["mic"], True)
 
     def test_bad_values_save_nothing(self):
-        for bad in ("input=yes", "input=", "input", "inputs=on"):
-            with self.assertRaisesRegex(RuntimeError, "input=on\\|off"):
+        for bad in ("input=yes", "input=", "input", "inputs=on", "input=both", "input=Keyboard"):
+            with self.assertRaisesRegex(RuntimeError, "input=on\\|off\\|keyboard\\|mouse"):
                 self.m.remote_command(["host", "linuxpc", "input=on", bad])
             self.assertNotIn("input", self.host())
 
@@ -72,6 +82,26 @@ class RemoteHost(unittest.TestCase):
         with redirect_stdout(out):
             self.m.remote_command(["list"])
         self.assertIn("route auto input", out.getvalue())
+
+    def test_clipboard_on_and_off(self):
+        # Off until asked for (the shared clipboard, stream/clipboard.h); no restart either way.
+        self.assertNotIn("clipboard", self.host())
+        self.m.remote_command(["host", "linuxpc", "clipboard=on"])
+        self.assertIs(self.host()["clipboard"], True)
+        self.assertEqual(self.asked, [])
+        self.m.remote_command(["host", "linuxpc", "clipboard=off"])
+        self.assertIs(self.host()["clipboard"], False)
+        for bad in ("clipboard=yes", "clipboard", "clipboards=on"):
+            with self.assertRaisesRegex(RuntimeError, "clipboard=on\\|off"):
+                self.m.remote_command(["host", "linuxpc", bad])
+        self.assertIs(self.host()["clipboard"], False)
+
+    def test_list_says_clipboard(self):
+        self.m.remote_command(["host", "linuxpc", "input=on", "clipboard=on"])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.m.remote_command(["list"])
+        self.assertIn("route auto input clipboard", out.getvalue())
 
 
 if __name__ == "__main__":

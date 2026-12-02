@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Frametop Input Settings: choose and map input devices for the universal 3D mouse.
+"""Frametop Settings: choose and map input devices for the universal 3D mouse.
 
 A Kirigami (QML) app with a Python backend. It runs in the dev container and talks
 to the input relay over its control socket (@frametop_relay):
@@ -40,6 +40,10 @@ to the input relay over its control socket (@frametop_relay):
     POINTER_GAZE_PINCH), the hand ray with gaze off (POINTER_HAND_RAY), and direct touch on
     Frametop's panels (HANDS_NEAR, sent live to ft-screens: "handinput on|off"), and the hand
     models (HANDS_MODEL, from hands/models.json: latest, a version, or stock MediaPipe), the same way.
+    Its 60 fps switch (hands/handsrate.py on the host) puts the tracking cameras in their no-dark
+    mode, which stops the controllers, and has ft-hands track every frame. Its Runs on choice
+    (hands/handsnpu.py on the host, HANDS_NPU) is the NPU, with the CPU where its service isn't,
+    or the CPU only.
   - Bluetooth: paired devices, and re-applying the Bluetooth LE fixes after pairing.
   - A warning on every page when SteamVR won't load the ft_pointer driver (blocked after a
     crash, disabled, or SteamVR in safe mode) or hasn't loaded it (@ft_pointer doesn't answer
@@ -47,7 +51,7 @@ to the input relay over its control socket (@frametop_relay):
     every 30 minutes.
 Rules go to ~/.config/frametop-input.json and pointer settings to
 ~/.config/frametop.conf; then the relay (and through it the helper) reloads.
-Launch with input-settings/ft-input-settings (host wrapper).
+Frametop Settings (settings/ft_settings.py) makes it, the first time one of its pages opens.
 """
 import fnmatch
 import functools
@@ -61,10 +65,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import Property, QObject, QProcess, QSocketNotifier, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication, QIcon
-from PySide6.QtQml import QQmlApplicationEngine
-from PySide6.QtQuickControls2 import QQuickStyle
+from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signal, Slot
 
 RULES_PATH = os.path.expanduser("~/.config/frametop-input.json")
 CONF_PATH = os.path.expanduser("~/.config/frametop.conf")
@@ -83,7 +84,14 @@ import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ft_store  # noqa: E402  (Frametop's JSON files, read and written safely)
 # GAZE_ACTIONS: gaze mode is a mouse and keyboard feature (docs/gaze-controllers.md).
 # DEFAULT_KEY_BINDINGS: what a rules file without "key_bindings" gets, as the relay reads it.
-from ft_input_actions import DEFAULT_KEY_BINDINGS, GAZE_ACTIONS  # noqa: E402  (the rules file's vocabulary)
+from ft_input_actions import (  # noqa: E402  (the rules file's vocabulary)
+    ACTION_LABELS,
+    DEFAULT_KEY_BINDINGS,
+    GAZE_ACTIONS,
+    KEYS,
+    MODIFIERS,
+    keys_codes,
+)
 # This folder's own modules (pack/pyside-runtime.py loads this file by its path).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import input_rules  # noqa: E402  (the rules file and frametop.conf)
@@ -92,19 +100,38 @@ NOT_SAVED = object()   # what Backend._edit_rules returns when the rules weren't
 sys.path.insert(0, os.path.join(REPO, "hands"))
 import handsmode  # noqa: E402
 HANDSMODE = os.path.join(REPO, "hands", "handsmode.py")
+import handsrate  # noqa: E402  (the 60 fps switch: the cameras' mode and ft-hands' rate)
+HANDSRATE = os.path.join(REPO, "hands", "handsrate.py")
+import handsnpu  # noqa: E402  (the NPU or CPU choice for the landmark model)
+HANDSNPU = os.path.join(REPO, "hands", "handsnpu.py")
+# The 60 fps switch stays busy this long after a switch: each one stops XRService, and SteamVR
+# gives up on an XRService that stops more than five times in a minute.
+RATE_COOLDOWN = 15.0
 # The hand and eye model catalogs: versions, notes, benchmarks, downloads (standard library only).
 sys.path.insert(0, os.path.join(REPO, "models"))
 sys.path.insert(0, os.path.join(REPO, "commands"))
 import ft_commands  # noqa: E402  (your commands: standard library only)
 import input_commands  # noqa: E402  (the Commands page's logic)
 import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
+import remote_keys  # noqa: E402  (the Remote display keys page)
+import desktop_layout  # noqa: E402  (the desktop's keyboard layout, in its kxkbrc)
 import catalog as model_catalog  # noqa: E402
 # How the pickers tag each entry: by status, and builtins by what they are.
 MODEL_TAGS = {"recommended": "Recommended", "testing": "Testing", "older": "Older"}
 MODEL_KIND_TAGS = {"stock": "Off the shelf", "valve": "Valve", "classic": "Built in", "custom": "Frametop"}
 SCREENS = "\0ft_screens"
-HANDS_MODES = {"frametop": "With Frametop: while the Frametop desktop runs",
-               "always": "Always: whenever SteamVR runs, in games and the SteamVR dashboard too",
+# Window drag (DEE-345): a modifier held with a mouse button moves or resizes a window from anywhere in
+# it, on KWin's screens (session/window-drag.sh), floating windows and PC window panels (ft-screens,
+# "windowdrag"). frametop.conf's keys, their defaults, and the words each takes.
+WINDOW_DRAG_MODS = {"meta": "Super (Meta)", "alt": "Alt", "off": "Off"}
+WINDOW_DRAG_ACTIONS = {"move": "Move", "resize": "Resize", "none": "Nothing"}
+WINDOW_DRAG = {"mod": ("WINDOW_DRAG_MOD", "meta", WINDOW_DRAG_MODS),
+               "left": ("WINDOW_DRAG_LEFT", "move", WINDOW_DRAG_ACTIONS),
+               "right": ("WINDOW_DRAG_RIGHT", "resize", WINDOW_DRAG_ACTIONS),
+               "middle": ("WINDOW_DRAG_MIDDLE", "none", WINDOW_DRAG_ACTIONS)}
+WINDOW_DRAG_SCRIPT = os.path.join(REPO, "session", "window-drag.sh")
+HANDS_MODES = {"frametop": "While the Frametop desktop is running",
+               "always": "Always in SteamVR (including games and the dashboard)",
                "off": "Off"}
 # The Hands page's input switches, each on its own (handsmode.METHODS): POINTER_HANDS with
 # POINTER_GAZE_PINCH or POINTER_HAND_RAY for the pointer, HANDS_NEAR for ft-screens.
@@ -115,94 +142,84 @@ HAND_METHODS = {"gaze_clicks": "Hand clicks in gaze mode", "ray": "Hand ray with
 # value written for on, and the page's group, label and tooltip.
 HAND_INTERACTIONS = [
     # (key, default on, value written for on, group, label, tooltip)
-    ("HANDS_TOUCH_DOT", True, "1", "Tapping", "Fingertip dot",
-     "A soft white dot on the screen where a tap would land, frozen as the fingertip comes close."),
-    ("HANDS_TAP_LOCK", True, "1", "Tapping", "Lock the aim on the way in",
-     "The tap lands where the dot froze 1.5 cm out, not where the fingertip's jitter takes it."),
-    ("HANDS_MOTION_PRESS", True, "1", "Tapping", "Taps that stop just short",
-     "A quick tap that stops or bounces back just before the surface still clicks."),
-    ("HANDS_LOCK_PUSH", True, "0.01", "Tapping", "Push through to tap",
-     "Pushing the finger 1 cm through the screen taps at the frozen dot, however slowly."),
-    ("HANDS_PINCH_CLICK", True, "1", "Tapping", "Pinch on a screen clicks",
-     "Up close, a pinch on a screen's content clicks there, and drags while held."),
-    ("HANDS_TWO_FINGER_SCROLL", True, "1", "Tapping", "Two-finger scroll",
-     "Index and middle finger together on a screen: swipe to scroll, lift without moving to click."),
-    ("HANDS_PINCH_BUTTONS", True, "1", "Tapping", "Pinch the bar's buttons",
-     "A pinch at a round button under a screen (curve, reset, pin, dock, close) presses it."),
-    ("HANDS_GRAB_ROTATE", True, "1", "Moving screens", "Turn with the wrist",
-     "A screen held by its bar or edge turns as the wrist turns."),
-    ("HANDS_CARD_PINCH", True, "1", "Moving screens", "Card grab",
-     "Index and middle finger (or all fingertips) pinching an edge hold the screen like a card."),
-    ("HANDS_FIST_GRAB", True, "1", "Moving screens", "Fists",
-     "A fist at a screen holds it; two fists resize it."),
-    ("HANDS_FIST_PAIR", True, "1", "Moving screens", "Two fists near a screen resize it",
-     "Two closed hands anywhere near one screen start a resize, without a grip at the screen first."),
-    ("HANDS_FIST_RESIZE_ONLY", True, "1", "Moving screens", "Fists only resize",
-     "Fists don't move or turn screens (the tracking's too rough for placing): one holds still, two resize."),
-    ("HANDS_STRETCH_TURN", True, "1", "Moving screens", "Two hands turn a screen",
-     "Holding a screen with both hands turns it on every axis with them."),
-    ("HANDS_RELEASE_FREEZE", True, "1", "Moving screens", "Let go without a nudge",
-     "A held screen stops following as the fingers start to open, so letting go doesn't move it."),
-    ("HANDS_GRAB_THAT", True, "1", "Gestures", "Grab that",
-     "Reach toward a far screen with an open hand, then pull back into a fist: it comes to arm's reach."),
-    ("HANDS_PUSH", True, "1", "Gestures", "Push away",
-     "An open palm pushed into a near screen sends it 3 m out."),
-    ("HANDS_FLICK", True, "1", "Gestures", "Flick away",
-     "A quick outward flick of an open hand at a screen sends it 3 m out."),
-    ("HANDS_THROW", True, "1", "Gestures", "Throw",
-     "Letting go of a held screen while moving it fast throws it 3 m out along the throw."),
-    ("HANDS_SWEEP", True, "1", "Gestures", "Sweep for the lazy susan",
-     "An open hand on its edge, palm leading, swept 25 cm sideways, quickly: the next screen on that side "
-     "(Meta+Alt+Tab too). The return stroke does nothing: the other hand palms the other way."),
-    ("SCREEN_FRONT_AWAY", False, "1", "Gestures", "A brought screen goes home when you look away",
-     "Off: it stays in front of you until you move it yourself or the next stroke sends it home."),
-    ("HANDS_SWEEP_BACK", False, "1", "Gestures", "Lazy susan on the return stroke too",
-     "A stroke with the back of the hand leading counts too (one hand going back and forth)."),
-    ("SCREEN_SPIN_BRING", True, "1", "Gestures", "Lazy susan brings screens to you",
-     "The next screen comes 1 m in front of you, big enough to read, and takes the typing; the next stroke sends "
-     "it home. Grab that pulls it to arm's reach; a push steps it back. Off: the screens turn around you instead."),
-    ("HANDS_PALM_MENU", True, "1", "Gestures", "Palm menu",
-     "Palm toward your face, away from screens, and a plain pinch: the Steam menu."),
-    ("HANDS_TARGET_GLOW", True, "1", "Feedback", "Grab that's glow",
-     "A faint white glow round the screen \"grab that\" would take."),
-    ("HANDS_EDGE_GLOW", True, "1", "Feedback", "Resize and edge glows",
-     "A glow at the corner or edge a pinch there would resize or move."),
-    ("POINTER_GAZE_TWO_HAND", True, "1", "Gaze + hands", "Two-hand drag (like Meta+J, then Meta+K)",
-     "With gaze on: hold a pinch on one hand (nudge it into place), then pinch with the other: the left button "
-     "goes down where the dot is; the drag lasts while either pinch is held, and the hand still pinching drags."),
-    ("POINTER_GAZE_RIGHT_DRAG", False, "1", "Gaze + hands", "Right-drag: tap one hand, then pinch the other",
-     "With gaze on: an index tap on one hand, then an index pinch on the other within a second, holds the right "
-     "button where you look; that hand drags until you let go."),
-    ("POINTER_TYPING_HIDE", True, "1.5", "Gaze + hands", "Hide the gaze pointer while typing",
-     "The gaze dot and its laser hide for 1.5 s after each key."),
-    ("POINTER_PINCH_MAX_SPEED", True, "1.0", "Gaze + hands", "No clicks from moving hands",
-     "A pinch that begins while the hand moves fast (a lazy susan stroke, a wave) doesn't click."),
-    ("POINTER_GAZE_SCROLL", True, "1", "Gaze + hands", "Three-finger pinch scrolls",
-     "With gaze on: thumb on both the index and middle fingertips, then move the hand up, down or across: it "
-     "scrolls where you looked."),
-    ("POINTER_GAZE_CHORD", False, "1", "Gaze + hands", "Hold both buttons (chord)",
-     "With gaze on: while one hand's pinch is held, the other hand's pinch holds the right button too "
-     "(replaced by the right-drag)."),
-    ("POINTER_RAY_BEAM", False, "1", "Laser", "Show the hand laser's beam",
-     "Off: a hand's laser shows only its dot. On: the whole beam from the hand."),
-    ("POINTER_RAY_READY", True, "6", "Laser", "Laser only when about to pinch",
-     "A hand's laser shows once its thumb and index are within 6 cm, and goes when they open past 10 cm. "
-     "Off: whenever the hand is raised and pointing."),
-    ("POINTER_RAY_RAISED", False, "30", "Laser", "No laser for a low hand",
-     "A hand's laser shows only with the knuckles within 30 cm under your eyes, and goes past 40 cm. "
-     "Off: a low hand points too. Hands typing on a keyboard never do."),
-    ("POINTER_RAY_FORWARD", False, "25", "Laser", "No laser for a hand near the body",
-     "A hand's laser shows only with the knuckles at least 25 cm in front of your eyes, and goes under 20 cm. "
-     "Off: a hand lowered toward you keeps its laser. Hands typing on a keyboard never have one."),
-    ("POINTER_RAY_FIST_CURL", True, "1.1", "Laser", "No laser or clicks in a fist",
-     "Closing the hand drops its laser, and a pinch made while the hand closes into a fist doesn't click."),
-    ("POINTER_PINCH_NO_RAY", False, "1", "Laser", "Pinch with no laser clicks at the pointer",
-     "With no laser up, a pinch or a fist presses where the pointer is and drags it (an air mouse). "
-     "Off: a pinch with no laser does nothing."),
-    ("HANDS_PUSH_GLOW", False, "1", "Feedback", "Push hint glow",
-     "A dim glow on a near screen an open palm faces (a push or flick would send it away)."),
-    ("HANDS_TRACK_GATE", True, "1", "Feedback", "Steady through tracking glitches",
-     "A held screen ignores impossible jumps of the hand and holds still when the hand leaves the cameras' view."),
+    ("HANDS_TOUCH_DOT", True, "1", "Tapping & scrolling", "Show fingertip target dot",
+     "Displays a soft white dot on the screen where your finger is about to tap."),
+    ("HANDS_TAP_LOCK", True, "1", "Tapping & scrolling", "Steady aim before tap",
+     "Locks your tap position 1.5 cm before touching the screen so fingertip wobble doesn't miss small buttons."),
+    ("HANDS_MOTION_PRESS", True, "1", "Tapping & scrolling", "Forgive short taps",
+     "Counts a quick poke that stops just short of the screen surface as a click."),
+    ("HANDS_LOCK_PUSH", True, "0.01", "Tapping & scrolling", "Push through to click",
+     "Pushing your fingertip 1 cm past the screen surface clicks cleanly, even when moving slowly."),
+    ("HANDS_PINCH_CLICK", True, "1", "Tapping & scrolling", "Pinch up close to click & drag",
+     "Pinch directly on a nearby screen to click, or hold the pinch to drag."),
+    ("HANDS_TWO_FINGER_SCROLL", True, "1", "Tapping & scrolling", "Two-finger scroll",
+     "Touch a screen with your index and middle fingers together to swipe and scroll."),
+    ("HANDS_GRAB_ROTATE", True, "1", "Moving & resizing screens", "Rotate screens with your wrist",
+     "Tilts and rotates a grabbed screen naturally as you twist your wrist."),
+    ("HANDS_CARD_PINCH", True, "1", "Moving & resizing screens", "Pinch screen edge like a card",
+     "Pinch a screen's edge with your index and middle fingers together (or all your fingertips) to pick it up and move it."),
+    ("HANDS_FIST_GRAB", True, "1", "Moving & resizing screens", "Fist grab & resize",
+     "Make a fist on a screen to hold it, or use two fists to resize it."),
+    ("HANDS_FIST_PAIR", True, "1", "Moving & resizing screens", "Two-fist quick resize",
+     "Close both hands anywhere near a screen to start resizing immediately."),
+    ("HANDS_FIST_RESIZE_ONLY", True, "1", "Moving & resizing screens", "Use fists for resizing only",
+     "Prevents single fists from moving or rotating screens, keeping fists strictly for two-handed resizing."),
+    ("HANDS_STRETCH_TURN", True, "1", "Moving & resizing screens", "Two-handed rotation",
+     "Hold a screen with both hands to rotate it freely in any direction."),
+    ("HANDS_RELEASE_FREEZE", True, "1", "Moving & resizing screens", "Prevent shift when releasing",
+     "Freezes the screen as your fingers begin opening so it stays put when you let go."),
+    ("HANDS_TRACK_GATE", True, "1", "Moving & resizing screens", "Smooth over tracking glitches",
+     "Keeps a held screen steady if hand tracking briefly jumps or your hand leaves the cameras' view."),
+    ("HANDS_GRAB_THAT", True, "1", "Screen gestures", "Pull distant screens closer (Grab that)",
+     "Reach toward a far screen with an open hand, then close your fist and pull back to bring it within arm's reach."),
+    ("HANDS_PUSH", True, "1", "Screen gestures", "Push screens away",
+     "Push an open palm against a nearby screen to send it back to 3 m away."),
+    ("HANDS_FLICK", True, "1", "Screen gestures", "Flick screens away",
+     "Flick an open hand outward at a nearby screen to send it back to 3 m away."),
+    ("HANDS_THROW", True, "1", "Screen gestures", "Throw screens",
+     "Release a grabbed screen while moving your hand quickly to toss it outward."),
+    ("HANDS_SWEEP", True, "1", "Screen gestures", "Side-sweep screen switcher (lazy susan)",
+     "Sweep an open hand sideways (palm leading) to cycle to the next screen (same as Meta+Alt+Tab)."),
+    ("SCREEN_FRONT_AWAY", False, "1", "Screen gestures", "Send brought screen back when looking away",
+     "Automatically returns a screen brought forward once you look away. Off: keeps it in front until you move or switch it."),
+    ("HANDS_SWEEP_BACK", False, "1", "Screen gestures", "Allow backhand sweep",
+     "Lets you cycle screens back and forth with one hand using both palm-first and backhand sweeps."),
+    ("SCREEN_SPIN_BRING", True, "1", "Screen gestures", "Bring switched screen right in front of you",
+     "Pulls the next screen directly in front of you at reading size and focuses it for typing. Off: rotates all screens around you instead."),
+    ("HANDS_PALM_MENU", True, "1", "Screen gestures", "Palm Quick Settings menu",
+     "Hold your palm toward your face (away from screens) to open Quick Settings tiles you can tap with your other hand. "
+     "A plain pinch with that hand opens the Steam menu."),
+    ("HANDS_TARGET_GLOW", True, "1", "Visual feedback", "Highlight distant grab target",
+     "Shows a soft white glow around the screen you're about to pull closer."),
+    ("HANDS_EDGE_GLOW", True, "1", "Visual feedback", "Highlight grab edges & corners",
+     "Lights up the edge or corner your hand can pinch to move or resize."),
+    ("HANDS_PUSH_GLOW", False, "1", "Visual feedback", "Highlight pushable screen",
+     "Shows a subtle glow on a nearby screen when your open palm is ready to push or flick it away."),
+    ("POINTER_GAZE_TWO_HAND", True, "1", "Eye tracking + hands", "Two-hand precision drag",
+     "With eye tracking on: pinch with one hand to fine-tune position, then pinch with your other hand to hold and drag."),
+    ("POINTER_GAZE_RIGHT_DRAG", False, "1", "Eye tracking + hands", "Two-hand right-click drag",
+     "With eye tracking on: tap with one hand, then pinch with the other within 1 second to right-click and drag."),
+    ("POINTER_TYPING_HIDE", True, "1.5", "Eye tracking + hands", "Hide eye pointer while typing",
+     "Temporarily hides the eye-tracking dot and laser for 1.5 s after each keypress."),
+    ("POINTER_PINCH_MAX_SPEED", True, "1.0", "Eye tracking + hands", "Ignore pinches while hand is moving fast",
+     "Prevents accidental clicks when waving or doing screen-sweep gestures."),
+    ("POINTER_GAZE_SCROLL", True, "1", "Eye tracking + hands", "Three-finger pinch to scroll",
+     "With eye tracking on: pinch thumb, index, and middle fingers together, then move your hand to scroll where you're looking."),
+    ("POINTER_GAZE_CHORD", False, "1", "Eye tracking + hands", "Hold both mouse buttons with two hands",
+     "With eye tracking on: pinching with both hands holds left and right mouse buttons together."),
+    ("POINTER_RAY_BEAM", False, "1", "Hand pointer ray", "Show full laser beam",
+     "Shows the full beam extending from your hand instead of just the cursor dot."),
+    ("POINTER_RAY_READY", True, "6", "Hand pointer ray", "Show ray only when ready to pinch",
+     "Only shows the hand ray once your thumb and index finger come within 6 cm of each other."),
+    ("POINTER_RAY_RAISED", False, "30", "Hand pointer ray", "Hide ray when hand is lowered",
+     "Shows the ray while your hand is within 30 cm below eye level, and hides it once it drops past 40 cm. "
+     "Hands typing on a keyboard never trigger rays."),
+    ("POINTER_RAY_FORWARD", False, "25", "Hand pointer ray", "Hide ray when hand is close to body",
+     "Only shows the ray when your hand is held at least 25 cm in front of your face."),
+    ("POINTER_RAY_FIST_CURL", True, "1.1", "Hand pointer ray", "Hide ray & block clicks in a fist",
+     "Hides the ray and ignores clicks when your hand closes into a fist."),
+    ("POINTER_PINCH_NO_RAY", False, "1", "Hand pointer ray", "Air-mouse pinch when ray is hidden",
+     "Allows pinching without a visible ray to click and drag at the current pointer location."),
 ]
 # Where the lazy susan brings a screen (SCREEN_SPIN_DISTANCE, m): the Hands page's slider under
 # "Lazy susan brings screens to you", sent live to ft-screens ("spindistance M"). At least 0.9 m,
@@ -219,39 +236,12 @@ BTN_MISC = 0x100
 RANGE_ALIASES = {"BTN_MISC", "BTN_MOUSE", "BTN_JOYSTICK", "BTN_GAMEPAD", "BTN_DIGI", "BTN_WHEEL",
                  "BTN_TRIGGER_HAPPY", "KEY_MIN_INTERESTING", "KEY_MAX", "KEY_CNT", "BTN_A", "BTN_B", "BTN_X", "BTN_Y"}
 DEFAULT_BUTTONS = {0x110: "left", 0x111: "right", 0x112: "middle", 0x113: "back", 0x114: "back"}
-ACTION_LABELS = {
-    "left": "Left click", "right": "Right click", "middle": "Middle click", "back": "Back",
-    "scroll_up": "Scroll up", "scroll_down": "Scroll down", "dashboard": "Toggle SteamVR dashboard",
-    "steam_menu": "Open Steam menu / close dashboard",
-    "recenter": "Recenter pointer", "pointer_toggle": "Pointer on/off",
-    "follow_toggle": "Head follow on/off (experimental)", "gaze_toggle": "Gaze pointer on/off (experimental)",
-    "gaze_precision": "Gaze precision: hold to steer, release to click",
-    "gaze_drag": "Gaze drag: press where you look, steer, release",
-    "gaze_left": "Gaze left click: tap, or hold and turn your head to aim",
-    "gaze_right": "Gaze right click: tap, or hold and turn your head to aim",
-    "gaze_quickcal": "Gaze quick check (one dot)",
-    "sens_up": "Faster pointer",
-    "sens_down": "Slower pointer", "layout_reset": "Reset desktop screen layout",
-    "screens_toggle": "Hide/show desktop screens", "keyboard_toggle": "Open/close keyboard",
-    "float_toggle": "Float window in VR / put it back", "dock_all": "Put all floating windows back",
-    "pause_toggle": "Pause/resume Frametop (for VR games)",
-    "dictate": "Dictation: start or stop",
-    "dictate_hold": "Dictation: while held",
-    "spin_next": "Spin the panels: next one on the right to the front",
-    "spin_prev": "Spin the panels: next one on the left to the front",
-    "carry_toggle": "Carry the panel under the pointer / carry all",
-    "frunner": "Frunner: search apps and remote displays",
-    "hands_toggle": "Hand tracking on/off",
-    "release_keys": "Release all keys (a stuck modifier)",
-    "key": "Pass through as key",
-    "none": "Do nothing",
-}
 # When Frametop's keyboard opens ("vr_keyboard" in the rules; the relay's
 # VR_KEYBOARD_MODES). "no_keyboard" is the default.
 VR_KEYBOARD_MODES = {
-    "always": "When a text field is selected",
-    "no_keyboard": "When a text field is selected and no keyboard is connected",
-    "button": "Only with a mapped mouse or controller button",
+    "always": "Automatically whenever a text box is selected",
+    "no_keyboard": "Automatically when no physical keyboard is connected",
+    "button": "Only when opened with a shortcut or button",
     "never": "Never",
 }
 # "combo" splits a device by node (the relay's node_role): a keyboard's touchpad is the pointer, its
@@ -271,8 +261,10 @@ CONTROLLER_BUTTONS = {
 # Pausing for VR games (input/game_pause.py): the gesture a rules file without "pause_gesture" gets,
 # both thumbsticks clicked together twice, and what can happen to the desktop.
 DEFAULT_PAUSE_GESTURE = {"buttons": ["left/thumbstick", "right/thumbstick"], "presses": 2}
-PAUSE_DESKTOP_MODES = {"hide": "Hide it and slow it down (windows stay open)",
-                       "close": "Close it (windows close; it starts again when you resume)"}
+PAUSE_DESKTOP_MODES = {"hide": "Hide and throttle desktop (keeps open windows)",
+                       "close": "Close desktop completely (restarts when you resume)"}
+PC_GAMES_MODES = {"hide": "Pause and hide Frametop (same as standalone VR games)",
+                  "visible": "Keep Frametop visible over PC games"}
 PAUSE_REASONS = {"game": "a VR game started", "gesture": "controller gesture", "command": "ft-pause",
                  "settings": "from here"}
 # Dictation's controller buttons are on the Voice page: read from SteamVR's web socket, they stay
@@ -290,12 +282,9 @@ COMMAND = "command:"
 # "run:NAME": the relay runs your command NAME (the Commands page; buttons, controllers and key
 # combinations alike).
 RUN = input_commands.RUN
-# "keys:125+32": the relay taps that key combination where typing goes (Meta+D here; evdev codes
-# as in key_bindings). Set in the rules file by hand for now. The relay's limits (keys_codes): up
-# to 6 keys below 256, none of its KEYS_REFUSED (volume, power, sleep, wake, suspend).
-KEYS = "keys:"
-KEYS_MAX = 6
-KEYS_REFUSED = {113, 114, 115, 116, 142, 143, 205}
+# "keys:125+32" (ft_input_actions' KEYS): the relay taps that key combination where typing goes
+# (Meta+D here; evdev codes as in key_bindings). Set in the rules file by hand for now; the
+# Remote display keys page writes its own. ft_input_actions' keys_codes has the limits.
 # ft-cmd on the host: the relay links it there at its start (ft_commands.refresh), and this app
 # runs in a container, where the checkout's path may not be the host's.
 HOST_FT_CMD = ft_commands.CLI_LINK
@@ -338,9 +327,7 @@ def is_run(a):
 
 def is_keys(a):
     """A "keys:" action the relay takes."""
-    parts = a[len(KEYS):].split("+") if a.startswith(KEYS) else []
-    return 0 < len(parts) <= KEYS_MAX and all(p.isascii() and p.isdecimal() and 0 < int(p) < 256
-                                              and int(p) not in KEYS_REFUSED for p in parts)
+    return keys_codes(a) is not None
 
 
 def mapped_keys(rules):
@@ -359,19 +346,19 @@ def shortcut_mappable(a):
     return a in SHORTCUT_ACTIONS or is_profile(a) or is_command(a) or is_run(a) or is_keys(a)
 # Gaze mode settings (pointer helper), like POINTER_SETTINGS.
 GAZE_SETTINGS = [
-    ("POINTER_GAZE_RETAKE", "Look away to hand back", 5, 1, 45, 0.5, "°"),
-    ("POINTER_GAZE_NUDGE_MAX", "Largest correction to learn", 55, 1, 110, 1, "°"),
-    ("POINTER_GAZE_HOLD", "Hold still to drag", 0.5, 0.1, 2.0, 0.05, "s"),
-    ("POINTER_GAZE_SHOW", "Dot shows after moving", 1.0, 0.0, 5.0, 0.1, "s"),
+    ("POINTER_GAZE_RETAKE", "Look-away hand-back angle", 5, 1, 45, 0.5, "°"),
+    ("POINTER_GAZE_NUDGE_MAX", "Max auto-calibration angle", 55, 1, 110, 1, "°"),
+    ("POINTER_GAZE_HOLD", "Hold time to start drag", 0.5, 0.1, 2.0, 0.05, "s"),
+    ("POINTER_GAZE_SHOW", "Show dot after moving", 1.0, 0.0, 5.0, 0.1, "s"),
     # with hand tracking (POINTER_HANDS): how far a held pinch moves before it nudges, and how fast
-    ("POINTER_GAZE_PINCH_DEADZONE", "Pinch nudge starts after", 4.0, 1.0, 10.0, 0.5, "°"),
-    ("POINTER_GAZE_PINCH_GAIN", "Pinch nudge speed", 0.3, 0.1, 1.0, 0.05, "×"),
+    ("POINTER_GAZE_PINCH_DEADZONE", "Pinch fine-tune deadzone", 4.0, 1.0, 10.0, 0.5, "°"),
+    ("POINTER_GAZE_PINCH_GAIN", "Pinch fine-tune speed", 0.3, 0.1, 1.0, 0.05, "×"),
 ]
 # In gaze mode, what the mouse's left button does (POINTER_GAZE_MOUSE).
-GAZE_MOUSE = {"precision": "Gaze precision: hold to steer with the mouse, release to click",
-              "direct": "Click right away where the pointer is"}
-# Key combinations ("key_bindings" in the rules): modifiers, either side folded into the left code.
-MODIFIER_CODES = {29: 29, 97: 29, 42: 42, 54: 42, 56: 56, 100: 56, 125: 125, 126: 125}
+GAZE_MOUSE = {"precision": "Precision mode: hold to fine-tune with mouse, release to click",
+              "direct": "Instant click: click immediately where the pointer is"}
+# Key combinations ("key_bindings" in the rules): modifiers, either side folded into the left code
+# (ft_input_actions' MODIFIERS).
 MODIFIER_NAMES = {29: "Ctrl", 42: "Shift", 56: "Alt", 125: "Meta"}
 # A tap of a right-hand modifier is bound by its own code: that key alone (the relay's modifier_tap).
 RIGHT_MODIFIER_NAMES = {97: "Right Ctrl", 54: "Right Shift", 100: "Right Alt", 126: "Right Meta"}
@@ -395,22 +382,39 @@ GAZE_TRACKERS = {"steam": "SteamVR's eye tracker", "own": "our own eye tracker"}
 # container, which has the host's /etc under /run/host.
 EYEGRAB = ("/etc/frametop/ft-eyegrab", "/run/host/etc/frametop/ft-eyegrab")
 GAZE_EYES = {"auto": "auto", "left": "left eye", "right": "right eye"}
-# Pointer settings: key, label, default, min, max, step, unit.
+# One-eyed mode (GAZE_ONE_EYE, gaze/oneeye.py): the gaze is one eye's alone.
+GAZE_ONE_EYES = {"off": "off (both eyes)", "left": "your left eye only", "right": "your right eye only"}
+# Pointer settings: key, label, default, min, max, step, unit, group, help. The Pointer page
+# shows the "basic" group, the "follow" group while head follow is on, and "fine" on request.
 POINTER_SETTINGS = [
-    ("POINTER_SENSITIVITY", "Speed", 0.03, 0.005, 0.12, 0.001, "°/count"),
-    ("POINTER_CURSOR_DEG", "Dot size", 0.4, 0.1, 2.0, 0.05, "°"),
-    ("POINTER_DISTANCE", "Distance in open space", 1.5, 0.5, 4.0, 0.1, "m"),
-    ("POINTER_ORIGIN_FRACTION", "SteamVR dot shrink", 0.95, 0.5, 0.98, 0.01, ""),
-    ("POINTER_ORIGIN_MARGIN", "Room for small controls", 0.15, 0.03, 0.5, 0.01, "m"),
-    ("POINTER_SCENE_RADIUS", "Dock / window-control reach", 0.5, 0.1, 1.5, 0.05, "m"),
-    ("POINTER_EDGE_REACH", "Panel edge reach", 0.3, 0.0, 1.0, 0.05, "m"),
-    ("POINTER_LEASH_DEG", "Head follow leash", 10, 0, 60, 1, "°"),
-    ("POINTER_LEASH_DELAY", "Head follow delay", 0.2, 0.0, 1.0, 0.05, "s"),
-    ("POINTER_LEASH_RETURN", "Head follow catch-up", 0.2, 0.05, 2.0, 0.05, "s"),
-    ("POINTER_FOLLOW_REACH", "Head follow reach", 70, 20, 85, 1, "°"),
-    ("POINTER_WAKE_COUNTS", "Movement to wake", 40, 5, 200, 5, "counts"),
-    ("POINTER_IDLE", "Release after idle", 30, 5, 120, 5, "s"),
-    ("POINTER_CONTROLLER_PICKUP", "Controller movement to take over", 1.0, 0.5, 5.0, 0.1, "×"),
+    ("POINTER_SENSITIVITY", "Pointer speed", 0.03, 0.005, 0.12, 0.001, "°/step", "basic",
+     "How quickly the 3D pointer moves when you move your mouse."),
+    ("POINTER_CURSOR_DEG", "Dot size", 0.4, 0.1, 2.0, 0.05, "°", "basic",
+     "Size of the floating cursor dot when pointing into empty space."),
+    ("POINTER_DISTANCE", "Default dot distance", 1.5, 0.5, 4.0, 0.1, "m", "basic",
+     "How far away the cursor dot floats when not aiming at a screen."),
+    ("POINTER_LEASH_DEG", "Free look angle", 10, 0, 60, 1, "°", "follow",
+     "How far you can turn your head before the pointer starts following. Set to 0° to lock it to your view."),
+    ("POINTER_LEASH_DELAY", "Follow delay", 0.2, 0.0, 1.0, 0.05, "s", "follow",
+     "How long you must look past the free look angle before the pointer follows, so quick glances don't move it."),
+    ("POINTER_LEASH_RETURN", "Catch-up speed", 0.2, 0.05, 2.0, 0.05, "s", "follow",
+     "How smoothly and quickly the pointer catches up once it starts following."),
+    ("POINTER_FOLLOW_REACH", "Mouse reach", 70, 20, 85, 1, "°", "follow",
+     "Maximum distance from the center of your view that the mouse can move the pointer."),
+    ("POINTER_WAKE_COUNTS", "Mouse wake sensitivity", 40, 5, 200, 5, "steps", "fine",
+     "How much mouse movement is needed to take the 3D pointer when it's off, or a controller, a hand or your gaze has it. Increase if desk bumps wake it accidentally."),
+    ("POINTER_IDLE", "Hand back to controllers after", 30, 5, 120, 5, "s", "fine",
+     "Seconds of mouse inactivity before VR controllers automatically regain the laser."),
+    ("POINTER_CONTROLLER_PICKUP", "Controller pickup threshold", 1.0, 0.5, 5.0, 0.1, "×", "fine",
+     "How much a controller must move to take the laser back from the mouse. Increase if resting controllers steal focus."),
+    ("POINTER_ORIGIN_FRACTION", "SteamVR cursor size", 0.95, 0.5, 0.98, 0.01, "", "fine",
+     "Higher values shrink SteamVR's blue overlay dot for cleaner aiming."),
+    ("POINTER_ORIGIN_MARGIN", "Small-control clearance", 0.15, 0.03, 0.5, 0.01, "m", "fine",
+     "Keeps the virtual laser origin far enough back so small floating buttons remain easy to click."),
+    ("POINTER_SCENE_RADIUS", "Dashboard control reach", 0.5, 0.1, 1.5, 0.05, "m", "fine",
+     "How close the pointer needs to be to interact with SteamVR's dock and window buttons."),
+    ("POINTER_EDGE_REACH", "Screen edge reach", 0.3, 0.0, 1.0, 0.05, "m", "fine",
+     "How far past a screen's edge the pointer stays at screen depth so grab bars and resize corners stay easy to hit."),
 ]
 # Overlay keys (shell patterns) the pointer passes through, comma-separated.
 IGNORE_KEY = "POINTER_IGNORE"
@@ -461,7 +465,7 @@ def write_conf_value(key, value):
 
 def host(*cmd, timeout=20):
     """Run a command on the SteamOS host (we live in the dev container), on the host's user
-    bus. The app itself has the bus of the session it was opened from (ft-input-settings),
+    bus. The app itself has the bus of the session it was opened from (settings/ft-settings),
     in the Frametop desktop a private one from dbus-run-session; distrobox-host-exec run on
     that one leaves `systemctl --user` on the host without its user manager ("Failed to
     connect to user scope bus via local transport")."""
@@ -508,6 +512,7 @@ class Backend(QObject):
     pauseChanged = Signal()
     handsChanged = Signal()
     spinChanged = Signal()  # (its own: handsChanged rebuilds the switches every 5 s, mid-drag too)
+    windowDragChanged = Signal()
     voiceChanged = Signal()
     activity = Signal(str)  # device id
     captured = Signal(int, str)  # code, name
@@ -518,6 +523,7 @@ class Backend(QObject):
     commandAdded = Signal(bool, str)  # startAddCommand's: saved, why not ("" when saved)
     _bluetoothRead = Signal(object)  # refreshBluetooth's devices, from its thread
     travelChanged = Signal()
+    desktopLayoutChanged = Signal()
     _travelRead = Signal(object, str)  # travel mode: on, off or None (unknown), and why it's unknown
     message = Signal(str, bool)  # text, is error
 
@@ -536,9 +542,19 @@ class Backend(QObject):
         self._travel_want = None  # the switch's new state while it's being set, so it doesn't snap back
         self._travelRead.connect(self._travel_read, Qt.QueuedConnection)
         self._adding = False
+        self._xkb = None  # xkeyboard-config's layouts (desktop_layout.read_rules), read once
+        self._kxkbrc_stamp = desktop_layout.stamp()  # the desktop's kxkbrc as the Keyboard page shows it
         self._relay_ok = False
         self._capture_vr = False
         self._capture_combo = ""  # the action a key combination is being captured for
+        self._capture_then = None  # what gets the key combination being captured (capture_combo)
+        self._capture_dropped = None  # told when another capture takes its place
+        self._remote_keys = remote_keys.RemoteKeys(
+            rules=lambda: read_json(RULES_PATH), edit=self._edit_rules, not_saved=NOT_SAVED,
+            capture=self.capture_combo, cancel=self.cancel_combo_capture, bindings=key_bindings,
+            name=self.comboName, label=action_label, sendable=lambda combo: is_keys(KEYS + combo),
+            say=self.message.emit, parent=self)
+        self.mappingsChanged.connect(self._remote_keys.refresh)
         self._combo_mods = set()
         self._combo_tap = None  # a modifier pressed alone, nothing since: released, it's a tap
         self._combo_tap_code = None  # that modifier's key as it is (Right Ctrl: 97)
@@ -558,6 +574,9 @@ class Backend(QObject):
         self._pause_at = 0.0
         self._hands = {}  # handsmode.py's status, {} until it answers
         self._hands_lock = threading.Lock()  # one handsmode.py at a time
+        self._rate_want = None  # the 60 fps switch's new state while handsrate.py sets it
+        self._rate_busy = False  # from a switch until RATE_COOLDOWN after it
+        self._npu_want = None  # the NPU or CPU choice while handsnpu.py sets it
         self._hands_refreshing = False
         self._model_busy = {"hands": "", "eyes": ""}  # what a model download is doing, per kind
         self._model_views = {}
@@ -593,6 +612,7 @@ class Backend(QObject):
 
     def _refresh(self):
         self._send("devices")
+        self._check_desktop_layout()
         self._send("pause ?")
         self._send("vrstatus", HELPER)
         self._send("gaze ?", HELPER)
@@ -676,11 +696,11 @@ class Backend(QObject):
                     self._capture_vr = False
                     self._send("vrcapture 0")
                     self.capturedController.emit(msg["code"], CONTROLLER_BUTTONS[msg["code"]])
-            elif t == "event" and self._capture_combo and msg.get("type") == "key":
+            elif t == "event" and self._capture_then and msg.get("type") == "key":
                 self.activity.emit(msg["id"])
                 code, value = int(msg["code"]), msg["value"]
-                if code in MODIFIER_CODES:
-                    mod = MODIFIER_CODES[code]
+                if code in MODIFIERS:
+                    mod = MODIFIERS[code]
                     if value == 1:
                         self._combo_tap = None if self._combo_mods else mod
                         self._combo_tap_code = code
@@ -878,13 +898,13 @@ class Backend(QObject):
     def pointerSettings(self):
         conf = read_conf()
         out = []
-        for key, label, default, lo, hi, step, unit in POINTER_SETTINGS:
+        for key, label, default, lo, hi, step, unit, group, tip in POINTER_SETTINGS:
             try:
                 value = float(conf.get(key, default))
             except ValueError:
                 value = default
             out.append({"key": key, "label": label, "value": value, "min": lo, "max": hi, "step": step,
-                        "unit": unit, "default": default})
+                        "unit": unit, "default": default, "group": group, "help": tip})
         return out
 
     @Slot(str, float)
@@ -1056,6 +1076,99 @@ class Backend(QObject):
             return
         self.message.emit("Keyboard: " + ("stays open until you hide it" if on else "closes with the text field"), False)
 
+    @Slot()
+    def toggleVrKeyboard(self):
+        """The Keyboard page's button: the relay's Open/close keyboard action, which also starts a
+        keyboard that was quit from its own panel (input/kb_revive.py)."""
+        if not self._send("action keyboard_toggle"):
+            self.message.emit("Keyboard: the input relay isn't running", True)
+
+    # --- the desktop's keyboard layout (desktop_layout.py) ---
+    def _xkb_rules(self):
+        if self._xkb is None:
+            self._xkb = desktop_layout.read_rules()
+        return self._xkb
+
+    def _check_desktop_layout(self):
+        """kxkbrc changed outside this app (the desktop's System Settings): show what it says now."""
+        now = desktop_layout.stamp()
+        if now != self._kxkbrc_stamp:
+            self._kxkbrc_stamp = now
+            self.desktopLayoutChanged.emit()
+
+    @Property("QVariantList", notify=desktopLayoutChanged)
+    def desktopLayouts(self):
+        """Every keyboard layout xkeyboard-config has, plus the desktop's own if it isn't listed."""
+        items = desktop_layout.layout_choices(self._xkb_rules())
+        layout = desktop_layout.current()[0]
+        if layout not in {i["value"] for i in items}:
+            items.insert(0, {"value": layout, "text": layout})
+        return items
+
+    @Property(str, notify=desktopLayoutChanged)
+    def desktopLayout(self):
+        return desktop_layout.current()[0]
+
+    @Property(str, notify=desktopLayoutChanged)
+    def desktopVariant(self):
+        return desktop_layout.current()[1]
+
+    @Property("QVariantList", notify=desktopLayoutChanged)
+    def desktopVariants(self):
+        layout, variant = desktop_layout.current()
+        items = desktop_layout.variant_choices(self._xkb_rules(), layout)
+        if variant not in {i["value"] for i in items}:
+            items.append({"value": variant, "text": variant})
+        return items
+
+    def _put_desktop_layout(self, layout, variant):
+        rules = self._xkb_rules()
+        if rules and (layout not in rules or variant and variant not in {n for n, _ in rules[layout][1]}):
+            self.message.emit(f"Keyboard layout {layout}{'(' + variant + ')' if variant else ''} "
+                              "isn't one xkeyboard-config has", True)
+            self.desktopLayoutChanged.emit()
+            return
+        try:
+            desktop_layout.put_first(layout, variant)
+        except OSError as e:
+            self.message.emit(f"Couldn't save the keyboard layout: {e}", True)
+            self.desktopLayoutChanged.emit()
+            return
+        self._kxkbrc_stamp = desktop_layout.stamp()
+        self.desktopLayoutChanged.emit()
+        name = next((v["text"] for v in desktop_layout.variant_choices(rules, layout) if v["value"] == variant), layout)
+        if desktop_layout.reload():
+            self.message.emit(f"Desktop keyboard layout: {name}", False)
+        else:
+            self.message.emit(f"Desktop keyboard layout: {name}, from the next time the Frametop desktop starts", False)
+
+    @Slot(str)
+    def setDesktopLayout(self, layout):
+        if layout and layout != self.desktopLayout:
+            self._put_desktop_layout(layout, "")
+
+    @Slot(str)
+    def setDesktopVariant(self, variant):
+        layout, now = desktop_layout.current()
+        if variant != now:
+            self._put_desktop_layout(layout, variant)
+
+    @Slot()
+    def openKeyboardLayouts(self):
+        """System Settings' Keyboard page in the Frametop desktop: more layouts to switch between,
+        the switching shortcut, and the keyboard model."""
+        env = desktop_layout.desktop_env()
+        if not env:
+            self.message.emit("The Frametop desktop isn't running: its System Settings opens in it", True)
+            return
+        runner = ["distrobox-host-exec"] if shutil.which("distrobox-host-exec") else []
+        try:
+            subprocess.Popen(runner + desktop_layout.settings_command(env), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            self.message.emit("Opening System Settings' Keyboard page on the desktop", False)
+        except OSError as e:
+            self.message.emit(f"Couldn't open System Settings: {e}", True)
+
     # --- key combinations ---
     @Property(bool, notify=mappingsChanged)
     def metaTap(self):
@@ -1196,6 +1309,47 @@ class Backend(QObject):
         self._set_rule("carry_on_float", bool(on), "Floated windows: " + (
             "start carried by the 3D mouse" if on else "stay where they float"))
 
+    @Property("QVariantMap", notify=windowDragChanged)
+    def windowDrag(self):
+        """{"mod", "left", "right", "middle"}: frametop.conf's WINDOW_DRAG_* (a word outside its list: the default)."""
+        conf = read_conf()
+        out = {}
+        for which, (key, default, words) in WINDOW_DRAG.items():
+            v = conf.get(key, default).strip().lower()
+            v = "meta" if v == "super" else v
+            out[which] = v if v in words else default
+        return out
+
+    @Property("QVariantList", constant=True)
+    def windowDragMods(self):
+        return [{"value": k, "text": v} for k, v in WINDOW_DRAG_MODS.items()]
+
+    @Property("QVariantList", constant=True)
+    def windowDragActions(self):
+        return [{"value": k, "text": v} for k, v in WINDOW_DRAG_ACTIONS.items()]
+
+    @Slot(str, str)
+    def setWindowDrag(self, which, value):
+        """One of window drag's settings ("mod", "left", "right", "middle"): written to frametop.conf, and
+        now to ft-screens and KWin's mouse bindings (without the desktop running, they read it when it starts)."""
+        if which not in WINDOW_DRAG or value not in WINDOW_DRAG[which][2]:
+            return
+        write_conf_value(WINDOW_DRAG[which][0], value)
+        d = self.windowDrag
+        words = [d["mod"], d["left"], d["right"], d["middle"]]
+        self._send("windowdrag " + " ".join(words), SCREENS)
+        done = host(WINDOW_DRAG_SCRIPT, "--live", *words, timeout=10)
+        self.windowDragChanged.emit()
+        if done.returncode:
+            self.message.emit("Saved, but the desktop's own windows didn't take it: "
+                              + ((done.stderr or done.stdout).strip() or "window-drag.sh failed"), True)
+        elif d["mod"] == "off":
+            self.message.emit("Window drag off", False)
+        else:
+            mod = "Super" if d["mod"] == "meta" else "Alt"
+            said = [f"{b} {WINDOW_DRAG_ACTIONS[d[b]].lower()}s" for b in ("left", "right", "middle") if d[b] != "none"]
+            self.message.emit(f"{mod} + a button in a window: " + (", ".join(said) or "nothing"), False)
+
     @Property(bool, notify=mappingsChanged)
     def pauseAuto(self):
         return read_json(RULES_PATH).get("pause_auto", True) is not False
@@ -1217,6 +1371,21 @@ class Backend(QObject):
     def setPauseDesktop(self, mode):
         if mode in PAUSE_DESKTOP_MODES:
             self._set_rule("pause_desktop", mode, "Paused, the desktop: " + PAUSE_DESKTOP_MODES[mode].split(" (")[0].lower())
+
+    @Property("QVariantList", constant=True)
+    def pcGamesModes(self):
+        return [{"value": k, "text": v} for k, v in PC_GAMES_MODES.items()]
+
+    @Property(str, notify=mappingsChanged)
+    def pcGames(self):
+        """PC games streamed over Steam Link (input/pc_game.py): "hide" (the default) or "visible"."""
+        mode = read_json(RULES_PATH).get("pc_games")
+        return mode if mode in PC_GAMES_MODES else "hide"
+
+    @Slot(str)
+    def setPcGames(self, mode):
+        if mode in PC_GAMES_MODES:
+            self._set_rule("pc_games", mode, "PC games over Steam Link: " + PC_GAMES_MODES[mode].split(",")[0].lower())
 
     @Property(bool, notify=mappingsChanged)
     def pauseSound(self):
@@ -1432,8 +1601,11 @@ class Backend(QObject):
         saved = dropped is not NOT_SAVED   # (the command is gone either way)
         dropped = dropped if isinstance(dropped, int) else 0
         self.commandsChanged.emit()
-        if saved:
-            self.message.emit(input_commands.removed_text(name, dropped), False)
+        tiles, problem = input_commands.drop_tiles(name)
+        if problem:
+            self.message.emit(problem, True)
+        elif saved:
+            self.message.emit(input_commands.removed_text(name, dropped, tiles), False)
 
     @Slot(str)
     def runCommand(self, name):
@@ -1447,23 +1619,47 @@ class Backend(QObject):
     @Slot(str)
     def startShortcutCapture(self, action):
         if shortcut_mappable(action):
+            self.capture_combo(lambda combo: self._save_shortcut(combo, action))
             self._capture_combo = action
-            self._combo_mods = set()
-            self._combo_tap = None
-            self._send("watch 60")
             self.shortcutCaptureChanged.emit()
 
     @Slot()
     def cancelShortcutCapture(self):
+        self.cancel_combo_capture()
+
+    @Property(QObject, constant=True)
+    def remoteKeys(self):
+        """The Remote display keys page's object (remote_keys.py)."""
+        return self._remote_keys
+
+    def capture_combo(self, then, dropped=None):
+        """Take the next key combination pressed on any keyboard, as the relay would read it
+        (a lone modifier's tap too), and call then(combo). One capture at a time: an earlier
+        one that hasn't had its keys is given up, and its dropped() says so."""
+        earlier, self._capture_dropped = self._capture_dropped, dropped
+        if self._capture_then and earlier:
+            earlier()
+        self._capture_then = then
+        self._capture_combo = ""
+        self._combo_mods = set()
+        self._combo_tap = None
+        self._send("watch 60")
+        self.shortcutCaptureChanged.emit()
+
+    def cancel_combo_capture(self):
+        self._capture_then, self._capture_dropped = None, None
         self._capture_combo = ""
         self.shortcutCaptureChanged.emit()
 
     def _end_shortcut_capture(self, combo):
-        self._save_shortcut(combo, self._capture_combo)
+        then = self._capture_then
+        self._capture_then, self._capture_dropped = None, None
         self._capture_combo = ""
         self._combo_mods = set()
         self._combo_tap = None
         self.shortcutCaptureChanged.emit()
+        if then:
+            then(combo)
 
     def _save_shortcut(self, combo, action):
         if self._edit_rules(lambda rules: rules.update(key_bindings=dict(key_bindings(rules), **{combo: action}))) \
@@ -1541,8 +1737,7 @@ class Backend(QObject):
 
     @Slot(str, bool)
     def setVoiceOption(self, key, on):
-        texts = {"live_typing": ("Typing as you talk", "Typing when you stop talking"),
-                 "sounds": ("A tone when dictation starts and stops", "No dictation sounds"),
+        texts = {"sounds": ("A tone when dictation starts and stops", "No dictation sounds"),
                  "wake_word": ("Listening for the wake word", "Wake word off")}
         if key in texts:
             self._set_voice(key, bool(on), texts[key][0 if on else 1])
@@ -1609,7 +1804,7 @@ class Backend(QObject):
             rules["key_bindings"] = {c: action if a in VOICE_ACTIONS else a for c, a in bound.items()}
         result = self._edit_rules(change)
         if result is input_rules.UNCHANGED:
-            self.message.emit("Dictation has no keys: add one on the Keyboard page", True)
+            self.message.emit("Dictation has no keys: add one on the Keyboard & shortcuts page", True)
             return
         if result is NOT_SAVED:
             return
@@ -1625,11 +1820,22 @@ class Backend(QObject):
         if language in voice_settings.LANGUAGES:
             s = voice_settings.load()
             s["language"] = language
+            whisper = self._voice_engine(s) == "whisper"  # else Parakeet: no whisper model to have
             want = voice_settings.model_for(s)
             self._set_voice("language", language, "Dictation language: " + voice_settings.LANGUAGES[language]
-                            + ("" if want == s["model"] else f" (with whisper {want})"))
-            if not voice_settings.model_installed(want):
+                            + (f" (with whisper {want})" if whisper and want != s["model"] else ""))
+            if whisper and not voice_settings.model_installed(want):
                 self._fetch_model(want)
+
+    @staticmethod
+    def _voice_engine(s):
+        return voice_settings.engine_for(s["language"], s["advanced"].get("dictation", {}).get("engine"))
+
+    @Property(str, notify=voiceChanged)
+    def voiceEngine(self):
+        """What recognizes the language (voice_settings.engine_for): "parakeet" or "whisper".
+        The page offers whisper's models only for whisper."""
+        return self._voice_engine(voice_settings.load())
 
     @Property("QVariantList", notify=voiceChanged)
     def voiceModels(self):
@@ -1642,7 +1848,7 @@ class Backend(QObject):
 
     @Property(str, notify=voiceChanged)
     def voiceModel(self):
-        """The model ft-voiced uses (voice_settings.model_for)."""
+        """The model whisper-server loads (voice_settings.model_for)."""
         return voice_settings.model_for(voice_settings.load())
 
     @Property(str, notify=voiceChanged)
@@ -1724,6 +1930,23 @@ class Backend(QObject):
         if eye in GAZE_EYES:
             self._set_gaze("GAZE_EYE", eye, f"Eye bias: {GAZE_EYES[eye]}")
 
+    @Property(str, notify=gazeChanged)
+    def gazeOneEye(self):
+        """One-eyed mode: "off", or the one eye the gaze goes by, "left" or "right" (GAZE_ONE_EYE)."""
+        v = read_conf().get("GAZE_ONE_EYE", "off")
+        return v if v in GAZE_ONE_EYES else "off"
+
+    @Slot(str)
+    def setGazeOneEye(self, eye):
+        """"off", "left" or "right"; "on" turns it on with the eye the bias favours, else the one
+        SteamVR tracks alone (its Track Dominant Eye Only), else the left: the page's Left and
+        Right buttons are next to the switch."""
+        if eye == "on":
+            steamvr = (self._gaze.get("one_eyed") or {}).get("steamvr")
+            eye = next((e for e in (self.gazeEye, steamvr) if e in ("left", "right")), "left")
+        if eye in GAZE_ONE_EYES and eye != self.gazeOneEye:
+            self._set_gaze("GAZE_ONE_EYE", eye, f"One-eyed mode: {GAZE_ONE_EYES[eye]}")
+
     def _set_gaze(self, key, value, done):
         """ft-gazed reads these from frametop.conf; "reload" makes it do so now."""
         write_conf_value(key, value)
@@ -1774,21 +1997,6 @@ class Backend(QObject):
     def gazeCalibrate(self):
         """The full calibration in the panel fixed to the headset (gaze/gazecheck.py)."""
         self._gaze_check("calibrate", "Calibration: look at each dot in the headset; right click or Meta+K stops")
-
-    @Slot()
-    def openTour(self):
-        """Frametop Tour (tour/ft_tour.py), in this container as it runs."""
-        ok, _pid = QProcess.startDetached(sys.executable, [os.path.join(REPO, "tour", "ft_tour.py")])
-        if not ok:
-            self.message.emit("Couldn't start Frametop Tour", True)
-
-    @Slot()
-    def openControlsGuide(self):
-        """Open the reference page without changing the running settings app's environment."""
-        ok, _pid = QProcess.startDetached("env", ["FT_TOUR_PAGE=recenter", sys.executable,
-                                                  os.path.join(REPO, "tour", "ft_tour.py")])
-        if not ok:
-            self.message.emit("Couldn't start the controls guide", True)
 
     def _gaze_check(self, command, done):
         if self._send(command, GAZED):
@@ -1895,14 +2103,13 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=handsChanged)
     def handInteractions(self):
-        """The Hands page's interaction switches, in order: key, label, tip, group (the first of each
-        group carries it, for the section's label), on."""
-        conf, out, last = read_conf(), [], None
+        """The Hands page's interaction switches, in order: key, label, tip, group, on. A group's
+        switches follow one another (HandInteractions.qml shows one group at a time)."""
+        conf, out = read_conf(), []
         for key, default, _, group, label, tip in HAND_INTERACTIONS:
             raw = conf.get(key, "").strip()
             on = default if raw == "" else raw not in ("0", "0.0", "off", "no")
-            out.append({"key": key, "label": label, "tip": tip, "group": group if group != last else "", "on": on})
-            last = group
+            out.append({"key": key, "label": label, "tip": tip, "group": group, "on": on})
         return out
 
     @Slot(str, bool)
@@ -1971,6 +2178,72 @@ class Backend(QObject):
         write_conf_value("HANDS_MATTE_MARGIN", value)
         self._send(f"cutouts margin {value}", SCREENS)
         self.handsChanged.emit()
+
+    # --- 60 fps hand tracking (hands/handsrate.py) ---
+    @Property("QVariantMap", notify=handsChanged)
+    def handsRate(self):
+        """The 60 fps switch: "on" (the cameras are in the no-dark mode; while it's being set, what
+        was asked), "switching" (being set: head tracking is restarting), "busy" (being set, or
+        just set: RATE_COOLDOWN), "note" (what doesn't match) and "warning" (what it costs)."""
+        st = handsrate.state(read_conf())
+        if self._rate_want is not None:
+            st["on"] = self._rate_want
+        return dict(st, switching=self._rate_want is not None, busy=self._rate_busy, warning=handsrate.WARNING)
+
+    @Slot(bool)
+    def setHandsRate(self, on):
+        """handsrate.py on|off --now on the host (it stops XRService there and restarts ft-hands),
+        off the UI thread: SteamVR takes some seconds to start head tracking again. One at a time,
+        and not again until RATE_COOLDOWN after it."""
+        if self._rate_busy:
+            return
+        self._rate_busy, self._rate_want = True, bool(on)
+        self.handsChanged.emit()
+
+        def job():
+            try:
+                # (twice its wait for SteamVR: each look for XRService takes a while under load)
+                r = host("python3", HANDSRATE, "on" if on else "off", "--now", timeout=2 * handsrate.RESTART_WAIT)
+                self._rate_want = None  # from here the switch shows what the files say
+                self.handsChanged.emit()
+                said = (r.stdout.strip() or r.stderr.strip() or "no answer")[:400]
+                self.message.emit(said if r.returncode == 0 else "60 fps hand tracking: " + said, r.returncode != 0)
+                time.sleep(RATE_COOLDOWN)
+            finally:   # whatever went wrong, the switch isn't left held
+                self._rate_want, self._rate_busy = None, False
+                self.handsChanged.emit()
+        threading.Thread(target=job, daemon=True).start()
+
+    # --- the NPU or the CPU (hands/handsnpu.py) ---
+    @Property("QVariantMap", notify=handsChanged)
+    def handsNpu(self):
+        """Where the landmark model runs: "npu" (the choice; while it's being set, what was asked),
+        "available" (the NPU service is there), "busy" (being set) and "note" (why the NPU isn't
+        what runs)."""
+        st = handsnpu.state(read_conf())
+        if self._npu_want is not None:
+            st["npu"] = self._npu_want
+        return dict(st, busy=self._npu_want is not None)
+
+    @Slot(bool)
+    def setHandsNpu(self, npu):
+        """handsnpu.py npu|cpu --now on the host (it restarts ft-hands there), off the UI thread.
+        One at a time, and nothing for the choice it already shows (picking the same row again
+        would restart hand tracking for nothing)."""
+        if self._npu_want is not None or handsnpu.state(read_conf())["npu"] == bool(npu):
+            return
+        self._npu_want = bool(npu)
+        self.handsChanged.emit()
+
+        def job():
+            try:
+                r = host("python3", HANDSNPU, "npu" if npu else "cpu", "--now")
+                said = (r.stdout.strip() or r.stderr.strip() or "no answer")[:400]
+                self.message.emit(said, r.returncode != 0)
+            finally:   # whatever went wrong, the choice shows what the file says again
+                self._npu_want = None
+                self.handsChanged.emit()
+        threading.Thread(target=job, daemon=True).start()
 
     # --- models (hands and eyes: models/catalog.py) ---
     def _model_view(self, kind):
@@ -2204,25 +2477,3 @@ class Backend(QObject):
             return
         self._bluetooth_busy = True
         threading.Thread(target=self._bluetooth_job, args=(True,), daemon=True).start()
-
-
-def main():
-    app = QGuiApplication(sys.argv)
-    app.setApplicationName("ft-input-settings")
-    app.setApplicationDisplayName("Frametop Input Settings")
-    app.setDesktopFileName("ft-input-settings")
-    if not QIcon.themeName():
-        QIcon.setThemeName("breeze")
-    QQuickStyle.setStyle("org.kde.desktop")
-    engine = QQmlApplicationEngine()
-    backend = Backend()
-    engine.rootContext().setContextProperty("backend", backend)
-    engine.rootContext().setContextProperty("startPage", os.environ.get("FT_INPUT_PAGE", "devices"))
-    engine.load(QUrl.fromLocalFile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.qml")))
-    if not engine.rootObjects():
-        sys.exit(1)
-    sys.exit(app.exec())
-
-
-if __name__ == "__main__":
-    main()

@@ -1,46 +1,30 @@
 {
  "schema": 1,
- "updated": "2026-10-28",
+ "updated": "2026-11-30",
  "bounties": [
   {
-   "id": "close-up",
-   "title": "Close-up hands",
-   "blurb": "Pokes, taps and pinches on windows very close to you, about a forearm's length from your eyes: the hand near your face, low in front of your chest and out to the side. Up close is where hand tracking loses the most fingers today.",
-   "minutes": 4,
+   "id": "everyday-taps",
+   "title": "Everyday taps",
+   "blurb": "Thumb to index and thumb to middle taps where you normally hold your hands, about 40 cm out: pointing, palm toward you and low by your lap, then your thumb on every fingertip. The tracker still misses these most with the palm toward you and with the middle finger.",
+   "minutes": 5,
    "priority": "high",
-   "script": "close-up"
+   "script": "everyday-taps"
   },
   {
-   "id": "near-misses",
-   "title": "Near misses",
-   "blurb": "Taps and pinches that stop about 1 cm short, and a relaxed hand aiming between clicks, mixed with real taps. These teach the tracker what isn't a click, so it stops clicking or holding when you didn't mean to.",
-   "minutes": 4,
+   "id": "single-fingers",
+   "title": "One finger at a time",
+   "blurb": "Move each finger on its own with your palm toward you, near and far: bend it all the way, wiggle it, cross it, then poke buttons with the finger each one names. Today the tracker moves fingers together when only one moves, worst with the hand close to your face.",
+   "minutes": 5,
    "priority": "high",
-   "script": "near-misses"
+   "script": "single-fingers"
   },
   {
-   "id": "three-finger",
-   "title": "Three-finger pinches",
-   "blurb": "Taps and scrolls with three fingers: the thumb on the index and middle fingertips together, mixed with ordinary taps and middle taps. Today these often read as a plain thumb and index tap.",
-   "minutes": 4,
+   "id": "finger-play",
+   "title": "Finger play",
+   "blurb": "Anything with your fingers, as long as each one does something different: an invisible piano, counting in a strange order, waves, flicks and shapes, near and far, then pressing piano keys with the finger above each. Range and variety matter more than doing it right.",
+   "minutes": 5,
    "priority": "high",
-   "script": "three-finger"
-  },
-  {
-   "id": "fists",
-   "title": "Fists",
-   "blurb": "Close your fist on a window, carry it and open your hand to let go: slowly, quickly, with each hand and both, and against pinches and card grabs. Fists closing and opening are still jumpy.",
-   "minutes": 4,
-   "priority": "high",
-   "script": "fists"
-  },
-  {
-   "id": "sideways-hands",
-   "title": "Sideways hands",
-   "blurb": "Pinch, drag and tap windows at arm's length with your hand on its side, thumb on top, as for a handshake, plus lazy susan sweeps. A hand on its edge is the hardest for the cameras to judge for distance.",
-   "minutes": 4,
-   "priority": "high",
-   "script": "sideways-hands"
+   "script": "finger-play"
   },
   {
    "id": "desk-work",
@@ -49,6 +33,102 @@
    "minutes": 5,
    "priority": "high",
    "script": "desk-work"
+  },
+  {
+   "id": "feet",
+   "title": "Feet",
+   "blurb": "Bare feet, sitting and then standing, seen from above: flat on the floor, crossed, up on a knee, stepping and lifted, then your hands low with your feet behind them and taps on a low window. The tracker sometimes takes a foot for a hand, and these teach it what a foot looks like.",
+   "minutes": 5,
+   "priority": "high",
+   "script": "feet"
+  },
+  {
+   "id": "thumbs",
+   "title": "Thumbs",
+   "blurb": "Your thumb moving on its own, mostly with your palm up: out to the side, across the palm, in circles, onto each finger, tucked into a fist and out again, then taps with the palm up. Palm toward the cameras is the side of the hand the recordings show least.",
+   "minutes": 5,
+   "priority": "normal",
+   "script": "thumbs"
+  },
+  {
+   "id": "off-centre",
+   "title": "Hands off-centre",
+   "blurb": "Fingers moving while you look straight ahead and your hand stays far out to the side, up high or down low, at the edge of what you can see, then taps out there, so the cameras see hands near the edge of their view and not only in the middle.",
+   "minutes": 5,
+   "priority": "normal",
+   "script": "off-centre"
+  },
+  {
+   "id": "moving-background",
+   "title": "In front of something moving",
+   "blurb": "You need a running fan, or a TV or monitor playing a video or game with nothing private on it. Hold and move your hands in front of it, then tap on a window with it behind, so the tracker learns a hand from what moves behind it. Say fan or screen in the notes.",
+   "minutes": 5,
+   "priority": "normal",
+   "script": "moving-background"
+  },
+  {
+   "id": "rooms",
+   "title": "Different rooms",
+   "blurb": "Two rooms that look different, each with the lights on and then off, curtains open by day for the lights-on half: the same few hand steps and taps in each. The same hands in rooms and light the recordings haven't seen yet, so the tracker copes wherever you are.",
+   "minutes": 6,
+   "priority": "normal",
+   "script": "rooms"
+  },
+  {
+   "id": "daylight-everyday-taps",
+   "title": "Everyday taps in daylight",
+   "blurb": "The everyday taps round in a room lit by daylight: by day, curtains open, no lamps needed. The cameras see infrared, sunlight is what they find hardest, and almost every recording so far was made indoors away from it.",
+   "minutes": 5,
+   "priority": "normal",
+   "script": "everyday-taps"
+  },
+  {
+   "id": "near-misses",
+   "title": "Near misses",
+   "blurb": "Taps and pinches that stop about 1 cm short, and a relaxed hand aiming between clicks, mixed with real taps. These teach the tracker what isn't a click, so it stops clicking or holding when you didn't mean to.",
+   "minutes": 4,
+   "priority": "normal",
+   "script": "near-misses"
+  },
+  {
+   "id": "three-finger",
+   "title": "Three-finger pinches",
+   "blurb": "Taps and scrolls with three fingers: the thumb on the index and middle fingertips together, mixed with ordinary taps and middle taps. Today these often read as a plain thumb and index tap.",
+   "minutes": 4,
+   "priority": "normal",
+   "script": "three-finger"
+  },
+  {
+   "id": "hands-together",
+   "title": "Hands touching and crossing",
+   "blurb": "Fingertips touching, fingers laced, counting on the other hand, wrists crossed and one hand passing in front of the other, then windows used with your arms crossed. Two hands touching are where the tracker mixes up whose finger is whose.",
+   "minutes": 5,
+   "priority": "normal",
+   "script": "hands-together"
+  },
+  {
+   "id": "close-up",
+   "title": "Close-up hands",
+   "blurb": "Pokes, taps and pinches on windows very close to you, about a forearm's length from your eyes: the hand near your face, low in front of your chest and out to the side. Up close is where hand tracking loses the most fingers today.",
+   "minutes": 4,
+   "priority": "retired",
+   "script": "close-up"
+  },
+  {
+   "id": "fists",
+   "title": "Fists",
+   "blurb": "Close your fist on a window, carry it and open your hand to let go: slowly, quickly, with each hand and both, and against pinches and card grabs. Fists closing and opening are still jumpy.",
+   "minutes": 4,
+   "priority": "retired",
+   "script": "fists"
+  },
+  {
+   "id": "sideways-hands",
+   "title": "Sideways hands",
+   "blurb": "Pinch, drag and tap windows at arm's length with your hand on its side, thumb on top, as for a handshake, plus lazy susan sweeps. A hand on its edge is the hardest for the cameras to judge for distance.",
+   "minutes": 4,
+   "priority": "retired",
+   "script": "sideways-hands"
   },
   {
    "id": "pokes",

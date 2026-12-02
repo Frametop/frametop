@@ -31,6 +31,9 @@ from pathlib import Path
 LAYOUT = Path.home() / '.config/frametop-layout.json'
 GUARD_UNIT = 'frametop-fake-worn-guard'
 GUARD_POLL = 0.5
+# The pointer helper says worn a while after the faked wearer goes: SteamVR's own lag (up to a
+# second seen) and the helper's HEADSET_OFF_AFTER (1.5 s, pointer/helper/ft-pointer.cpp)
+SETTLE = 4.0
 
 
 def runtime_dir():
@@ -75,14 +78,28 @@ def clear_flag():
     flag_path().unlink(missing_ok=True)
 
 
+def settle_and_clear_flag():
+    """The faked wearer has gone: FLAG goes SETTLE seconds later, when the pointer helper has stopped
+    saying worn. A stream that finds no FLAG leases on the helper's next "worn", and FLAG's guard
+    lets go of the locks with it. Another command's `worn on` meanwhile writes FLAG anew, and that
+    one isn't this command's to clear."""
+    flag = read_flag()
+    if (flag or {}).get('allow_host_input') is False:
+        time.sleep(SETTLE)
+        if read_flag() != flag:
+            return
+    clear_flag()
+
+
 def input_hosts(layout=LAYOUT):
-    """Layout host address -> name, for the hosts with "input": true."""
+    """Layout host address -> name, for the hosts that lend any input: "input" true, "keyboard" or
+    "mouse", or any other value but false (a guard takes too many locks rather than too few)."""
     try:
         hosts = json.loads(Path(layout).read_text()).get('hosts') or []
     except (OSError, ValueError, AttributeError):
         return {}
     return {h['address']: h.get('name') or h['address'] for h in hosts
-            if isinstance(h, dict) and h.get('input') is True and isinstance(h.get('address'), str)}
+            if isinstance(h, dict) and h.get('input') not in (None, False) and isinstance(h.get('address'), str)}
 
 
 def streams(proc='/proc'):
@@ -223,7 +240,7 @@ def drop_wearer(release=None):
     again: FLAG gone with the wearer still faked would leave nothing to notice."""
     if not release_confirmed(release):
         return False
-    clear_flag()
+    settle_and_clear_flag()
     return True
 
 

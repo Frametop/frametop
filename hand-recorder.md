@@ -4,83 +4,80 @@ title: Install the Frametop Hand Recorder
 
 # Install the Frametop Hand Recorder
 
-The Hand Recorder records your hands with the Steam Frame's tracking cameras for Frametop's open hand dataset ([DeeJanuz/frametop-hands](https://huggingface.co/datasets/DeeJanuz/frametop-hands) on Hugging Face), which trains Frametop's hand tracking.
+The **Hand Recorder** captures your hands using the Steam Frame's tracking cameras for Frametop's open hand dataset ([DeeJanuz/frametop-hands](https://huggingface.co/datasets/DeeJanuz/frametop-hands) on Hugging Face), which trains Frametop's hand-tracking models.
 
-You pick a **bounty**: a short round, about 4 minutes, of what the hand tracker needs most right now. Windows appear in front of you in the headset, and you poke, tap, pinch and grab them as you would real ones while the cameras record your hands. Afterwards you watch what was recorded, delete anything you don't want to share, and upload it from your own Hugging Face account. Nothing leaves the headset until you press Upload.
+- **Bounty rounds** (~4 minutes): Guided tasks targeting whatever the hand tracker needs most right now. Interactive panels appear in front of you to poke, tap, pinch, and grab. Afterward you can review every clip, delete anything you don't want to share, and upload from your Hugging Face account. Nothing leaves the headset until you click **Upload**.
+- **Testing sessions** (with Frametop hand tracking installed): Up to 3 minutes of normal Frametop use. Press the headset button whenever tracking misbehaves to mark the moment. Testing sessions are encrypted on-device so only the maintainer can decrypt them for evaluation—they are never published or used for training.
 
-With Frametop's hand tracking installed there's also a **testing session**: up to 3 minutes of using Frametop as you always do. When the tracking gets something wrong, press the headset button to mark the moment. New versions of the hand tracking are tested on these recordings before they ship. Testing sessions are never used for training and aren't published: they're encrypted on your headset so that only the maintainer can open them.
+Need help? Ask in the [Frametop Discord](https://discord.gg/W3X9f7z3Bc).
 
-Join the [Frametop Discord](https://discord.gg/W3X9f7z3Bc) for questions and help with recording.
-
-There are two ways to install it. Both record the same rounds for the same dataset.
-
-- [**Without Frametop**](#without-frametop): the standalone Hand Recorder runs from SteamVR's dashboard. One command installs it.
-- [**With Frametop**](#with-frametop): Frametop's experimental release brings the recorder already built. It runs on Frametop's desktop.
+There are two ways to install the Hand Recorder; both record the same rounds for the same dataset:
+- **[Without Frametop](#without-frametop)**: Standalone app launched directly from SteamVR's dashboard.
+- **[With Frametop](#with-frametop)**: Included as an optional component in Frametop 0.4+ (via **Frametop Installer**).
 
 ## Before you start
 
-- You must be 18 or older, and for now you can't take part if you live in Illinois, Texas or Washington (USA). The [consent text](https://github.com/Frametop/frametop/blob/experimental/hands/rec/CONSENT.md) explains what's recorded and what you agree to. The recorder shows it again before your first round.
-- You need a Steam Frame on the stable SteamOS release (not the beta), an internet connection, and a keyboard (Bluetooth, or the on-screen one).
-- You need a `sudo` password: the camera broker needs it once to read the cameras. If you've never set one, run `passwd` in Konsole first.
-- A round and its export take up to about 30 GB. You can delete both once the round is uploaded. `df -h ~` shows your free space.
+- You must be **18 or older**, and you cannot currently participate if you reside in **Illinois, Texas, or Washington (USA)**. Review the [consent text](https://github.com/Frametop/frametop/blob/main/hands/rec/CONSENT.md) (shown again before your first round).
+- You need a Steam Frame running **SteamOS 0.5** (tested on **0.5.11 Stable**), an internet connection, and a keyboard (Bluetooth or on-screen).
+- A **`sudo` password** is required once so the camera broker (`ft-camd`) can read the tracking cameras. If you haven't set one yet, **Frametop Installer** can set it for you, or run `passwd` in Konsole.
+- Each round and its export take up to ~30 GB of temporary space (deletable right after upload). Check free space with `df -h ~`.
 
 ## Without Frametop
 
-1. In the headset, open the dashboard, then **Launch a program** → **Konsole**.
+1. In the headset, open the SteamVR dashboard → **Launch a program → Konsole**.
 2. Run:
-
-   ```
+   ```bash
    curl -fsSL https://raw.githubusercontent.com/Frametop/frametop-hand-recorder/main/get-hand-recorder.sh | bash
    ```
+   Enter your `sudo` password once when prompted.
+3. Open **Launch a program → Frametop Hand Recorder**.
 
-   It asks for your `sudo` password once.
-3. Open the dashboard, then **Launch a program** → **Frametop Hand Recorder**.
-
-To update, run the command again: it installs the newest release. To uninstall:
-
-```
+Run the same command again to update. To uninstall:
+```bash
 ~/.local/share/frametop-hand-recorder/current/get-hand-recorder.sh --uninstall
 ```
 
-The [standalone recorder's README](https://github.com/Frametop/frametop-hand-recorder#readme) says what the installer changes.
+See the [standalone recorder README](https://github.com/Frametop/frametop-hand-recorder#readme) for details.
 
 ## With Frametop
 
-1. In the launcher, choose Launch a program → Desktop.
-2. In the application menu, open System → Konsole.
-3. Run:
+### Using Frametop Installer (recommended)
 
-   ```
-   curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release --experimental
-   ```
+1. Open **Launch a program → Desktop**, download **[FrametopInstaller.flatpak](https://github.com/Frametop/frametop/releases/latest/download/FrametopInstaller.flatpak)**, and install it via Discover.
+2. Open **Frametop Installer**, pick **Latest stable** (or **Latest experimental**), and leave **Hand tracking** and **Hand Recorder** checked.
+3. Enter your `sudo` password when asked and restart SteamVR once the install finishes.
+4. Open **Frametop Hand Recorder** from the desktop application menu or **Launch a program → Frametop → Recorders and tools**.
 
-   This downloads Frametop's newest experimental release (about 1.2 GB) and installs it without compiling anything. The installer asks what to install: say yes to the Hand Recorder, and to hand tracking if you want to record testing sessions. It asks for your `sudo` password for those. At the end SteamVR restarts, which closes Konsole. If Frametop is already installed, the same command updates it, and the Hand Recorder with it.
-4. Choose Launch a program → Desktop again, and open Frametop Hand Recorder from the application menu.
+### Using a terminal or SSH
 
-Installing `Frametop.zip` with [FrameDrop](https://framedropvr.com), or by hand from the [releases](https://github.com/Frametop/frametop/releases), works too: leave Hand Recorder ticked in the installer's window.
-
-To add the recorder to a release you've already installed:
-
+```bash
+curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release
 ```
+
+Say yes to **Hand tracking** and **Hand Recorder** when prompted. To add the Hand Recorder to an existing Frametop release:
+
+```bash
 ~/.local/share/frametop/releases/current/hands/rec/install.sh
 ```
 
-From a clone of the experimental branch (`get.sh --experimental`, without `--release`), `~/frametop/hands/rec/install.sh` builds it, which takes a few minutes. Frametop's stable version (0.2.2) has an older recorder without bounty rounds.
+(On a source clone in `~/frametop`, run `~/frametop/hands/rec/install.sh`.)
 
-## Record
+## Recording a round
 
-Open the recorder. It starts on **Bounties**, with the rounds needed most at the top. Press **Record** on one. The first time, it shows the consent text. Then a short checklist checks the cameras, and the round starts in the headset.
-
-While you record, use the button on the right side of the headset: press it to start each step, press it twice to record a step again, and hold it to stop. In a testing session, a press marks a moment and a hold finishes.
-
-After the round, **Export and upload** prepares it and opens the upload page, where you log in to Hugging Face. Your upload arrives as a pull request on the dataset, and the maintainer checks it before it's merged.
+1. Open **Frametop Hand Recorder**—it starts on **Bounties**, with the highest-priority rounds at the top.
+2. Click **Record** on a bounty. Accept the consent prompt (first run only), pass the quick camera check, and begin.
+3. Use the **button on the right side of the headset** while recording:
+   - **Single press**: Start each step (or mark a tracking issue during a testing session)
+   - **Double press**: Re-record the current step
+   - **Hold**: Stop and finish
+4. When done, click **Export and upload**, sign in to Hugging Face, and submit your pull request to the dataset.
 
 ## Uninstall
 
-For the standalone recorder, see [Without Frametop](#without-frametop). For Frametop's, run its installer with `uninstall`: `~/.local/share/frametop/releases/current/hands/rec/install.sh uninstall` for a release, or `~/frametop/hands/rec/install.sh uninstall` for a clone.
-
-This removes the menu entry. With your `sudo` password, it also takes back the camera broker's permission to read the cameras. If you also installed Frametop's live hand tracking, the camera broker keeps that permission, because live hand tracking still uses it. Your recordings stay in `~/.local/share/frametop/hands/contrib`; delete that folder to remove them. To remove Frametop as well, follow [Uninstall](https://github.com/Frametop/frametop#uninstall) in the README.
+- **Standalone recorder**: See [Without Frametop](#without-frametop).
+- **Frametop's Hand Recorder only**: Run `~/.local/share/frametop/releases/current/hands/rec/install.sh uninstall` (or `~/frametop/hands/rec/install.sh uninstall`). This removes the menu entry and revokes `ft-camd`'s camera permissions unless live hand tracking is still installed. Recordings stay in `~/.local/share/frametop/hands/contrib`.
+- **All of Frametop**: Use **Uninstall Frametop** in **Frametop Installer**, or see [Uninstall](https://github.com/Frametop/frametop#uninstall) in the README.
 
 ## Help
 
-Ask in the [Frametop Discord](https://discord.gg/W3X9f7z3Bc), the [Frametop issues](https://github.com/Frametop/frametop/issues), or the dataset's [discussion page](https://huggingface.co/datasets/DeeJanuz/frametop-hands/discussions). All three are public.
+Questions or issues? Reach out on the [Frametop Discord](https://discord.gg/W3X9f7z3Bc), [GitHub Issues](https://github.com/Frametop/frametop/issues), or the [Hugging Face dataset discussions](https://huggingface.co/datasets/DeeJanuz/frametop-hands/discussions).

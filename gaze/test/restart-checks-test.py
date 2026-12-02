@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Offline test of the gaze checks' G4 fixes, and G2's P2 (gaze/gazecheck.py, docs/charts/README.md):
+"""Offline test of the gaze checks' G4 fixes, and G2's P2 (gaze/gazecheck.py;
+docs/charts/G4-gaze.md and G2-desktop.md):
 
   Z1  a full calibration marks the screens it hid (SCREENS_HIDDEN); the next gaze
                 service shows them again if the last one died before close()
@@ -189,7 +190,7 @@ checks.on_sample(sample)
 checks.back_since -= gazecheck.DON_DELAY  # the eyes back for DON_DELAY
 checks.auto_quick = lambda reason: None
 checks.need_full = lambda reason: None
-checks.slip_watch = lambda now: None
+checks.pill_tick = lambda now: None
 checks.periodic()
 check("eyes back for DON_DELAY: the don re-arms the full calibration", (checks.away, checks.full_armed), (False, True))
 took()

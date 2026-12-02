@@ -6,19 +6,29 @@
 // display is its own client with its own certificate (--id), because Vibepollo ties a Remote
 // Monitor to the client that opened it, one stream per client.
 //
-//   ft-stream pair HOST --id NAME [--token FILE | --login]
+//   ft-stream pair HOST --id NAME [--token FILE | --login | --pin]
 //                    (pairs with the host's API token, with its Web UI login read from stdin as
-//                    two lines, user name and password (Sunshine), or with a PIN typed in there)
+//                    two lines, user name and password (Sunshine), or with a PIN typed in there:
+//                    --pin, or with no token, prints "PIN NNNN: ..." and waits for it)
 //   ft-stream grant HOST --id NAME [--token FILE]    (permissions for a client paired by PIN)
 //   ft-stream unpair HOST --id NAME
 //   ft-stream monitors HOST [--token FILE]           (the host's monitors, as Vibepollo lists them)
+//   ft-stream kwin-windows HOST --id NAME            (a KDE PC's windows, from KWin Window Stream: kwin-window.h)
 //   ft-stream release HOST --id NAME                 (Vibepollo's "Disconnect Monitor" for this client)
 //   ft-stream stream HOST --id NAME --fd N --app display:DEVICE|monitor|primary|ID|NAME
 //                    [--size 2560x1440] [--fps 60] [--bitrate kbps]
 //
 // HOST may be HOST:PORT, a host whose HTTP port isn't 47989 (a Mac's second Sunshine instance
 // is on 48089). Keys live in ~/.local/share/frametop-stream/NAME, the host's token in
-// ~/.local/share/frametop-stream/hosts/HOST.token (see host.h), named without the port.
+// ~/.local/share/frametop-stream/hosts/HOST.token (see host.h), named without the port, or
+// HOST-PORT.token for an instance with a token of its own (a host's Frametop windows).
+//
+// --app kwin:{UUID} streams one window of a KDE PC through its KWin Window Stream (kwin-window.h).
+//
+// --app window:ADDRESS streams one app window of a host's Frametop windows instance (a
+// Vibepollo in the host's desktop session): it asks the host to put that window on an output of
+// its own at --size (POST /api/frametop/windows/open; again on every start, so a window that
+// went back comes out again) and streams that output as a display.
 //
 // "stream" is started by ft-screens (screens/remote.c), which gives it one end of a
 // SOCK_SEQPACKET socket pair as fd N. Messages are text, one per packet.
@@ -32,8 +42,14 @@
 //     button CODE 1|0       a linux BTN_* code, pressed or released
 //     scroll DX DY          wheel notches (positive DY: down)
 //     key CODE 1|0          a linux KEY_* code, pressed or released
-//     blur                  typing went to another screen: the keys held here come up, and
-//                           gamepad mode's pad goes
+//     peerkey CODE 1|0      the same from someone else of a Together room who was given this
+//                           window (screens/peerinput.h). Typing didn't come here for the
+//                           wearer, so the shared clipboard stays where it is
+//     focus                 typing went to this screen (a click or a spin to it): the shared
+//                           clipboard sends the desktop's text
+//     blur                  typing went to another screen: the keys held here come up,
+//                           gamepad mode's pad goes, and the shared clipboard brings the host's
+//                           text back
 //     pad B LT RT LX LY RX RY
 //                           gamepad mode (input/vrpad.py): the Frame controllers as an Xbox pad,
 //                           B its XInput buttons (hex), triggers 0-255, sticks -32767..32767 (up
@@ -51,7 +67,9 @@
 // The host's sound plays here, and with "mic": true on its host in the layout (Frametop Remote
 // Displays: Send my microphone) the Frame's microphone goes back to the host's virtual one; see
 // Audio and Mic. With "input": true (Use this computer's keyboard and mouse) the host's own
-// keyboard and mouse come to the input relay while the headset is worn; see HostInput.
+// keyboard and mouse come to the input relay while the headset is worn; see HostInput. With
+// "clipboard": true (Share the clipboard) text copied on either side can be pasted on the other;
+// see stream/sharedclip.h.
 //
 // Runs in the dev container. Build: stream/build.sh.
 #include "iris.h"
@@ -59,8 +77,15 @@
 #include "../conf/ftsock.h"
 #include "host.h"
 #include "hostinput.h"
+#include "route_settings.h"
+#include "sharedclip.h"
 
 #include <netdb.h>
+#include <netinet/tcp.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+#include <poll.h>
+#include <spawn.h>
 #include <opus/opus.h>
 #include <opus/opus_multistream.h>
 #include <pulse/error.h>
@@ -72,9 +97,12 @@
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdarg>
+#include <deque>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -140,6 +168,7 @@ struct Audio {
 };
 Audio g_audio;
 std::string g_host;  // the host's own address, whichever way the stream goes (Route)
+std::string g_pin;   // the pin kept with the token this stream uses (WebApi::Load), or none
 
 int AudioInit(int, const POPUS_MULTISTREAM_CONFIGURATION opus, void *, int) {
     int err = 0;
@@ -159,7 +188,7 @@ void AudioCleanup() {
 
 // On moonlight-common-c's audio thread; a lost packet comes as nullptr (Opus fills it in).
 void AudioPlay(char *data, int length) {
-    if (!g_audio.on || !g_audio.dec) return;
+    if (!g_audio.on || !g_audio.dec || g_audio.paFailed) return;
     if (!g_audio.pa) {
         if (g_audio.paFailed) return;
         const pa_sample_spec spec = {PA_SAMPLE_S16LE, uint32_t(g_audio.rate), uint8_t(g_audio.channels)};
@@ -178,7 +207,11 @@ void AudioPlay(char *data, int length) {
     const int n = opus_multistream_decode(g_audio.dec, reinterpret_cast<unsigned char *>(data), length, g_audio.pcm.data(),
                                           g_audio.samples, 0);
     int err = 0;
-    if (n > 0) pa_simple_write(g_audio.pa, g_audio.pcm.data(), size_t(n * g_audio.channels) * sizeof(int16_t), &err);
+    // A write that fails (PipeWire restarted) stops the playing; a KWin window's sound starts it over (kwin-window.h).
+    if (n > 0 && pa_simple_write(g_audio.pa, g_audio.pcm.data(), size_t(n * g_audio.channels) * sizeof(int16_t), &err) < 0) {
+        g_audio.paFailed = true;
+        std::fprintf(stderr, "audio: playback failed: %s\n", pa_strerror(err));
+    }
 }
 
 // The Frame's microphone, to the host's virtual microphone: Steam Streaming Microphone on
@@ -283,6 +316,7 @@ struct Mic {
 Mic g_mic;
 
 bool HostFlag(const std::string &host, const char *key);
+uint8_t HostInputKinds(const std::string &host);
 
 // A test's file (hostinput::TestForbidding) allows a host's input only with "allow_host_input": true.
 bool AllowsHostInput(const std::string &text) {
@@ -294,7 +328,8 @@ bool AllowsHostInput(const std::string &text) {
 
 // The host's own keyboard and mouse, lent to Frametop (docs/host-input.md) by a Linux host with
 // Frametop's Vibepollo build. One stream per host holds them: the one holding
-// $XDG_RUNTIME_DIR/frametop-input-HOST.lock. While "input": true is on its layout entry, the
+// $XDG_RUNTIME_DIR/frametop-input-HOST.lock. While "input" is on its layout entry (true for the
+// keyboard and mouse, "keyboard" or "mouse" for one: Remote Displays' Keyboard and Mouse switches), the
 // stream is live, the pointer helper says the headset is worn and the relay isn't paused, it
 // renews a lease every 500 ms (LiSendFrametopHostInputLease, moonlight-hostin.patch). When the
 // switch goes off or the headset comes off it releases, which also lifts the host's escape (both
@@ -309,6 +344,7 @@ struct HostInput {
     std::string mark;      // where the host's escape is kept until a release lifts it (hostinput::EscapeMark)
     int sock = -1;         // datagrams to the relay and the pointer helper, and their replies
     bool switchOn = false, locked = false, refusedSaid = false;
+    uint8_t kinds = 0;  // what the switches lend (hostinput::kKeyboard, kMouse); switchOn: any
     int lock = -1;
     std::vector<std::string> testDirs;  // where the tests keep their files
     std::string testSaid;               // the test file the log last said stops the leases
@@ -476,7 +512,18 @@ struct HostInput {
 
     void Tick(int64_t now, bool live) {
         if (sock < 0) return;
-        if (now >= checkAt) checkAt = now + hostinput::kStaleNs, switchOn = HostFlag(host, "input");
+        if (now >= checkAt) {
+            checkAt = now + hostinput::kStaleNs;
+            const uint8_t was = kinds;
+            kinds = HostInputKinds(host), switchOn = kinds != 0;
+            // A switch turned off with the other on: that kind's device goes now, and the next
+            // engage asks for the other alone.
+            if (switchOn && kinds != was) {
+                std::lock_guard<std::mutex> lock(mu);
+                relay.Want(kinds);
+                leaseAt = 0;
+            }
+        }
         if (!switchOn || !live) return Apply(hostinput::Decide(switchOn, live, worn, paused, false, now)), Unlock();
         if (!locked && now >= lockAt) {
             lockAt = now + hostinput::kStaleNs;
@@ -515,9 +562,9 @@ struct HostInput {
         {
             std::lock_guard<std::mutex> lock(mu);
             asking = !leasing;
-            if (asking) leasing = true, relay.Start(id, host);  // before the host can answer
+            if (asking) leasing = true, relay.Start(id, host), relay.Want(kinds);  // before the host can answer
         }
-        const auto engage = hostinput::Engage(seq++);
+        const auto engage = hostinput::Engage(seq++, hostinput::kLeaseMs, kinds);
         if (LiSendFrametopHostInputLease(engage.data(), int(engage.size())) == -1) {
             // Not an encrypted control stream, or not connected yet: asked again now and then.
             leaseAt = now + hostinput::kStaleNs;
@@ -526,13 +573,24 @@ struct HostInput {
             std::lock_guard<std::mutex> lock(mu);
             leasing = false;
         } else {
-            if (asking) std::printf("hostinput: asking for %s's keyboard and mouse\n", host.c_str());
+            if (asking)
+                std::printf("hostinput: asking for %s's %s\n", host.c_str(),
+                            kinds == hostinput::kKeyboard ? "keyboard" : kinds == hostinput::kMouse ? "mouse" : "keyboard and mouse");
             refusedSaid = false;
         }
         std::fflush(stdout);
     }
 };
 HostInput g_hostin;
+// --app window:ADDRESS: a Frametop windows instance, which lends no keyboard or mouse. Its stream
+// mustn't take the host's input lock (keyed by address, not port) from the stream of one of the
+// host's displays: a window panel that started first after a desktop restart held it, its
+// instance answered "released: service", and linuxpc's keyboard and mouse never came to Frametop
+// (Daenon, 2026-11-07).
+bool g_windowApp = false;
+
+// The shared clipboard: stream/sharedclip.h.
+SharedClipboard g_clip;
 
 void HostInputRecord(const unsigned char *data, int length) { g_hostin.Got(data, length); }
 
@@ -606,6 +664,8 @@ struct Viewer {
         return n < 0 && (errno == EAGAIN || errno == EINTR);
     }
 };
+
+#include "kwin-window.h"  // a KDE PC's windows from KWin Window Stream (issue 81)
 
 // Typing: Moonlight wants Windows virtual-key codes and the modifiers held.
 struct Keys {
@@ -747,24 +807,57 @@ nlohmann::json Layout() {
 }
 
 std::string Route(const std::string &host, int port) {
-    const nlohmann::json layout = Layout();
-    if (layout.is_null()) return host;
-    for (const auto &h : layout["hosts"]) {
-        if (!h.is_object() || h.value("address", "") != host) continue;
-        const std::string route = h.value("route", "auto");
-        if (route == "network") return host;
-        if (h.contains("direct") && h["direct"].is_array())
-            for (const auto &d : h["direct"])
-                // A second: right after Vibepollo starts, 300 ms sent streams the long way.
-                if (d.is_string() && Answers(d.get<std::string>(), port, 1000)) return d.get<std::string>();
-        return route == "dongle" ? "" : host;
+    const HostRoute h = HostRouteOf(Layout(), host);
+    if (!h.known || h.mode == "network") return host;
+    for (const std::string &d : h.direct)
+        // A second: right after Vibepollo starts, 300 ms sent streams the long way.
+        if (Answers(d, port, 1000)) return d;
+    return h.mode == "dongle" ? "" : host;
+}
+
+// While a stream goes through the host's own address with route auto, watch for a direct
+// address to come up (a plugged-in Ethernet cable, a dongle that started after the stream did).
+// Once one answers kRerouteAnswers checks in a row, end cleanly so ft-screens starts the stream
+// again (its panel stays where it is), when Route picks that address. Only a host with route auto
+// and a direct address has one (WatchesDirect, in main).
+// Its own thread, as a check can take a second.
+std::atomic<bool> g_rerouted{false};
+
+void WatchDirect(std::string host, int port) {
+    // A stream back here soon after the last move lost the direct address it moved to: it waits
+    // before it watches again, longer each time (RerouteHold).
+    const std::string history = RerouteHistoryPath(std::getenv("XDG_RUNTIME_DIR"), host);
+    const int hold = RerouteHold(ReadRerouteHistory(history), MonoNs());
+    if (hold) {
+        std::printf("route: back on %s soon after moving to a direct address, so it's watched again in %d s\n",
+                    host.c_str(), hold);
+        std::fflush(stdout);
     }
-    return host;
+    RerouteWatch watch;
+    for (int64_t next = MonoNs() + (hold + kRerouteCheckSeconds) * 1'000'000'000LL; !g_stop; usleep(100'000)) {
+        if (MonoNs() < next) continue;
+        next = MonoNs() + kRerouteCheckSeconds * 1'000'000'000LL;
+        const HostRoute h = HostRouteOf(Layout(), host);
+        std::string answered;
+        if (h.mode == "auto")
+            for (const std::string &d : h.direct)
+                if (Answers(d, port, 1000)) {
+                    answered = d;
+                    break;
+                }
+        if (watch.Check(!answered.empty()) && !g_stop) {
+            std::printf("route: %s answers now, so the stream starts again through it\n", answered.c_str());
+            WriteRerouteHistory(history, {MonoNs(), hold});
+            g_rerouted = true;
+            g_stop = 1;
+            return;
+        }
+    }
 }
 
 // Whether the host's entry in the layout has `key` true: "mic" (Frametop Remote Displays' Send my
-// microphone) or "input" (Use this computer's keyboard and mouse). Read again every few seconds
-// while streaming.
+// microphone) or "clipboard" (Share the clipboard), read again every few seconds while streaming;
+// "monitors" and "monitors_release" once, before a display stream (ReleaseMonitors).
 bool HostFlag(const std::string &host, const char *key) {
     const nlohmann::json layout = Layout();
     if (layout.is_null()) return false;
@@ -773,11 +866,38 @@ bool HostFlag(const std::string &host, const char *key) {
     return false;
 }
 
+// A host whose "Turn off and set its own monitors" switch went off while it didn't answer keeps
+// "monitors_release" in the layout (layout/ft_hostmonitors.py) until the release goes through.
+// ft-layout sends it again before the streams it starts; ft-screens restarts a lost stream on
+// its own, so each display stream sends it too: else the PC's old plan would go on turning its
+// monitors off. The flag stays for ft-layout to clear.
+void ReleaseMonitors(WebApi &api, const std::string &host) {
+    if (!HostFlag(host, "monitors_release") || HostFlag(host, "monitors")) return;
+    const nlohmann::json body = {{"monitors", nlohmann::json::object()}};
+    nlohmann::json r;
+    std::printf("%s: its monitors back as they were (the switch went off): %ld\n", host.c_str(),
+                api.Call("POST", "/api/frametop/monitors", &body, &r));
+}
+
 // The port of the display whose client is `id`, from the layout, or 0. A Mac runs a Sunshine
 // instance per display, each on its own port, and a client is paired with one of them only. An
 // ft-layout from before ports (an older release's Reset Screen Layout or profile launchers) asks
 // for HOST alone: that reached the instance on 47989, where the client isn't paired, so the
 // display froze and its pointer went to the main display (2026-10-10).
+// What the host's "input" lends (Remote Displays' Keyboard and Mouse switches): true both,
+// "keyboard" or "mouse" one, anything else (false, none, garbled) nothing. Read again every few
+// seconds while streaming.
+uint8_t HostInputKinds(const std::string &host) {
+    const nlohmann::json layout = Layout();
+    if (layout.is_null()) return 0;
+    for (const auto &h : layout["hosts"]) {
+        if (!h.is_object() || h.value("address", "") != host || !h.contains("input")) continue;
+        const auto &v = h["input"];
+        return hostinput::InputKinds(v.is_boolean() ? (v.get<bool>() ? "true" : "") : v.is_string() ? v.get<std::string>() : "");
+    }
+    return 0;
+}
+
 int LayoutPort(const std::string &host, const std::string &id) {
     const nlohmann::json layout = Layout();
     if (layout.is_null()) return 0;
@@ -789,6 +909,38 @@ int LayoutPort(const std::string &host, const std::string &id) {
                 return d["port"].get<int>();
     }
     return 0;
+}
+
+// A window panel's scale on its PC (ft-layout's "scale", for a PC that takes one): 0 without one.
+double LayoutScale(const std::string &host, const std::string &id) {
+    const nlohmann::json layout = Layout();
+    if (layout.is_null()) return 0;
+    for (const auto &h : layout["hosts"]) {
+        if (!h.is_object() || h.value("address", "") != host || !h.contains("displays") || !h["displays"].is_array())
+            continue;
+        for (const auto &d : h["displays"])
+            if (d.is_object() && d.value("client", "") == id && d.value("window", false) && d.contains("scale") &&
+                d["scale"].is_number())
+                return d["scale"].get<double>();
+    }
+    return 0;
+}
+
+// --app window:ADDRESS: the host puts the window on an output of its own, width x height (at that
+// scale, if not 0).
+// The HTTP status (400 when the window isn't there), with the output's name or the host's why.
+long OpenWindow(WebApi &api, const std::string &address, int width, int height, double scale,
+                std::string *output, std::string *why) {
+    nlohmann::json body = {{"address", address}, {"width", width}, {"height", height}};
+    if (scale > 0) body["scale"] = scale;
+    nlohmann::json r;
+    const long code = api.Call("POST", "/api/frametop/windows/open", &body, &r);
+    if (code == 200 && r.is_object() && r.contains("output") && r["output"].is_string()) {
+        *output = r["output"].get<std::string>();
+        return code;
+    }
+    *why = r.is_object() ? r.value("error", "") : "";
+    return code == 200 ? -1 : code;
 }
 
 int Stream(Client &client, const std::string &app, int fd, int width, int height, int fps, int bitrate) {
@@ -867,10 +1019,11 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     g_audio.name = "Remote display: " + g_host;
     g_audio.Claim(g_host, MonoNs());
     g_mic.name = "Remote display microphone: " + g_host;
-    g_hostin.Open(g_host);
+    if (!g_windowApp) g_hostin.Open(g_host);
+    g_clip.Open(&client, g_host, g_pin);
     LiSetFrametopHostInputCallback(HostInputRecord);
     if (LiStartConnection(&client.server.serverInfo, &cfg, &cl, &dr, &ar, nullptr, 0, nullptr, 0) != 0)
-        return viewer.Send("state lost can't connect"), 1;
+        return viewer.Send("state lost can't connect"), g_clip.Close(), 1;
     std::printf("stream: connected, %d kbit/s asked\n", bitrate);
     std::fflush(stdout);
 
@@ -903,10 +1056,16 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
                 if (y != 0) LiSendHighResScrollEvent(short(-y * 120));
                 if (x != 0) LiSendHighResHScrollEvent(short(x * 120));
             } else if (std::sscanf(msg.c_str(), "key %u %d", &c, &down) == 2) {
+                if (down) g_clip.Focus();  // typing came back without a click (an older ft-screens says no "focus")
                 keys.Send(c, down != 0);
+            } else if (std::sscanf(msg.c_str(), "peerkey %u %d", &c, &down) == 2) {
+                keys.Send(c, down != 0);
+            } else if (msg == "focus") {
+                g_clip.Focus();
             } else if (msg == "blur") {
                 keys.Blur();
                 pad.Off();
+                g_clip.Blur();
             } else if (msg.rfind("pad ", 0) == 0) {
                 pad.Message(msg);
             } else if (std::sscanf(msg.c_str(), "release %d", &i) == 1) {
@@ -923,6 +1082,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
         if (!open) break;
         g_audio.Claim(g_host, MonoNs());
         g_hostin.Tick(MonoNs(), live);
+        g_clip.Tick(MonoNs(), [] { return HostFlag(g_host, "clipboard"); });
         if (MonoNs() >= micCheck) micCheck = MonoNs() + 3'000'000'000, g_mic.Want(g_audio.on && HostFlag(g_host, "mic"));
         if (dec.Events()) {
             if (!conv.Setup(dec)) break;
@@ -1007,7 +1167,9 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     alarm(kExitWatchdogS);
     // "lost" before LiStopConnection, not after: a connection the host ended that hangs in it
     // used to stay "live" in ft-screens, which never killed it.
-    viewer.Send(ended ? "state lost the host ended the stream" : "state lost");
+    viewer.Send(g_rerouted ? "state lost moving to a direct address"
+                : ended    ? "state lost the host ended the stream"
+                           : "state lost");
     g_mic.Stop();  // no packet after this, before the connection goes
     g_hostin.Stop(hostinput::Want::kDrop);  // the host's keyboard and mouse go back now, not a lease later
     if (!ended) pad.Off();  // its buttons come up on the host (a lost connection drops it anyway)
@@ -1017,6 +1179,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
         code = client.Launch(cfg, kDisconnectMonitor, false, &message);
         std::printf("release monitor: %d %s\n", code, message.c_str());
     }
+    g_clip.Close();  // a sync under way ends within seconds (the host says no now)
     return ended > 1 ? 1 : 0;
 }
 
@@ -1025,7 +1188,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
 int main(int argc, char **argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     if (argc < 3) {
-        std::fprintf(stderr, "usage: ft-stream pair|grant|unpair|monitors|release|stream HOST[:PORT] --id NAME [options]\n");
+        std::fprintf(stderr, "usage: ft-stream pair|grant|unpair|monitors|kwin-windows|release|stream HOST[:PORT] --id NAME [options]\n");
         return 2;
     }
     const std::string cmd = argv[1];
@@ -1034,13 +1197,14 @@ int main(int argc, char **argv) {
     if (!SplitPort(&host, &port)) return std::fprintf(stderr, "bad port in %s\n", argv[2]), 2;
     std::string id, app = "primary", tokenFile;
     int width = 2560, height = 1440, fps = 60, bitrate = 0, fd = -1;
-    bool login = false;
+    bool login = false, pinOnly = false;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         const char *v = i + 1 < argc ? argv[i + 1] : "";
         if (a == "--id") id = v, ++i;
         else if (a == "--token") tokenFile = v, ++i;
         else if (a == "--login") login = true;
+        else if (a == "--pin") pinOnly = true;
         else if (a == "--app") app = v, ++i;
         else if (a == "--size") std::sscanf(v, "%dx%d", &width, &height), ++i;
         else if (a == "--fps") fps = std::atoi(v), ++i;
@@ -1048,10 +1212,17 @@ int main(int argc, char **argv) {
         else if (a == "--fd") fd = std::atoi(v), ++i;
         else return std::fprintf(stderr, "unknown option %s\n", argv[i]), 2;
     }
-    if (tokenFile.empty()) tokenFile = TokenFile(host);
+    if (!port && !id.empty() && (port = LayoutPort(host, id)))
+        std::printf("%s: %s's port is %d (the layout)\n", host.c_str(), id.c_str(), port);
+    const std::string shared = TokenFile(host);
+    if (tokenFile.empty()) tokenFile = TokenFile(host, port);
     WebApi api;
-    const bool haveToken = login ? api.LoadLogin(host, port, stdin) : api.Load(host, tokenFile);
+    if (pinOnly && (login || cmd != "pair")) return std::fprintf(stderr, "--pin: pair only, without --login\n"), 2;
+    // --pin: a PIN the user types in on the host, whatever token is kept (issue 107).
+    const bool haveToken = !pinOnly &&
+        (login ? api.LoadLogin(host, port, stdin) : api.Load(host, tokenFile, tokenFile == shared ? 0 : port));
     if (login && !haveToken) return std::fprintf(stderr, "--login: no user name and password on stdin\n"), 2;
+    g_pin = api.pin;
     if (cmd == "monitors") {
         if (!haveToken) return std::fprintf(stderr, "no token in %s\n", tokenFile.c_str()), 1;
         nlohmann::json r;
@@ -1063,11 +1234,7 @@ int main(int argc, char **argv) {
     if (id.empty()) return std::fprintf(stderr, "--id NAME is required: each display is its own client\n"), 2;
     if (width < 64 || height < 64 || width > 8192 || height > 8192 || fps < 1 || fps > 240)
         return std::fprintf(stderr, "bad --size or --fps\n"), 2;
-    // Moonlight's rule of thumb, about 20 Mbit/s for 1080p60, scaled by pixels and fps.
-    if (!bitrate) bitrate = int(std::min(150000.0, 20000.0 * width * height * fps / (1920.0 * 1080 * 60)));
 
-    if (!port && (port = LayoutPort(host, id)))
-        std::printf("%s: %s's port is %d (the layout)\n", host.c_str(), id.c_str(), port);
     g_host = host;
     const std::string route = cmd == "stream" ? Route(host, port) : host;
     if (route.empty()) {  // dongle only, and it isn't up: ft-screens tries again later
@@ -1090,6 +1257,7 @@ int main(int argc, char **argv) {
         return client.GrantByName(api) ? 0 : 1;
     }
     if (cmd == "unpair") return client.Unpair() ? 0 : 1;
+    if (cmd == "kwin-windows") return KwinWindows(client);
     if (cmd == "release") {
         STREAM_CONFIGURATION cfg;
         LiInitializeStreamConfiguration(&cfg);
@@ -1101,6 +1269,35 @@ int main(int argc, char **argv) {
     }
     if (cmd == "stream") {
         if (fd < 0) return std::fprintf(stderr, "stream needs --fd: ft-screens starts it\n"), 2;
+        // The display's own settings for the way this stream goes, if it has them.
+        const char *via = route != host ? "direct" : "network";
+        const bool routed = RouteSettings(Layout(), host, id, via, &width, &height, &fps, &bitrate);
+        // Moonlight's rule of thumb, about 20 Mbit/s for 1080p60, scaled by pixels and fps.
+        if (!bitrate) bitrate = int(std::min(150000.0, 20000.0 * width * height * fps / (1920.0 * 1080 * 60)));
+        if (routed) std::printf("stream: the %s route's settings, %dx%d, %d fps, %d kbit/s\n", via, width, height, fps, bitrate);
+        if (app.rfind("kwin:", 0) == 0) return StreamKwinWindow(client, app.substr(5), fd, width, height, fps, bitrate);
+        if (app.rfind("window:", 0) == 0) {
+            if (!haveToken || login) return std::fprintf(stderr, "no token in %s\n", tokenFile.c_str()), 1;
+            // The host's Web UI where the stream goes too (the dongle's address on route dongle).
+            if (route != host) api.base = "https://" + route + api.base.substr(api.base.rfind(':'));
+            std::string output, why;
+            const long code = OpenWindow(api, app.substr(7), width, height, LayoutScale(host, id), &output, &why);
+            if (code != 200) {
+                std::fprintf(stderr, "window %s: %ld %s\n", app.c_str() + 7, code, why.c_str());
+                // Only a window that's gone waits as long as a missing app does ("lost 404"):
+                // a full host or a Hyprland hiccup is worth the usual retry.
+                const bool gone = code == 400 && why.rfind("no window", 0) == 0;
+                Viewer{fd}.Send("state lost " + std::to_string(gone ? 404 : code) + " " + why);
+                return 1;
+            }
+            std::printf("window %s is on %s\n", app.c_str() + 7, output.c_str());
+            app = "display:" + output;
+            g_windowApp = true;
+        } else if (app.rfind("display:", 0) == 0 && haveToken && !login) {
+            if (route != host) api.base = "https://" + route + api.base.substr(api.base.rfind(':'));
+            ReleaseMonitors(api, host);
+        }
+        if (route == host && WatchesDirect(HostRouteOf(Layout(), host))) std::thread(WatchDirect, host, port).detach();
         return Stream(client, app, fd, width, height, fps, bitrate);
     }
     return std::fprintf(stderr, "unknown command %s\n", cmd.c_str()), 2;

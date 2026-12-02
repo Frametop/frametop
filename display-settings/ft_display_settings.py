@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Frametop Display Settings: the Frametop screens' count, resolution, size, scale, and layout.
+"""Frametop Settings: the Frametop screens' count, resolution, size, scale, and layout.
 
-A Kirigami (QML) app with a Python backend, like Frametop Input Settings. It runs in
+A Kirigami (QML) app with a Python backend, like Frametop Settings. It runs in
 the dev container:
   - Screens (ft-screens backend): each screen's resolution (any, portrait too), its width
     in VR in metres, its scale, and which one has the taskbar. Resolution and width
@@ -12,9 +12,10 @@ the dev container:
     dashboard open, while you look at a controller, or only when toggled), the wrist
     angle within which a pinned screen shows, pinning each screen to a wrist or your
     head, whether the desktop's notifications go to the Steam session
-    (NOTIFY_FORWARD, session/ft-notifyfwd; its state from its log), and whether apps from
-    the SteamVR dashboard's Launch a program list open as floating windows (DASHBOARD_APPS,
-    float/ft-dashroute).
+    (NOTIFY_FORWARD, session/ft-notifyfwd; its state from its log), whether Frametop hides
+    while Steam's PIN screen is up (STEAM_PIN_LOCK, docs/steam-pin-lock.md; screens backend
+    only), and whether apps from the SteamVR dashboard's Launch a program list open as
+    floating windows (DASHBOARD_APPS, float/ft-dashroute).
   - Layout: a preset (curved or flat, rows, distance, gap, height) or a named layout
     saved from where the screens are, with a preview; arrange now; save the current
     arrangement under a name; rename and delete; arrange automatically when the
@@ -28,28 +29,29 @@ the dev container:
     the desktop starts with SteamVR (AUTOSTART, session/autostart.sh).
 Settings go to ~/.config/frametop.conf and ~/.config/frametop-layout.json. Anything
 that touches SteamVR runs layout/ft-layout on the host.
-Launch with display-settings/ft-display-settings (host wrapper).
+Frametop Settings (settings/ft_settings.py) makes it, the first time one of its pages opens.
 """
 import json
+import math
 import os
+import re
 import sys
 import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QProcess, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication, QIcon
-from PySide6.QtQml import QQmlApplicationEngine
-from PySide6.QtQuickControls2 import QQuickStyle
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAYOUT_DIR = os.path.join(HERE, "..", "layout")
 sys.path.insert(0, LAYOUT_DIR)
 import ft_layout  # noqa: E402  (pure Python: the same geometry ft-layout uses)
+import ft_desktopless  # noqa: E402  (what's in desktopless mode: docs/desktopless.md)
 import ftipc  # noqa: E402  (questions to the datagram sockets; conf/, on the path from ft_layout)
 from fthost import host_command  # noqa: E402  (commands on the SteamOS host)
 from ft_layout import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import steam_settings  # noqa: E402
 import stereo_wallpaper  # noqa: E402  (DEE-317: the pictures here, the rest on the host)
+import dash_tiles  # noqa: E402  (the dashboard tiles' settings: backend.dashTiles)
 
 FT_LAYOUT = os.path.join(LAYOUT_DIR, "ft-layout")
 DESKTOPS = os.path.join(HERE, "..", "desktops.sh")
@@ -60,18 +62,16 @@ MAX_PIXELS = 1920 * 1080
 RESOLUTIONS = [(1280, 720), (1600, 900), (1920, 1080), (1728, 1080), (1920, 800), (2224, 928), (2560, 800)]
 SCREEN_RESOLUTIONS = ft_layout.SCREEN_RESOLUTIONS
 FT_SCREENS = "\0ft_screens"
-REMOTE_DISPLAYS = os.path.join(HERE, "..", "remote-displays", "ft_remote_displays.py")
 FT_POWERD = "\0ft_powerd"
 # Steam's default for "When Plugged In and Idle -> Sleep after", to go back to when
 # nothing was saved.
 STEAM_SLEEP_AC_DEFAULT = 3600
 SCALES = [0.75, 1.0, 1.25, 4 / 3, 1.5, 1.75, 2.0]
+CURVE_RADIUS = (0.25, 20.0)  # metres: a screen's curve radius set by hand (ft-screens' curveset takes no other)
 NOTIFY_FORWARD = ("auto", "on", "off")  # session/ft-notifyfwd; frametop.conf's NOTIFY_FORWARD
 DASHBOARD_APPS = ("steamvr", "frametop")  # float/ft-dashroute; frametop.conf's DASHBOARD_APPS
 NOTIFYFWD_LOG = "/tmp/frametop-notifyfwd.log"  # its last line is its state (/tmp is the host's)
 AUTOSTART_UNIT = os.path.expanduser("~/.config/systemd/user/frametop-autostart.service")
-# Frametop's own apps a profile can keep (ft-floatd's recordable), by their names.
-FRAMETOP_APPS = {"ft-input-settings": "Frametop Input Settings", "ft-remote-displays": "Frametop Remote Displays"}  # ft-floatd's PROFILE_APPS
 ROTATIONS = [("normal", "Landscape"), ("left", "Portrait"), ("right", "Portrait (flipped)")]
 
 
@@ -107,7 +107,7 @@ class Backend(QObject):
         self._steam_error = ""
         self._steam_busy = False
         self._steamDone.connect(self._steam_done, Qt.QueuedConnection)
-        self._pins = []     # each running screen's pin: none | left | right | head
+        self._pins = []     # each running screen's pin: none | left | right | head | dashboard | tiled
         self._notify_state = ""
         self.poll = QTimer(interval=3000, timeout=self._check_running)
         self.poll.start()
@@ -120,6 +120,8 @@ class Backend(QObject):
         self._roomRead.connect(self._room_read, Qt.QueuedConnection)
         self.changed.connect(self.previewChanged)
         self.roomPoll = QTimer(interval=1000, timeout=self._read_room)
+        self._dashTiles = dash_tiles.DashTiles(self._setBar, self)
+        self.changed.connect(self._dashTiles.changed)
 
     # --- state ---
     def _conf(self):
@@ -136,6 +138,7 @@ class Backend(QObject):
                 "screens": num("SCREENS", 2, int), "width": num("WIDTH", 1920, int),
                 "height": num("HEIGHT", 1080, int), "physWidth": num("PHYS_WIDTH", 1.6),
                 "notifyForward": notify if notify in NOTIFY_FORWARD else "off",
+                "steamPinLock": conf.get("STEAM_PIN_LOCK", "0") != "0",
                 "autostart": conf.get("AUTOSTART", "0") == "1"}
 
     def _check_running(self):
@@ -262,9 +265,10 @@ class Backend(QObject):
             for i in range(ft_layout.screen_count(layout)):
                 w, h = ft_layout.screen_pixels(layout, i)
                 s = ft_layout.screen_scale(layout, i)
+                curve = float(ft_layout.screen_entry(layout, i).get("curve", 0) or 0)
                 out.append({"index": i, "width": w, "height": h, "metres": ft_layout.screen_metres(layout, i),
                             "scale": round(s, 4), "primary": i == primary,
-                            "curved": float(ft_layout.screen_entry(layout, i).get("curve", 0)) > 0,
+                            "curved": curve > 0, "curve": curve, "curveRadius": ft_layout.curve_radius(layout, i),
                             "effective": f"{round(w / s)} × {round(h / s)}"})
             return out
         for i in range(c["screens"]):
@@ -441,9 +445,11 @@ class Backend(QObject):
 
     @Slot(int, bool)
     def setCurved(self, i, on):
-        """Curve a screen into a cylinder around you (radius: your distance to it now, from
-        ft-screens; the layout's distance if the desktop isn't running)."""
-        radius = float(ft_layout.load_layout()["preset"].get("distance", 2.0)) if on else 0.0
+        """Curve a screen into a cylinder around you (radius: the one set by hand, setCurveRadius,
+        else your distance to it now, from ft-screens; the layout's distance if the desktop isn't
+        running)."""
+        layout = ft_layout.load_layout()
+        radius = (ft_layout.curve_radius(layout, i) or float(layout["preset"].get("distance", 2.0))) if on else 0.0
         def curve(reply=None):
             r = float(reply.split()[1]) if reply and reply.startswith("ok") else radius
             self._edit_screen(i, lambda s: s.__setitem__("curve", round(r, 3)))
@@ -451,6 +457,34 @@ class Backend(QObject):
             self._ask_screens(f"curve {i + 1} {'on' if on else 'off'}", then=curve)
         else:
             curve()
+
+    @Slot(int, float)
+    def setCurveRadius(self, i, radius):
+        """A screen's curve radius set by hand, in metres, in place of your distance to it when
+        it's curved (user, 2026-11-29: "manually define the curvature angle/strength in the
+        settings panel instead of using the automated curvature"); 0: automatic again. Kept in
+        the layout ("curve_radius") and sent to ft-screens, whose answer is the curve the screen
+        has now."""
+        radius = 0.0 if radius <= 0 else min(max(float(radius), CURVE_RADIUS[0]), CURVE_RADIUS[1])
+        def keep(reply=None):
+            f = reply.split() if reply and reply.startswith("ok") else []
+            layout = ft_layout.load_layout()
+            screens = layout.get("screens", [])
+            if i >= len(screens):
+                return
+            was = ft_layout.curve_radius(layout, i)
+            screens[i]["curve_radius"] = round(radius, 3)
+            if len(f) > 1:
+                screens[i]["curve"] = round(float(f[1]), 3)
+            elif radius > 0 and float(screens[i].get("curve", 0) or 0) > 0:
+                screens[i]["curve"] = round(radius, 3)
+            # (the cards are made again on a change: not for each step of the slider)
+            if self._save(layout) and (was > 0) != (radius > 0):
+                self.changed.emit()
+        if self._running and i < self._running_count:
+            self._ask_screens(f"curveset {i + 1} {radius:.3f}", then=keep)
+        else:
+            keep()
 
     @Slot(int)
     def setPrimary(self, i):
@@ -487,6 +521,32 @@ class Backend(QObject):
     def toggleScreens(self):
         self._ask_screens("toggle")
 
+    # --- desktopless mode (docs/desktopless.md): every app window its own panel ---
+    @Property(bool, notify=changed)
+    def desktopless(self):
+        s = ft_layout.load_layout().get("desktopless")
+        return isinstance(s, dict) and bool(s.get("on"))
+
+    @Slot(bool)
+    def setDesktopless(self, on):
+        self._run("Desktopless mode " + ("on" if on else "off"), "desktopless", "on" if on else "off")
+
+    # What's in the mode: the Frame's own desktop (in by default) and each PC (out by default).
+    @Property("QVariantList", notify=changed)
+    def desktoplessSources(self):
+        s = ft_desktopless.sources(ft_layout.load_layout())
+        return [{"name": "", "title": "This Frame", "on": s["frame"], "windows": True}] + [
+            dict(h, title=h["name"]) for h in s["hosts"]]
+
+    @Slot(str, bool)
+    def setDesktoplessSource(self, name, on):
+        """name "": the Frame; else a PC by its host name."""
+        switch = "on" if on else "off"
+        if name:
+            self._run(f"Desktopless: {name} {switch}", "desktopless", "host", name, switch)
+        else:
+            self._run(f"Desktopless: this Frame {switch}", "desktopless", "frame", switch)
+
     # --- the desktop's notifications in the Steam session (session/ft-notifyfwd) ---
     @Property(str, notify=changed)
     def notifyForward(self):
@@ -506,6 +566,25 @@ class Backend(QObject):
         if mode in NOTIFY_FORWARD:
             write_conf_value("NOTIFY_FORWARD", mode)
             self.changed.emit()
+
+    # --- Steam PIN protection (STEAM_PIN_LOCK; docs/steam-pin-lock.md, issue 66) ---
+    @Property(bool, notify=changed)
+    def steamPinLock(self):
+        """Frametop hides and takes no input while Steam's PIN screen is up (experimental)."""
+        return self._conf()["steamPinLock"]
+
+    @Property(bool, notify=changed)
+    def steamPinLockRestartNeeded(self):
+        """The session starts the guard and turns off what it can't protect when it starts."""
+        return self._running and bool(self._started) and self._started["steamPinLock"] != self._conf()["steamPinLock"]
+
+    @Slot(bool)
+    def setSteamPinLock(self, on):
+        if on and ft_layout.backend() != "screens":  # the session would refuse to start
+            self.message.emit("Steam PIN protection needs the screens backend", True)
+            return self.changed.emit()
+        write_conf_value("STEAM_PIN_LOCK", "1" if on else "0")
+        self.changed.emit()
 
     # --- Start with SteamVR (session/autostart.sh, frametop-autostart.service) ---
     @Property(bool, notify=changed)
@@ -596,6 +675,263 @@ class Backend(QObject):
         if self._running:
             self._ask_screens(f"{'reveal' if shown else 'conceal'} {index + 1}", then=applied)
 
+    def _barNumber(self, key, default, lo, hi):
+        value = ft_conf.number(ft_layout.read_conf(), key, default)
+        if not lo <= value <= hi:
+            ft_conf.warn(f"frametop.conf: {key}={value:g} isn't from {lo:g} to {hi:g}; using {default:g}")
+            return default
+        return value
+
+    def _setBar(self, key, value):
+        write_conf_value(key, value)
+        if self._running and ft_layout.backend() == "screens":
+            self._ask_screens(f"handsetting {key} {value}")
+        self.changed.emit()
+
+    def _setBarNumber(self, key, value, default, lo, hi):
+        value = max(lo, min(hi, value)) if math.isfinite(value) else default
+        self._setBar(key, f"{value:g}")
+
+    def _barColor(self, key, default):
+        value = ft_layout.read_conf().get(key, default)
+        return value if re.fullmatch(r"#[0-9a-fA-F]{6}", value) else default
+
+    def _setBarColor(self, key, value):
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            self._setBar(key, value.lower())
+
+    @Property(float, notify=changed)
+    def grabBarPaddingY(self):
+        return self._barNumber("GRAB_BAR_PADDING_Y", 2.0, 0.0, 50.0)
+
+    @Slot(float)
+    def setGrabBarPaddingY(self, cm):
+        self._setBarNumber("GRAB_BAR_PADDING_Y", cm, 2.0, 0.0, 50.0)
+
+    @Property(float, notify=changed)
+    def grabBarPaddingX(self):
+        return self._barNumber("GRAB_BAR_PADDING_X", 2.0, 0.0, 50.0)
+
+    @Slot(float)
+    def setGrabBarPaddingX(self, cm):
+        self._setBarNumber("GRAB_BAR_PADDING_X", cm, 2.0, 0.0, 50.0)
+
+    @Property(bool, notify=changed)
+    def grabBarInside(self):
+        """Bars sit inside their panels' edges, over the content (GRAB_BAR_INSIDE=1); else past the edge.
+        A panel's own choice in its bar's menu wins (screens/vrbarside.cpp)."""
+        return ft_layout.read_conf().get("GRAB_BAR_INSIDE", "0") == "1"
+
+    @Slot(bool)
+    def setGrabBarInside(self, inside):
+        self._setBar("GRAB_BAR_INSIDE", "1" if inside else "0")
+
+    @Property(bool, notify=changed)
+    def grabBarHaptics(self):
+        return ft_layout.read_conf().get("GRAB_BAR_HAPTICS", "1") == "1"
+
+    @Slot(bool)
+    def setGrabBarHaptics(self, on):
+        self._setBar("GRAB_BAR_HAPTICS", "1" if on else "0")
+
+    @Property(bool, notify=changed)
+    def grabBarPreview(self):
+        return ft_layout.read_conf().get("GRAB_BAR_PREVIEW", "0") == "1"
+
+    @Slot(bool)
+    def setGrabBarPreview(self, on):
+        self._setBar("GRAB_BAR_PREVIEW", "1" if on else "0")
+
+    @Property(bool, notify=changed)
+    def grabBarPreviewAlways(self):
+        return ft_layout.read_conf().get("GRAB_BAR_PREVIEW_ALWAYS", "0") == "1"
+
+    @Slot(bool)
+    def setGrabBarPreviewAlways(self, on):
+        self._setBar("GRAB_BAR_PREVIEW_ALWAYS", "1" if on else "0")
+
+    @Property(str, notify=changed)
+    def grabBarPreviewColor(self):
+        return self._barColor("GRAB_BAR_PREVIEW_COLOR", "#66bbff")
+
+    @Slot(str)
+    def setGrabBarPreviewColor(self, color):
+        self._setBarColor("GRAB_BAR_PREVIEW_COLOR", color)
+
+    @Property(str, notify=changed)
+    def grabBarOutlineColor(self):
+        return self._barColor("GRAB_BAR_OUTLINE_COLOR", "#99ddff")
+
+    @Slot(str)
+    def setGrabBarOutlineColor(self, color):
+        self._setBarColor("GRAB_BAR_OUTLINE_COLOR", color)
+
+    @Property(float, notify=changed)
+    def grabBarPreviewOpacity(self):
+        return self._barNumber("GRAB_BAR_PREVIEW_OPACITY", 0.12, 0.0, 1.0)
+
+    @Slot(float)
+    def setGrabBarPreviewOpacity(self, opacity):
+        self._setBarNumber("GRAB_BAR_PREVIEW_OPACITY", opacity, 0.12, 0.0, 1.0)
+
+    @Property(float, notify=changed)
+    def grabBarOutlineOpacity(self):
+        return self._barNumber("GRAB_BAR_OUTLINE_OPACITY", 0.7, 0.0, 1.0)
+
+    @Slot(float)
+    def setGrabBarOutlineOpacity(self, opacity):
+        self._setBarNumber("GRAB_BAR_OUTLINE_OPACITY", opacity, 0.7, 0.0, 1.0)
+
+    @Property(float, notify=changed)
+    def grabBarOutlineWidth(self):
+        return self._barNumber("GRAB_BAR_OUTLINE_WIDTH", 1.0, 0.0, 8.0)
+
+    @Slot(float)
+    def setGrabBarOutlineWidth(self, width):
+        self._setBarNumber("GRAB_BAR_OUTLINE_WIDTH", width, 1.0, 0.0, 8.0)
+
+    # Resize corners take their numbers and live settings the same way as the drag bars.
+    _resizeNumber = _barNumber
+    _setResize = _setBar
+
+    def _setResizeNumber(self, key, value, default, lo, hi):
+        value = max(lo, min(hi, value)) if math.isfinite(value) else default
+        self._setResize(key, f"{value:g}")
+
+    def _resizeColor(self, key, default):
+        value = ft_layout.read_conf().get(key, default)
+        return value if re.fullmatch(r"#[0-9a-fA-F]{6}", value) else default
+
+    def _setResizeColor(self, key, value):
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            self._setResize(key, value.lower())
+
+    @Property(str, notify=changed)
+    def resizeCornerStyle(self):
+        value = ft_layout.read_conf().get("RESIZE_CORNER_STYLE", "glow")
+        return value if value in ("sharp", "glow", "native") else "glow"
+
+    @Slot(str)
+    def setResizeCornerStyle(self, style):
+        if style in ("sharp", "glow", "native"):
+            self._setResize("RESIZE_CORNER_STYLE", style)
+
+    @Property(str, notify=changed)
+    def resizeCornerColor(self):
+        return self._resizeColor("RESIZE_CORNER_COLOR", "#f6f9ff")
+
+    @Slot(str)
+    def setResizeCornerColor(self, color):
+        self._setResizeColor("RESIZE_CORNER_COLOR", color)
+
+    @Property(float, notify=changed)
+    def resizeCornerOpacity(self):
+        return self._resizeNumber("RESIZE_CORNER_OPACITY", 0.27, 0, 1)
+
+    @Slot(float)
+    def setResizeCornerOpacity(self, opacity):
+        self._setResizeNumber("RESIZE_CORNER_OPACITY", opacity, 0.27, 0, 1)
+
+    @Property(float, notify=changed)
+    def resizeCornerLength(self):
+        return self._resizeNumber("RESIZE_CORNER_LENGTH", 4.7, 1, 10)
+
+    @Slot(float)
+    def setResizeCornerLength(self, cm):
+        self._setResizeNumber("RESIZE_CORNER_LENGTH", cm, 4.7, 1, 10)
+
+    @Property(float, notify=changed)
+    def resizeCornerWidth(self):
+        return self._resizeNumber("RESIZE_CORNER_WIDTH", 5.1, 0.5, 6)
+
+    @Slot(float)
+    def setResizeCornerWidth(self, mm):
+        self._setResizeNumber("RESIZE_CORNER_WIDTH", mm, 5.1, 0.5, 6)
+
+    @Property(str, notify=changed)
+    def resizeCornerHoverColor(self):
+        return self._resizeColor("RESIZE_CORNER_HOVER_COLOR", "#66ddff")
+
+    @Slot(str)
+    def setResizeCornerHoverColor(self, color):
+        self._setResizeColor("RESIZE_CORNER_HOVER_COLOR", color)
+
+    @Property(float, notify=changed)
+    def resizeCornerGap(self):
+        return self._resizeNumber("RESIZE_CORNER_GAP", 3.1, 0, 10)
+
+    @Slot(float)
+    def setResizeCornerGap(self, cm):
+        self._setResizeNumber("RESIZE_CORNER_GAP", cm, 3.1, 0, 10)
+
+    @Property(float, notify=changed)
+    def resizeCornerPadding(self):
+        return self._resizeNumber("RESIZE_CORNER_PADDING", 2.4, 0.1, 10)
+
+    @Slot(float)
+    def setResizeCornerPadding(self, cm):
+        self._setResizeNumber("RESIZE_CORNER_PADDING", cm, 2.4, 0.1, 10)
+
+    @Property(float, notify=changed)
+    def resizeCornerExclusion(self):
+        return self._resizeNumber("RESIZE_CORNER_EXCLUSION", 0.5, 0, 5)
+
+    @Slot(float)
+    def setResizeCornerExclusion(self, cm):
+        self._setResizeNumber("RESIZE_CORNER_EXCLUSION", cm, 0.5, 0, 5)
+
+    @Property(float, notify=changed)
+    def resizeCornerReach(self):
+        return self._resizeNumber("RESIZE_CORNER_REACH", 20, 1, 50)
+
+    @Slot(float)
+    def setResizeCornerReach(self, cm):
+        self._setResizeNumber("RESIZE_CORNER_REACH", cm, 20, 1, 50)
+
+    @Property(float, notify=changed)
+    def resizeCornerRoundness(self):
+        return self._resizeNumber("RESIZE_CORNER_ROUNDNESS", 100, 0, 100)
+
+    @Slot(float)
+    def setResizeCornerRoundness(self, percent):
+        self._setResizeNumber("RESIZE_CORNER_ROUNDNESS", percent, 100, 0, 100)
+
+    @Property(bool, notify=changed)
+    def resizeCornerPreview(self):
+        return ft_layout.read_conf().get("RESIZE_CORNER_PREVIEW", "0") == "1"
+
+    @Slot(bool)
+    def setResizeCornerPreview(self, on):
+        self._setResize("RESIZE_CORNER_PREVIEW", "1" if on else "0")
+
+    @Property(bool, notify=changed)
+    def resizeCornerHaptics(self):
+        return ft_layout.read_conf().get("RESIZE_CORNER_HAPTICS", "1") == "1"
+
+    @Slot(bool)
+    def setResizeCornerHaptics(self, on):
+        self._setResize("RESIZE_CORNER_HAPTICS", "1" if on else "0")
+
+    # A grab in the gap between two close displays resizes both (ft-screens' vrresizeboth.cpp).
+    @Property(bool, notify=changed)
+    def resizeBoth(self):
+        return ft_layout.read_conf().get("RESIZE_BOTH", "1") != "0"
+
+    @Slot(bool)
+    def setResizeBoth(self, on):
+        self._setResize("RESIZE_BOTH", "1" if on else "0")
+
+    @Property("QVariantList", notify=changed)
+    def resizeCornerAlways(self):
+        conf = ft_layout.read_conf()
+        return [conf.get(f"RESIZE_CORNER_ALWAYS_{corner}", "1" if corner == "BR" else "0") == "1"
+                for corner in ("TL", "TR", "BL", "BR")]
+
+    @Slot(int, bool)
+    def setResizeCornerAlways(self, index, on):
+        if 0 <= index < 4:
+            self._setResize(f"RESIZE_CORNER_ALWAYS_{('TL', 'TR', 'BL', 'BR')[index]}", "1" if on else "0")
+
     # --- head pin modes (SCREEN_PIN_LEVEL; ft-screens takes it live, "handsetting") ---
     # 0 rides on the headset, 1 follows turning and walking but stays level, 2 (Walk) follows
     # walking only: no turning, looking up or down, or crouching.
@@ -616,8 +952,9 @@ class Backend(QObject):
 
     @Slot(str, str)
     def pin(self, which, where):
-        """Pin screen `which` (1-based, or "all") to "left", "right", or "head" as it is
-        now, or take it off ("none")."""
+        """Pin screen `which` (1-based, or "all") to "left", "right", "head", or "dashboard" (the
+        SteamVR dashboard, on its own) as it is now, put it on the dashboard's tiles ("tiled"), or
+        take it off ("none")."""
         cmd = f"unpin {which}" if where == "none" else f"pin {which} {where}"
         if self._running:
             self._ask_screens(cmd, then=lambda reply: self._pinned(which, where, reply))
@@ -628,10 +965,21 @@ class Backend(QObject):
         if not (reply and reply.startswith("ok")):
             self.message.emit(f"Couldn't {'unpin' if where == 'none' else 'pin'}: "
                               f"{reply or 'the desktop is not running'}", True)
+        elif where in ("dashboard", "tiled") and "waiting" in reply:
+            # ft-screens hasn't seen the dashboard yet this run: it pins them when it first opens
+            who = "The screens stay" if which == "all" else f"Screen {which} stays"
+            self.message.emit(f"{who} where they are until the dashboard first opens, then ride on it from there.",
+                              False)
         elif which == "all" and where != "none":
-            place = "on your head" if where == "head" else f"on your {where} wrist"
+            place = {"head": "on your head", "dashboard": "on the dashboard",
+                     "tiled": "on the dashboard's tiles"}.get(where, f"on your {where} wrist")
             self.message.emit(f"All screens ride {place} now. Save as profile… (Layout & profiles) keeps it.", False)
         self._check_running()
+
+    @Property(QObject, constant=True)
+    def dashTiles(self):
+        """The dashboard tiles' settings (dash_tiles.py)."""
+        return self._dashTiles
 
     # --- stereo wallpaper (DEE-317, stereo_wallpaper.py) ---
     @Property(bool, notify=changed)
@@ -696,12 +1044,12 @@ class Backend(QObject):
 
     @Property("QVariantMap", notify=powerChanged)
     def power(self):
-        try:
-            off_min = float(ft_layout.read_conf().get("DISPLAY_OFF_MIN") or 0)
-        except ValueError:
-            off_min = 0.0
+        conf = ft_layout.read_conf()    # both as ft-powerd reads them
+        off_min = ft_conf.number(conf, "DISPLAY_OFF_MIN", 0)
+        standby = ft_conf.number(conf, "DISPLAY_OFF_STANDBY", 1) != 0
         state, unused, _ = self._powerd or ("", 0, 0)
-        return {"offMinutes": off_min, "service": self._powerd is not None, "state": state, "unused": unused,
+        return {"offMinutes": off_min, "standby": standby,
+                "service": self._powerd is not None, "state": state, "unused": unused,
                 "steam": self._steam is not None, "steamBusy": self._steam_busy, "steamError": self._steam_error,
                 "acSleep": self._steam["ac"] if self._steam else -1,
                 "batterySleep": self._steam["battery"] if self._steam else -1}
@@ -712,6 +1060,12 @@ class Backend(QObject):
         write_conf_value("DISPLAY_OFF_MIN", f"{max(0.0, minutes):g}")
         self.powerChanged.emit()
 
+    @Slot(bool)
+    def setDisplayOffStandby(self, on):
+        """Whether displays off also asks SteamVR for its standby (ft-powerd re-reads within 2 s)."""
+        write_conf_value("DISPLAY_OFF_STANDBY", "1" if on else "0")
+        self.powerChanged.emit()
+
     @Slot()
     def displaysOffNow(self):
         self._ipc.ask(FT_POWERD, "off", then=self._displays_off, timeout=0.5)
@@ -720,6 +1074,17 @@ class Backend(QObject):
         reply = reply or "error the power service isn't running"
         if not reply.startswith("ok"):
             self.message.emit(f"Couldn't turn the displays off: {reply.split(' ', 1)[-1]}", True)
+        self._check_powerd()
+
+    @Slot()
+    def displaysOnNow(self):
+        """For remote desktop: its keys and pointer aren't input devices of the Frame's, so
+        ft-powerd can't see them being used."""
+        self._ipc.ask(FT_POWERD, "on", then=self._displays_on, timeout=0.5)
+
+    def _displays_on(self, reply):
+        if not (reply or "").startswith("ok"):
+            self.message.emit("Couldn't turn the displays on: the power service didn't answer", True)
         self._check_powerd()
 
     def _steam_call(self, what, fn):
@@ -844,13 +1209,17 @@ class Backend(QObject):
     # --- profiles (docs/profiles.md): a named layout's apps and hidden screens ---
     @Slot(str, result="QVariantList")
     def profileWindows(self, name):
-        """A profile's windows, as "app" and "where" for the list."""
+        """A profile's windows, as "app", "where", and "index" (its place in the saved list, for
+        removeProfileWindow) for the list. The retired settings apps aren't listed: opening the
+        profile leaves them out (ft_layout.retired_entry)."""
         out = []
-        for e in ft_layout.load_layout().get("profiles", {}).get(name, {}).get("windows", []):
+        for i, e in enumerate(ft_layout.load_layout().get("profiles", {}).get(name, {}).get("windows", [])):
+            if ft_layout.retired_entry(e):
+                continue
             app = e.get("app") or os.path.basename((e.get("cmd") or ["?"])[0])
-            app = FRAMETOP_APPS.get(app) or (app.rsplit(".", 1)[-1] if "." in app and not e.get("cmd") else app)
+            app = app.rsplit(".", 1)[-1] if "." in app and not e.get("cmd") else app
             where = "floating" if "float" in e else f"screen {e.get('screen', 1)}" + (", maximized" if e.get("maximized") else "")
-            out.append({"app": app, "where": where})
+            out.append({"app": app, "where": where, "index": i})
         return out
 
     @Slot(str, result="QVariantList")
@@ -912,12 +1281,6 @@ class Backend(QObject):
         self._run("Saving the current arrangement", "capture")
 
     # --- remote displays: their own app ---
-    @Slot()
-    def openRemoteDisplays(self):
-        """Frametop Remote Displays (we're in the dev container already, as it runs)."""
-        if not QProcess.startDetached(sys.executable, [os.path.abspath(REMOTE_DISPLAYS)]):
-            self.message.emit("Couldn't start Frametop Remote Displays", True)
-
     # --- ft-layout on the host ---
     def _run(self, label, *args, argv=None):
         """ft-layout with args on the host (or argv instead), one at a time."""
@@ -944,25 +1307,3 @@ class Backend(QObject):
             self.message.emit(f"{label}: done" + (f" ({last})" if last and not last.startswith("ok") else ""), False)
         else:
             self.message.emit(f"{label} failed: {last or 'exit code ' + str(code)}", True)
-
-
-def main():
-    app = QGuiApplication(sys.argv)
-    app.setApplicationName("ft-display-settings")
-    app.setApplicationDisplayName("Frametop Display Settings")
-    app.setDesktopFileName("ft-display-settings")
-    if not QIcon.themeName():
-        QIcon.setThemeName("breeze")
-    QQuickStyle.setStyle("org.kde.desktop")
-    engine = QQmlApplicationEngine()
-    backend = Backend()
-    engine.rootContext().setContextProperty("backend", backend)
-    engine.rootContext().setContextProperty("startPage", os.environ.get("FT_DISPLAY_PAGE", "screens"))
-    engine.load(QUrl.fromLocalFile(os.path.join(HERE, "main.qml")))
-    if not engine.rootObjects():
-        sys.exit(1)
-    sys.exit(app.exec())
-
-
-if __name__ == "__main__":
-    main()

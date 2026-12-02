@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Offline test of what the input relay does when it starts again: Relay.recover_from_restart
-and the pause's state file, one test each for the restart fixes L1, L5 and L6 (G1)
-and K3, K6 and K7 (G3) in docs/charts/README.md. Then the relay's state objects,
-and its reload, which puts the whole config in place or none of it.
+and the pause's state file, one test each for the restart fixes L1, L5 and L6
+(docs/charts/G1-lifecycle.md) and K3, K6 and K7 (docs/charts/G3-input.md). Then the
+relay's state objects, and its reload, which puts the whole config in place or none of it.
 
 It makes Relay objects with fake virtual devices, a renamed helper and ft-screens, a temporary pause
 state file and the pause's worker and controller reader stubbed, and never runs the loop: no
@@ -18,6 +18,7 @@ import socket
 import sys
 import tempfile
 import time
+os.environ["FT_KWIN_EI"] = "0"  # the relay's wheel sender stays off the live desktop's KWin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 relay_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "input-relay.py")
@@ -286,6 +287,35 @@ lease.configure(True, 0.03, 30.0, 40, paused=False)
 lease.conf.active = True
 check("lease: holding: the pointer came on", (lease.holding_changed(), lease.holding_changed()), (True, False))
 
+# The wake guard (Pointer.motion): 40 counts of motion within a second before a mouse that
+# rested moves anything, unless the helper says the mouse has the pointer ("mousehas 1").
+def moved(p, counts, at):
+    """What the helper got for `counts` of mouse motion to the right at `at`, one count an event."""
+    p.sock.sent.clear()
+    for _ in range(counts):
+        p.motion(relay.REL_X, 1, at)
+    p.flush()
+    return [line for line in p.sock.sent if line.startswith("move")]
+
+
+p = lease.conf
+p.sock = type("Recorder", (), {"sent": [], "sendto": lambda self, data, addr: self.sent.append(data.decode())})()
+p.active, p.last_used = True, 100.0
+check("wake guard: the mouse in use: every count moves", moved(p, 3, 100.5), ["move -0.0900 0.0000"])
+check("wake guard: after a rest, the first counts are held back", moved(p, 39, 103.0), [])
+check("wake guard: ...and the pointer moves from the count that makes the wake counts", moved(p, 3, 103.1), ["move -0.0900 0.0000"])
+p.mouse_has(True, 110.0)
+check("wake guard: the mouse has the pointer: a rest costs nothing, the first count moves",
+      moved(p, 1, 113.0), ["move -0.0300 0.0000"])
+check("wake guard: ...until the helper stops saying so", moved(p, 5, 113.0 + relay.Pointer.MOUSE_HAS_LAPSE + 10), [])
+p.mouse_has(True, 140.0)
+p.mouse_has(False, 141.0)
+check("wake guard: something else took the pointer: guarded again at once", moved(p, 5, 145.0), [])
+p.mouse_has(True, 150.0)
+p.active = False
+check("wake guard: the pointer off (idle, hidden): waking is guarded whatever the helper last said", moved(p, 5, 151.0), [])
+p.active = True
+
 held = relay.HeldKeys()
 held.meta, held.meta_hidden = {relay.KEY_LEFTMETA, relay.KEY_RIGHTMETA}, {relay.KEY_LEFTMETA}
 held.modifiers = {relay.MODIFIERS[relay.KEY_LEFTMETA], relay.MODIFIERS[29]}  # Meta and Left Ctrl
@@ -296,9 +326,12 @@ check("held keys: what no device holds is forgotten",
 
 typing = relay.Typing()
 typing.queue.extend(["a", ("quiet", "b"), ("key", 30, 1), "c", ("key", 30, 0)])
-typing.kb_held = {31: True, 30: False}
-check("typing: Full Keyboard goes: its keys to come are dropped, the ones it held come back to let go",
-      (typing.drop_full_keyboard(), list(typing.queue), typing.kb_held), ([(30, False), (31, True)], ["a", ("quiet", "b"), "c"], {}))
+check("kb_shortcuts' US letters are the relay's US layout's",
+      {code: ch for ch, (code, mods) in relay.US_KEYS.items() if ch.islower() and not mods},
+      sys.modules["kb_shortcuts"].US_LETTERS)  # the relay imported it
+typing.kb_held = {31: (31, True), 30: (16, False)}  # KeyA went as AZERTY's Ctrl+A key (kb_shortcuts.py)
+check("typing: Full Keyboard goes: its keys to come are dropped, the keys it sent come back to let go",
+      (typing.drop_full_keyboard(), list(typing.queue), typing.kb_held), ([(16, False), (31, True)], ["a", ("quiet", "b"), "c"], {}))
 
 # ---------------------------------------------------------------- reload: all or nothing
 r = start(None, {"POINTER": "1", "POINTER_SENSITIVITY": "0.05"},

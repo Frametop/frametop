@@ -34,8 +34,10 @@ class Fixture(unittest.TestCase):
         self.run = self.tmp / 'run'
         self.run.mkdir()
         env = mock.patch.dict(os.environ, {'XDG_RUNTIME_DIR': str(self.run)})
-        env.start()
-        self.addCleanup(env.stop)
+        settle = mock.patch.object(hostinput, 'SETTLE', 0)
+        for patch in (env, settle):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def process(self, pid, *argv):
         d = self.proc / str(pid)
@@ -64,6 +66,15 @@ class HostInputTests(Fixture):
         self.assertEqual(hostinput.input_hosts(self.tmp / 'missing.json'), {})
         self.layout.write_text('{not json')
         self.assertEqual(hostinput.input_hosts(self.layout), {})
+
+    def test_a_host_lending_one_kind_counts(self):
+        layout = json.loads(self.layout.read_text())
+        layout['hosts'] += [{'name': 'kb', 'address': '192.0.2.71', 'input': 'keyboard'},
+                            {'name': 'ms', 'address': '192.0.2.72', 'input': 'mouse'},
+                            {'name': 'odd', 'address': '192.0.2.73', 'input': 'Keyboard'}]
+        self.layout.write_text(json.dumps(layout))
+        self.assertEqual(hostinput.input_hosts(self.layout),
+                         {'192.0.2.61': 'linuxpc', '192.0.2.71': 'kb', '192.0.2.72': 'ms', '192.0.2.73': 'odd'})
 
     def test_refusal_names_the_host_only_while_its_stream_is_live(self):
         self.stream(11, '192.0.2.92')   # input off
@@ -100,6 +111,44 @@ class HostInputTests(Fixture):
         detail = hostinput.state(self.layout, self.proc, detail=True)
         self.assertEqual(detail['logs'], logs)
         self.assertEqual(detail['locks'], [])
+
+    def test_the_flag_stays_until_the_pointer_helper_stops_saying_worn(self):
+        slept = []
+        with mock.patch.object(hostinput, 'SETTLE', 4.0), \
+             mock.patch.object(hostinput.time, 'sleep', lambda s: slept.append((s, hostinput.read_flag() is not None))):
+            bench = mock.Mock(control=mock.Mock(return_value={'ok': True}))
+            for end in (lambda: cli.dispatch(cli.parser().parse_args(['worn', 'off']), bench),
+                        lambda: cli.dispatch(cli.parser().parse_args(['worn', 'physical']), bench),
+                        lambda: hostinput.drop_wearer(lambda: None)):   # a dead guard's, at the next command
+                hostinput.set_flag(False, 1.0)
+                end()
+                self.assertEqual(slept, [(4.0, True)])
+                self.assertIsNone(hostinput.read_flag())
+                slept.clear()
+            hostinput.settle_and_clear_flag()   # nothing was faked
+            hostinput.set_flag(True, 1.0)       # the user allowed it
+            hostinput.settle_and_clear_flag()
+            self.assertEqual(slept, [])
+            self.assertIsNone(hostinput.read_flag())
+
+    def test_a_worn_on_while_the_flag_settles_keeps_its_flag(self):
+        on = cli.parser().parse_args(['worn', 'on'])
+        bench = mock.Mock(control=mock.Mock(return_value={'ok': True}))
+        for live in (True, False):   # the old guard still lives; or died, and worn on starts pid 43's
+            start_guard = mock.Mock(side_effect=lambda socket=None: hostinput.set_flag(False, 2.0, pid=43))
+            hostinput.set_flag(False, 1.0, pid=42)
+
+            def meanwhile(_):   # the other command's whole run, in this one's wait
+                with mock.patch.object(hostinput.time, 'sleep'):
+                    cli.drop_unsafe_worn(bench, on)
+                    cli.dispatch(on, bench)
+            with mock.patch.object(hostinput, 'guard_alive', lambda flag, proc='/proc': live or flag['pid'] == 43), \
+                 mock.patch.object(hostinput, 'start_guard', start_guard), \
+                 mock.patch.object(hostinput, 'state', lambda *a, **k: {'input_streams': []}), \
+                 mock.patch.object(hostinput.time, 'sleep', meanwhile):
+                hostinput.settle_and_clear_flag()
+            self.assertEqual(hostinput.read_flag()['pid'], 42 if live else 43)
+            self.assertEqual(start_guard.called, not live)
 
     def test_flag_round_trip_and_garbled_flag_is_not_an_allow(self):
         self.assertIsNone(hostinput.read_flag())
@@ -323,7 +372,9 @@ class WornGuardTests(Fixture):
         self.alive = True
         for patch in (mock.patch.object(hostinput, 'state', lambda detail=False: real(self.layout, self.proc, detail)),
                       mock.patch.object(hostinput, 'start_guard', start_guard),
-                      mock.patch.object(hostinput, 'guard_alive', lambda flag, proc='/proc': self.alive)):
+                      mock.patch.object(hostinput, 'guard_alive', lambda flag, proc='/proc': self.alive),
+                      # release stops the fake peers: never this machine's
+                      mock.patch.object(cli.peers, 'stop_all', mock.Mock(return_value={'stopped': []}))):
             patch.start()
             self.addCleanup(patch.stop)
 

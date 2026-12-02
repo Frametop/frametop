@@ -8,6 +8,7 @@ events in prompts.jsonl, session.json's bounty and sets a second, and the done m
 import json
 import os
 import random
+import re
 import shutil
 import tempfile
 import time
@@ -42,6 +43,12 @@ def step(p, seed="x"):
     return p
 
 
+# Rounds whose plain steps come before the scene, as their labels come from the steps (DESIGN.md, "Bounties").
+PLAIN_FIRST = ("desk-work", "single-fingers", "finger-play", "hands-together",
+               "thumbs", "off-centre", "moving-background",   # these three: test_requested_rounds.py
+               "feet", "rooms")   # these two: test_feet_rooms_rounds.py
+
+
 class ShippedTest(unittest.TestCase):
     """The board and round scripts that ship with the recorder."""
 
@@ -49,10 +56,17 @@ class ShippedTest(unittest.TestCase):
         board = bounties.load(session.BOARD_PATH)
         self.assertIsNotNone(board, "bounties.json doesn't validate")
         ids = [b["id"] for b in board["bounties"]]
-        self.assertEqual(ids, ["close-up", "near-misses", "three-finger", "fists", "sideways-hands", "desk-work", "pokes",
+        self.assertEqual(ids, ["everyday-taps", "single-fingers", "finger-play", "desk-work", "feet", "thumbs",
+                               "off-centre", "moving-background", "rooms", "daylight-everyday-taps", "near-misses",
+                               "three-finger", "hands-together", "close-up", "fists", "sideways-hands", "pokes",
                                "middle-taps", "index-taps", "hand-gestures", "daylight-taps", "pinches", "card-grabs"])
-        live = [b["id"] for b in board["bounties"] if b["priority"] != "retired"]
-        self.assertEqual(live, ["close-up", "near-misses", "three-finger", "fists", "sideways-hands", "desk-work"])
+        high = [b["id"] for b in board["bounties"] if b["priority"] == "high"]
+        self.assertEqual(high, ["everyday-taps", "single-fingers", "finger-play", "desk-work", "feet"])
+        normal = [b["id"] for b in board["bounties"] if b["priority"] == "normal"]
+        self.assertEqual(normal, ["thumbs", "off-centre", "moving-background", "rooms", "daylight-everyday-taps",
+                                  "near-misses", "three-finger", "hands-together"])
+        scripts = {b["id"]: b["script"] for b in board["bounties"]}
+        self.assertEqual(scripts["daylight-everyday-taps"], "everyday-taps")   # one round, asked for twice
         for b in board["bounties"]:
             self.assertTrue(session.have_bounty_script(b["script"]), b["script"])
 
@@ -62,7 +76,7 @@ class ShippedTest(unittest.TestCase):
         every act's gesture and lit part valid (build_plan raises otherwise)."""
         board = bounties.load(session.BOARD_PATH)
         for b in board["bounties"]:
-            if b["script"] == "desk-work":   # its own shape: test_desk_work
+            if b["script"] in PLAIN_FIRST:   # their own shape, and their own tests
                 continue
             script = session.load_script(session.bounty_script(b["script"]))
             self.assertEqual(script.get("record_hz"), 30, b["id"])
@@ -84,7 +98,8 @@ class ShippedTest(unittest.TestCase):
                         self.assertNotEqual(a["lit"], "none", p["id"])
             want = {"index-taps": "tap", "middle-taps": "middle", "pinches": "pinch", "card-grabs": "card",
                     "pokes": "poke", "hand-gestures": "sweep", "close-up": "poke", "sideways-hands": "pinch",
-                    "near-misses": "nogo", "three-finger": "tri", "fists": "fist"}[b["script"]]
+                    "near-misses": "nogo", "three-finger": "tri", "fists": "fist",
+                    "everyday-taps": "middle"}[b["script"]]
             self.assertIn(want, gestures)
             self.assertIn("nogo", gestures, "%s: no near misses" % b["id"])
 
@@ -109,6 +124,71 @@ class ShippedTest(unittest.TestCase):
             gestures = {a["gesture"] for a in acts["desk-scene/reach-" + side]}
             self.assertLessEqual({"tap", "poke", "nogo", "rest"}, gestures, side)
         self.assertLessEqual(session.plan_seconds(script, plan, worst=True), 5 * 60)
+
+    def test_finger_rounds(self):
+        """The finger rounds (2026-11-17, user: fingers moved one at a time up close read as grouped): hand size,
+        about two minutes of plain steps, most with the palm toward the cameras and near ones among them, then a
+        short scene. single-fingers names every finger on each hand in its pokes; finger-play presses piano keys
+        low in front; hands-together has the arms crossed (the right hand on the left window). Each passes the
+        board's check as a fetched round would, so the dataset can carry it to recorders out there."""
+        def plan_of(name):
+            script = session.load_script(session.bounty_script(name))
+            self.assertEqual(script.get("record_hz"), 30, name)
+            self.assertEqual(session.check_round(name, json.loads(json.dumps(script))), script)
+            plan, skipped = session.build_plan(script, {}, seed=1)
+            self.assertEqual(skipped, [])
+            self.assertEqual([s["kind"] for s in plan], ["prompts", "prompts", "scene"], name)
+            steps = plan[1]["prompts"]
+            for p in steps:   # a step for one hand that switches hands would warn about the hand put down
+                if p["hands"] in ("left", "right"):
+                    self.assertFalse(any("hand" in w["to"] and "face" not in w["to"] for w in p["switch"]), p["id"])
+            for p in plan[2]["prompts"]:
+                cells = {w["id"]: session._cells(w["look"]) for w in p["scene"]["windows"]}
+                for a in p["scene"]["acts"]:
+                    if a["lit"].startswith("button:"):   # a button the window has: the panel lights nothing otherwise
+                        self.assertLess(int(a["lit"].split(":")[1]), cells[a["win"]], (p["id"], a["lit"]))
+            self.assertTrue(100 <= sum(p["seconds"] for p in steps) <= 150, name)
+            palm = [p for p in steps if re.search(r"palms? toward you", p["text"], re.I)]
+            self.assertGreater(len(palm), len(steps) / 2, "%s: mostly palm toward the cameras" % name)
+            self.assertTrue(any(p["distance"] == "near" or p["switch"] and "face" in p["switch"][0]["to"]
+                                for p in steps), "%s: up close" % name)
+            self.assertLessEqual(session.plan_seconds(script, plan, worst=True), 5 * 60, name)
+            return steps, plan[2]["prompts"]
+        fingers = {"index": "2", "middle": "3", "ring": "4", "little": "5"}   # the act's label: which finger
+
+        def finger_of(a):
+            return [f for f in fingers if "your %s finger" % f in a["say"] or " %s finger" % f in a["say"]]
+        steps, scene = plan_of("single-fingers")
+        self.assertLessEqual({"left", "right", "both"}, {p["hands"] for p in steps})
+        for p in scene:
+            pokes = [a for a in p["scene"]["acts"] if a["gesture"] == "poke"]
+            self.assertEqual(sorted(a["label"] for a in pokes), sorted(list(fingers.values()) * 2), p["id"])
+            self.assertTrue(all(finger_of(a) == [f for f, n in fingers.items() if n == a["label"]] for a in pokes))
+        steps, scene = plan_of("finger-play")
+        self.assertTrue(all(w["at"][1] <= -0.2 for p in scene for w in p["scene"]["windows"]), "piano: low")
+        for p in scene:   # one key a finger, the right hand's index on the left; the label and the line name it
+            wins = {w["id"]: w["at"][0] for w in p["scene"]["windows"]}
+            for a in p["scene"]["acts"]:
+                if a["gesture"] == "poke":
+                    hand = a["hand"] or p["hands"]
+                    order = ["index", "middle", "ring", "little"][::1 if hand == "right" else -1]
+                    f = order[int(a["lit"].split(":")[1])]
+                    self.assertEqual(a["label"], ({"left": "L_", "right": "R_"}[hand] if a["hand"] else "") + fingers[f])
+                    self.assertEqual(finger_of(a), [f], (p["id"], a))
+                    if len(wins) > 1:   # the left hand's keys on the left
+                        self.assertEqual(wins[a["win"]] < 0, hand == "left", (p["id"], a))
+            presses = [(a["hand"] or p["hands"], a["label"][-1]) for a in p["scene"]["acts"] if a["gesture"] == "poke"]
+            for hand in {h for h, _ in presses}:   # the ring and little fingers as often as the middle at least
+                n = {d: sum(1 for h, x in presses if h == hand and x == d) for d in "2345"}
+                self.assertGreaterEqual(min(n["4"], n["5"]), max(1, n["3"]), (p["id"], hand, n))
+        both = [a for a in scene[-1]["scene"]["acts"] if a["gesture"] == "poke"]
+        self.assertEqual(sorted(a["label"] for a in both), ["L_2", "L_3", "L_4", "L_5", "R_2", "R_3", "R_4", "R_5"])
+        steps, scene = plan_of("hands-together")
+        self.assertTrue(all(p["hands"] == "both" for p in steps))
+        pokes = [a for a in scene[0]["scene"]["acts"] if a["gesture"] == "poke"]
+        wins = {w["id"]: w["at"][0] for w in scene[0]["scene"]["windows"]}
+        self.assertTrue(all((wins[a["win"]] < 0) == (a["hand"] == "right") for a in pokes), "crossed: R on the left")
+        self.assertEqual({a["label"] for a in pokes}, {"L", "R"})
 
     def test_pokes_and_gestures(self):
         """The rounds made from the 2026-10-15 testing sessions: pokes on windows within reach (low ones
@@ -154,6 +234,60 @@ class ShippedTest(unittest.TestCase):
         gestures, wins = round_of("fists")
         self.assertLessEqual({"fist", "pinch", "card", "touch", "nogo"}, set(gestures))
         self.assertGreater(gestures.count("fist"), len(gestures) / 2)
+
+    def test_everyday_taps(self):
+        """The round of 2026-11-24 (user: train for hands at their normal distance; registering taps and finger
+        shapes matters more than close hands): index and middle taps with every window at pointing distance, none
+        close to the face, in the three postures the steps name (pointing, palm toward you, low by the lap), for
+        each hand; holds and near misses in their own steps; then a thumb touch on every fingertip with no
+        window. It uses only gestures recorders already have, so the dataset can carry it to them."""
+        script = session.load_script(session.bounty_script("everyday-taps"))
+        self.assertEqual(session.check_round("everyday-taps", json.loads(json.dumps(script))), script)
+        drawn, marks = {}, set()
+        for seed in range(8):   # the mixes are drawn: every gesture of a step over a few sessions, not in each one
+            plan, skipped = session.build_plan(script, {}, seed=seed)
+            self.assertEqual(skipped, [])
+            sections = {s["id"]: s for s in plan}
+            for p in sections["everyday-taps"]["prompts"]:
+                self.assertTrue(all(-w["at"][2] >= 0.9 for w in p["scene"]["windows"]), p["id"])
+                acts = [a for a in p["scene"]["acts"] if a["gesture"] != "rest"]
+                drawn.setdefault(p["id"].split("/")[1], []).extend(a["gesture"] for a in acts)
+                if p["hands"] == "both":
+                    marks.update((a["label"], a["hand"]) for a in acts)
+        # ids, hands and words are the same in every session
+        steps = {p["id"].split("/")[1]: p for p in sections["everyday-taps"]["prompts"]}
+        self.assertEqual(list(steps), ["%s-%s" % (k, side) for k in ("ray", "palm-in", "lap", "holds", "stop-short")
+                                       for side in ("right", "left")] + ["both-hands", "free"])
+        for step, gestures in drawn.items():
+            want = {"tap", "middle"}
+            want |= {"hold", "middle-hold"} if step.startswith("holds") else set()
+            want |= {"nogo"} if step.startswith("stop-short") else set()
+            self.assertEqual(set(gestures), want, step)
+            index = gestures.count("tap") + gestures.count("hold")
+            middle = gestures.count("middle") + gestures.count("middle-hold")
+            self.assertGreater(middle, index / 2, "%s: middle taps as a real share" % step)
+        for posture, words in (("ray", "palm away"), ("palm-in", "toward you"), ("lap", "by your lap"),
+                               ("holds", "hold"), ("stop-short", "toward you")):
+            for side, other in (("right", "left"), ("left", "right")):
+                p = steps["%s-%s" % (posture, side)]
+                text = p["text"].lower()
+                self.assertEqual(p["hands"], side)
+                self.assertIn("%s hand" % side, text, p["id"])
+                self.assertNotIn("%s hand" % other, text, p["id"])
+                self.assertIn(words, text, p["id"])
+                if words == "toward you":
+                    self.assertNotIn("palm away", text, p["id"])
+        for k in ("ray-right", "ray-left", "palm-in-right", "palm-in-left"):
+            self.assertIn("40 cm", steps[k]["text"], k)
+        self.assertEqual(marks, {("L", "left"), ("R", "right")})
+        self.assertEqual(steps["free"]["hands"], "any")
+        self.assertEqual([s["to"] for s in steps["free"]["switch"]], ["the other hand"])
+        tips = sections["fingertips"]["prompts"]
+        self.assertEqual([(p["id"], p["pose"], p["distance"]) for p in tips],
+                         [("fingertips/each", "flat", "mid"), ("fingertips/ring-little", "turn-in-out", "mid")])
+        self.assertTrue(all(f in tips[0]["text"] for f in ("index", "middle", "ring", "little")))
+        self.assertTrue(all(f in tips[1]["text"] for f in ("ring", "little")))
+        self.assertLessEqual(session.plan_seconds(script, plan, worst=True), 5 * 60)
 
     def test_shipped_rounds_pass_the_fetched_check(self):
         """Each shipped round would pass check_round if it came from the dataset (the check doesn't

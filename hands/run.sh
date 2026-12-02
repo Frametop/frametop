@@ -15,10 +15,17 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 . "$root/scripts/_env.sh"
 . "$root/scripts/install-lib.sh"
 frame="$root/scripts/frame.sh"
-units="frametop-camd.service frametop-hands.service frametop-handview.service"
+units="frametop-camd.service frametop-hands.service frametop-handview.service frametop-quickaccess.service"
 # ft-handview (the hands drawn with Room View off) is screens/' build (screens/build.sh, which
-# the desktop's install runs); its unit sits there too.
-unit_dir() { [ "$1" = frametop-handview.service ] && echo screens || echo hands; }
+# the desktop's install runs); its unit sits there too. Quick Access without the desktop (the palm
+# menu while the desktop is closed, HANDS_MODE=always) is ft-screens too, run by session/quickaccess.sh.
+unit_dir() {
+  case $1 in
+    frametop-handview.service) echo screens ;;
+    frametop-quickaccess.service) echo session ;;
+    *) echo hands ;;
+  esac
+}
 # pidfd_getfd on XRService (ptrace_scope=1), system-wide tracepoints, and their root-only
 # format files. ft-camd drops them all once it has set up.
 caps=cap_sys_ptrace,cap_perfmon,cap_dac_read_search+ep
@@ -36,7 +43,9 @@ set_caps() {  # only when missing: a rebuild clears them, a reinstall doesn't
     echo "ft-camd has its capabilities"
     return
   fi
-  sudo_run "setcap $caps $bin && getcap $bin"
+  # setcap follows symlinks: a link there would hand the capabilities to whatever it points at.
+  sudo_run "if [ -L $bin ] || [ ! -f $bin ]; then echo 'ft-camd is not a plain file:' $bin >&2; exit 1; fi
+setcap $caps $bin && getcap $bin"
 }
 
 # A left-over binary shouldn't keep its read-any-file powers, but while the Hand Recorder or
@@ -65,7 +74,7 @@ case ${1:-status} in
     for u in $units; do
       install_unit "$root/$(unit_dir $u)/$u"
     done
-    # Started as HANDS_MODE says (off: not at all; Frametop Input Settings, Hands), or by hand
+    # Started as HANDS_MODE says (off: not at all; Frametop Settings, Hands), or by hand
     # with ft-handsctl on|off (linked into ~/.local/bin).
     "$frame" --host "set -e; systemctl --user daemon-reload
 python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") apply

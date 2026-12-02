@@ -11,9 +11,13 @@ which window floats on which spare output and panel, and connects three parts:
   - kscreen-doctor, to turn spare outputs on and off and place them in KWin's layout.
 Commands and ft-screens' events arrive as datagrams on @frametop_float (ft-float is the
 command-line side). Replies go to the sender:
-  float [ID|active|pointer]   dock [ID|active|all]   close ID   list   quit   (ft-float)
+  float [ID|active|pointer|all|keep]   dock [ID|active|all|desktopless]   close ID   list   quit
+            (ft-float; "float all": every window on the screens, for desktopless mode -> "ok" and
+            the panels with no remembered place, see float_all; "float keep" as the mode comes
+            on remembers the windows floating already, and "dock desktopless" docks the others)
   launch APP.desktop [action=ACTION] [screen=N]   run ["argv", ...]
             (start an app, or one of its desktop file's actions, and float its first window;
+            APP may hold spaces, as Steam's games' desktop files do, when it ends in .desktop;
             with screen=N its first window opens docked on screen N instead)
   dashlaunch CMDLINE   (ft-dashroute: an app picked in the SteamVR dashboard's Launch a program
             list, Steam's command line for it: launch it floating -> "ok", or "steamvr REASON"
@@ -45,7 +49,7 @@ id, else its class, so Flatpak and X11 apps match too), within LAUNCH_SECONDS fl
 D-Bus-activated apps open their window from a process that was already running, hence the
 name. Each app's last floating place (its pose relative to the primary screen, so it moves
 with the screens' layout), size in pixels, and scale are kept in PLACES_PATH, by desktop
-file name, whenever one of its windows stops floating.
+file name, whenever one of its windows stops floating or changes its size.
 
 Profiles (docs/profiles.md): "windows" lists every app window with where it is: on a screen
 (its rectangle on that output, maximized or not) or floating (its pose relative to the primary
@@ -82,6 +86,7 @@ from ft_layout import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/conf
 import ft_store  # noqa: E402  (conf/, on the path from ft_layout)
 import ft_apps  # noqa: E402  (Launch as Standalone)
 import ftipc  # noqa: E402  (questions to the datagram sockets; conf/, on the path from ft_layout)
+from ft_desktopapps import DesktopAppInfo  # noqa: E402  (GioUnix's or Gio's; conf/ too)
 
 SERVICE = IFACE = "org.frametop.Float"
 PATH = "/Float"
@@ -95,6 +100,7 @@ SPARE_Y, SPARE_CELL = 4000, 4000
 PULL_OUT = 0.3           # a floated window starts this far in front of its screen (metres), clear of it
 DEFAULT_MPP = 1.6 / 1920  # metres per pixel when ft-screens can't say (no SteamVR)
 PLACES_PATH = os.path.expanduser("~/.config/frametop-float.json")  # each app's last floating place
+KEEP_MS = 1000              # a changed size is kept once it stood this long (keep_soon)
 LAUNCH_SECONDS = 30      # a launched app's window must show up within this
 # Scroll on a floating window's corner tab (user, 2026-10-30): its panel bigger or smaller at the
 # same pixels, 5% a notch, from half to twice its screen's density (metres per pixel).
@@ -171,20 +177,47 @@ def output_rects():
         data = json.loads(kscreen("-j") or "{}")
     except ValueError:
         return {}
+    scales = ft_layout.kwin_scales()  # the screens' (kscreen-doctor shows 1 from KWin 6.6)
     out = {}
     for o in data.get("outputs", []):
-        pos, size, scale = o.get("pos") or {}, o.get("size") or {}, float(o.get("scale", 1)) or 1.0
+        pos, size = o.get("pos") or {}, o.get("size") or {}
+        scale = scales.get(o.get("name")) or float(o.get("scale", 1)) or 1.0
         if o.get("name") and size:
             out[o["name"]] = (pos.get("x", 0), pos.get("y", 0), size.get("width", 0) / scale, size.get("height", 0) / scale)
     return out
 
 
 def output_scales():
+    """Each output's scale in KWin: a screen's from the layout (ft_layout.kwin_scales), so a
+    window floated off a screen at 200% floats at 200%; a spare's as kscreen-doctor shows it."""
     try:
         data = json.loads(kscreen("-j") or "{}")
     except ValueError:
-        return {}
-    return {o["name"]: float(o.get("scale", 1)) for o in data.get("outputs", []) if o.get("name")}
+        data = {}
+    shown = {o["name"]: float(o.get("scale", 1)) for o in data.get("outputs", []) if o.get("name")}
+    return {**shown, **ft_layout.kwin_scales()}
+
+
+def facing_axes(pt, eye):
+    """Right, up and front of a panel at pt facing the eye, upright: FacingPose in screens/posemath.h."""
+    z = [eye[k] - pt[k] for k in range(3)]
+    n = math.sqrt(sum(v * v for v in z)) + 1e-9
+    z = [v / n for v in z]
+    x = [z[2], 0.0, -z[0]]
+    n = math.hypot(x[0], x[2])
+    x = [1.0, 0.0, 0.0] if n < 1e-6 else [x[0] / n, 0.0, x[2] / n]
+    y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
+    return x, y, z
+
+
+def face_eye(axes, c, p, eye):
+    """A screen's axes (right, up, front) as they meet the eye at its centre c, turned to meet it the same
+    way at p: a window floated from near a big screen's edge faces you, as the screen does at its centre,
+    instead of the screen's own way, turned away from you (DEE-336). A tilt the screen has stays."""
+    fc, fp = facing_axes(c, eye), facing_axes(p, eye)
+    # axis j = sum over i of fp_i (fc_i . axis_j): the screen's turn from facing, applied at p
+    return tuple(tuple(sum(fp[i][k] * sum(fc[i][m] * a[m] for m in range(3)) for i in range(3)) for k in range(3))
+                 for a in axes)
 
 
 def load_places():
@@ -235,26 +268,20 @@ def pid_chain(pid):
     return out
 
 
-# Windows a profile doesn't keep: Plasma's own, the Frametop settings apps, the login splash.
+# Windows a profile doesn't keep: Plasma's own, the login splash.
 SKIP_APPS = ("org.kde.plasmashell", "org.kde.krunner", "org.kde.ksplashqml", "org.kde.polkit-kde-authentication-agent-1")
 
 
-# Frametop's settings apps, which a profile keeps like any app (user, 2026-10-28: a profile
-# saved with Display Settings and Remote Displays open kept no windows). Display Settings
-# itself stays out: profiles are saved from it, so every one would open it (user, 2026-10-28).
-# So do Frametop's other windows (recorders, the tour, its own panels). Remote Access needs no
-# entry: its window is org.frametop.RemoteAccess, kept like any app's. Display Settings names
-# these (FRAMETOP_APPS).
-PROFILE_APPS = ("ft-input-settings", "ft-remote-displays")
-
-
+# Frametop Settings stays out of profiles, as Display Settings did: profiles are saved from it, so
+# every one would open it (user, 2026-10-28). So do Frametop's other windows (recorders, the
+# tour, its own panels). The settings apps it replaced, which profiles kept (user, 2026-10-28),
+# are gone: a profile saved with one open leaves it out (open_profile and Frametop Settings' list
+# of a profile's windows, with ft_layout.retired_entry). Their pages are in Frametop Settings.
 def recordable(ev):
     """An app's top-level window, the kind a profile keeps."""
     if not ev.get("normal") or ev.get("popup") or ev.get("transient"):
         return False
     app, cls = ev.get("app", ""), ev.get("cls", "")
-    if app in PROFILE_APPS or cls in PROFILE_APPS:
-        return True
     return app not in SKIP_APPS and not any(n.startswith(("ft-", "frametop", "ksplash")) for n in (app, cls))
 
 
@@ -331,14 +358,14 @@ def _desktop_name(app, cls):
     file whose name, or its last dotted part, is that name; the program a desktop file runs
     (Flatpak's --command=, else the Exec's own), by its name."""
     try:
-        if app and Gio.DesktopAppInfo.new(app + ".desktop"):
+        if app and DesktopAppInfo.new(app + ".desktop"):
             return app
     except TypeError:  # PyGObject raises for the NULL a missing desktop file returns
         pass
     names = {n.lower() for n in (app, cls) if n}
     if not names:
         return ""
-    infos = [i for i in Gio.AppInfo.get_all() if isinstance(i, Gio.DesktopAppInfo) and i.get_id()]
+    infos = [i for i in Gio.AppInfo.get_all() if isinstance(i, DesktopAppInfo) and i.get_id()]
     for info in infos:
         wm = info.get_startup_wm_class()
         if wm and wm.lower() in names:
@@ -391,6 +418,7 @@ class Float:
         self.resizing = False     # KWin's resize by the window's edge is going on (see follow)
         self.subs = {}            # popup or dialog id -> number on the panel
         self.steps = 0            # Meta+scroll notches not applied yet (scale_soon)
+        self.keeping = 0          # GLib's timer of keep_soon (0: none)
         self.app = ""             # its desktop file name (for its remembered place)
 
 
@@ -417,12 +445,24 @@ def carry_on_float():
         return False
     return isinstance(rules, dict) and rules.get("carry_on_float") is True
 
+def launch_words(text):
+    """A launch request's app and its options: (APP, [WORD, ...]). Steam names a game's desktop file
+    after the game ("Slay the Spire 2.desktop"), so the app runs to the first ".desktop" a space or
+    the end follows; without one, it's the first word."""
+    m = re.match(r"(.+?\.desktop)(?=\s|$)(.*)", text.strip(), re.S)
+    if m:
+        return m.group(1), m.group(2).split()
+    words = text.split()
+    return words[0], words[1:]
+
+
 class Daemon:
     def __init__(self, args):
         self.screens_n = args.screens
         self.margin = args.margin
         self.slots = [Slot(k, args.screens) for k in range(args.slots)]
         self.floats = {}         # window id -> Float
+        self.kept = set()        # desktopless mode: windows that floated before it came on ("float keep")
         self.scaling = False     # scale_soon's idle call is due
         self.windows = {}        # window id -> last info from the script
         self.gone = set()        # ids of windows that closed (KWin's ids aren't reused)
@@ -547,7 +587,7 @@ class Daemon:
             # shows; user, 2026-11-01: "auto-engage carry mode when a window transitions from desktop to
             # floating"). Not one torn off its screen: ft-screens carries that on already ("torn").
             torn = bool(self.tear and self.tear[0] == ev.get("id"))
-            floated = self.float_window(ev)
+            floated = self.float_window(ev, asked=True)
             if floated and not torn and carry_on_float():
                 self.screens.ask(f"carry take {floated.slot.index}", quiet=True)
         elif kind == "dock-request":
@@ -709,11 +749,15 @@ class Daemon:
         log(f"{f.id[:9]} density {f.mpp * 1000:.4f} -> {mpp * 1000:.4f} mm a pixel")
         f.mpp = mpp
         self.set_panel(f, f.crop, f.title)
+        self.keep_soon(f)
 
-    def float_window(self, ev, place=None, mpp=None, scale=None):
+    def float_window(self, ev, place=None, mpp=None, scale=None, asked=False):
         """Float a window: its panel in front of where it was on its screen, or at place (centre
         and axes in the world), at the density of its screen, or mpp, and at its screen's scale,
-        or scale (then ev's frame is the window's size at that scale). Returns its Float."""
+        or scale (then ev's frame is the window's size at that scale). Returns its Float.
+        asked: the user floated it off the desktop just now (the float key, its title bar's
+        button, Float in VR, a tear-off), so its panel stays in the room: ft-screens doesn't put
+        it on the dashboard tiles ("floatapp ... asked"), as it does a window that opens floating."""
         wid = ev["id"]
         if wid in self.floats:
             return self.floats[wid]
@@ -743,12 +787,15 @@ class Daemon:
         # then the window.
         slot.want = None
         self.set_size(slot, (w + 2 * m, h + 2 * m), whole(slot.kscale, s))
-        self.screens.ask(f"scale {slot.index} {s:g}")  # for pointer positions (KWin's units)
         self.set_panel(f, (m, m, w, h), title=round((ev["client"]["y"] - fr["y"]) * s))
         if place:
             self.pose(f, *place)
         else:
             self.place_panel(f, ev)
+        if f.app:
+            # whose window it is: on the dashboard again if that app's last one was (ft-screens' tiles)
+            self.screens.ask(f"floatapp {slot.index} {re.sub(r'[^A-Za-z0-9._-]', '_', f.app)}" + (" asked" if asked else ""),
+                             quiet=True)
         if tear:
             # torn off: ft-screens carries it on with the laser that held it, by where it held it (pixels in it)
             k, out = scales.get(ev["output"], 1.0) or 1.0, ev.get("outputRect") or {"x": 0, "y": 0}
@@ -756,6 +803,7 @@ class Daemon:
             self.screens.ask(f"torn {slot.index} {gx} {gy}", quiet=True)
         kscreen(f"output.{slot.output}.enable", f"output.{slot.output}.scale.{s:g}",
                 f"output.{slot.output}.position.{slot.pos[0]},{slot.pos[1]}")
+        self.screens.ask(f"scale {slot.index} {s:g}")
         self.rescaled(slot, s)
         self.command(cmd="place", id=wid, output=slot.output, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
                      w=fr["w"], h=fr["h"], onAllDesktops=True)
@@ -771,7 +819,8 @@ class Daemon:
         self.screens.ask(f"float {f.slot.index} {f.mpp:.7f} {x} {y} {w} {h} {title}")
 
     def place_panel(self, f, ev):
-        """Put the panel where the window was on its screen, a little in front of it."""
+        """Put the panel where the window was on its screen, a little in front of it, facing you as the
+        screen does (face_eye)."""
         m = re.match(r"WL-(\d+)$", ev["output"])
         reply = self.screens.ask(f"get {int(m.group(1)) + 1}", quiet=True) if m else ""
         if not reply.startswith("ok"):
@@ -783,6 +832,9 @@ class Daemon:
         dx = ((fr["x"] - out["x"]) + fr["w"] / 2 - out["w"] / 2) * s * f.mpp
         dy = ((fr["y"] - out["y"]) + fr["h"] / 2 - out["h"] / 2) * s * f.mpp
         p = [c[k] + xa[k] * dx - ya[k] * dy + za[k] * PULL_OUT for k in range(3)]
+        head = self.screens.ask("head", quiet=True).split()
+        if len(head) >= 4 and head[0] == "ok":
+            xa, ya, za = face_eye((xa, ya, za), c, p, [float(v) for v in head[1:4]])
         self.pose(f, p, xa, ya, za)
 
     def follow(self, f, ev):
@@ -802,6 +854,8 @@ class Daemon:
         if not full and not (f.normal and abs(f.normal[0] - w) <= math.ceil(s) and abs(f.normal[1] - h) <= math.ceil(s)):
             # (Within a logical pixel it's the same size: a size asked for in pixels comes out
             # rounded to whole logical pixels. Keeping it stops scale changes from creeping.)
+            if f.normal:
+                self.keep_soon(f)
             f.normal = (w, h)
         m = 0 if full else self.margin
         if f.resizing:
@@ -868,6 +922,7 @@ class Daemon:
         self.screens.ask(f"scale {slot.index} {s:g}")
         self.rescaled(slot, s)
         self.command(cmd="geometry", id=f.id, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s, w=w / s, h=h / s)
+        self.keep_soon(f)
 
     def rescaled(self, slot, s):
         """KWin has the spare at scale s now: ask for its size again in the new scale's terms,
@@ -918,8 +973,21 @@ class Daemon:
         log(f"{f.id[:9]} carried onto screen {screen + 1}")
         self.dock(f, frame={"x": round(fx), "y": round(fy), "w": round(w), "h": round(h)}, output=name)
 
+    def keep_soon(self, f):
+        """Its size, density or scale changed: kept once it stops changing, not only when its panel goes
+        (a desktop that stops with it floating would bring the old size back)."""
+        if f.keeping:
+            GLib.source_remove(f.keeping)
+
+        def keep():
+            f.keeping = 0
+            if self.floats.get(f.id) is f:
+                self.remember(f)
+            return False
+        f.keeping = GLib.timeout_add(KEEP_MS, keep)
+
     def remember(self, f):
-        """Keep where an app's window floated (before its panel goes)."""
+        """Keep where an app's window floats (and before its panel goes)."""
         if not f.app or not f.frame:
             return
         g, ref = self.panel_get(f.slot.index), self.reference()
@@ -987,7 +1055,7 @@ class Daemon:
         if app:
             app = app.removesuffix(".desktop")
             try:
-                info = Gio.DesktopAppInfo.new(app + ".desktop")
+                info = DesktopAppInfo.new(app + ".desktop")
             except TypeError:  # PyGObject raises for the NULL a missing desktop file returns
                 info = None
             if info is None:
@@ -1097,7 +1165,25 @@ class Daemon:
         if known and known.get("pixels"):
             scale = known.get("scale") or output_scales().get(ev["output"], 1.0)
             ev = dict(ev, frame=dict(ev["frame"], w=known["pixels"][0] / scale, h=known["pixels"][1] / scale))
-        self.float_window(dict(ev, app=app), place=place, mpp=mpp, scale=scale)
+        return self.float_window(dict(ev, app=app), place=place, mpp=mpp, scale=scale)
+
+    def float_all(self):
+        """Desktopless mode (docs/desktopless.md): every app window on the screens floats, where its
+        app last floated, or in front of you. "ok" and the panels (screen numbers) that had no place
+        of their own, for ft-layout to fan out with the PCs' windows."""
+        new = []
+        for wid, ev in list(self.windows.items()):
+            m = re.match(r"WL-(\d+)$", ev.get("output", ""))
+            if wid in self.floats or not m or int(m.group(1)) >= self.screens_n or not listable(ev):
+                continue
+            app = desktop_name(ev.get("app", ""), ev.get("cls", "")) or ev.get("app", "")
+            known = len((self.places.get(app) or {}).get("rel", [])) == 12
+            f = self.float_launched(ev, None)
+            if f is None:
+                break  # every spare is in use (float_window said so)
+            if not known:
+                new.append(f.slot.index)
+        return "ok " + " ".join(map(str, new))
 
     # ------------------------------------------------------------ profiles (docs/profiles.md)
 
@@ -1187,7 +1273,7 @@ class Daemon:
         groups = {}
         for e in profile.get("windows", []):
             key = e.get("app") or json.dumps(e.get("cmd") or [])
-            if key != "[]":
+            if key != "[]" and not ft_layout.retired_entry(e):
                 groups.setdefault(key, []).append(e)
         claimed = set()
         keys = {wid: self.window_key(ev) for wid, ev in self.windows.items() if recordable(ev)}
@@ -1318,13 +1404,14 @@ class Daemon:
             return "error empty"
         cmd, rest = words[0], words[1:]
         if cmd == "launch" and rest:
-            opts = dict(w.split("=", 1) for w in rest[1:] if "=" in w)
-            if len(opts) != len(rest) - 1 or set(opts) - {"action", "screen"}:
+            app, rest = launch_words(text.split(None, 1)[1])
+            opts = dict(w.split("=", 1) for w in rest if "=" in w)
+            if len(opts) != len(rest) or set(opts) - {"action", "screen"}:
                 return "error launch APP.desktop [action=ACTION] [screen=N]"
             screen = opts.get("screen")
             if screen is not None and not (screen.isdigit() and 1 <= int(screen) <= self.screens_n):
                 return f"error no screen {screen}"
-            return self.launch(app=rest[0], action=opts.get("action"),
+            return self.launch(app=app, action=opts.get("action"),
                                dock=f"WL-{int(screen) - 1}" if screen else None)[0]
         if cmd == "run" and rest:
             try:
@@ -1353,12 +1440,23 @@ class Daemon:
         if cmd in ("float", "dock") and (not rest or rest[0] == "active"):
             self.command(cmd="request-active")
             return "ok"
+        if cmd == "float" and rest == ["all"]:
+            return self.float_all()
         if cmd == "float" and rest == ["pointer"]:
             self.command(cmd="request-pointer")
             return "ok"
         if cmd == "dock" and rest == ["all"]:
             for f in list(self.floats.values()):
                 self.dock(f)
+            return "ok"
+        if cmd == "float" and rest == ["keep"]:
+            self.kept = set(self.floats)  # desktopless mode coming on: these floated already
+            return "ok"
+        if cmd == "dock" and rest == ["desktopless"]:
+            for wid, f in list(self.floats.items()):
+                if wid not in self.kept:
+                    self.dock(f)
+            self.kept = set()
             return "ok"
         if cmd == "front" and len(rest) == 1 and rest[0].isdigit():
             f = self.by_panel(int(rest[0]))

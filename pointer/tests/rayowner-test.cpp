@@ -33,13 +33,13 @@ constexpr double kFrame = 1 / 30.0;
 struct World {
     Owner o;
     double t = 0;
-    bool shown[2] = {false, false}, may[2] = {true, true};
+    bool shown[2] = {false, false}, may[2] = {true, true}, take = true;
     std::string why[2] = {"palm", "palm"};
     std::vector<Change> changes;
     std::vector<std::string> log;
     explicit World(Params p = {}) : o(p) {}
     void Step() {
-        o.Update(t, shown, may, why);
+        o.Update(t, shown, may, why, take);
         for (const Change &c : o.changes) changes.push_back(c);
         for (const std::string &l : o.log) log.push_back(l);
         o.changes.clear(), o.log.clear();
@@ -53,6 +53,97 @@ struct World {
         }
     }
 };
+
+// Last used wins: with takeOnShow off, a resting hand's ray takes nothing; a pinch still does.
+void TestRestingHandTakesNothing() {
+    World w;
+    w.take = false;
+    w.shown[0] = true;  // the left hand by the keyboard, passing the raised test
+    w.Run(2);
+    CHECK(w.o.Side() == -1 && w.changes.empty(), "no owner: a ray showing takes nothing (%d)", w.o.Side());
+    CHECK(w.o.Pinched(0, true) == Owner::Pinch::Take && w.o.Side() == 0, "a pinch takes it");
+    w.Step();
+    w.changes.clear();
+    // the owner rests: the other hand, up all along or raised meanwhile, doesn't take it
+    w.shown[1] = true;
+    w.Run(0.2);
+    w.shown[0] = false;
+    w.Run(0.1);
+    w.shown[1] = false;
+    w.Step();
+    w.shown[1] = true;  // raised while the owner's is down
+    w.Run(1.0);
+    CHECK(w.o.Side() == -1, "the owner goes after the grace, to nobody: %d", w.o.Side());
+    CHECK(w.changes.size() == 1 && w.changes[0].to == -1 && w.changes[0].why.find("up:") == std::string::npos,
+          "one change, to none: %zu %s", w.changes.size(), w.changes.empty() ? "" : w.changes[0].why.c_str());
+    // with it on, as before: the raised other hand takes it
+    World on;
+    on.shown[0] = true;
+    on.Step();
+    on.shown[0] = false;
+    on.Step();
+    on.shown[1] = true;
+    on.Run(0.1);
+    CHECK(on.o.Side() == 1, "takeOnShow on: raised while down takes it: %d", on.o.Side());
+}
+
+// Per side: the hand that pinched last takes the laser back by raising, also while the pointer is up
+// (a gaze); the other hand, resting, still takes nothing.
+void TestPinchedHandTakesBack() {
+    Owner o;
+    double t = 0;
+    bool shown[2] = {false, false};
+    const bool may[2] = {true, true}, take[2] = {true, false};   // the left pinched last
+    const std::string why[2] = {"palm", "palm"};
+    auto run = [&](double secs) {
+        for (const double end = t + secs - 1e-9; t < end; t += kDt) o.Update(t, shown, may, why, take);
+    };
+    shown[1] = true;  // the right by the mouse, passing the raised test
+    run(1.0);
+    CHECK(o.Side() == -1, "the right hand showing takes nothing: %d", o.Side());
+    shown[0] = true;
+    run(0.1);
+    CHECK(o.Side() == 0, "the left (pinched last) raised takes it: %d", o.Side());
+    shown[0] = false;
+    run(1.0);
+    CHECK(o.Side() == -1, "the left down past the grace: to nobody, not the right: %d", o.Side());
+    shown[0] = true;
+    run(0.1);
+    CHECK(o.Side() == 0, "the left raised again takes it back: %d", o.Side());
+}
+
+// The pointer falling asleep (or a poke letting it go) after the left's ray pinch: the right, resting
+// with its ray up all along, takes nothing; the left raised takes it (council, 2026-11-21).
+void TestSleepGivesTheOtherHandNothing() {
+    CHECK(rayown::MayTake(0, false, true, -1) == false && rayown::MayTake(0, false, false, -1),
+          "no pinch yet: raising takes it only while asleep");
+    CHECK(!rayown::MayTake(0, true, false, 0), "the mouse used last: no raise takes it");
+    Owner o;
+    double t = 0;
+    bool shown[2] = {false, true}, awake = true;  // the right by the mouse, passing the raised test
+    const bool may[2] = {true, true};
+    const std::string why[2] = {"palm", "palm"};
+    const int pinchedLast = 0;
+    auto run = [&](double secs) {
+        for (const double end = t + secs - 1e-9; t < end; t += kDt) {
+            const bool take[2] = {rayown::MayTake(0, false, awake, pinchedLast),
+                                  rayown::MayTake(1, false, awake, pinchedLast)};
+            o.Update(t, shown, may, why, take);
+        }
+    };
+    shown[0] = true;
+    run(0.1);
+    CHECK(o.Side() == 0, "the left (pinched last) raised takes it: %d", o.Side());
+    shown[0] = false;
+    run(1.0);
+    CHECK(o.Side() == -1, "the left down past the grace: to nobody: %d", o.Side());
+    awake = false;  // the helper's releasePointer: "hand ray gone", or a hand touching a panel
+    run(1.0);
+    CHECK(o.Side() == -1, "asleep: the right's ray, up all along, takes nothing: %d", o.Side());
+    shown[0] = true;
+    run(0.1);
+    CHECK(o.Side() == 0, "the left raised takes it back: %d", o.Side());
+}
 
 void TestFirstRaised() {
     World w;
@@ -365,6 +456,9 @@ void TestShowForPinch() {
 }  // namespace
 
 int main() {
+    TestRestingHandTakesNothing();
+    TestPinchedHandTakesBack();
+    TestSleepGivesTheOtherHandNothing();
     TestFirstRaised();
     TestBriefDropKeepsTheOwner();
     TestGraceRunsOut();

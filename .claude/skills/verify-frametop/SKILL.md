@@ -14,7 +14,7 @@ All commands below run from the repo root, on the Frame. `V` is
 `.claude/skills/verify-frametop/scripts/verify-frametop`, `T` is `testbench/frame-testbench`
 (every `T` command prints one JSON object; the MCP server `frame-testbench` exposes the same
 operations as tools), and `G` is `~/.local/share/frametop/releases/current/gaze/ft-gazectl`
-(gaze mode on or off, as the Input Settings' Gaze page does).
+(gaze mode on or off, as the Frametop Settings' Gaze page does).
 
 ## Hard rules
 
@@ -31,7 +31,7 @@ operations as tools), and `G` is `~/.local/share/frametop/releases/current/gaze/
 - Never take a streamed host's keyboard and mouse. ft-stream leases a host's input while the
   headset is worn (docs/host-input.md), and a faked wearer counts: on 2026-10-30 a run took
   Daenon's laptop mid-sentence. `V launch` refuses while a remote display streams from a host with
-  `"input": true` (doctor's "no host-input streams"; `T host-input` lists them), and so does
+  an `"input"` (true, "keyboard" or "mouse"; doctor's "no host-input streams"; `T host-input` lists them), and so does
   `T worn on`. Otherwise `T worn on` starts a guard (user unit `frametop-fake-worn-guard`) that
   holds every such host's input lock while the wearer is faked, so a stream that starts later
   can't lease either; every `T` command releases a faked wearer whose guard has gone, and
@@ -44,9 +44,15 @@ operations as tools), and `G` is `~/.local/share/frametop/releases/current/gaze/
   can change the host's displays and plays its sound here. `V stream HOST` is the only way a run
   streams, and its viewer holds the host's input lock for the whole stream, so that stream can't
   lease the host's keyboard and mouse; `--allow-host-input` drops that, under the rule above.
+  A test host the live desktop must not stream (a second Vibepollo on its own ports, say) goes
+  in a scratch layout of its own: `V stream NAME --layout FILE`, with the instance's `"port"` on
+  each display (as a windows instance's panels have it), the host's flags (`mic`, `clipboard`,
+  `input`) as the test wants them (ft-stream reads them from FILE then), and a client paired for
+  the test (`ft-stream pair ADDRESS:PORT --id NAME` in the box, with that instance's
+  `ADDRESS-PORT.token`). Never `ft-layout remote add` it: that starts it on the live desktop.
 - Every run ends with `V cleanup RUN` (the folder `V launch` printed), even after a failure: it
   turns the displays back on, runs `T release` (worn, pose, HMD buttons, controllers, fake eyes
-  and hands) and `T compositor auto`, puts gaze mode back as the run found it, and frees the
+  and hands, fake peers) and `T compositor auto`, puts gaze mode back as the run found it, and frees the
   run.
 - Don't restart SteamVR, gamescope, KWin or the Frametop desktop to make a check pass without
   telling the user. Restarting SteamVR with the testbench goes only through
@@ -141,6 +147,21 @@ inputs:
 Details: `testbench/README.md`, `testbench/docs/controller-inputs.md`,
 `testbench/docs/fake-trackers.md`, `testbench/docs/desktop.md`.
 
+## Smoke
+
+`scripts/smoke` runs the recipes a readback can prove as one scripted run, in a few minutes:
+display power off and on, two gaze looks and a lost eye, meta+space opening frunner and esc
+closing it, the dashboard opening and closing from a controller's system button, and a posed
+hand (when hand tracking runs). Run it after every `scripts/fast-install`, before driving the
+changed feature by hand: it catches a change that broke something next to it. It launches its
+own run (`smoke`), guards every step, and always cleans up; exit 0 all passed, 1 a step
+failed, 2 the run couldn't start or the guard stopped it. `--only gaze,keys` runs some,
+`--allow-host-input` passes that allowance to its launch and its `T worn on` (the hard rule above:
+only once the user allowed it in this session),
+`--capture` adds a capture to each snapshot (read them before calling one proof). It proves
+readbacks, not looks: a visual change still needs its own capture, and what only a person can
+judge still goes in HEADSET-TESTS.md. A recipe that gains a readback check belongs in it too.
+
 ## Evidence
 
 `V snapshot LABEL [--capture]` writes `RUN/LABEL/readbacks.json`: `T status` (overrides and the
@@ -197,7 +218,8 @@ A diff touching these gets the extra reviewer (Codex) in the review panel:
 ## Helpers
 
 - `scripts/verify-frametop`: `doctor`, `launch [NAME] [--allow-host-input]`, `guard`, `snapshot LABEL [--capture]`,
-  `stream HOST [--display CLIENT] [--seconds N] [--allow-host-input] [--mic-bursts]`, `cleanup [RUN] [--force]`,
+  `stream HOST [--display CLIENT] [--seconds N] [--layout FILE] [--allow-host-input] [--mic-bursts]`,
+  `cleanup [RUN] [--force]`,
   `ask NAME MESSAGE [--listen S]`. `--help` prints the usage. Python 3 standard library only;
   runs on the SteamOS host.
 - `scripts/fake-viewer`: ft-screens' side of one remote display, headless. `V stream` runs it in

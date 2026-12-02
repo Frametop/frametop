@@ -39,7 +39,7 @@ Toggled by:
     Toggled back on during a game, Frametop stays on until that game ends. A pause that starts
     outside a game lasts until it's toggled off.
 
-Settings in ~/.config/frametop-input.json (Frametop Input Settings, Game optimization page): "pause_auto"
+Settings in ~/.config/frametop-input.json (Frametop Settings, Game optimization page): "pause_auto"
 (bool), "pause_gesture" ({"buttons": one or two controller buttons, "presses": 1 or 2}, or null
 for none; one button always takes two presses), "pause_desktop" ("hide" or "close"), and
 "pause_sound" (a sound on pause and resume; bool). The state outlives a relay restart in
@@ -245,7 +245,9 @@ class TouchTracker:
 
 # Gamepad mode's pad (vrpad.py) from the raw components: each side's buttons as XInput's bits (the
 # Frame controllers are a split pad: View, the d-pad, a bumper, trigger and stick on the left; Menu,
-# A, B, X, Y, a bumper, trigger and stick on the right; the grips are SteamVR's way out).
+# A, B, X, Y, a bumper, trigger and stick on the right). The grips are no pad buttons: both squeezed
+# for GRIPS_HOLD is the way out of gamepad mode (GripsHeld; SteamVR 2.19's own Gamepad mode has no
+# grip switch, headset 2026-11-27).
 PAD_BUTTONS = {
     "left": {"/input/view/click": 0x0020, "/input/dpad_up/click": 0x0001, "/input/dpad_down/click": 0x0002,
              "/input/dpad_left/click": 0x0004, "/input/dpad_right/click": 0x0008,
@@ -255,6 +257,9 @@ PAD_BUTTONS = {
               "/input/thumbstick/click": 0x0080},
 }
 PAD_REPEAT = 0.25  # the pad's state again this often while nothing changes (vrpad.STALE)
+PAD_SETTLE = 0.2  # a gamepad mode's first state goes out this long after its controllers were asked for
+GRIP_SQUEEZED = 0.9  # a grip's value from here counts as its click
+GRIPS_HOLD = 0.3  # both grips squeezed this long leave gamepad mode (not a clench in passing)
 
 
 def _number(v):
@@ -293,14 +298,46 @@ class PadReader:
                 stick[side] = xy
         return (buttons, pull["left"], pull["right"], *stick["left"], *stick["right"])
 
+    def grips(self, sides):
+        """Both hands' grips are squeezed (a side with two devices: either's)."""
+        squeezed = {sides.get(path) for path, comps in self.devices.items()
+                    if comps.get("/input/grip/click") or _number(comps.get("/input/grip/value")) >= GRIP_SQUEEZED}
+        return {"left", "right"} <= squeezed
+
+
+class GripsHeld:
+    """Both grips held for GRIPS_HOLD: feed(both, now) is True once for each such squeeze."""
+
+    def __init__(self):
+        self.since = None  # both squeezed since then
+        self.said = False
+
+    def feed(self, both, now):
+        if not both:
+            self.since, self.said = None, False
+            return False
+        if self.since is None:
+            self.since = now
+        if self.said or now - self.since < GRIPS_HOLD:
+            return False
+        self.said = True
+        return True
+
 
 class ControllerWatch(threading.Thread):
     """Follows the Frame controllers on vrserver's web socket for the pause gesture, and sends
     the relay "pause toggle gesture" when it's made. With the touch feed on (hand interaction,
     POINTER_HANDS=1), it also sends the pointer helper who holds a controller (TouchTracker).
     In gamepad mode (set_pad) it sends the relay the pad's state ("vrpad B LT RT LX LY RX RY",
-    PadReader) on each change and every PAD_REPEAT. Reconnects every 5 seconds while SteamVR is
-    away. With no gesture set, no touch feed and no gamepad mode, it doesn't connect."""
+    PadReader) on each change and every PAD_REPEAT, and "vrgrips" once both grips have been
+    squeezed for GRIPS_HOLD (the way out). Each gamepad mode reads the pad from nothing: it looks
+    the controllers up as it starts and asks for each, which answers with its whole state, and
+    sends its first "vrpad" PAD_SETTLE after that, with the answers in it. (One that follows
+    another so closely that the reader never saw the mode off keeps the pad it was reading.)
+    vrserver now and then stops answering for a controller (vrws.Hearing), so one that is
+    connected and says nothing is asked for again at each lookup, and in gamepad mode each second.
+    Reconnects every 5 seconds while SteamVR is away. With no gesture set, no touch feed and no
+    gamepad mode, it doesn't connect."""
 
     def __init__(self, log):
         super().__init__(name="pause-gesture", daemon=True)
@@ -309,6 +346,7 @@ class ControllerWatch(threading.Thread):
         self.gesture = None
         self.touch_feed = False
         self.pad = False
+        self.pad_starts = 0  # the gamepad modes so far: one that ends and starts within a turn of the session is a new one too
         self.tracker = TouchTracker()
         self.resend = False  # the helper (re)started: send it the touch state again
         self.changed = threading.Event()
@@ -326,6 +364,8 @@ class ControllerWatch(threading.Thread):
 
     def set_pad(self, on):
         if on != self.pad:
+            if on:
+                self.pad_starts += 1  # (before pad: the session never sees a mode without its start)
             self.pad = on
             self.changed.set()
 
@@ -388,11 +428,19 @@ class ControllerWatch(threading.Thread):
             self.tracker = TouchTracker()
             touch_was = False
             alone = None  # the one-controller gesture in use (one_controller), or None
-            reader, pad_sent, pad_at = PadReader(), None, 0.0
+            reader, pad_sent, pad_at, pad_from = PadReader(), None, 0.0, 0.0
+            grips = GripsHeld()
+            hearing, pad_seen, pad_was = vrws.Hearing(time.monotonic()), None, False
+
+            def ask(paths, at):
+                # (again, too: a request is harmless to repeat, and one can stop being answered)
+                for path in paths:
+                    ws.subscribe(path)
+                    hearing.ask(path, at)
             while True:
                 g = self.current()
                 touch = self.touch_feed
-                pad = self.pad
+                pad, pad_starts = self.pad, self.pad_starts
                 if g is None and not touch and not pad:
                     return
                 if touch and (not touch_was or self.resend):
@@ -405,18 +453,43 @@ class ControllerWatch(threading.Thread):
                 if lookup_at is not None and now >= lookup_at:
                     self.lookup_at = None
                     next_poll = now
+                # A new mode, by count: one that ended and started again while this loop waited
+                # for a message or a lookup is one too, though the reader never saw the mode off.
+                again = pad and pad_starts != pad_seen
+                starting, pad_was = again and not pad_was, pad
+                if again:
+                    # A squeeze in the last mode says nothing in this one, and the relay keeps
+                    # from the game what is down in the first state it gets: that one goes at once.
+                    pad_seen, pad_sent, grips = pad_starts, None, GripsHeld()
+                if starting:
+                    # vrserver tells changes only, and nothing is read with the mode off: a grip
+                    # let go after the squeeze that left the last mode would still be down here,
+                    # and leave this one, and a stick let go then would still be pushed. So the
+                    # pad starts from nothing, and each controller is asked for below: its answer
+                    # is its whole state. (A mode the reader never saw off was read all along: its
+                    # pad stays, where one from nothing would wait on answers it already has, and
+                    # a late answer would make a press of a button that is held: council,
+                    # 2026-11-27.)
+                    reader = PadReader()
+                if starting or (pad and now - last_poll >= LOOKUP_GAP and hearing.quiet(sides, now)):
+                    # Gamepad mode starts, or a controller says nothing in it: half a pad is none,
+                    # and the grips are the way out. Who is there, and connected, now?
+                    next_poll = now
                 if now >= next_poll:
                     # A controller connects later, or changes its root path when the 3D mouse's
                     # virtual controller takes or gives back its hand role. Each lookup is an HTTP
                     # request to vrserver, so it's at connect, every LOOKUP_EVERY, when a message
                     # comes from a device not on the list, and when the relay says (recheck).
                     next_poll, last_poll = now + LOOKUP_EVERY, now
-                    found = vrws.controllers()
+                    states = vrws.controller_states()
+                    found = {path: side for path, (side, _) in states.items()}
+                    hearing.looked_up({path for path, (_, connected) in states.items() if connected}, now)
                     if found != sides:
                         for path in sides.keys() - found.keys():
                             ws.subscribe(path, on=False)
-                        for path in found.keys() - sides.keys():
-                            ws.subscribe(path)
+                        # Every one that's left, not only the new: vrserver's cancel ends a
+                        # device's subscription under its other path too (vrws.Hearing).
+                        ask(found, now)
                         sides = found
                         reader.keep(sides)
                         if g is not None:
@@ -424,11 +497,25 @@ class ControllerWatch(threading.Thread):
                         msgs = self.tracker.set_sides(sides)
                         if touch:
                             self.to_helper(msgs)
+                    elif starting:
+                        ask(sides, now)  # every one: the pad's state as it is now
+                    else:
+                        ask(hearing.quiet(hearing.on.keys() & sides.keys(), now), now)  # connected, and silent
+                    if starting:
+                        # The answers come after what vrserver had already sent, and the relay
+                        # keeps from the game the buttons that are down in a mode's first state
+                        # (vrpad.GamepadMode: they wait for their release). A first state sent
+                        # before the answers has none down, and a button held as the mode starts
+                        # is then a press in the game (council, 2026-11-27). So the first one
+                        # waits for them.
+                        pad_from = time.monotonic()
                     if not self.connected:
                         self.connected = True
                         self.log(f"controller reader: following "
                                  f"{' and '.join(sorted(sides.values())) or 'no'} "
                                  f"controller{'s' if len(sides) != 1 else ''} on SteamVR's web socket")
+                if pad:
+                    ask(hearing.quiet(sides, now), now)  # (whatever the lookup says of it: each QUIET)
                 single = None if g is None else one_controller(g.buttons, set(sides.values()))
                 if single is None:
                     if alone is not None and g is not None:
@@ -440,10 +527,15 @@ class ControllerWatch(threading.Thread):
                 use = alone or g
                 wanted = {} if use is None else \
                     {b: (b.split("/", 1)[0], f"/input/{b.split('/', 1)[1]}/click") for b in use.buttons}
-                for text in ws.messages(timeout=PAD_REPEAT if pad else 1.0):
+                # (a squeeze under way is timed: looked at again as GRIPS_HOLD runs out)
+                for text in ws.messages(timeout=(GRIPS_HOLD / 3 if grips.since is not None else PAD_REPEAT) if pad else 1.0):
                     device = device_of(text)
                     if device and device not in sides:
                         next_poll = min(next_poll, last_poll + LOOKUP_GAP)  # its root path changed, maybe
+                    elif device and (silent := hearing.message(device, time.monotonic())) is not None:
+                        self.log(f"controller reader: the {sides[device]} controller had said nothing for "
+                                 f"{silent:.0f} s with SteamVR having it connected; asked for its input "
+                                 "again, and it's back")
                     # About 160 messages a second, nearly all capacitive sensing: parse only the
                     # few that carry one of the gesture's buttons, or with the touch feed on, the
                     # touch and click ones.
@@ -475,12 +567,20 @@ class ControllerWatch(threading.Thread):
                                 g.ignored = None
                 if pad:
                     st, at = reader.state(sides), time.monotonic()
-                    if st != pad_sent or at - pad_at >= PAD_REPEAT:
+                    if at - pad_from >= PAD_SETTLE and (st != pad_sent or at - pad_at >= PAD_REPEAT):
                         pad_sent, pad_at = st, at
                         try:
                             self.sock.sendto(("vrpad %x %d %d %d %d %d %d" % st).encode(), RELAY)
                         except OSError:
                             pass
+                    if grips.feed(reader.grips(sides), at):
+                        self.log("gamepad mode: both grips squeezed")
+                        try:
+                            self.sock.sendto(b"vrgrips", RELAY)
+                        except OSError:
+                            pass
+                else:
+                    grips = GripsHeld()  # (a squeeze from the last gamepad mode says nothing in the next)
         finally:
             ws.close()
 

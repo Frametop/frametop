@@ -40,7 +40,7 @@ spec.loader.exec_module(floatd)
 # one's caller reads: launch a (reply, ...) tuple, the rest a reply.
 HANDOFFS = {"launch": ("ok launched", None), "dash_launch": "ok dash", "capture": "ok captured",
             "open_profile": "ok profile", "command": None, "dock": None, "dock_at": None, "scale_soon": None,
-            "redensity": None, "hold": None}
+            "redensity": None, "hold": None, "float_all": "ok 5"}
 
 
 def plain(v):
@@ -69,6 +69,7 @@ def new_daemon():
     nf = floatd.Float("w3", types.SimpleNamespace(index=4), {"output": "WL-1"})
     nf.frame, nf.scale = None, 1.0
     d.floats = {"w2": f, "w3": nf}
+    d.kept = {"w3"}   # (floating before desktopless mode came on: "dock desktopless" leaves it)
     d.by_panel = lambda n: {3: f, 4: nf}.get(n)
     d.slots = [types.SimpleNamespace(output="FT-0", window=types.SimpleNamespace(id="w2")),
                types.SimpleNamespace(output="FT-1", window=None)]
@@ -92,6 +93,8 @@ CASES = [
     "", "  ", "nonsense", "launch", "launch app.desktop", "launch app.desktop action=new", "launch app.desktop screen=2",
     "launch app.desktop screen=3", "launch app.desktop screen=0", "launch app.desktop screen=x",
     "launch app.desktop action=a screen=1", "launch app.desktop bogus=1", "launch app.desktop noequals",
+    "launch Slay the Spire 2.desktop", "launch Slay the Spire 2.desktop screen=1", "launch Slay the Spire 2.desktop bogus=1",
+    "launch Spire 2.desktop.old.desktop", "launch org.kde.dolphin", "launch org.kde.dolphin screen=2",
     "run", 'run ["firefox", "--new-window"]', "run []", 'run [1]', "run {}", "run not json", 'run "x"',
     "dashlaunch", "dashlaunch steam://rungameid/1  extra", "windows", "spotlist", "windows extra",
     "activate", "activate w1", "activate w9", "activate w1 w2", "profile", "profile Work Desk",
@@ -103,7 +106,7 @@ CASES = [
     "resize 3 100 100", "resize 4 1000 600", "resize 3 1000", "resize 3 a b", "dock w1", "dock w2", "dock w9",
     "float w1", "float w9", "close w1", "close w9", "float w1 extra",
     "float pointer x", "dock all x", "close", "resize w1", "resize w1 1000 600", "scale", "density", "resize",
-    "float active x", "dock active x", "tear", "dockat", "front 3 4", "profile  ", "dashlaunch  ",
+    "float active x", "dock active x", "float all", "float all x", "float keep", "dock desktopless", "dock desktopless x", "tear", "dockat", "front 3 4", "profile  ", "dashlaunch  ",
 ]
 
 

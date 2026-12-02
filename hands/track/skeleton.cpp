@@ -1,5 +1,9 @@
 #include "skeleton.h"
 
+#include "handmodel.h"
+#include "separate.h"
+#include "trust.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -76,7 +80,6 @@ void to_quat(const Rot &r, double q[4]) {
 
 namespace {
 
-V3 cross(V3 a, V3 b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 V3 mirror(V3 v, int side) { return {side * v[0], v[1], v[2]}; }
 
 Rot from_cols(V3 x, V3 y, V3 z) {
@@ -94,43 +97,11 @@ Rot axis_rot(int axis, double a) {
     return r;
 }
 
-// ---------------------------------------------------------------- the hand model's tables
+// ------------------------------------------------- the hand model (tables: handmodel.h)
 
-// The palm's landmarks (rigid), and each chain: the thumb from its CMC (1), the fingers from
-// their knuckles.
-const int kPalmIds[6] = {0, 1, 5, 9, 13, 17};
-const int kChainBase[5] = {1, 5, 9, 13, 17};
-const int kChainQ[5] = {0, 6, 11, 16, 21};   // first angle in Fit::q
-
-struct Dof {
-    int joint;   // 0, 1, 2 along the chain
-    int axis;    // 0 x: flexion (positive toward the palm); 1 y: abduction (positive toward the
-                 // thumb's side); 2 z: twist about the bone
-    double lo, hi;
-};
-// Angles in radians. Abduction is applied before flexion at a joint, so a bent finger keeps
-// its spread.
-constexpr double D = M_PI / 180;
 // How far a chain's base (a knuckle, the thumb's CMC) may sit off the rigid palm: a prior's
 // sigma and a hard limit, m.
 constexpr double kBaseSigma = 0.004, kBaseMax = 0.015;
-const Dof kThumb[6] = {{0, 1, -50 * D, 50 * D}, {0, 0, -50 * D, 50 * D}, {0, 2, -35 * D, 35 * D},   // CMC
-                       {1, 1, -20 * D, 20 * D}, {1, 0, -30 * D, 80 * D},                            // MCP
-                       {2, 0, -30 * D, 90 * D}};                                                    // IP
-// Fingers get a little twist at the knuckle too: their flexion planes don't quite follow the
-// palm's normal (in the 2026-10-03 gestures take, without it the fitted index tip sat a median
-// 8 mm across the finger from the measured one).
-const Dof kFinger[4][5] = {
-    {{0, 1, -25 * D, 25 * D}, {0, 0, -35 * D, 95 * D}, {0, 2, -25 * D, 25 * D}, {1, 0, -10 * D, 110 * D}, {2, 0, -20 * D, 90 * D}},
-    {{0, 1, -25 * D, 25 * D}, {0, 0, -35 * D, 95 * D}, {0, 2, -25 * D, 25 * D}, {1, 0, -10 * D, 110 * D}, {2, 0, -20 * D, 90 * D}},
-    {{0, 1, -25 * D, 25 * D}, {0, 0, -35 * D, 95 * D}, {0, 2, -25 * D, 25 * D}, {1, 0, -10 * D, 110 * D}, {2, 0, -20 * D, 90 * D}},
-    {{0, 1, -30 * D, 30 * D}, {0, 0, -35 * D, 95 * D}, {0, 2, -25 * D, 25 * D}, {1, 0, -10 * D, 110 * D}, {2, 0, -20 * D, 90 * D}},
-};
-
-const Dof *chain_dofs(int c, int *n) {
-    *n = c == 0 ? 6 : 5;
-    return c == 0 ? kThumb : kFinger[c - 1];
-}
 
 // The rotation a dof's angle makes about its axis: flexion turns the bone from -Z toward -Y,
 // and abduction and twist are mirrored on a left hand so the same angles mean the same motion.
@@ -256,6 +227,8 @@ bool measured_frame(const V3 p[21], int side, Rot &R) {
 
 double angle(V3 a, V3 b) { return std::acos(std::clamp(dot(unit(a), unit(b)), -1.0, 1.0)); }
 
+constexpr int kMaxSamples = 1'000'000'000;   // a count is only "settled or not" past kSettle
+
 double median(const std::vector<float> &v) {
     if (v.empty()) return 0;
     float tmp[Calibration::kSettle];
@@ -310,9 +283,13 @@ void Calibration::add(const V3 local[21], const bool ok[21], const bool finger_o
             }
         } else if (std::fabs(x[k] - est_[k]) < 0.3 * std::fabs(est_[k]) + 0.003) {
             est_[k] += std::clamp(x[k] - est_[k], -2e-5, 2e-5);   // a running median, at most 0.02 mm a sample
-            ++n_[k];
+            n_[k] += n_[k] < kMaxSamples;
         }
     }
+}
+
+void Calibration::quantities(double q[kQuantities], int n[kQuantities]) const {
+    for (int k = 0; k < kQuantities; ++k) q[k] = est_[k], n[k] = n_[k];
 }
 
 Shape Calibration::shape(const Shape &prior) const {
@@ -349,6 +326,7 @@ Shape Skeleton::canonical(double scale) {
 
 Shape Skeleton::shape(int side, double scale) const {
     const Calibration &me = cal_[side > 0], &other = cal_[side <= 0];
+    if (has_prior_[side > 0]) return me.shape(prior_[side > 0]);   // the wearer's, from a profile
     // the other hand, when it knows more: left and right hands are mirror images
     const Shape prior = other.settled() > me.settled() ? other.shape(canonical(scale)) : canonical(scale);
     return me.shape(prior);
@@ -370,7 +348,7 @@ void Skeleton::pose(const Shape &s, int side, const Rot &R, V3 t, const double *
 
 double Skeleton::solve(const Shape &s, int side, const V3 pts[21], const double sigma_l[21], const double sigma_d[21],
                        V3 eye, const double *prev, int iterations, Rot &R, V3 &t, double *q, double *rms, double limits,
-                       double chain_rms[5], bool warm) {
+                       double chain_rms[5], bool warm, const double *couple) {
     Weight w[21];
     for (int i = 0; i < 21; ++i) w[i] = weight(pts[i], eye, sigma_l[i], sigma_d[i]);
 
@@ -470,6 +448,10 @@ double Skeleton::solve(const Shape &s, int side, const V3 pts[21], const double 
             target[d] = dofs[d].axis == 2 ? 0 : pc ? pc[d] : qc[d];
         }
         for (int j = 0; j < 3; ++j) lambda[n + j] = 1 / (kBaseSigma * kBaseSigma), target[n + j] = 0;
+        // a finger's fingertip joint bends with its middle joint, about 2/3 as far (one tendon
+        // bends both): what places a fingertip the cameras see badly
+        const double lc = c > 0 && couple ? couple[c] : 0;
+        const int kp = pip_q(c) - kChainQ[c], kd = dip_q(c) - kChainQ[c];
         // Gauss-Newton from (qa, oa), in place; returns the chain's cost, and its plain rms in *crms
         auto run = [&](double *qa, double *oa, double *crms) {
             auto params = [&](int k) -> double & { return k < n ? qa[k] : oa[k - n]; };
@@ -496,6 +478,11 @@ double Skeleton::solve(const Shape &s, int side, const V3 pts[21], const double 
                     H[a2][a2] = H[a2][a2] * (1 + 1e-3) + lambda[a2];
                     g[a2] += lambda[a2] * (params(a2) - target[a2]);
                 }
+                if (lc > 0) {
+                    const double e = qa[kd] - kCouple * qa[kp];
+                    H[kd][kd] += lc, H[kp][kp] += lc * kCouple * kCouple, H[kd][kp] -= lc * kCouple, H[kp][kd] -= lc * kCouple;
+                    g[kd] += lc * e, g[kp] -= lc * kCouple * e;
+                }
                 if (!solve_spd(H, g, x, np)) break;
                 double step = 0;
                 for (int d = 0; d < n; ++d) {
@@ -516,6 +503,7 @@ double Skeleton::solve(const Shape &s, int side, const V3 pts[21], const double 
                 sq += dot(r, r);
             }
             for (int d = 0; d < np; ++d) cc += lambda[d] * (params(d) - target[d]) * (params(d) - target[d]);
+            cc += lc * (qa[kd] - kCouple * qa[kp]) * (qa[kd] - kCouple * qa[kp]);
             *crms = std::sqrt(sq / 4);
             return cc;
         };
@@ -588,8 +576,51 @@ V3 Skeleton::elbow(V3 wrist, V3 mid_knuckle, int side, double forearm, V3 up) {
     return wrist + dir * F;
 }
 
+void Skeleton::expected(const Fit &f, const Shape &s, double dt, V3 out[21]) {
+    const double h = std::min(dt, 0.07);   // a frame or two: past that the speeds are stale
+    V3 Tc{};
+    for (int k : {0, 5, 9, 13, 17}) Tc = Tc + mirror(s.palm[k], f.side) * 0.2;
+    const Rot R = exp_rot(f.angvel * h) * f.Rf;
+    double q[kParams];
+    std::copy(f.qf, f.qf + kParams, q);
+    for (int c = 0; c < 5; ++c) {
+        int n;
+        const Dof *dofs = chain_dofs(c, &n);
+        for (int d = 0; d < n; ++d) q[kChainQ[c] + d] = std::clamp(q[kChainQ[c] + d] + f.dq[kChainQ[c] + d] * h, dofs[d].lo, dofs[d].hi);
+    }
+    Rot frames[21];
+    pose(s, f.side, R, f.cf + f.vel * h - R * Tc, q, out, frames);
+}
+
 void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, int nviews, double residual,
                       const double *res_pt, V3 eye, double scale, int64_t t_ns) {
+    Obs o;
+    std::copy(pts, pts + 21, o.pts);
+    for (int i = 0; i < 21; ++i) o.res_pt[i] = res_pt ? res_pt[i] : residual;
+    o.right = right, o.right_score = right_score, o.nviews = nviews, o.residual = residual, o.eye = eye, o.scale = scale;
+    o.cams[0] = eye, o.ncams = 1, o.t_ns = t_ns;
+    update(f, o);
+}
+
+void Skeleton::update(Fit &f, const Obs &measured) {
+    Obs o = measured;
+    {
+        // one view's distance, held to the two views' it follows (monodepth.h)
+        const bool tracked = f.valid && o.t_ns > f.ns && o.t_ns - f.ns < 300'000'000;
+        V3 was{};
+        for (int k : kPalmIds) was = was + (f.raw[k] + f.vel * ((o.t_ns - f.ns) / 1e9)) * (1.0 / 6);
+        if (p_.mono_hold > 0 && o.nviews > 0)
+            hold_depth(f.mono, o.pts, o.nviews, o.cams[0], tracked ? &was : nullptr, (o.t_ns - f.ns) / 1e9, p_.mono_hold);
+        else
+            f.mono = {};
+    }
+    const V3 *pts = o.pts;
+    const double *res_pt = o.res_pt;
+    const bool right = o.right != 0;
+    const double right_score = o.right_score, residual = o.residual, scale = o.scale;
+    const int nviews = o.nviews;
+    const V3 eye = o.eye;
+    const int64_t t_ns = o.t_ns;
     const auto t0 = std::chrono::steady_clock::now();
     const bool continuing = f.valid && t_ns > f.ns && t_ns - f.ns < 300'000'000;
     f.valid = false;
@@ -598,7 +629,7 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
     double sl[21], sd[21];
     for (int i = 0; i < 21; ++i) {
         // stereo: a landmark whose rays miss each other is less sure
-        const double r = res_pt && res_pt[i] >= 0 ? res_pt[i] : residual;
+        const double r = res_pt[i] >= 0 ? res_pt[i] : residual;
         sl[i] = nviews >= 2 ? std::hypot(0.002, std::max(0.0, r)) : 0.003;
         sd[i] = nviews >= 2 ? p_.depth_ratio * sl[i] : 0.015;
     }
@@ -613,12 +644,28 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
     if (continuing && f.side != model_side && (f.flipped || std::fabs(right_score - 0.5) < 0.25)) side = f.side;
     if (!continuing) f.votes = 0;
     Shape s = shape(side, scale);
+    // what to believe of the measurement, from where the hand was a frame ago
+    Trust trust;
+    const Doubt doubt{p_.doubt_hidden, p_.doubt_collided, p_.doubt_depth};
+    if (continuing && f.side == side) {
+        V3 exp_pts[21];
+        const double dt = (t_ns - f.ns) / 1e9;
+        expected(f, s, dt, exp_pts);
+        trust = judge(o, exp_pts, f.radius, f.doubt_s, dt, doubt);
+        for (int i = 0; i < 21; ++i) sl[i] = std::hypot(sl[i], trust.grow_l[i]), sd[i] = std::hypot(sd[i], trust.grow_d[i]);
+    } else {
+        std::fill(f.doubt_s, f.doubt_s + 21, 0.0);
+    }
+    f.hidden = trust.hidden, f.hidden_all = trust.hidden_all, f.doubted = trust.doubted;
     Rot R;
     V3 t;
     double q[kParams] = {}, rms = 0;
     const double *prev = continuing && f.side == side ? f.q : nullptr;
     double crms[5] = {};
-    double cost = solve(s, side, pts, sl, sd, eye, prev, p_.iterations, R, t, q, &rms, p_.limits, crms, p_.warm > 0);
+    // how hard each finger's fingertip joint is held to its middle joint
+    double couple[5] = {};
+    for (int c = 1; c < 5 && p_.couple > 0; ++c) couple[c] = 0.25 / (p_.couple * p_.couple);   // as solve's other priors
+    double cost = solve(s, side, pts, sl, sd, eye, prev, p_.iterations, R, t, q, &rms, p_.limits, crms, p_.warm > 0, couple);
     if (cost < 0) return;
     // A mirror image follows fingers that bend toward the palm only by bending its own backward
     // (the knuckles allow -35 degrees): a fit as the other side than the model's call that does,
@@ -635,7 +682,7 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
         double q2[kParams] = {}, rms2 = 0, crms2[5] = {};
         const Shape s2 = shape(model_side, scale);
         const double cost2 = solve(s2, model_side, pts, sl, sd, eye, nullptr, p_.iterations, R2, t2, q2, &rms2, p_.limits,
-                                   crms2, p_.warm > 0);
+                                   crms2, p_.warm > 0, couple);
         if (cost2 >= 0) {
             side = model_side, s = s2, R = R2, t = t2, rms = rms2, cost = cost2;
             std::copy(q2, q2 + kParams, q);
@@ -651,7 +698,7 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
         const Shape s2 = shape(-side, scale);
         double crms2[5] = {};
         const double cost2 = solve(s2, -side, pts, sl, sd, eye, continuing && f.side == -side ? f.q : nullptr,
-                                   p_.iterations, R2, t2, q2, &rms2, p_.limits, crms2, p_.warm > 0);
+                                   p_.iterations, R2, t2, q2, &rms2, p_.limits, crms2, p_.warm > 0, couple);
         better = cost2 >= 0 && cost2 < 0.5 * cost && !(-side != model_side && backward(q2));
         if (better && ++f.votes >= kFlipFrames) {
             side = -side, s = s2, R = R2, t = t2, rms = rms2, cost = cost2;
@@ -667,7 +714,7 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
     // learn the bone lengths from clean stereo frames, in the hand's own palm frame
     if (nviews >= 2 && residual >= 0 && residual <= 0.004 && side == model_side && std::fabs(right_score - 0.5) > 0.3) {
         bool pt_ok[21];
-        for (int i = 0; i < 21; ++i) pt_ok[i] = !res_pt || (res_pt[i] >= 0 && res_pt[i] <= 0.004);
+        for (int i = 0; i < 21; ++i) pt_ok[i] = res_pt[i] >= 0 && res_pt[i] <= 0.004;
         Rot M;
         if (measured_frame(pts, side, M)) {
             V3 local[21];
@@ -686,11 +733,17 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
     }
 
     // filter the pose: the palm centre, the palm's rotation, each chain's angles
+    const double *trust_chain = trust.chain;
     V3 Tc{};
     for (int k : {0, 5, 9, 13, 17}) Tc = Tc + mirror(s.palm[k], side) * 0.2;
     const V3 c = R * Tc + t;
     const double dt = continuing ? (t_ns - f.ns) / 1e9 : 0;
-    if (!continuing || f.side != side || dt <= 0) {
+    const bool restart = !continuing || f.side != side || dt <= 0;
+    const V3 c_was = f.cf;
+    const Rot R_was = f.Rf;
+    double q_was[kAngles];
+    std::copy(f.qf, f.qf + kAngles, q_was);
+    if (restart) {
         f.Rf = R, f.cf = c, f.vel = f.angvel = {0, 0, 0};
         std::copy(q, q + kParams, f.qf);
         std::fill(f.dq, f.dq + kParams, 0.0);
@@ -706,7 +759,7 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
             const int a = kChainQ[ch], b = ch + 1 < 5 ? kChainQ[ch + 1] : kAngles;
             // a chain that fits its landmarks badly this frame is mostly a misplaced landmark (a
             // finger hidden behind another): it moves the filter, and its speed, less
-            const double trust = std::min(1.0, std::pow(p_.glitch / std::max(crms[ch], 1e-6), 2));
+            const double trust = std::min(1.0, std::pow(p_.glitch / std::max(crms[ch], 1e-6), 2)) * trust_chain[ch];
             double speed = 0;
             for (int d = a; d < b; ++d) {
                 f.dq[d] += trust * ad * ((q[d] - f.qf[d]) / dt - f.dq[d]);
@@ -725,11 +778,19 @@ void Skeleton::update(Fit &f, const V3 pts[21], bool right, double right_score, 
         pose(s, side, R, t, q, f.raw, fr);
     }
     const V3 tf = f.cf - f.Rf * Tc;
-    pose(s, side, f.Rf, tf, f.qf, f.pts, f.frames);
-    std::copy(s.len, s.len + 20, f.len);
     // rough radii, from the capsules' (io.cpp) at this hand's size
     const double k = norm(s.palm[9]) / 0.0815;
     for (int i = 0; i < 21; ++i) f.radius[i] = k * (i == 0 ? 0.020 : i == 1 || i % 4 == 1 ? 0.012 : i <= 4 ? 0.0095 : 0.0085);
+    if (p_.separate > 0) {
+        f.spread = separate(s, side, f.Rf, tf, f.qf, f.apart, restart ? 0 : dt, f.radius, p_.limits, f.qp);
+    } else {
+        f.spread = 0, f.apart = {};
+        std::copy(f.qf, f.qf + kParams, f.qp);
+    }
+    if (restart) f.fast = {};
+    else follow(f.fast, f.cf - c_was, log_rot(f.Rf * R_was.t()), q_was, f.qf, dt, p_.rate_tau);
+    pose(s, side, f.Rf, tf, f.qp, f.pts, f.frames);
+    std::copy(s.len, s.len + 20, f.len);
     f.elbow = elbow(tf, f.pts[9], side, p_.forearm_ratio * norm(s.palm[9]), up_);
     f.settled = cal_[side > 0].settled();
     f.us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();

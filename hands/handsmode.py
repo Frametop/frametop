@@ -6,7 +6,10 @@
             down" as it ends.
   always    they're wanted by steamvr.service (systemctl add-wants), so they run whenever SteamVR
             does, in games and the SteamVR dashboard too, with or without the desktop. The input
-            relay then leaves them running and unparked when Frametop pauses for a game.
+            relay then leaves them running and unparked when Frametop pauses for a game. So is
+            Quick Access without the desktop (frametop-quickaccess.service, session/quickaccess.sh):
+            the palm's Steam menu and Quick Access card while the desktop is closed. The session
+            stops it before its own ft-screens starts, and "desktop down" starts it again.
   off       (the default, and anything else) nothing starts them. ft-handsctl on still starts hand
             tracking by hand, until SteamVR stops; choosing off stops it, and ft-cutouts' units too.
 
@@ -18,8 +21,9 @@ nothing and says so ("problem"), and never asks for a password.
   python3 hands/handsmode.py status [--json]   # the mode, what runs, what's wrong
   python3 hands/handsmode.py apply             # start what HANDS_MODE wants now, fix the SteamVR wants
   python3 hands/handsmode.py set MODE          # write HANDS_MODE, then apply it, stopping what it
-                                               # doesn't want (Frametop Input Settings, ft-handsctl mode)
-  python3 hands/handsmode.py desktop up|down   # the session's hooks; only HANDS_MODE=frametop acts
+                                               # doesn't want (Frametop Settings, ft-handsctl mode)
+  python3 hands/handsmode.py desktop up|down   # the session's hooks; HANDS_MODE=frametop acts, and
+                                               # always for Quick Access without the desktop
   python3 hands/handsmode.py toggle [--sound]  # stop hand tracking if it runs, else start it (the
                                                # input relay's hands_toggle, ft-handsctl toggle)
 
@@ -27,7 +31,7 @@ toggle doesn't change HANDS_MODE: what it stops starts again with the next deskt
 SteamVR (always), and what it starts runs until SteamVR stops, as ft-handsctl on and off. --sound
 plays the pause sounds (input/game_pause.py's): stopped as on a pause, started as on a resume.
 
-It also reads and writes the three hand input switches Frametop Input Settings shows (METHODS:
+It also reads and writes the three hand input switches Frametop Settings shows (METHODS:
 gaze clicks, the hand ray, direct touch), which are pointer and ft-screens settings, not services.
 
 On the host, system Python, standard library only (the settings app runs it through
@@ -47,7 +51,7 @@ CONF_PATH = os.path.expanduser("~/.config/frametop.conf")
 MODES = ("frametop", "always", "off")
 DEFAULT_MODE = "off"
 # The cutouts' margin (HANDS_MATTE_MARGIN, degrees seen from the eyes; ft-screens' default) and the
-# range Frametop Input Settings offers. ft-screens takes 0-10.
+# range Frametop Settings offers. ft-screens takes 0-10.
 MARGIN_DEFAULT = 1.5
 MARGIN_MIN, MARGIN_MAX, MARGIN_STEP = 0.0, 3.0, 0.25
 STEAMVR = "steamvr.service"
@@ -55,6 +59,7 @@ TRACKING = ("frametop-camd.service", "frametop-hands.service")
 VIEW = "frametop-handview.service"  # draws the hands where Room View is off (hands-view)
 CUTOUTS = ("frametop-cutouts-camd.service", "frametop-cutouts-hands.service")  # ft-cutouts' transient units
 UNITS = TRACKING + (VIEW,)
+QUICK = "frametop-quickaccess.service"  # Quick Access while the desktop is closed (mode always)
 CAMD = "frametop-camd.service"
 WANTS_DIR = os.path.expanduser("~/.config/systemd/user/" + STEAMVR + ".wants")
 # toggle's sounds, the pause's (input/game_pause.py SOUNDS): True = stopped, False = started.
@@ -68,7 +73,7 @@ def read_conf(path=CONF_PATH):
 
 
 def write_value(key, value, path=CONF_PATH):
-    """Set KEY=value, keeping comments and the rest of the file (as Frametop Input Settings does:
+    """Set KEY=value, keeping comments and the rest of the file (as Frametop Settings does:
     shell-quoted, by a temp file and a rename)."""
     ft_conf.set_value(key, value, path)
 
@@ -210,7 +215,7 @@ def status(host, conf=None, cameras=True):
     """What the settings app shows: the mode, what's installed and running, and "problem", a
     sentence saying why hand tracking can't run (empty when nothing's wrong)."""
     conf = read_conf() if conf is None else conf
-    states = host.units((STEAMVR,) + UNITS + CUTOUTS)
+    states = host.units((STEAMVR,) + UNITS + CUTOUTS + (QUICK,))
 
     def loaded(u):
         return states[u]["load"] == "loaded"
@@ -221,7 +226,8 @@ def status(host, conf=None, cameras=True):
     st = {"mode": mode_of(conf), "steamvr": running(STEAMVR), "desktop": host.desktop_up(),
           "installed": all(loaded(u) for u in TRACKING), "view": loaded(VIEW),
           "tracking": all(running(u) for u in TRACKING), "view_running": running(VIEW),
-          "cutouts": any(running(u) for u in CUTOUTS), "wanted": [u for u in UNITS if host.wanted(u)],
+          "cutouts": any(running(u) for u in CUTOUTS), "wanted": [u for u in UNITS + (QUICK,) if host.wanted(u)],
+          "quick": loaded(QUICK), "quick_running": running(QUICK),
           "active": [u for u in UNITS + CUTOUTS if running(u)],
           "camd": "", "built": False, "caps": None, "cameras": "", "problem": ""}
     if st["installed"]:
@@ -292,6 +298,23 @@ def plan(mode, st, desktop=None, strict=False):
         active = [u for u in units if u in st["active"]]
         if active:
             calls.append(["stop", "--no-block", *active])
+    return calls + quick_plan(mode, st, up, can_run, strict)
+
+
+def quick_plan(mode, st, up, can_run, strict):
+    """Quick Access without the desktop (QUICK): wanted by SteamVR with mode always, and running
+    while SteamVR does and the desktop doesn't; with another mode just chosen (strict), stopped."""
+    if not st.get("quick"):
+        return []
+    wanted = QUICK in st["wanted"]
+    if mode == "always":
+        calls = [] if wanted else [["add-wants", STEAMVR, QUICK]]
+        if st["steamvr"] and can_run and not up and not st["quick_running"]:
+            calls.append(["start", "--no-block", QUICK])
+        return calls
+    calls = [["disable", QUICK]] if wanted else []
+    if strict and st["quick_running"]:
+        calls.append(["stop", "--no-block", QUICK])
     return calls
 
 
@@ -351,10 +374,10 @@ def main(argv):
         return 0
     if cmd == "desktop" and len(argv) == 2 and argv[1] in ("up", "down"):
         conf = read_conf()
-        if mode_of(conf) == "frametop":
+        if mode_of(conf) in ("frametop", "always"):  # (always: Quick Access without the desktop)
             calls, st = apply(host, conf, desktop=argv[1] == "up")
             for args in calls:  # into the session's log
-                print("frametop: hand tracking (HANDS_MODE=frametop): systemctl --user " + " ".join(args))
+                print(f"frametop: hand tracking (HANDS_MODE={mode_of(conf)}): systemctl --user " + " ".join(args))
             if st["problem"] and argv[1] == "up":
                 print("frametop: hand tracking: " + st["problem"])
         return 0

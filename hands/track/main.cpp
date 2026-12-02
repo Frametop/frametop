@@ -12,9 +12,18 @@
 // hands, and a gesture down ends, as lost. It writes "0" to run_dir/hands-want every second, so
 // ft-camd stops copying the mono cameras' frames meanwhile (it copies again 3 s after the last
 // write). Unparked, it tracks again from a palm search (about 200 ms). Not while recording.
+// Nor while run_dir/needed is fresh (under 3 s old): the hand recorder touches it every second while it
+// records, and a parked tracker would starve its recording of the mono frames. track/park.h has the rules.
 // The testbench (testbench/, a development tool that never ships) parks it the same way while it
 // publishes fake hands: through $XDG_RUNTIME_DIR/frametop-testbench/hands, which it touches every
 // second. One older than 3 s doesn't count, so a crashed testbench lets go by itself.
+// Another hand tracker takes the files over the same way, through run_dir/held, which it touches
+// every second while it publishes (include/fh_hands.md, "Producers"). ft-hands parks then (not
+// while recording, as above) but leaves hands-want alone, so ft-camd keeps copying frames for it.
+//
+// Calibration: run_dir/calib (include/fh_calib.h) holds the cameras it tracks with, each with the
+// ring camera its images come from, for other readers of the ring. Written at start and whenever
+// the side cameras are exchanged.
 //
 // --no-gestures: hands for the cutouts only. No pinch or grip detection, so nothing reaches
 // the pointer and a closing hand doesn't raise the rate; the gestures file is removed.
@@ -50,11 +59,15 @@
 // (subtract or none: tools/check_color.py tells both), HANDS_MISREAD_GUARD (0 or 1: the
 // tracker's guards for fine-tuned landmark models, Tracker::set_misread_guard), HANDS_MODEL (latest,
 // stock, or a version's name: models/catalog.py), HANDS_MODELS (as --models: a folder with palm.ncnn.*
-// and hand.ncnn.*, used instead of HANDS_MODEL), HANDS_REACQUIRE (seconds
+// and hand.ncnn.*, used instead of HANDS_MODEL), HANDS_NPU (as --npu: ft-npud's folder, /run/ft-npud unless set, found at /run/host/run/ft-npud from the container: landmarks
+// from the NPU student, the CPU model whenever the daemon is missing or fails; an absolute path: its folder; 0 or any other word: the CPU models only; track/npulandmarks.h,
+// npu_dir_setting in track/npuserver.h; Frametop Settings' Hands page switches it, hands/handsnpu.py), HANDS_NPU_DET
+// (1, as --npu-det: the side cameras' palm search on the NPU detector too; track/npudetector.h), HANDS_REACQUIRE (seconds
 // the palm search aims at a lost hand, 0 off: Tracker::set_reacquire), HANDS_PAIR_SIDES (0 or 1: two
 // hands are one left and one right, Tracker::set_pair_sides), HANDS_PINCH_DIP (0 or 1: pinches also
 // begin on a sharp dip of the thumb-index distance, PinchParams::dip), HANDS_PINCH_FIST_CURL (1.2; 0 off:
-// no pinch begins while the index and middle are curled under this, PinchParams::fist_curl).
+// no pinch begins while the index and middle are curled under this, PinchParams::fist_curl),
+// HANDS_PINCH_EARLY (seconds, 0 off: a pinch begins that long before closing fingers meet, PinchParams::early).
 //
 // Flags (track/flagbuf.h; HANDS_FLAG_BUFFER, default 1): ft-hands keeps the last HANDS_FLAG_SECONDS
 // (12) of hand crops and its output in RAM (at most HANDS_FLAG_MB, 80, of crops HANDS_FLAG_CROP, 224
@@ -62,13 +75,23 @@
 // offline tools. The request is run_dir/flag (key=value lines: dir, note, said_unix, flag_unix),
 // checked 4 times a second and removed when taken; the folder's manifest.json is written last.
 #include "../../conf/ft_conf.h"
+#include "../include/fh_shm.hpp"
+#include "../include/fh_verdicts.h"
+#include "calibfile.h"
+#include "cpus.h"
 #include "flagbuf.h"
 #include "io.h"
+#include "npudetector.h"
+#include "npulandmarks.h"
+#include "npuserver.h"
+#include "park.h"
+#include "pidfile.h"
 #include "pinch.h"
 #include "record.h"
 #include "sides.h"
 
 #include <sched.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -82,6 +105,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <optional>
@@ -91,6 +115,8 @@
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0, g_record = 0;
+constexpr double kProfileSaveS = 300;   // the hand profile is written this often while it changes
+constexpr double kGuestCheckS = 10;     // how often a session checks whether its hands match the saved profile
 
 // Which calibrated camera each video device carries. XRService names each tracking camera's
 // sensor subdev once per instance ("Found camera 'slam_left': interface=msm_csiphy0
@@ -171,18 +197,6 @@ bool setting_number(const std::string &key, double &v) {
     return true;
 }
 
-std::vector<int> parse_cpus(const char *p) {
-    std::vector<int> out;
-    while (*p) {
-        char *end;
-        const long c = std::strtol(p, &end, 10);
-        if (end == p) break;
-        out.push_back(int(c));
-        p = *end == ',' ? end + 1 : end;
-    }
-    return out;
-}
-
 // Where SIGUSR1 puts recordings: $XDG_DATA_HOME/frametop/hands (~/.local/share/...).
 std::string recordings_dir() {
     const char *data = std::getenv("XDG_DATA_HOME"), *home = std::getenv("HOME");
@@ -251,6 +265,9 @@ std::string json_str(const std::string &s) { return s.empty() ? "null" : "\"" + 
 }  // namespace
 
 int main(int argc, char **argv) {
+    // Its name, which hands/ft-hands-stop and the Hand Recorder find it by: run again through
+    // /proc/self/exe (ft-camd back, at the end of main) it would be "exe".
+    prctl(PR_SET_NAME, "ft-hands", 0, 0, 0);
     double seconds = 0, status = 5;
     int threads = 3, niceness = 5;
     bool int8 = false, publish = true, track = true, gestures_on = true;
@@ -258,6 +275,7 @@ int main(int argc, char **argv) {
     // (models/student, chosen below once --int8 is known: they have no 8-bit files), else the stock ones.
     const std::string model_root = std::string(argv[0]).substr(0, std::string(argv[0]).rfind('/') + 1) + "../models/";
     std::string models;
+    std::string pidfile;
     std::string record, ring_path = "/run/user/" + std::to_string(getuid()) + "/" FH_RING_NAME;
     // SteamOS starts user processes on CPUs 0-4 and keeps 5-7 (two A720s and the X4) for
     // SteamVR's compositor, whose threads there run at real-time priority, so they always
@@ -267,6 +285,8 @@ int main(int argc, char **argv) {
     std::vector<int> cpus = {5, 6, 7};
     if (const auto c = parse_cpus(setting("HANDS_CPUS").c_str()); !c.empty()) cpus = c;
     if (const std::string m = setting("HANDS_MODELS"); !m.empty()) models = m;
+    std::string npu_dir = npu_dir_setting(setting("HANDS_NPU"));   // (the NPU unless switched off: the CPU where ft-npud isn't)
+    bool npu_det = setting("HANDS_NPU_DET") == "1";
     // Which side camera is which (see the top): auto, 0 or 1, and where that came from
     std::string sides_mode = setting("HANDS_SWAP_SIDES"), sides_from = "config";
     if (sides_mode.empty()) sides_mode = "auto", sides_from = "default";
@@ -292,6 +312,15 @@ int main(int argc, char **argv) {
     // the skeleton fit (track/skeleton.h): published as fh_hands version 2, and as version 1's
     // points and capsules; 0 publishes the One Euro filtered landmarks as before, and no skeleton
     bool skeleton = setting("HANDS_SKELETON") != "0";
+    // the hand profile (track/profile.h): this wearer's hand size and shape, kept between runs.
+    // Off unless HANDS_PROFILE=1 (what it learns for the search and the pinch isn't measured in
+    // replays yet); --profile FILE keeps it somewhere else (and on for a test run).
+    bool profile_on = setting("HANDS_PROFILE") == "1";
+    std::string profile_path;
+    // ...and its parts, each with a switch of its own: where the palm search finds the wearer's hands
+    bool profile_search = setting("HANDS_PROFILE_SEARCH") != "0";
+    // ...and how far apart the wearer's thumb and index read in a pinch, and out of one
+    bool profile_pinch = setting("HANDS_PROFILE_PINCH") != "0";
     PinchParams pinch_params;
     pinch_params.dip = setting("HANDS_PINCH_DIP") == "1";
     setting_number("HANDS_PINCH_FIST_CURL", pinch_params.fist_curl);
@@ -305,6 +334,13 @@ int main(int argc, char **argv) {
     num("HANDS_PINCH_DRAG_OPEN", pinch_params.drag_open_m, 0.03, 0.12);
     num("HANDS_PINCH_DRAG_OPEN_S", pinch_params.drag_open_s, 0.0, 1.0);
     num("HANDS_GRIP_TAKEOVER_S", pinch_params.grip_takeover_s, 0.0, 1.0);
+    num("HANDS_PINCH_EARLY", pinch_params.early.lead_s, 0.0, 0.1);
+    // The fastest tracking rate (HANDS_MAX_HZ, --max-hz): 30 unless XRService runs the SLAM
+    // cameras at 60 or 120 Hz with no controller frames (captureSessionSettings.trackingCameras).
+    double max_hz = 30;
+    num("HANDS_MAX_HZ", max_hz, 10, 120);
+    // Track every set with a hand in view at that rate, slow hands too (HANDS_FULL_RATE=1, --full-rate 1).
+    bool full_rate = setting("HANDS_FULL_RATE") == "1";
     GripParams grip_params;
     bool gesture_log = false;   // what the pinch and grip detectors measure, 10 times a second
     double record_for = 120, record_hz = 0;   // record_hz: at most this many sets a second (0: all)
@@ -322,6 +358,8 @@ int main(int argc, char **argv) {
         else if (a == "--threads" && more) threads = std::max(1, std::atoi(argv[++i]));
         else if (a == "--status" && more) status = std::atof(argv[++i]);
         else if (a == "--models" && more) models = argv[++i];
+        else if (a == "--npu" && more) npu_dir = npu_dir_setting(argv[++i]);
+        else if (a == "--npu-det") npu_det = true;
         else if (a == "--nice" && more) niceness = std::atoi(argv[++i]);
         else if (a == "--int8") int8 = true;
         else if (a == "--no-publish") publish = false;
@@ -331,6 +369,7 @@ int main(int argc, char **argv) {
         else if (a == "--pinch-triangulated") pinch_params.triangulated = true;
         else if (a == "--pinch-palm-down" && more) pinch_params.palm_down_max = std::atof(argv[++i]);
         else if (a == "--pinch-dip" && more) pinch_params.dip = std::atoi(argv[++i]) != 0;
+        else if (a == "--pinch-early" && more) pinch_params.early.lead_s = std::clamp(std::atof(argv[++i]), 0.0, 0.1);
         else if (a == "--pinch-fist-curl" && more) pinch_params.fist_curl = std::atof(argv[++i]);
         else if (a == "--grip-begin" && more) grip_params.begin = std::atof(argv[++i]);
         else if (a == "--grip-end" && more) grip_params.end = std::atof(argv[++i]);
@@ -339,8 +378,11 @@ int main(int argc, char **argv) {
         else if (a == "--sides" && more) sides_mode = argv[++i], sides_from = "option";
         else if (a == "--record-only") track = publish = false;
         else if (a == "--ring" && more) ring_path = argv[++i];
+        else if (a == "--pidfile" && more) pidfile = argv[++i];
         else if (a == "--record" && more) record = argv[++i];
         else if (a == "--record-for" && more) record_for = std::atof(argv[++i]);
+        else if (a == "--max-hz" && more) max_hz = std::clamp(std::atof(argv[++i]), 10.0, 120.0);
+        else if (a == "--full-rate" && more) full_rate = std::atoi(argv[++i]) != 0;
         else if (a == "--record-hz" && more) record_hz = std::max(0.0, std::atof(argv[++i]));
         else if (a == "--keep-presence" && more) keep_presence = std::atof(argv[++i]);
         else if (a == "--misread-guard" && more) misread_guard = std::string(argv[++i]) == "1";
@@ -348,6 +390,11 @@ int main(int argc, char **argv) {
         else if (a == "--pair-sides" && more) pair_sides = std::string(argv[++i]) == "1";
         else if (a == "--hold" && more) hold = std::atof(argv[++i]);
         else if (a == "--skeleton" && more) skeleton = std::string(argv[++i]) != "0";
+        else if (a == "--profile" && more) {
+            profile_path = argv[++i];
+            profile_on = profile_path != "0";
+            if (!profile_on) profile_path.clear();
+        }
         else if (a == "--flag-buffer" && more) flag_on = std::string(argv[++i]) != "0";
         else if (a == "--cams" && more) cams_arg = argv[++i];
         else if (a == "--bright" && more) bright_arg = argv[++i];
@@ -365,18 +412,28 @@ int main(int argc, char **argv) {
         else {
             std::printf("usage: %s [--seconds N] [--threads N] [--int8] [--status S] [--models DIR] [--nice N] [--no-publish]\n"
                         "          [--no-gestures] (hands for the cutouts only: no pinches or grips)\n"
+                        "          [--npu DIR] (landmarks from the NPU student through ft-npud in DIR, an absolute path; /run/ft-npud\n"
+                        "                       unless HANDS_NPU names another; 0 or any other word: the CPU models only)\n"
+                        "          [--npu-det] (with --npu: the side cameras' palm search on the NPU detector too)\n"
                         "          [--record DIR] [--record-for S] [--record-hz N] [--record-only] [--cpus 5,6,7]\n"
                         "          [--sides auto|0|1] (auto: tell from the hands which side camera is which; 1: exchange them,\n"
                         "          as --swap-sides; 0: as ft-camd names them)\n"
                         "          [--keep-presence P] (0.5) [--ring PATH] (ft-camd's, or ft-ringplay's)\n"
+                        "          [--pidfile PATH] (its pid, for hands/ft-hands-stop: see track/pidfile.h)\n"
                         "          [--misread-guard 0|1] (0; 1 for fine-tuned landmark models: see Tracker::set_misread_guard)\n"
                         "          [--reacquire S] (1.5; 0: off: see Tracker::set_reacquire) [--pair-sides 0|1] (1) [--hold S] (0.6)\n"
+                        "          [--max-hz N] (30: fast hands; half that slow, 5 idle; HANDS_MAX_HZ)\n"
+                        "          [--full-rate 0|1] (0; 1: slow hands get --max-hz too; HANDS_FULL_RATE)\n"
                         "          [--skeleton 0|1] (1: fit a skeleton with the user's bone lengths and publish it; HANDS_SKELETON)\n"
+                        "          [--profile FILE|0] (the wearer's hand size and shape, kept between runs: track/profile.h;\n"
+                        "          0: none, the default; HANDS_PROFILE=1 keeps it in ~/.local/state/frametop/hands/profile)\n"
                         "          [--flag-buffer 0|1] (1: keep the last seconds for `ft-handsctl flag`; HANDS_FLAG_BUFFER)\n"
                         "          [--cams auto|mono|color|all] (auto) [--bright all|color] (all) [--bright-on L] (40) [--bright-off L] (25)\n"
                         "          [--color-left color_video0|color_video3] [--color-crop subtract|none]\n"
                         "          [--pinch-begin M] (0.020) [--pinch-end M] (0.045) [--pinch-triangulated] [--pinch-palm-down MAX] (1: off)\n"
                         "          [--pinch-dip 0|1] (0; 1: also on a sharp dip, see PinchParams::dip; HANDS_PINCH_DIP)\n"
+                        "          [--pinch-early S] (0: off; a pinch begins S seconds before closing fingers meet, see\n"
+                        "          PinchParams::early; HANDS_PINCH_EARLY)\n"
                         "          [--pinch-fist-curl R] (1.2; 0: off: no pinch begins on a fist, see PinchParams::fist_curl;\n"
                         "          HANDS_PINCH_FIST_CURL)\n"
                         "          [--grip-begin R] (1.2) [--grip-end R] (1.45) [--gesture-log]\n"
@@ -389,7 +446,8 @@ int main(int argc, char **argv) {
                         "auto picks the cameras by the light (see the top of track/main.cpp).\n"
                         "Settings in ~/.config/frametop.conf: HANDS_SWAP_SIDES=auto|0|1, HANDS_CPUS=5,6,7, HANDS_CAMERAS, HANDS_BRIGHT,\n"
                         "HANDS_BRIGHT_ON, HANDS_BRIGHT_OFF, HANDS_COLOR_LEFT, HANDS_COLOR_CROP, HANDS_MISREAD_GUARD=0|1, HANDS_MODELS=DIR,\n"
-                        "HANDS_PINCH_DIP=0|1, HANDS_PINCH_FIST_CURL, HANDS_FLAG_BUFFER=0|1, HANDS_FLAG_SECONDS, HANDS_FLAG_CROP, HANDS_FLAG_MB\n"
+                        "HANDS_PINCH_DIP=0|1, HANDS_PINCH_FIST_CURL, HANDS_FLAG_BUFFER=0|1, HANDS_FLAG_SECONDS, HANDS_FLAG_CROP, HANDS_FLAG_MB,\n"
+                        "HANDS_PROFILE=0|1, HANDS_PROFILE_SEARCH=0|1, HANDS_PROFILE_PINCH=0|1\n"
                         "(FT_<name> overrides).\n",
                         argv[0]);
             return a == "--help" ? 0 : 1;
@@ -407,6 +465,14 @@ int main(int argc, char **argv) {
     std::signal(SIGINT, [](int) { g_stop = 1; });
     std::signal(SIGTERM, [](int) { g_stop = 1; });
     std::signal(SIGUSR1, [](int) { g_record = 1; });
+    struct PidfileGuard {
+        std::string path;
+        ~PidfileGuard() { if (!path.empty()) pidfile_remove(path); }
+    } pid_guard;
+    if (!pidfile.empty()) {
+        if (pidfile_write(pidfile)) pid_guard.path = pidfile;
+        else std::fprintf(stderr, "--pidfile %s: can't write it\n", pidfile.c_str());
+    }
 
     std::string err;
     std::map<std::string, Camera> calib;
@@ -421,7 +487,8 @@ int main(int argc, char **argv) {
     PinchParams middle_params = pinch_params;
     middle_params.finger = 12, middle_params.other_finger = 8, middle_params.other_margin = 0.01;
     middle_params.extended_finger = 8, middle_params.min_frames = 5;
-    middle_params.dip = false;   // the dip rule is tuned on the index pinch only
+    middle_params.dip = false;   // the dip rule and the early press are tuned on the index pinch only
+    middle_params.early.lead_s = 0;
     pinch_params.other_finger = 12;
     Pinch pinch(pinch_params);
     Pinch middle(middle_params);
@@ -476,7 +543,7 @@ int main(int argc, char **argv) {
         } else if (name_ok && pick != "latest") {
             if (!int8 && has_models(model_root + "versions/" + pick)) models = model_root + "versions/" + pick;
             else if (!int8)
-                std::fprintf(stderr, "HANDS_MODEL=%s isn't downloaded (Frametop Input Settings > Hands, or "
+                std::fprintf(stderr, "HANDS_MODEL=%s isn't downloaded (Frametop Settings > Hands, or "
                              "models/ft-models fetch hands %s): using the latest\n", pick.c_str(), pick.c_str());
         } else if (!pick.empty() && pick != "latest") {
             std::fprintf(stderr, "HANDS_MODEL=%s isn't a model name: using the latest\n", pick.c_str());
@@ -578,6 +645,22 @@ int main(int argc, char **argv) {
         fixed = Cams::Mono;
     }
     const bool switching = automatic && !color.empty();
+    CalibPublisher calib_pub;
+    bool calib_on = false;
+    if (publish) {
+        std::string e;
+        calib_on = calib_pub.open(run_dir(), e);
+        if (!calib_on) std::fprintf(stderr, "calibration file not written: %s\n", e.c_str());
+    }
+    auto write_calib = [&] {
+        if (!calib_on) return;
+        std::vector<CalibCam> cc;
+        for (const auto *m : {&index, &color})
+            for (const auto &[name, i] : *m)
+                if (const auto it = used.find(name); it != used.end()) cc.push_back({name, i, ring.camera(i).node, it->second});
+        calib_pub.write(cc, ring.writer_pid(), mono_ns());
+    };
+    write_calib();
     Cams mode = switching || color.empty() ? Cams::Mono : fixed;
     std::printf("cameras (by %s):", named_by);
     for (auto &[name, i] : index) std::printf(" %s=video%d", name.c_str(), ring.camera(i).node);
@@ -593,13 +676,165 @@ int main(int argc, char **argv) {
     if (sched_setaffinity(0, sizeof set, &set) < 0) std::perror("sched_setaffinity");
     nets.set_contrast(palm_contrast, hand_contrast);
     Pool pool(threads, cpus);
+    std::unique_ptr<NpuSession> npu_session;
+    std::unique_ptr<NpuLandmarks> npu;
+    std::unique_ptr<NpuDetector> npu_detector;
+    // after the NPU backends it points at, so it goes first on the way out
     Tracker tracker(used, nets, pool);
+    if (!npu_dir.empty()) {
+        npu_session = std::make_unique<NpuSession>(npu_dir);
+        tracker.set_landmark_batch((npu = std::make_unique<NpuLandmarks>(nets, *npu_session)).get());
+        if (npu_det) tracker.set_palm_detector((npu_detector = std::make_unique<NpuDetector>(nets, *npu_session)).get());
+    }
     tracker.set_keep_presence(keep_presence);
+    tracker.set_max_hz(max_hz);
+    tracker.set_full_rate(full_rate);
     tracker.set_misread_guard(misread_guard);
     tracker.set_reacquire(reacquire, 2, true);
     tracker.set_pair_sides(pair_sides);
     tracker.set_hold(reacquire > 0 ? hold : 0.3);
     tracker.set_skeleton(skeleton);
+    // The hand profile: the live tracker's (one that publishes), or the file a test run names. A
+    // run on a replayed ring without --profile neither reads the wearer's nor writes over it.
+    const bool profiling = track && profile_on && (publish || !profile_path.empty());
+    profile_pinch = profile_pinch && profiling && gestures_on;
+    profile::PinchObserver pinch_seen;   // the wearer's pinches, for the profile
+    // ...only the ones the pointer helper turned into a click, a press, a drag or a scroll
+    // (hands/include/fh_verdicts.h). With no helper writing verdicts, no pinch counts.
+    pinch_seen.confirm = true;
+    fh::ShmFile verdicts_file(FH_VERDICTS_FILE, FH_VERDICTS_MAGIC, offsetof(fh_verdicts_t, ring));
+    uint64_t verdicts_seen = 0;
+    int verdicts_opens = 0;
+    auto read_verdicts = [&](int64_t now_ns) {
+        fh_verdicts_t v;
+        if (!verdicts_file.Read(&v, sizeof v, offsetof(fh_verdicts_t, seq))) return;
+        if (verdicts_file.opens != verdicts_opens || v.count < verdicts_seen) verdicts_seen = 0, verdicts_opens = verdicts_file.opens;
+        const uint64_t from = std::max(verdicts_seen, v.count > FH_VERDICTS_RING ? v.count - FH_VERDICTS_RING : uint64_t(0));
+        for (uint64_t i = from; i < v.count; ++i) {
+            const fh_verdict_t &r = v.ring[i % FH_VERDICTS_RING];
+            if (r.kind == 0) pinch_seen.verdict(r.side, int64_t(r.begin_ns), r.outcome == FH_VERDICT_DONE, now_ns);
+        }
+        verdicts_seen = v.count;
+    };
+    // The pinch detector's distances moved to the wearer's pinches (profile::learned_pinch): at the
+    // start, and each time the profile is saved. The ones it was started with are where it moves from.
+    const double begin0 = pinch_params.begin_m, dip0 = pinch_params.dip_max_m;
+    auto learn_pinch = [&] {
+        if (!profile_pinch) return;
+        profile::PinchStat both = pinch_seen.stat[0];
+        both.add(pinch_seen.stat[1]);
+        const profile::PinchLearned l = profile::learned_pinch(both, begin0, dip0);
+        const PinchParams &now_p = pinch.params();
+        if (std::fabs(l.begin_m - now_p.begin_m) < 0.0005 && std::fabs(l.dip_max_m - now_p.dip_max_m) < 0.0005) return;
+        std::printf("hand profile: from %.0f of this wearer's pinches that clicked (80%% reach under %.0f mm, 97%% under %.0f mm) and an idle "
+                    "hand's distances (1%% under %.0f mm): a pinch begins under %.0f mm (%.0f before), a dip counts under %.0f mm "
+                    "(%.0f before)\n",
+                    both.tap_n(), 1000 * profile::quantile(both.taps, 0.80), 1000 * profile::quantile(both.taps, 0.97),
+                    1000 * profile::quantile(both.idle, 0.01), 1000 * l.begin_m, 1000 * now_p.begin_m, 1000 * l.dip_max_m,
+                    1000 * now_p.dip_max_m);
+        pinch.set_learned(l.begin_m, l.dip_max_m);
+    };
+    profile::Profile prof, loaded;   // loaded: as the file was at the start (what a save merges this run into)
+    std::string prof_text;   // what the file holds
+    int prof_saves = 0;
+    bool guest_wearer = false;   // true once this run's hands diverge from the saved profile: stop saving
+    if (profiling) {
+        if (profile_path.empty()) profile_path = profile::default_path();
+        std::string perr;
+        if (!profile::load(profile_path, prof, perr)) std::printf("hand profile: %s: learning afresh\n", perr.c_str());
+        tracker.set_user_scale(true);
+        loaded = prof;
+        for (int s = 0; s < 2; ++s) {
+            skel::Shape sh;
+            if (profile::prior_shape(prof.side[s], sh)) tracker.skeleton().set_prior(s, sh);
+            tracker.set_scale_prior(s, prof.side[s].scale);
+        }
+        if (profile_search) {
+            tracker.set_tile_learning(true);
+            tracker.seed_tile_stats(prof.tiles);
+        }
+        if (profile_pinch)
+            for (int s = 0; s < 2; ++s) pinch_seen.stat[s] = prof.pinch[s];
+        if (prof.empty()) {
+            std::printf("hand profile: none yet in %s: learning this wearer's hands\n", profile_path.c_str());
+        } else {
+            prof_text = profile::text(prof);
+            std::printf("hand profile: %s:", profile_path.c_str());
+            for (int s = 0; s < 2; ++s)
+                std::printf(" %s size %.2f (%ld frames), shape %d/%d settled;", s ? "right" : "left", prof.side[s].scale.value,
+                            prof.side[s].scale.n, prof.side[s].settled(), skel::kQuantities);
+            double tries = 0, finds = 0;
+            for (const auto &[cam, stats] : prof.tiles)
+                for (const profile::TileStat &t : stats) tries += t.tries, finds += t.finds;
+            std::printf(" the search has %.0f finds in %.0f tries%s; %.0f pinches%s\n", finds, tries,
+                        profile_search ? "" : " (not used: HANDS_PROFILE_SEARCH=0)", prof.pinch[0].tap_n() + prof.pinch[1].tap_n(),
+                        profile_pinch ? "" : " (not used)");
+        }
+        learn_pinch();
+    }
+    // Second-wearer check: if this run's settled hand shape or size diverges from the loaded profile,
+    // revert to this session's own measurements and leave the saved file untouched.
+    auto check_wearer = [&] {
+        if (!profiling || guest_wearer || loaded.empty()) return;
+        profile::Side run[2];
+        for (int s = 0; s < 2; ++s) {
+            tracker.skeleton().calibration(s).quantities(run[s].q, run[s].n);
+            run[s].scale = tracker.user_scale(s);
+        }
+        double ratio = 1.0;
+        if (!profile::wearer_mismatch(loaded, run, &ratio)) return;
+        guest_wearer = true;
+        tracker.clear_scale_prior();
+        tracker.skeleton().clear_prior();
+        tracker.set_tile_learning(false);
+        if (profile_pinch) pinch.set_learned(begin0, dip0);
+        std::printf("hand profile: these hands differ from the saved profile (ratio %.2f): using this session's measurements only and leaving %s untouched\n",
+                    ratio, profile_path.c_str());
+        std::fflush(stdout);
+    };
+    // Writes the profile when what the tracker knows has changed: every few minutes, and as it stops
+    // (last). The file is written on a thread of its own (profile::Saver: the disk can make it
+    // wait, and this is the tracking loop), but for the last one, which is waited for.
+    profile::Saver saver;
+    std::string writing_text;   // what the write under way holds
+    auto save_profile = [&](bool last) {
+        if (!profiling) return;
+        if (last) saver.wait();
+        bool wrote = false;
+        std::string werr;
+        if (saver.finished(wrote, werr)) {
+            if (wrote) prof_text = writing_text, ++prof_saves;
+            else std::printf("hand profile: not saved: %s\n", werr.c_str());
+        }
+        check_wearer();
+        if (guest_wearer) return;
+        for (int s = 0; s < 2; ++s) {
+            profile::Side run;
+            tracker.skeleton().calibration(s).quantities(run.q, run.n);
+            run.scale = tracker.user_scale(s);
+            profile::merge(loaded.side[s], run, prof.side[s]);
+        }
+        if (profile_search) {
+            prof.tiles = tracker.tile_stats();
+            profile::forget_old(prof.tiles);
+            tracker.seed_tile_stats(prof.tiles);   // the tracker's counts are halved with the file's
+        }
+        if (profile_pinch) {
+            for (int s = 0; s < 2; ++s) prof.pinch[s] = pinch_seen.stat[s];
+            learn_pinch();
+        }
+        if (prof.empty()) return;
+        const std::string now_text = profile::text(prof);
+        if (now_text == prof_text) return;
+        if (!last) {
+            if (saver.start(profile_path, prof)) writing_text = now_text;   // else: with the next one
+            return;
+        }
+        std::string perr;
+        if (profile::save(profile_path, prof, perr)) prof_text = now_text, ++prof_saves;
+        else std::printf("hand profile: not saved: %s\n", perr.c_str());
+    };
+    uint64_t t_profile = mono_ns(), t_guest = t_profile;
     std::map<std::string, std::vector<uint8_t>> pixels;
     // A mono set is the side pair's newer frames (all the mono cameras' without both sides) with
     // the upper pair's from the same moment. XRService keeps the uppers in step with the sides,
@@ -669,13 +904,13 @@ int main(int argc, char **argv) {
         std::snprintf(cfg, sizeof cfg,
                       "{\"models\": %s, \"int8\": %s, \"threads\": %d, \"cpus\": \"%s\", \"cams\": \"%s\", \"bright\": \"%s\", "
                       "\"keep_presence\": %.2f, \"misread_guard\": %s, \"reacquire\": %.2f, \"pair_sides\": %s, \"hold\": %.2f, "
-                      "\"skeleton\": %s, \"gestures\": %s, \"pinch_begin\": %.3f, \"pinch_end\": %.3f, \"pinch_dip\": %s, "
+                      "\"skeleton\": %s, \"gestures\": %s, \"pinch_begin\": %.3f, \"pinch_end\": %.3f, \"pinch_dip\": %s, \"pinch_early\": %.3f, "
                       "\"pinch_fist_curl\": %.2f, \"grip_begin\": %.2f, "
                       "\"grip_end\": %.2f, \"sides\": \"%s\", \"flag_seconds\": %.1f, \"flag_crop\": %d, \"flag_mb\": %.0f}",
                       json_string(models).c_str(), int8 ? "true" : "false", threads, cpu_list.c_str(), cams_arg.c_str(),
                       bright_arg.c_str(), keep_presence, misread_guard ? "true" : "false", reacquire, pair_sides ? "true" : "false",
                       hold, skeleton ? "true" : "false", gestures_on ? "true" : "false", pinch_params.begin_m, pinch_params.end_m,
-                      pinch_params.dip ? "true" : "false", pinch_params.fist_curl, grip_params.begin, grip_params.end,
+                      pinch_params.dip ? "true" : "false", pinch_params.early.lead_s, pinch_params.fist_curl, grip_params.begin, grip_params.end,
                       sides_mode.c_str(), flag_cfg.before_s, flag_cfg.crop_px,
                       flag_cfg.max_bytes / 1048576.0);
         flags->set_static(cameras_json(used), cfg);
@@ -683,6 +918,7 @@ int main(int argc, char **argv) {
     struct stat flag_st;   // a request left from before this run is stale
     if (stat(flag_file.c_str(), &flag_st) == 0 && std::time(nullptr) - flag_st.st_mtime > 10) unlink(flag_file.c_str());
     uint64_t t_flag_check = 0;
+    int passed_by = 0;   // camera sets skipped at the current rate since the last status line
     size_t flags_told = 0;
     std::string flag_error_told;
     std::map<std::string, uint64_t> lit_seen;   // per colour camera: the frame last counted for the light
@@ -747,6 +983,7 @@ int main(int argc, char **argv) {
         } else if (side_round == 0 || backwards) {
             if (backwards) {
                 exchange_sides();
+                write_calib();
                 names_swapped = !names_swapped;
                 tracker.exchange("slam_left", "slam_right");
                 if (rec) rec_names.push_back({rec->added(), names_swapped});
@@ -821,15 +1058,10 @@ int main(int argc, char **argv) {
     const char *xdg_run = std::getenv("XDG_RUNTIME_DIR");
     const std::string testbench_file = (xdg_run && *xdg_run ? std::string(xdg_run) : "/run/user/" + std::to_string(getuid())) +
                                        "/frametop-testbench/hands";
-    auto testbench_fresh = [&] {
-        struct stat st;
-        timespec now;
-        if (stat(testbench_file.c_str(), &st) != 0 || clock_gettime(CLOCK_REALTIME, &now) != 0) return false;
-        const double age = double(now.tv_sec - st.st_mtim.tv_sec) + (now.tv_nsec - st.st_mtim.tv_nsec) * 1e-9;
-        return age > -3.0 && age < 3.0;
-    };
+    const std::string held_file = run_dir() + "/held";   // another producer's turn (see the top)
+    const std::string needed_file = run_dir() + "/needed";   // a reader that needs live hands (see the top)
     const bool can_park = track && publish;
-    bool parked = false;
+    bool parked = false, lent = false;   // lent: parked for another producer, which reads the ring
     uint64_t t_park = 0, t_hands_want = 0;
     int exit_code = 0;
     // A flag request (see the top): taken, and answered with a folder.
@@ -889,14 +1121,20 @@ int main(int argc, char **argv) {
         if (can_park && mono_ns() - t_park > 250'000'000) {
             t_park = mono_ns();
             struct stat pst;
-            const bool by_testbench = testbench_fresh();
-            const bool want = !rec && !g_record && (stat(park_file.c_str(), &pst) == 0 || by_testbench);
-            if (want != parked) {
-                parked = want;
-                std::printf("%s\n", !parked       ? "unparked: tracking again"
-                                    : by_testbench ? "parked: the testbench publishes fake hands (models stay loaded)"
-                                                   : "parked: no tracking until run_dir/park goes (models stay loaded)");
+            ParkInputs in;
+            in.testbench = file_fresh(testbench_file), in.park = stat(park_file.c_str(), &pst) == 0;
+            in.held = file_fresh(held_file), in.needed = file_fresh(needed_file), in.recording = rec || g_record;
+            const ParkState ps = park_decide(in);
+            lent = ps.lent;
+            if (ps.parked != parked) {
+                parked = ps.parked;
+                std::printf("%s\n", !parked                         ? "unparked: tracking again"
+                                    : ps.why == ParkWhy::testbench ? "parked: the testbench publishes fake hands (models stay loaded)"
+                                    : ps.why == ParkWhy::other     ? "parked: another producer publishes the hands (run_dir/held; models stay loaded)"
+                                                                   : "parked: no tracking until run_dir/park goes (models stay loaded)");
                 std::fflush(stdout);
+                // ft-npud serves one client at a time: a parked tracker lets another one have it
+                if (parked && npu_session) npu_session->release();
                 if (parked) {
                     // the hands are gone for every reader, and a gesture down ends, as lost
                     pub.write({}, mono_ns());
@@ -910,11 +1148,13 @@ int main(int argc, char **argv) {
                 } else {
                     unlink(hands_want_file.c_str());
                     next_ns = 0;
+                    // a gesture the producer that had the file left down is over (it let go or died)
+                    if (gestures_on) gestures.end_left_down();
                 }
             }
         }
         if (parked) {
-            if (mono_ns() - t_hands_want > 1'000'000'000ull) {  // fresh, so ft-camd keeps idling
+            if (!lent && mono_ns() - t_hands_want > 1'000'000'000ull) {  // fresh, so ft-camd keeps idling
                 t_hands_want = mono_ns();
                 write_file(hands_want_file, "0\n");
             }
@@ -955,7 +1195,7 @@ int main(int argc, char **argv) {
                 (rt.tv_sec - st.st_mtim.tv_sec) * 1e9 + (rt.tv_nsec - st.st_mtim.tv_nsec) < 1e9)
                 if (FILE *f = std::fopen(want_hz_file.c_str(), "r")) {
                     if (std::fscanf(f, "%lf", &want_hz) != 1 || !(want_hz > 0)) want_hz = 0;
-                    want_hz = std::min(want_hz, 30.0);
+                    want_hz = std::min(want_hz, max_hz);
                     std::fclose(f);
                 }
         }
@@ -999,6 +1239,7 @@ int main(int argc, char **argv) {
             const bool full = with.size() == follow.size();
             // not needed at the current rate, and not recorded: skip it without copying images
             if (track && !rec && !g_record && t0 < next_ns) {
+                ++passed_by;
                 note_step(t0, t1);
                 for (const std::string &name : lead) last[name] = latest[name];
                 for (auto &[name, n] : with) last[name] = n;
@@ -1062,7 +1303,11 @@ int main(int argc, char **argv) {
                 std::fflush(stdout);
                 t_status = mono_ns();
             }
-            if (!track || tmin < next_ns) continue;   // not needed yet at the current rate
+            if (!track) continue;
+            if (tmin < next_ns) {   // not needed yet at the current rate
+                ++passed_by;
+                continue;
+            }
             if (!use_mono) images.clear();            // colour only, driven by mono while recording
             if (use_color && color_pair(raw_off, true, images)) ++color_steps;
             if (images.empty()) continue;
@@ -1083,6 +1328,7 @@ int main(int argc, char **argv) {
                 continue;
             }
             if (t < next_ns) {   // not needed yet: pass it by without copying
+                ++passed_by;
                 for (auto &[name, i] : color) last[name] = ring.latest(i);
                 continue;
             }
@@ -1113,6 +1359,19 @@ int main(int argc, char **argv) {
             holding.insert(holding.end(), held2.begin(), held2.end());
             grip.update(hands, views, int64_t(capture), holding);
             pinch.update(hands, views, int64_t(capture), grip.gripping(), middle.down());
+            if (profile_pinch && !guest_wearer) read_verdicts(int64_t(capture));
+            if (profile_pinch && !guest_wearer)
+                for (int s = 0; s < 2; ++s) {
+                    bool began = false, ended = false, lost = false;
+                    for (const Pinch::Event &e : pinch.events)
+                        if (e.side == s)
+                            began = began || !std::strcmp(e.what, "begin"), ended = ended || !std::strcmp(e.what, "end"),
+                            lost = lost || !std::strcmp(e.what, "lost");
+                    // the distance the detector went by (fh_pinch_t::distance), while it has the hand
+                    const fh_pinch_t &ps = pinch.side(s);
+                    pinch_seen.update(s, int64_t(capture), ps.flags & FH_PINCH_TRACKED ? double(ps.distance) : -1.0,
+                                      ps.flags & FH_PINCH_DOWN, began, ended, lost);
+                }
             middle.update(hands, views, int64_t(capture), grip.gripping(), pinch.down());
         }
         if (gestures_on && gesture_log && capture - t_glog >= 100'000'000) {
@@ -1126,7 +1385,7 @@ int main(int argc, char **argv) {
         // a gesture down or closing gets the full rate, even while the palm holds still
         // and so does a reader that asks for it (want-hz)
         next_ns = tmin + uint64_t((std::min({tracker.interval(),
-                                             pinch.engaged() || middle.engaged() || grip.engaged() ? 1 / 30.0 : 1.0,
+                                             pinch.engaged() || middle.engaged() || grip.engaged() ? 1 / max_hz : 1.0,
                                              want_hz > 0 ? 1 / want_hz : 1.0}) -
                                    0.005) * 1e9);
         if (publish) pub.write(hands, capture);
@@ -1153,6 +1412,8 @@ int main(int argc, char **argv) {
         left_sets += on_left, right_sets += on_right, both_sets += on_left && on_right;
 
         const uint64_t now = mono_ns();
+        if ((now - t_guest) / 1e9 >= kGuestCheckS) check_wearer(), t_guest = now;
+        if ((now - t_profile) / 1e9 >= kProfileSaveS) save_profile(false), t_profile = now;
         if (status > 0 && (now - t_status) / 1e9 >= status) {
             const double dt = (now - t_status) / 1e9, cpu1 = cpu_seconds();
             const Stats &s = tracker.stats;
@@ -1166,11 +1427,24 @@ int main(int argc, char **argv) {
                         tracker.skeleton().fits ? tracker.skeleton().us_total / tracker.skeleton().fits : 0.0,
                         100 * (cpu1 - cpu0) / dt);
             tracker.skeleton().fits = 0, tracker.skeleton().us_total = 0;
+            if (npu)
+                std::printf("        npu %s: %d landmark calls, %d on the CPU, %d requests (%s), %d failures%s%s\n",
+                            npu_session->connected() ? "connected" : "not connected", s.npu_calls, s.npu_fallbacks,
+                            npu->times.requests, npu->times.summary().c_str(), npu_session->failures,
+                            npu_session->last_error().empty() ? "" : "; last: ", npu_session->last_error().c_str());
+            if (npu_detector)
+                std::printf("        npu detector: %d cameras searched (%.2f ms of the steps each), %d searches on the CPU tiles, %d requests (%s)\n",
+                            s.det_rounds, s.det_rounds ? s.det_ms / s.det_rounds : 0.0, s.det_fallbacks,
+                            npu_detector->times.requests, npu_detector->times.summary().c_str());
             if (!color.empty())
                 std::printf("        cameras %s%s: colour frames at %.1f (bright at %.0f, dim under %.0f), ambient IR %.1f, "
                             "%d steps with colour, colour placed %.1f ms after capture\n",
                             cams_name(mode), switching ? " (auto)" : "", light.level, light.on, light.off, ambient(),
                             color_steps, mono_delay_ns / 1e6);
+            // sets/s under the cameras' rate (ft-camd's status) with few passed by: steps ran late, not the rate rule
+            std::printf("        rate: %d camera sets passed by (fast hands %.0f Hz, slow %.0f, none 5)\n", passed_by,
+                        max_hz, full_rate ? max_hz : max_hz / 2);
+            passed_by = 0;
             if (s.sets)
                 std::printf("        sets with a hand: left %2.0f%% right %2.0f%% both %2.0f%%  views lost %d, handoff misses %d, "
                             "dups %d, splits %d  hands new %d merged %d forgotten %d%s\n",
@@ -1190,6 +1464,19 @@ int main(int argc, char **argv) {
             if (checking)
                 std::printf("        side cameras: %s, %s\n", side_round ? "checking the decision" : "deciding",
                             side_check.summary().c_str());
+            if (profiling) {
+                double tries = 0, finds = 0;
+                for (const auto &[cam, stats] : tracker.tile_stats())
+                    for (const profile::TileStat &t : stats) tries += t.tries, finds += t.finds;
+                std::printf("        hand profile: size left %.2f right %.2f (new hands start at %.2f)  shape settled left %.0f%% "
+                            "right %.0f%%  search %.0f finds in %.0f tries  pinches %.0f (this run: %d clicked, %d held back, %d unanswered; "
+                            "begin under %.0f mm, dips under %.0f mm)  saved %d time(s)%s\n",
+                            tracker.user_scale(0).value, tracker.user_scale(1).value, tracker.start_scale(),
+                            100 * tracker.skeleton().calibration(0).settled(), 100 * tracker.skeleton().calibration(1).settled(),
+                            finds, tries, pinch_seen.stat[0].tap_n() + pinch_seen.stat[1].tap_n(), pinch_seen.confirmed,
+                            pinch_seen.refused, pinch_seen.unanswered, 1000 * pinch.params().begin_m,
+                            1000 * pinch.params().dip_max_m, prof_saves, guest_wearer ? "  [different wearer: not saving]" : "");
+            }
             if (gestures_on) {
                 std::printf("        pinches: left %u right %u (held back, palm down: %d %d)  middle pinches: left %u right %u  "
                             "grips: left %u right %u",
@@ -1215,6 +1502,7 @@ int main(int argc, char **argv) {
             color_steps = 0;
         }
     }
+    save_profile(true);   // before the exec below too: the next ft-hands starts from it
     if (flags) flags->finish(), flags->wait();
     if (!color.empty()) unlink(want_file.c_str());
     if (parked) unlink(hands_want_file.c_str());

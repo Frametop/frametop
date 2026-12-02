@@ -10,8 +10,11 @@ the physical devices as they come and go.
 Every USB or Bluetooth mouse and keyboard is a candidate. A physical device is
 identified by its Bluetooth address (EVIOCGUNIQ) or USB bus:vendor:product:name,
 so all its event nodes share one role (the Swiftpoint Z3 has a mouse node and a
-keyboard node for its extra buttons), except with "combo". Roles, from
-~/.config/frametop-input.json (written by the Frametop Input Settings app):
+keyboard node for its extra buttons), except with "combo". Apple Magic Mouse 2
+has no physical wheel: hid-generic (this kernel has no hid-magicmouse) only
+moves the pointer, so the relay turns surface drags into REL_WHEEL / REL_HWHEEL from hidraw
+(input/magicmouse.py). Roles, from
+~/.config/frametop-input.json (written by the Frametop Settings app):
   pointer      grabbed; drives the universal 3D mouse (default for devices with a mouse node)
   passthrough  keys go to the desktop; grabbed only while typing goes there, otherwise only observed,
                for the key combinations below (default for keyboards)
@@ -32,7 +35,7 @@ look; held, the pointer stops there and your head steers it (it stays put in you
 the release clicks; held still for half a second, it's a real press that your head drags
 ("gazekey left|right 1|0" to the helper; by default Meta+J and Meta+K, DEFAULT_KEY_BINDINGS),
 gaze_quickcal = the gaze service's one-dot check ("quickcal" to @ft_gazed), sens_up, sens_down,
-layout_reset = open the profile in use again, or put the desktop screens back in their layout (ft-layout reset), screens_toggle = hide or show the desktop screens
+layout_reset = everything in the room round where you are, as it stands (ft-layout reset), screens_toggle = hide or show the desktop screens
 ("toggle" to ft-screens; Meta+Shift+H by default),
 keyboard_toggle = open or close Frametop's keyboard, float_toggle = float the desktop window under the
 pointer (else the active one) in VR, or put it back if it floats, dock_all = put every floating
@@ -44,16 +47,21 @@ Steam's menu, or close the dashboard (steam/ft-steam menu, through Steam's UI), 
 pause Frametop for a VR game, or resume it (game_pause.py), dictate = start or stop dictation, and
 dictate_hold = dictation while held (Frametop Voice, voice/ft-voiced: "toggle|start|stop <source>"
 to @frametop_voice), frunner = open or close frunner's search for apps and remote displays
-("toggle <source>" to @ft_frunner; Meta+Space by default), hands_toggle = stop hand tracking if
+("toggle <source>" to @ft_frunner; Meta+Space by default), os_menu = open frunner with Frametop's
+own actions listed, its OS menu ("toggle <source> actions"; no default), hands_toggle = stop hand tracking if
 it runs, else start it, until the next desktop or SteamVR start (hands/handsmode.py toggle; Meta+H
 by default), release_keys = let go of every key held anywhere: what the desktop, a remote
 display and this relay hold, and every modifier in KWin, known to be held or not ("keys
-release" to ft-screens; Ctrl+Alt+Shift+Esc by default), run:NAME = run your command NAME in the background (commands/ft_commands.py: a
+release" to ft-screens; Ctrl+Alt+Shift+Esc by default), desktopless_toggle = desktopless mode on or off
+(ft-layout desktopless toggle, docs/desktopless.md; Meta+Shift+D by default), close_app = close the app
+you're typing in: Alt+F4 tapped where typing goes, as a keys: action is (Meta+W by default),
+desktop_start = start the Frametop desktop if it isn't running (desktops.sh start; the palm's Open
+Frametop tile while the desktop is closed, screens/palmtiles.h), run:NAME = run your command NAME in the background (commands/ft_commands.py: a
 transient systemd user unit, output to the journal; docs/commands.md), command:CMD = run CMD with
 sh -c (on the host, as this service: its environment, output to its log, and COMMAND_PATH, so
-ft-layout, ft-float, ft-steam and ft-voice need no path), keys:CODES = tap that key combination
+ft-layout, ft-float, ft-steam, ft-voice and ft-room need no path), keys:CODES = tap that key combination
 where typing goes, all its keys down in order, then up, on the press ("keys:125+32" is Meta+D:
-evdev codes as in key_bindings, at most KEYS_MAX; a desktop shortcut from a controller button),
+evdev codes as in key_bindings, at most ft_input_actions' KEYS_MAX; a desktop shortcut from a controller button),
 key = pass through as a key, none).
 
 Frame controller buttons can be mapped too ("controller_buttons": {"right/a": action} in the
@@ -74,11 +82,13 @@ stops on its release, and a key, mouse button or scroll in between makes it a sh
 cancels that dictation quietly ("cancel keyboard quiet"). A rules
 file without "key_bindings" gets DEFAULT_KEY_BINDINGS (Meta tap: steam_menu, Meta+J: gaze_left,
 Meta+K: gaze_right, Meta+Shift+F: float_toggle, Meta+Shift+H: screens_toggle, Ctrl+Alt+Shift+Esc:
-release_keys), plus a Right Ctrl tap for dictate once Frametop Voice is installed
+release_keys, Meta+W: close_app, Meta+Shift+arrows and Meta+Ctrl+arrows: the dashboard tiling keys, Meta+/:
+keys_list), plus a
+Right Ctrl tap for dictate once Frametop Voice is installed
 (VOICE_KEY_BINDINGS); one with its own, even an empty one, doesn't. A combination bound to
 release_keys also fires with more modifiers held than it names, so one stuck here doesn't stop it.
-The float, screens, profile, Steam menu, pause, dictation, hand tracking, release and command
-actions work without pointer mode too. A combination with Meta also sends the desktop Meta's
+The float, screens, profile, Steam menu, pause, dictation, hand tracking, release, close app and
+command actions work without pointer mode too. A combination with Meta also sends the desktop Meta's
 release right away, after an F24 press when Meta is the only key it holds: so letting go of Meta
 doesn't open Plasma's launcher (another held key, the Shift of Meta+Shift+H, already stops that,
 and F24 would reach the app), and a gaze click isn't Meta+click (KWin's window move and resize).
@@ -91,23 +101,59 @@ sent on start, reload, and when the helper says "vrhello"), and only while no ga
 unless "controller_in_games" is true in the rules file (then a mapped button no longer
 reaches games; see pointer/helper/vrbuttons.h).
 
-Gamepad mode (input/vrpad.py) makes the Frame controllers one Xbox pad for a Frametop panel, through
-SteamVR's own Gamepad mode: ft-screens' "Enter Gamepad Mode" pill above the panel typing goes to
-(with the Steam menu open) has ft-dashpatch give SteamVR's input focus to ft-screens' hidden
-dashboard overlay, and ft-screens says "gamepad desktop|remote" here every second while SteamVR's
-Gamepad mode is Frametop's, "gamepad off" as it ends (the grips, as anywhere in SteamVR). The
+A remote display's computer gets the key combinations the rules give it ("remote_key_bindings":
+{pressed: sent}, conf/ft_remote_keys.py; Frametop Settings' Remote display keys page) while its
+desktop has the keys (ft-screens' sixth "keyboard" word; pc_keys). One sent as itself isn't
+Frametop's then: it's typed through, so Super+Space opens the computer's launcher, not frunner.
+One sent as another combination is tapped there once, as a keys: action is, on the press (a lone
+modifier's tap: on its release); Meta+Shift+Space can send the computer Meta+Space while
+Meta+Space stays frunner's. pressed needn't be a key combination of Frametop's. A modifier's tap
+("29": a Ctrl tap) is either side's, but not a right-hand key's that has an entry or a binding of
+its own ("97": Right Ctrl, dictation's). Every other combination stays Frametop's there: Meta+J
+still clicks where you look. A rules file without the table gets ft_remote_keys.DEFAULT, Frametop's
+default Meta combinations but the gaze clicks, each as itself. release_keys never goes to the
+computer, whatever the table says: it's the way out of stuck keys.
+
+The table is all the Meta the computer gets from a keyboard (user, 2026-11-27: "all meta/super
+input forwards to remote displays when they are focussed, not just the ones that are bound in
+settings"). While a remote display has the typing (pc_typing: the sixth word 1 to 3), Meta's
+press goes nowhere at first, and nor does a modifier pressed after it ("key <code> 1 held":
+ft-screens only notes them; holds_back). The key they are for decides. A combination in the table
+is the computer's, and it gets the modifiers first. One of Frametop's does its action, and the
+computer hears nothing, no F24 either: the modifiers stop waiting as it starts, so a gaze click
+isn't the computer's Meta+click. Any other one with Meta (Meta+E, Meta+Tab, a tap that
+does nothing) is typed on the Frame's own desktop, where KWin has the keyboard ("key <code>
+<value> here"), as it would be off the remote display, and comes up there. Without Meta
+nothing changes: Ctrl+C and Alt+Tab are the computer's. A laser's click or a wheel never passes
+here, so ft-screens sends the modifiers it noted ahead of one (screens/waiting-keys.h): Super+drag
+on the computer's screen stays its own.
+
+Gamepad mode (input/vrpad.py) makes the Frame controllers one Xbox pad for a Frametop panel. It is
+Frametop's own: ft-screens' "Enter Gamepad Mode" pill (above a game's panel, and above the panel
+typing goes to while the Steam menu is open) takes its lasers off every panel, and ft-screens says
+"gamepad desktop|game|remote" here every second while the mode is on, "gamepad off" as it ends. The
 controller reader (game_pause.py, vrserver's web socket) then reads every controller button, both
 sticks and both triggers raw, and says the pad's state here ("vrpad B LT RT LX LY RX RY"). A
 remote display gets it through ft-screens ("pad ..."), a desktop panel as a virtual Xbox 360 pad
-on uinput. It ends when Frametop pauses or a VR game starts, and with the dashboard open the pad
-lets go.
+on uinput, a game's panel as a second one under Steam's ids; for a Steam game that reads its
+controller through Steam Input's actions ("gamepad game <app id>"; steamactions.py) the left stick
+presses that pad's d-pad too. Both grips squeezed (the reader's
+"vrgrips") or the mouse waking the pointer ask ft-screens to end it ("padmode off grips|mouse"):
+the pointer steps aside as the mode comes on, since an awake one keeps SteamVR's laser on for the
+controllers too. It ends too when Frametop pauses or a VR game starts, and with the dashboard open
+the pad lets go.
 
 In gaze mode outside games, the helper keeps the pointer ("gazeawake 1", repeated every 5
 seconds; "gazeawake 0" or silence ends it): the pointer isn't released when the mouse is idle.
 It says the same during ft-screens' carry-all, in games too (the head carries the panels then).
+While the mouse has the pointer (it's on, and no gaze, hand ray or hand's hold drives it), the
+helper says "mousehas 1" the same way ("mousehas 0" or silence ends it): a mouse that rested then
+moves the pointer from its first count, with no wake_counts to get past first.
 When something else let the pointer go, the gaze takes it back and the helper says "gazewoke"
 (the pointer is on again here too). The hides here say why: "hide toggle" (pointer_toggle: the
-gaze leaves it off until something wakes it), "hide idle", "hide pause".
+gaze leaves it off until something wakes it), "hide idle", "hide pause", "hide tilekey" (a
+dashboard tiling key: off until the mouse moves, so the moved tile keeps the focus; as with idle,
+the gaze can take it back).
 Typing on a keyboard sends the helper "typing" (at most 4 times a second): it takes no hand
 pinches right after a key, since typing touches thumb to index like a pinch.
 
@@ -122,7 +168,7 @@ hide, or Frametop pauses). Other buttons and keys from KEY_OK up don't go there.
 Typing goes to the panel clicked last, and ft-screens says which ("keyboard
 desktop|steam SHOWN PAUSED WHEEL" on the control socket, every second; SHOWN 1|0, whether the
 screens show; PAUSED 1|0, its pause; WHEEL 1|0, whether the 3D mouse's laser is on a panel, so
-its wheel goes to ft-screens as "wheel N" and not through SteamVR's joystick). While it's the desktop,
+its wheel goes to ft-screens as "wheel N" and "hwheel N" and not through SteamVR's joystick). While it's the desktop,
 pass-through keyboards are grabbed, so gamescope, which reads every keyboard itself,
 doesn't type them into its focused app too. Without word from ft-screens for 3 seconds
 they're released.
@@ -132,8 +178,12 @@ from this user, and goes out key by key, TYPE_STEP apart, where typing goes: to 
 desktop, else on the virtual keyboard, which SteamVR passes on to Steam and games. On the
 desktop each character is the keys that type it on the desktop's keyboard layout (Plasma's
 kxkbrc in Frametop's desktop config, worked out with libxkbcommon), Shift and AltGr included, so a
-German QWERTZ desktop gets "z" from the Z key; Steam and games get a US layout. A character the
-desktop's layout has no key for (ą on a US layout, a dead key's accent, another script) goes as
+German QWERTZ desktop gets "z" from the Z key; Steam and games get a US layout. An accented
+letter the layout types with a dead key (ê on a French one: ^, then e) is those two keys. Native
+Desktop (SteamOS's own desktop, which runs in gamescope and reads keys with its own layout, not
+gamescope's) gets the same, with its layout (Plasma's kxkbrc in ~/.config), while it's
+gamescope's focused window (input/gamescope_focus.py); its keys go on the virtual keyboard. A
+character the desktop's layout has no key for (ą on a US layout, another script) goes as
 "commit CHARACTER" to the desktop's input method (input/ft-textinput), which commits it to the
 focused text field, while one is focused: that's the address its "textfield 1" came from (this
 user's only), until "textfield 0", or TEXT_INPUT_LAPSE after its last "textfield 1 renew" (sent
@@ -149,23 +199,38 @@ says "textfield 1|0" when a text field on the desktop gains or loses keyboard fo
 the relay tells ft-screens to open ("vrkeyboard show") or close ("vrkeyboard hide") the
 keyboard, depending on "vr_keyboard" in the rules file: "always", "no_keyboard" (the
 default: only while no pass-through keyboard is connected; a program's uinput keyboard
-doesn't count), "button" (only the keyboard_toggle action opens it), or "never"
-(keyboard_toggle does nothing either). With "vr_keyboard_persist" (the default), it stays
+doesn't count, and a host's lent keyboard counts only for HOST_KEYBOARD_IN_USE seconds after
+its last key: it's at the host, which the wearer may not be), "button" (only the keyboard_toggle
+action opens it), or "never"
+(keyboard_toggle does nothing either). A remote display's host never says when a text field
+there takes focus, so ft-screens says "remoteclick" for a click on one, and the relay treats it
+as a text field gaining focus (once per display while typing stays there). With "vr_keyboard_persist" (the default), it stays
 open when the text field loses focus, until its close button, keyboard_toggle, or a layout reset
 (ft-layout reset) closes it.
 
-Full Keyboard (keyboard/, TaiKeid's, run with --frametop; keyboard/FRAMETOP.md) is that keyboard.
-While it isn't running, nothing opens (ft-screens' old panel was removed in the 2026-10-31 cleanup). It says "kbhello OPEN" on the control socket every second, only taken from
-this user, and gets "kb DESKTOP SURFACE" back: whether typing goes to the desktop, and whether
-the screens show with Frametop not paused (it may show over them with the dashboard closed).
-The relay tells ft-screens "fullkb OPEN", and while that's fresh ft-screens passes its
-"vrkeyboard" commands on as "kbpanel show|hide", which the relay sends Full Keyboard as "kb
-show|hide". A fingertip on its panel comes from ft-screens as "kbpoke SIDE VERB [x y z]" and goes
+Full Keyboard (TaiKeid's release, hosted by keyboard/host/ft-kbhost; keyboard/FRAMETOP.md) is
+that keyboard. While it isn't running, nothing opens (ft-screens' old panel was removed in the
+2026-10-31 cleanup), but keyboard_toggle starts it again and opens it once it's there
+(kb_revive.py: a keyboard quit from its own panel stays closed for text fields, not for someone
+asking for it). ft-kbhost says "kbhello OPEN" on the control socket every second, only taken
+from this user, and gets "kb DESKTOP SURFACE SHUT" back: whether its typing goes through the
+relay (to the Frametop desktop, or to Native Desktop while that has gamescope's focus),
+whether the screens show with Frametop not paused (it may show over them with the dashboard
+closed), and whether Steam's own keyboard stays shut (steam_keyboard_shut: Full Keyboard is
+the keyboard in Steam too, user 2026-11-28, "make it the keyboard across the board", unless
+"vr_keyboard" is "never"). The relay tells ft-screens "fullkb OPEN", and while that's fresh ft-screens
+passes its "vrkeyboard" commands on as "kbpanel show [head|dash POSE] | hide", which the relay
+sends on as "kb show ... | hide". What Steam asks its own keyboard for (a text field of
+Steam's, a game, its keyboard button) comes from ft-kbhost as "kbsteam 1", and opens Full
+Keyboard as a text field on the desktop would (the same "vr_keyboard" rule): ft-screens opens it
+("vrkeyboard show steam"), or it opens in place ("kb show") while ft-screens isn't there. "kbsteam
+0" says Steam put its own away, as a text field losing focus. A fingertip on its panel comes from ft-screens as "kbpoke SIDE VERB [x y z]" and goes
 to it as "kb poke SIDE VERB [x y z]", so its keys take hands as our screens do, with no laser.
 Its typing for the desktop comes as "kbkey CODE 0|1" and "kbtext TEXT", only from
 the address that said hello: they go in order with dictation's typing, keys as they are (a held
-modifier doesn't hold them back), text through the desktop's layout like dictation's, and
-unlogged. Its keys come up where they went down, and when it stops (no hello for 3 seconds),
+modifier doesn't hold them back) except a shortcut's letter, which goes as the key that types it
+on the desktop's layout (kb_shortcuts.py: Ctrl+A is Ctrl+A on AZERTY too), text through the
+desktop's layout like dictation's, and unlogged. For Native Desktop, both go on the virtual keyboard. Its keys come up where they went down, and when it stops (no hello for 3 seconds),
 the ones it holds come up.
 
 Volume keys, from every device that has them (the headset's own buttons included),
@@ -217,15 +282,40 @@ Control socket (abstract datagram @frametop_relay, JSON replies to the sender):
   reload            re-read both config files, re-apply roles, tell the helper
   vrcapture <s>     take every controller button for s seconds (0: stop), so the settings
                     app can capture one; watchers see them as events with id frame_controller
-  vrbtn, vrhello, gazeawake, gazewoke   from the pointer helper (above)
+  action NAME       from frunner: run one of Frametop's own actions (ft_input_actions.MENU_ACTIONS,
+                    and from its key list the tiling keys: KEY_LIST_RUNNABLE; from this user only),
+                    as a button would ({"t": "action"}, or an error); from Frametop Settings' Keyboard
+                    page too, keyboard_toggle (SETTINGS_ACTIONS)
+  palm ACTION       from ft-screens' palm Quick Access (unbound, so no answer): run the action of one
+                    of its tiles. Only one ~/.config/frametop-palm.txt shows there now
+                    (conf/ft_palm_menu.py; a command of yours, "run:NAME", among them), and from this
+                    user only
+  tilefocus 1|0     from ft-screens: an anchored app's dashboard tile has the focus (a floating
+                    window, a gamescope app or a PC's app window; renewed every 2 s, lapses
+                    TILE_FOCUS_LAPSE after the last), so the tiling keys (TILE_FOCUS_ACTIONS) are
+                    ft-screens', unbound Meta+arrows move it too (APP_TILE_KEY_BINDINGS), and
+                    they aren't a PC's even when its desktop has the keys. Without it (a screen's
+                    or a remote display's tile too: those are dragged) they go to the desktop.
+                    Ignored from another user
+  tilefocus 2       from ft-screens: a screen's or a remote display's tile has the focus: only the
+                    nudges (TILE_NUDGE_ACTIONS) are ft-screens' (renewed and lapsing as 1)
+  vrbtn, vrhello, gazeawake, gazewoke, mousehas   from the pointer helper (above)
   vrgame 1|0        from the pointer helper: a VR game runs (on a change and every 5 s), for pausing
+  vrlink 1|0        from the pointer helper: Steam Link's client is the scene app (on a change and
+                    every 5 s), so pc_game.py asks the PC whether it runs a game
+  kwinscroll DX DY  from ft-screens, while the relay tells it "kwinei 1" (each second): a KWin
+                    screen's wheel in 120ths of a notch, through KWin's EIS (kwin_ei.py, issue 108);
+                    ignored from another user
   vrdash 1|0        from the pointer helper: the dashboard is open (on a change and every 5 s), so
                     hand tracking parked for a game wakes (game_pause.py, PARK_PATH), and gamepad mode's pad lets go
-  gamepad desktop|remote|off   from ft-screens: SteamVR's Gamepad mode is Frametop's, for a desktop
-                    panel or a remote display (every second while it is), or it ended (above);
-                    ignored from another user
+  gamepad desktop|game [app id]|remote|off   from ft-screens: gamepad mode is on, for a desktop
+                    panel, a gamescope app's panel (with the game's Steam app id, when it has one)
+                    or a remote display (every second while it is), or it ended (above); ignored
+                    from another user
   vrpad B LT RT LX LY RX RY   from the controller reader in gamepad mode: the pad's state (above);
                     ignored from another user
+  vrgrips           from the controller reader in gamepad mode: both grips were squeezed, the way
+                    out (ft-screens hears "padmode off grips"); ignored from another user
   calpanel 1|0      from the pointer helper: a gaze calibration panel is up (renewed every second,
                     lapses 3 s after the last), so Enter answers it (above)
   textfield 1|0     from the desktop's input method (above); "commit TEXT" goes back to it.
@@ -266,8 +356,14 @@ import struct
 import subprocess
 import sys
 import time
+import unicodedata
 
 import game_pause
+import kb_revive
+import pc_game
+import magicmouse
+from gamescope_focus import GamescopeFocus  # Native Desktop's focus, for its typing
+from kb_shortcuts import shortcut_code  # Full Keyboard's Ctrl+letter on the desktop's layout
 from ft_evdev import (  # the Linux input ABI (input.h, uinput.h)
     EV_KEY,
     EV_REL,
@@ -291,27 +387,43 @@ from ft_evdev import (  # the Linux input ABI (input.h, uinput.h)
     eviocgname,
     eviocguniq,
 )
+import steamactions
 import vrpad
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "commands"))
 import ft_commands  # noqa: E402  (your commands, "run:NAME")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
+import ft_palm_menu  # noqa: E402  (the palm menu's tiles)
+import ft_pinlock  # noqa: E402
+import kwin_ei  # noqa: E402  (the desktop's wheel through KWin's EIS, issue 108)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "input-settings"))
+import desktop_layout  # noqa: E402  (desktop_env: the running desktop's bus)
 from ft_input_actions import (  # noqa: E402  (the rules file's shared vocabulary)
+    APP_TILE_KEY_BINDINGS,
     DEFAULT_KEY_BINDINGS,
     GAZE_ACTIONS,
+    KEY_LIST_RUNNABLE,
+    KEYS,
+    MODIFIERS,
+    TILE_ACTIONS,
+    TILE_FOCUS_ACTIONS,
+    TILE_NUDGE_ACTIONS,
     VOICE_ACTIONS,
     VOICE_KEY_BINDINGS,
     VR_BUTTONS,
+    keys_codes,
+    release_combo,
     renamed_actions,
 )
+import ft_remote_keys  # noqa: E402  (the key combinations a remote display's computer gets)
 
 # Linux input constants (include/uapi/linux/input-event-codes.h, input.h, uinput.h). The event
 # record and the ioctl numbers are ft_evdev's (shared with vrpad.py); the codes are here.
 BTN_MISC = 0x100
 KEY_A = 30
-REL_X, REL_Y, REL_WHEEL, REL_MAX = 0x00, 0x01, 0x08, 0x0F
-SCROLLS = {0x06, REL_WHEEL, 0x0B, 0x0C}  # REL_HWHEEL, REL_WHEEL and their _HI_RES
+REL_X, REL_Y, REL_HWHEEL, REL_WHEEL, REL_MAX = 0x00, 0x01, 0x06, 0x08, 0x0F
+SCROLLS = {REL_HWHEEL, REL_WHEEL, 0x0B, 0x0C}  # and their _HI_RES
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA = 0x110, 0x111, 0x112, 0x113, 0x114
 BTN_MOUSE, BTN_TASK = 0x110, 0x117  # mouse buttons, the first and the last
 KEY_LEFTMETA, KEY_RIGHTMETA = 125, 126
@@ -336,7 +448,8 @@ ACTIONS = ("left", "right", "middle", "back", "scroll_up", "scroll_down", "dashb
            "pointer_toggle", "follow_toggle", "gaze_toggle", "gaze_precision", "gaze_drag", "gaze_left", "gaze_right",
            "gaze_quickcal", "sens_up", "sens_down", "layout_reset", "screens_toggle", "keyboard_toggle", "float_toggle",
            "dock_all", "spin_next", "spin_prev", "carry_toggle", "steam_menu", "pause_toggle", "dictate", "dictate_hold",
-           "frunner", "hands_toggle", "release_keys", "key", "none")
+           "frunner", "os_menu", "hands_toggle", "release_keys", "desktopless_toggle", "close_app", *TILE_ACTIONS,
+           "keys_list", "desktop_start", "key", "none")
 # GAZE_ACTIONS (mouse and keyboard only) and DEFAULT_KEY_BINDINGS, the key combinations a rules
 # file without "key_bindings" gets, are ft_input_actions'.
 # Frametop Voice (voice/): dictation starts and stops on its socket. With it installed (its unit
@@ -345,13 +458,29 @@ ACTIONS = ("left", "right", "middle", "back", "scroll_up", "scroll_down", "dashb
 VOICE = "\0frametop_voice"
 VOICE_UNIT = os.path.expanduser("~/.config/systemd/user/frametop-voice.service")
 KEY_F24 = 194  # sent to the desktop with a Meta combination (see the top)
-# Key combinations ("key_bindings"): modifiers, each side's code folded into the left one's.
-MODIFIERS = {29: 29, 97: 29, 42: 42, 54: 42, 56: 56, 100: 56, 125: 125, 126: 125}
 KEY_LEFTSHIFT = 42
 KEY_RIGHTALT = 100  # AltGr: the third level of most layouts
+
+
+class Keys(dict):
+    """The keys that type each character on a layout: character -> (code, modifiers held while
+    it's pressed). dead: the characters it types with a dead key, then a letter (ê on a French
+    layout), character -> ((the dead key's code, modifiers), (the letter's code, modifiers))."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.dead = {}
+
+    def strokes(self, ch):
+        """The (code, modifiers) presses that type ch, in order, or None if the layout can't."""
+        if ch in self:
+            return [self[ch]]
+        return list(self.dead[ch]) if ch in self.dead else None
+
+
 # Dictation's text on a US layout (see the top), for Steam and games, and the desktop without a
-# layout of its own: character -> (code, modifiers held while it's pressed).
-US_KEYS = {" ": (57, ())}
+# layout of its own.
+US_KEYS = Keys({" ": (57, ())})
 for _row, _shifted, _first in (("1234567890-=", "!@#$%^&*()_+", 2), ("qwertyuiop[]", "QWERTYUIOP{}", 16),
                                ("asdfghjkl;'`", 'ASDFGHJKL:"~', 30), ("\\zxcvbnm,./", "|ZXCVBNM<>?", 43)):
     for _i, (_plain, _shift) in enumerate(zip(_row, _shifted)):
@@ -359,20 +488,28 @@ for _row, _shifted, _first in (("1234567890-=", "!@#$%^&*()_+", 2), ("qwertyuiop
 # The desktop's keyboard layout: Plasma's kxkbrc in the Frametop desktop's config folder (its
 # XDG_CONFIG_HOME, session/frametop-session.sh), where its System Settings saves it.
 KXKBRC = os.path.expanduser("~/.config/frametop/kxkbrc")
+# Native Desktop's (steamos-nested-desktop: SteamOS's own Plasma, in gamescope), in the usual place.
+NATIVE_KXKBRC = os.path.expanduser("~/.config/kxkbrc")
 # The keys tried for each character on it, with these held (the first that types it wins): the
 # main block and the key left of Z on ISO keyboards (KEY_102ND: "<" on a German one), not the
 # keypad, which some apps read as keys of their own.
 LAYOUT_CODES = (*range(2, 54), 57, 86)
 LAYOUT_MODS = ((), (KEY_LEFTSHIFT,), (KEY_RIGHTALT,), (KEY_LEFTSHIFT, KEY_RIGHTALT))
+# Dead keys (xkbcommon-keysyms.h) and the combining accent each puts on the next letter.
+DEAD_ACCENTS = {0xfe50: "̀", 0xfe51: "́", 0xfe52: "̂", 0xfe53: "̃", 0xfe54: "̄",
+                0xfe55: "̆", 0xfe56: "̇", 0xfe57: "̈", 0xfe58: "̊", 0xfe59: "̋",
+                0xfe5a: "̌", 0xfe5b: "̧", 0xfe5c: "̨"}
 TYPE_STEP = 0.004  # seconds from a typed key's press to its release, and on to the next key
 # Between a character typed as keys and one committed through the input method (or back): they
 # reach the app by different ways, so the first gets this long to arrive before the next goes.
 TYPE_SWITCH = 0.05
+TILE_FOCUS_LAPSE = 5.0  # ft-screens renews its "tilefocus 1" every 2 s; the tiling keys go back to the desktop this long after
 TEXT_INPUT_LAPSE = 7.0  # ft-textinput renews its "textfield 1" every 2 s; its address lapses this long after
 KB_POKES = ("hover", "press", "move", "up", "end")  # a fingertip on Full Keyboard (ft-screens' "kbpoke")
 KB_COORD = re.compile(r"-?\d{1,3}(\.\d{1,6})?")
 TYPE_MAX = 20000  # characters waiting to be typed, at most
 VR_KEYBOARD_MODES = ("always", "no_keyboard", "button", "never")  # when Frametop's keyboard opens
+HOST_KEYBOARD_IN_USE = 300.0  # s after its last key a host's lent keyboard counts as connected ("no_keyboard")
 HELPER = "\0ft_pointer_helper"
 # VR_BUTTONS, the Frame controller buttons the pointer helper can read, is ft_input_actions'.
 VR_DEVICE = "frame_controller"  # the id controller buttons have in watch events
@@ -392,29 +529,22 @@ SCREENS_ACTIONS = {"spin_next": b"spin next", "spin_prev": b"spin prev", "screen
 # what pressed it, since one from a mouse or controller opens Frametop's keyboard too. It doesn't
 # need pointer mode, and does nothing while Frametop is paused.
 FRUNNER = "\0ft_frunner"
+# os_menu opens it with Frametop's own actions listed (ft_input_actions.MENU_ACTIONS, the OS
+# menu): "toggle <source> actions". Picking one sends "action NAME" here. keys_list opens it with
+# every key combination listed ("toggle <source> keys").
+# The tiling actions (ft_input_actions.TILE_ACTIONS) go to ft-screens as its "tile KEY" and
+# "anchor focused toggle"; they don't need pointer mode either.
 # renamed_actions(): old action names rules files may still use, under their new ones (ft_input_actions).
 # hands_toggle: hand tracking off if it runs, else on (HANDSMODE toggle, which says which in this
 # service's log). It doesn't need pointer mode either.
 PROFILE = "profile:"  # "profile:NAME": switch to that profile (doesn't need pointer mode either)
 COMMAND = "command:"  # "command:CMD": run CMD (nor does this)
 RUN = "run:"  # "run:NAME": run your command NAME (ft_commands; nor does this)
-KEYS = "keys:"  # "keys:125+32": tap that key combination where typing goes (nor does this)
-KEYS_MAX = 6  # keys in one "keys:" action at most
-# Never in a "keys:" action: the volume keys (see the top) and power, sleep, wake and suspend,
-# which logind may act on from the virtual keyboard. Input Settings' is_keys has the same list.
-KEYS_REFUSED = {KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP, 116, 142, 143, 205}
-
-
-def keys_codes(a):
-    """The key codes a "keys:" action presses, in order (evdev codes below BTN_MISC joined by "+",
-    as in key_bindings), or None if it isn't one or has a key from KEYS_REFUSED."""
-    if not isinstance(a, str) or not a.startswith(KEYS):
-        return None
-    parts = a[len(KEYS):].split("+")
-    if not 0 < len(parts) <= KEYS_MAX or not all(p.isascii() and p.isdecimal() and 0 < int(p) < BTN_MISC
-                                                 and int(p) not in KEYS_REFUSED for p in parts):
-        return None
-    return [int(p) for p in parts]
+# "keys:125+32": tap that key combination where typing goes (nor does this). KEYS and keys_codes,
+# with the keys it never taps (the volume keys, see the top, among them), are ft_input_actions'.
+# close_app taps these where typing goes: Alt+F4 closes the window with the keyboard focus on the
+# Frametop desktop (KWin), on a PC's desktop and in Steam's session, so it closes what you type in.
+CLOSE_APP_KEYS = (56, 62)
 
 
 def known_action(a):
@@ -423,9 +553,14 @@ def known_action(a):
 
 
 def needs_pointer(a):
-    return (a not in FLOAT_ACTIONS and a not in SCREENS_ACTIONS and a not in VOICE_ACTIONS
-            and a not in ("steam_menu", "pause_toggle", "frunner", "hands_toggle", "release_keys")
+    return (a not in FLOAT_ACTIONS and a not in SCREENS_ACTIONS and a not in VOICE_ACTIONS and a not in TILE_ACTIONS
+            and a not in ("steam_menu", "pause_toggle", "frunner", "os_menu", "keys_list", "hands_toggle", "release_keys",
+                          "desktopless_toggle", "close_app", "gaze_quickcal", "desktop_start")
             and not a.startswith((PROFILE, COMMAND, RUN, KEYS)))
+
+
+# What Frametop Settings runs with "action NAME" past frunner's: its Keyboard page's button.
+SETTINGS_ACTIONS = frozenset({"keyboard_toggle"})
 
 
 def works_paused(a):
@@ -435,14 +570,15 @@ def works_paused(a):
 
 # What pressed pause_toggle, for the log (do_action's source).
 PAUSE_SOURCES = {"mouse": "mouse button", "keyboard": "key combination", "left": "controller button",
-                 "right": "controller button"}
+                 "right": "controller button", "frunner": "frunner", "palm": "palm menu"}
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FT_LAYOUT = os.path.join(REPO, "layout", "ft-layout")
+DESKTOPS = os.path.join(REPO, "desktops.sh")
 FT_STEAM = os.path.join(REPO, "steam", "ft-steam")
 HANDSMODE = os.path.join(REPO, "hands", "handsmode.py")
-# Commands ("command:CMD") find Frametop's own tools (ft-layout, ft-float, ft-steam, ft-voice) on
+# Commands ("command:CMD") find Frametop's own tools (ft-layout, ft-float, ft-steam, ft-voice, ft-room) on
 # their PATH.
-COMMAND_PATH = ":".join([os.path.join(REPO, d) for d in ("layout", "float", "steam", "voice")]
+COMMAND_PATH = ":".join([os.path.join(REPO, d) for d in ("layout", "float", "steam", "voice", "together")]
                         + [os.environ.get("PATH", "/usr/local/bin:/usr/bin")])
 DEFAULT_BUTTONS = {BTN_LEFT: "left", BTN_RIGHT: "right", BTN_MIDDLE: "middle",
                    BTN_SIDE: "back", BTN_EXTRA: "back"}
@@ -556,7 +692,7 @@ def kxkbrc_layout(path=KXKBRC):
     try:
         if not cp.read(path):
             return None
-    except configparser.Error:
+    except (configparser.Error, UnicodeError):  # a file that isn't UTF-8 must not end the relay
         return None
     sec = cp["Layout"] if cp.has_section("Layout") else {}
 
@@ -574,9 +710,10 @@ class XkbNames(ctypes.Structure):
 
 
 def layout_keys(layout, variant="", options="", model="pc105"):
-    """{character: (code, modifiers)} for a keyboard layout, through libxkbcommon: every key in
-    LAYOUT_CODES with each of LAYOUT_MODS held, and what it types. Dead keys type nothing, so
-    their accents aren't in it. Raises OSError without libxkbcommon or a keymap for the layout."""
+    """Keys for a keyboard layout, through libxkbcommon: every key in LAYOUT_CODES with each of
+    LAYOUT_MODS held, and what it types. A dead key types nothing, but with a letter after it, the
+    letter with its accent (DEAD_ACCENTS): those go in Keys.dead, where the layout has no key of
+    their own. Raises OSError without libxkbcommon or a keymap for the layout."""
     lib = ctypes.CDLL(ctypes.util.find_library("xkbcommon") or "libxkbcommon.so.0")
     lib.xkb_context_new.restype = ctypes.c_void_p
     lib.xkb_context_new.argtypes = [ctypes.c_int]
@@ -589,6 +726,8 @@ def layout_keys(layout, variant="", options="", model="pc105"):
     lib.xkb_state_unref.argtypes = [ctypes.c_void_p]
     lib.xkb_state_update_key.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
     lib.xkb_state_key_get_utf8.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t]
+    lib.xkb_state_key_get_one_sym.restype = ctypes.c_uint32
+    lib.xkb_state_key_get_one_sym.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     ctx = lib.xkb_context_new(0)
     if not ctx:
         raise OSError("libxkbcommon: no context")
@@ -598,7 +737,7 @@ def layout_keys(layout, variant="", options="", model="pc105"):
     if not keymap:
         lib.xkb_context_unref(ctx)
         raise OSError(f"no keymap for layout {layout}{f'({variant})' if variant else ''}")
-    keys = {}
+    keys, dead = Keys(), []
     buf = ctypes.create_string_buffer(16)
     try:
         for mods in LAYOUT_MODS:
@@ -610,22 +749,32 @@ def layout_keys(layout, variant="", options="", model="pc105"):
                 ch = buf.raw[:n].decode(errors="ignore") if 0 < n < len(buf) else ""
                 if len(ch) == 1 and ch.isprintable() and ch not in keys:
                     keys[ch] = (code, mods)
+                elif not ch and lib.xkb_state_key_get_one_sym(state, code + 8) in DEAD_ACCENTS:
+                    dead.append((DEAD_ACCENTS[lib.xkb_state_key_get_one_sym(state, code + 8)], (code, mods)))
             lib.xkb_state_unref(state)
     finally:
         lib.xkb_keymap_unref(keymap)
         lib.xkb_context_unref(ctx)
+    letters = [ch for ch in keys if ch.isalpha()]
+    for accent, stroke in dead:
+        for letter in letters:
+            ch = unicodedata.normalize("NFC", letter + accent)
+            if len(ch) == 1 and ch not in keys and ch not in keys.dead:
+                keys.dead[ch] = (stroke, keys[letter])
     return keys
 
 
 class DesktopLayout:
     """The keys that type dictation's characters on the desktop (layout_keys), made again when
-    kxkbrc changes; US_KEYS without a layout or libxkbcommon."""
+    kxkbrc changes; US_KEYS without a layout or libxkbcommon. native: Native Desktop's
+    (NATIVE_KXKBRC), not the Frametop desktop's (KXKBRC)."""
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, native=False):
         self.path, self.stamp, self.keys, self.name = path, False, US_KEYS, "us"  # path None: KXKBRC
+        self.native, self.where = native, "Native Desktop" if native else "the desktop"
 
     def refresh(self):
-        path = self.path or KXKBRC
+        path = self.path or (NATIVE_KXKBRC if self.native else KXKBRC)
         try:
             st = os.stat(path)
             stamp = (st.st_mtime_ns, st.st_size)
@@ -641,10 +790,10 @@ class DesktopLayout:
             try:
                 keys = layout_keys(*found)
             except OSError as e:
-                log(f"typing on the desktop: {e}; a US layout instead")
+                log(f"typing on {self.where}: {e}; a US layout instead")
                 name = "us"
         if name != self.name or keys is not self.keys:
-            log(f"typing on the desktop: layout {name}")
+            log(f"typing on {self.where}: layout {name}")
         self.name, self.keys = name, keys
 
 
@@ -657,6 +806,7 @@ def read_rules(path=RULES_PATH):
     """{"devices": {id: {"role", "name"}}, "buttons": {id: {"<code>": action}},
     "controller_buttons": {"<hand>/<button>": action}, "controller_in_games": bool,
     "key_bindings": {"<code>+<code>...": action}, "meta_tap": bool,
+    "remote_key_bindings": {"<pressed combination>": "<sent combination>"} (ft_remote_keys),
     "vr_keyboard": one of VR_KEYBOARD_MODES, "vr_keyboard_persist": bool}."""
     try:
         with open(path) as f:
@@ -773,6 +923,7 @@ class Pointer:
     WAKE_WINDOW = 1.0  # seconds in which WAKE_COUNTS of motion must add up
     QUEUE_MAX = 512  # commands kept while the helper is behind (see send)
     MOVE_EVERY = 0.004  # mouse motion goes to the helper at most this often (see flush)
+    MOUSE_HAS_LAPSE = 12.0  # the helper renews its "mousehas 1" every 5 s; the wake guard is back this long after the last
 
     def __init__(self, sensitivity, idle, wake_counts=40):
         # Never blocks (see send): a stalled helper must not stall the keyboard, volume keys and pausing.
@@ -788,19 +939,24 @@ class Pointer:
         self.dx = self.dy = 0
         self.move_at = 0.0  # motion last went to the helper then
         self.scroll_until = None  # the joystick push ends then
-        self.scroll_direction = 0
-        # Scrolls notches on the panel the laser is on and says True, or says False: the joystick
-        # then. PointerLease sets it (ft-screens' "keyboard", its fifth word).
-        self.wheel_to = lambda notches: False
+        self.scroll_sx = self.scroll_sy = 0  # stick deflection while a push is under way (-1, 0, 1)
+        self.scroll_y_from_x = False  # the push's Y is its X's (a horizontal-only push)
+        # Scrolls notches (vertical, then horizontal) on the panel the laser is on and says True,
+        # or says False: the joystick then. PointerLease sets it (ft-screens' "keyboard", its
+        # fifth word).
+        self.wheel_to = lambda notches, hwheel=0: False
         self.claim_at = None  # when to press the claim button
         self.claim_release = None
         self.system_at = None  # dashboard toggle: when to press the virtual system button
         self.system_release = None
         # Waking (or re-claiming after a pause) needs deliberate movement, so sensor
-        # jitter from a mouse lying on a desk can't steal the laser from a controller.
+        # jitter from a mouse lying on a desk can't steal the laser from a controller. Not while
+        # the helper says the mouse has the pointer (mouse_has_until): there's nothing to steal,
+        # and the motion counted on the way is lost, a dead zone after every rest.
         self.wake_counts = wake_counts
         self.pending = 0
         self.pending_since = 0.0
+        self.mouse_has_until = 0.0  # the helper's "mousehas 1" holds until then
         self.gaze_awake_until = 0.0  # the helper's gaze mode keeps the pointer until then
         # Driver buttons this pointer pressed and hasn't released (trigger, b, x, joystick: the
         # left, right, middle and back actions, from a mouse button, a mapped controller button
@@ -872,8 +1028,13 @@ class Pointer:
             self.claim_at = now  # another device may have taken the laser meanwhile
         self.last_used = now
 
+    def mouse_has(self, on, now):
+        """The helper's "mousehas 1|0": the mouse has the pointer, so a rest needs no waking."""
+        self.mouse_has_until = now + self.MOUSE_HAS_LAPSE if on else 0.0
+
     def motion(self, code, value, now):
-        dormant = not self.active or now - self.last_used > self.RESUME_PAUSE
+        rested = now - self.last_used > self.RESUME_PAUSE and now >= self.mouse_has_until
+        dormant = not self.active or rested
         if dormant and code in (REL_X, REL_Y):
             if now - self.pending_since > self.WAKE_WINDOW:
                 self.pending, self.pending_since = 0, now
@@ -887,7 +1048,9 @@ class Pointer:
         elif code == REL_Y:
             self.dy += value
         elif code == REL_WHEEL and value:
-            self.scroll(value, now)
+            self.scroll(value, 0, now)
+        elif code == REL_HWHEEL and value:
+            self.scroll(0, value, now)
 
     def action(self, name, value, now, source="mouse"):
         """A mapped button: value 1 press, 0 release, 2 autorepeat (ignored). source: what
@@ -922,7 +1085,7 @@ class Pointer:
             return  # the rest act on press
         elif name in ("scroll_up", "scroll_down"):
             self.wake(now)
-            self.scroll(1 if name == "scroll_up" else -1, now)
+            self.scroll(1 if name == "scroll_up" else -1, 0, now)
         elif name == "dashboard":
             self.dashboard(now)
         elif name == "recenter":
@@ -941,11 +1104,6 @@ class Pointer:
         elif name == "gaze_toggle":
             self.send("gaze toggle")  # until the next restart; the setting is POINTER_GAZE
             log("gaze mode toggled")
-        elif name == "gaze_quickcal":
-            try:
-                self.sock.sendto(b"quickcal", GAZED)
-            except OSError:
-                pass  # the gaze service isn't running
         elif name == "layout_reset":
             # Runs a few seconds and borrows the pointer; ft-layout refuses a second copy.
             subprocess.Popen([FT_LAYOUT, "reset"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -955,17 +1113,32 @@ class Pointer:
             self.sensitivity *= 1.25 if name == "sens_up" else 0.8
             log(f"sensitivity {self.sensitivity:.4f} deg/count")
 
-    def scroll(self, notches, now):
-        """Scroll by notches (positive: up). On a Frametop panel, ft-screens takes them directly
-        (wheel_to). Elsewhere, deflect the joystick for SCROLL_STEP per notch: a notch in the same
-        direction adds its time to the push under way; the other direction starts again."""
-        if self.wheel_to(notches):
+    def scroll(self, dy, dx, now):
+        """Scroll by notches: dy is REL_WHEEL (positive up), dx is REL_HWHEEL (positive right).
+        On a Frametop panel, ft-screens takes them directly (wheel_to). Elsewhere, deflect the
+        joystick for SCROLL_STEP per notch: a notch in the same direction adds its time to the
+        push under way; the other direction on an axis starts that axis again. A new
+        horizontal-only push also sets Y (right is down): SteamVR's overlay mouse is a wheel."""
+        if not dy and not dx:
             return
-        direction = 1 if notches > 0 else -1
-        if self.scroll_until is None or direction != self.scroll_direction:
-            self.send(f"scroll 0 {direction}", droppable=True)
-            self.scroll_direction, self.scroll_until = direction, now
-        self.scroll_until = min(max(self.scroll_until, now) + abs(notches) * self.SCROLL_STEP,
+        if self.wheel_to(dy, dx):
+            return
+        sx = 1 if dx > 0 else -1 if dx < 0 else 0
+        sy = 1 if dy > 0 else -1 if dy < 0 else 0
+        # SteamVR's overlay mouse is mousewheel-style (Y). A horizontal-only swipe would otherwise
+        # sit on X and leave the home shelf still; right is wheel down. Y keeps following X while
+        # the push stays horizontal-only, so swiping back turns both.
+        y_from_x = not sy and bool(sx) and (self.scroll_until is None or self.scroll_y_from_x)
+        if y_from_x:
+            sy = -sx
+        elif self.scroll_until is not None:
+            sx = sx or self.scroll_sx
+            sy = sy or self.scroll_sy
+        if self.scroll_until is None or sx != self.scroll_sx or sy != self.scroll_sy:
+            self.send(f"scroll {sx} {sy}", droppable=True)
+            self.scroll_sx, self.scroll_sy, self.scroll_until = sx, sy, now
+            self.scroll_y_from_x = y_from_x
+        self.scroll_until = min(max(self.scroll_until, now) + (abs(dx) + abs(dy)) * self.SCROLL_STEP,
                                 now + self.SCROLL_BACKLOG)
 
     def flush(self, now=None):
@@ -1011,6 +1184,7 @@ class Pointer:
         if self.scroll_until is not None and now >= self.scroll_until:
             self.send("scroll 0 0")
             self.scroll_until = None
+            self.scroll_sx = self.scroll_sy = 0
         if self.active and now - self.last_used > self.idle and now >= self.gaze_awake_until:
             self.send("hide idle")
             self.active = False
@@ -1024,6 +1198,42 @@ class Pointer:
         if self.dx or self.dy:  # motion held back by flush
             wait = max(0.0, min(wait, self.move_at + self.MOVE_EVERY - time.monotonic()))
         return wait
+
+    def step_aside(self, why):
+        """Out of the way until the mouse moves again, as an idle one is (a tiling key, user
+        2026-11-20: the cursor left where a tile was focused the panel moved in under it, so a
+        second key moved that one). Not with a button held, nor with a dashboard key's press not
+        made or not let go yet (sent after the hide, it woke the helper with the relay thinking it
+        off: council, 2026-11-20). True if it was on."""
+        if not self.active or self.driver_down or self.system_at is not None or self.system_release is not None:
+            return False
+        self.end_pulses()
+        self.send(f"hide {why}")
+        self.active = False
+        log(f"pointer off ({why})")
+        return True
+
+    def aside_again(self, why):
+        """The helper woke by itself (the gaze took the pointer back) while this one is off and
+        is to stay off: the helper is told to hide again. Nothing here changes: it was off."""
+        self.send(f"hide {why}")
+
+    def end_pulses(self):
+        """A press or push under way (the dashboard's system button, the claim, a scroll) ends
+        now, its release sent, and the presses not made yet and the motion waiting to go are
+        dropped."""
+        releases = []
+        if self.system_release is not None:
+            releases.append("btn system 0")
+        if self.claim_release is not None:
+            releases.append("btn a 0")
+        if self.scroll_until is not None:
+            releases.append("scroll 0 0")
+        for command in releases:
+            self.send(command)
+        self.system_at = self.system_release = self.claim_at = self.claim_release = self.scroll_until = None
+        self.scroll_sx = self.scroll_sy = 0
+        self.dx = self.dy = self.pending = 0
 
     def stand_down(self, why="paused"):
         """Frametop is pausing (or POINTER=0 drops this pointer: why): a pulse under way ends
@@ -1045,18 +1255,10 @@ class Pointer:
         reads "hide" in the same loop as the release, as it normally does. If its socket was
         full, the rest of these wait in the queue (send), "hide" can land a loop later, and
         that press clicks once as the pause starts."""
-        releases = [f"btn {driver} 0" for driver in sorted(self.driver_down)]
+        for driver in sorted(self.driver_down):
+            self.send(f"btn {driver} 0")
         self.driver_down.clear()
-        if self.system_release is not None:
-            releases.append("btn system 0")
-        if self.claim_release is not None:
-            releases.append("btn a 0")
-        if self.scroll_until is not None:
-            releases.append("scroll 0 0")
-        for command in releases:
-            self.send(command)
-        self.system_at = self.system_release = self.claim_at = self.claim_release = self.scroll_until = None
-        self.dx = self.dy = self.pending = 0
+        self.end_pulses()
         self.gaze_awake_until = 0.0
         self.send("hide pause")
         if self.active:
@@ -1074,6 +1276,7 @@ class Node:
         # A host's keyboard or mouse (see "Host devices"): fd is a pipe's read end, wfd its write
         # end; until: it goes away then without word; down: the keys its host holds.
         self.network, self.wfd, self.until, self.down = network, None, 0.0, set()
+        self.typed_at = None  # ...and when its last key went down (physical_keyboards)
         self.uinput = uinput  # made by a program (a remote desktop's keyboard, say), not a real device
         self.bus, self.vendor, self.product, self.uniq = bus, vendor, product, uniq
         self.is_mouse, self.is_keyboard = is_mouse, is_keyboard
@@ -1156,7 +1359,7 @@ class PointerLease:
         self.current = None
         self.holding = False
         # Each Pointer's wheel_to (Pointer.scroll): the relay's, which sends notches to ft-screens.
-        self.wheel_to = lambda notches: False
+        self.wheel_to = lambda notches, hwheel=0: False
 
     def configure(self, on, sensitivity, idle, wake_counts, paused):
         """frametop.conf's pointer settings (pointer_settings), put in place."""
@@ -1204,15 +1407,21 @@ class HeldKeys:
         self.talk_hidden = False  # its press kept from the desktop, so the text typed meanwhile isn't a shortcut
         self.meta = set()  # the Meta keys held, as they are (KEY_LEFTMETA, KEY_RIGHTMETA)
         self.meta_hidden = set()  # held Meta keys the desktop was told came up (a combination; key_binding)
+        self.lifted = set()  # held modifiers the desktop was told came up for a "keys:" action's tap (tap_keys)
         self.combos = {}  # key code -> the action its combination started (released with it)
         self.cal = set()  # Enter keys whose press answered the gaze calibration panel (cal_enter)
         self.desktop = set()  # keys the desktop was told went down and not yet up (to_screens)
+        self.mod_codes = set()  # the modifier keys held, as they are (a right-hand code isn't folded)
+        self.waiting = set()  # held modifiers nothing was told went down: a PC has the typing (hold_back)
+        self.here = set()  # keys the Frame's own desktop was told went down while a PC has it (to_here)
 
     def forget_up(self, down):
         """The Meta keys and modifiers no device holds are forgotten (down: the keys the devices hold)."""
         for code in [c for c in self.meta if c not in down]:
             self.meta.discard(code)
             self.meta_hidden.discard(code)
+        self.lifted.intersection_update(down)
+        self.mod_codes.intersection_update(down)
         self.modifiers.intersection_update({MODIFIERS[c] for c in down if c in MODIFIERS})
 
 
@@ -1221,32 +1430,33 @@ class Typing:
 
     def __init__(self):
         # In order: a character (str) from dictation, ("quiet", character) from Full Keyboard
-        # (its text isn't logged), or ("key", code, value), a key Full Keyboard pressed or released.
+        # (its text isn't logged), ("key", code, value), a key Full Keyboard pressed or released, or
+        # ("stroke", code, modifiers, to the desktop), the letter after a dead key it typed.
         self.queue = collections.deque()
         self.down = []  # the character pressed last, (code, modifiers, to the desktop): its release is next
         self.at = 0.0  # the next press or release goes then
         self.untyped = []  # characters with no key where typing went, logged when the queue is empty (None: quiet)
         self.committing = False  # the last character went through the input method, not as keys
-        self.kb_held = {}  # keys Full Keyboard holds down: code -> to the desktop
+        self.kb_held = {}  # keys Full Keyboard holds down: its code -> (the code sent, to the desktop)
 
     def drop_full_keyboard(self):
         """Full Keyboard went: its keys still to come are dropped. Returns the keys it held, as
-        (code, to the desktop), for the caller to let go of."""
+        (the code sent, to the desktop), for the caller to let go of."""
         kept = [item for item in self.queue if isinstance(item, str) or item[0] != "key"]
         self.queue.clear()
         self.queue.extend(kept)
-        held = sorted(self.kb_held.items())
+        held = sorted(self.kb_held.values())
         self.kb_held.clear()
         return held
 
 
 class FullKeyboardLink:
-    """Full Keyboard (keyboard/, --frametop), as the control socket knows it."""
+    """Full Keyboard (keyboard/host/ft-kbhost), as the control socket knows it."""
 
     def __init__(self):
         self.addr = None  # its address
         self.until = 0.0  # it counts as running until then (its hello renews it)
-        self.said = None  # the "kb DESKTOP SURFACE" it was told last
+        self.said = None  # the "kb DESKTOP SURFACE STEAM" it was told last
 
 
 CREDS = struct.Struct("3i")  # struct ucred: pid, uid, gid, as the kernel adds it to each datagram
@@ -1281,6 +1491,10 @@ class Relay:
         self.desktop_until, self.typing_applied = 0.0, None
         self.vr_capture_until, self.vr_bind_retry = 0.0, False
         self.calpanel_until, self.shown_until, self.wheel_until = 0.0, 0.0, 0.0
+        self.pc_word = "0"  # ft-screens' "keyboard" sixth word: a PC has the typing (pc_typing, pc_keys)
+        self.remote_keys = {}  # the rules' "remote_key_bindings" (ft_remote_keys): pressed -> sent
+        self.tile_focus_until = 0.0  # ft-screens' "tilefocus 1" or "2": the tiling keys are its until then
+        self.tile_focus_app = False  # ...1: an app's tile (every tiling key); 2: a display's (the nudges)
         self.text_field_said, self.text_field_said_at = None, 0.0  # text_field's last log line, and when
         # ft-textinput's address while a desktop text field is focused (its "textfield 1"), for the
         # characters the desktop's layout has no key for, until text_input_until; None without one.
@@ -1291,8 +1505,10 @@ class Relay:
         self.held = HeldKeys()
         self.typing = Typing()
         self.kb = FullKeyboardLink()
+        self.kb_revive = kb_revive.KeyboardRevive()  # keyboard_toggle with no keyboard running starts it
 
         self.nodes = {}  # fd -> Node
+        self.magic = magicmouse.MagicMice(log)  # Magic Mouse 2 hidraw, surface -> wheel
         # Nodes already probed (rejected or open): path -> inode. A device that disconnects and
         # reconnects between two scans often gets the same event numbers back, so the path alone
         # would hide it; the re-created node has a new inode.
@@ -1301,10 +1517,18 @@ class Relay:
         self.grab_waiting = False  # a keyboard's grab waits for its keys to come up
         self.volume = Volume()
         self.desktop_layout = DesktopLayout()
+        # FT_KWIN_EI=0 (the tests): no sender, so nothing reaches a running desktop's KWin.
+        self.kwin_ei = kwin_ei.KwinEi(log, lambda: desktop_layout.desktop_env().get("DBUS_SESSION_BUS_ADDRESS"),
+                                      lib=None if os.environ.get("FT_KWIN_EI") == "0" else kwin_ei.load_libei)
+        self.native_layout = DesktopLayout(native=True)
+        self.focus = GamescopeFocus(log)
 
         self.pause = game_pause.GamePause(log, self.pause_changed, VR_BUTTONS)
-        self.gamepad = vrpad.GamepadMode(log, self.pad_send, lambda: vrpad.VirtualPad(log, self.stored, notify),
-                                         lambda on: self.pause.set_pad(on))
+        self.pc_game = pc_game.PcGame(log)
+        self.gamepad = vrpad.GamepadMode(log, self.pad_send,
+                                         lambda identity: vrpad.VirtualPad(log, self.stored, notify, identity),
+                                         lambda on: self.pause.set_pad(on),
+                                         steam_actions=steamactions.native)
         self.load_config()
 
     def pause_changed(self, paused):
@@ -1346,6 +1570,8 @@ class Relay:
             rules = read_rules("")   # the defaults (no file there)
             self.pause.configure(rules)
         self.rules = rules
+        self.remote_keys = ft_remote_keys.read(rules, lambda sent: keys_codes(KEYS + sent) is not None)
+        self.pc_game.configure(rules)
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
         self.gamepad.sound_on = self.pause.settings["sound"]
         # Hand interaction: the pointer helper's handoff arbiter needs to know who holds a controller.
@@ -1391,34 +1617,57 @@ class Relay:
         return mode if mode in VR_KEYBOARD_MODES else "no_keyboard"
 
     def vr_keyboard(self, command):
-        """Open or close Frametop's keyboard (ft-screens)."""
+        """Open or close Frametop's keyboard (ft-screens). False if ft-screens isn't running."""
         try:
             self.screens_sock.sendto(f"vrkeyboard {command}".encode(), SCREENS)
+            return True
         except OSError:
-            pass  # ft-screens not running
+            return False
 
-    def wheel_to(self, notches):
+    def physical_keyboards(self):
+        """The names of the connected pass-through keyboards at hand. A program's uinput keyboard
+        doesn't count. A host's lent keyboard is at its host, where the wearer may not be (every
+        remote display that lends input has one, so by itself it would keep Frametop's keyboard
+        shut for good): it counts for HOST_KEYBOARD_IN_USE seconds after its last key."""
+        now = time.monotonic()
+        return sorted({n.name for n in self.nodes.values()
+                       if n.candidate and n.is_keyboard and n.role == "passthrough" and not n.uinput
+                       and (not n.network or (n.typed_at is not None and now - n.typed_at < HOST_KEYBOARD_IN_USE))})
+
+    def steam_keyboard_shut(self):
+        """Steam's own keyboard stays shut: Full Keyboard is the keyboard everywhere, Steam's own
+        text fields and games included (user, 2026-11-28: "make it the keyboard across the board").
+        Not with the Keyboard setting on "never": Steam's is then the only one there is."""
+        return self.vr_keyboard_mode() != "never"
+
+    def wheel_to(self, notches, hwheel=0):
         """The 3D mouse's wheel to ft-screens, while its laser is on a panel (Pointer.scroll):
-        every notch, at any speed, where SteamVR's joystick scrolls 20 steps a second at most."""
+        every notch, at any speed, where SteamVR's joystick scrolls 20 steps a second at most.
+        notches is REL_WHEEL (positive up, "wheel N"), hwheel REL_HWHEEL (positive right,
+        "hwheel N")."""
         if time.monotonic() >= self.wheel_until:
             return False
         try:
-            self.screens_sock.sendto(f"wheel {notches}".encode(), SCREENS)
+            for word, n in (("wheel", notches), ("hwheel", hwheel)):
+                if n:
+                    self.screens_sock.sendto(f"{word} {n}".encode(), SCREENS)
         except OSError:
             return False  # ft-screens not running, or behind: the joystick then
         return True
 
-    def text_field(self, focused):
-        """A text field on the desktop gained or lost keyboard focus (the input method)."""
+    def text_field(self, focused, what="text field focused", steam=False):
+        """A text field on the desktop gained or lost keyboard focus (the input method), a click
+        on a remote display stood in for one, or Steam asked for its keyboard or put it away
+        (steam; what says which, for the log)."""
         mode = self.vr_keyboard_mode()
         if not focused:
             if not self.rules.get("vr_keyboard_persist", True):
                 self.vr_keyboard("hide")  # ft-screens closes it only if it opened it for a text field
             return
-        keyboards = sorted({n.name for n in self.nodes.values()
-                            if n.candidate and n.is_keyboard and n.role == "passthrough" and not n.uinput})
+        keyboards = self.physical_keyboards()
         if mode == "always" or (mode == "no_keyboard" and not keyboards):
-            self.vr_keyboard("show")
+            if not self.vr_keyboard("show steam" if steam else "show") and steam:
+                self.kb_tell(time.monotonic(), "kb show")  # no ft-screens to say where: it opens where it is
             why = "asking ft-screens to open Frametop's keyboard"
         elif mode == "no_keyboard":
             why = (f"not opening Frametop's keyboard: a keyboard is connected ({', '.join(keyboards)}), "
@@ -1427,13 +1676,16 @@ class Relay:
             why = f"not opening Frametop's keyboard (Keyboard setting: {mode})"
         # For bug reports (scripts/report.sh): once per decision, again after 30 s.
         now = time.monotonic()
-        if why != self.text_field_said or now - self.text_field_said_at > 30:
-            log(f"text field focused: {why}")
-            self.text_field_said, self.text_field_said_at = why, now
+        said = f"{what}: {why}"
+        if said != self.text_field_said or now - self.text_field_said_at > 30:
+            log(said)
+            self.text_field_said, self.text_field_said_at = said, now
 
     def do_action(self, action, value, now, source="mouse"):
         """A mapped mouse or controller button, or key combination (pointer mode only, but
         for the actions needs_pointer() says don't)."""
+        if value and not ft_pinlock.allowed() and action not in ("steam_menu", "release_keys", "none"):
+            return
         if action == "pause_toggle":
             if value == 1:
                 self.pause.toggle(PAUSE_SOURCES.get(source, source), now)
@@ -1442,7 +1694,10 @@ class Relay:
             return
         if action == "keyboard_toggle":
             if value == 1 and self.vr_keyboard_mode() != "never":
-                self.vr_keyboard("toggle")
+                if self.kb.addr is not None:
+                    self.vr_keyboard("toggle")
+                elif self.kb_revive.ask(now):
+                    log("keyboard_toggle: Full Keyboard isn't running (quit from its panel?): starting it")
         elif action.startswith(PROFILE):
             if value == 1:
                 # Runs a few seconds and borrows the pointer, like layout_reset.
@@ -1458,6 +1713,19 @@ class Relay:
         elif action == "release_keys":
             if value == 1:
                 self.release_all_keys()
+        elif action == "desktop_start":
+            if value == 1:
+                # About 15 s (the session's own unit, frametop-desktop); its outcome goes to
+                # /tmp/frametop-session.log, and "already running" when it is.
+                subprocess.Popen([DESKTOPS, "start"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                log(action)
+        elif action == "desktopless_toggle":
+            if value == 1:
+                # Takes a few seconds (every window moves); its outcome goes to this service's log.
+                subprocess.Popen([FT_LAYOUT, "desktopless", "toggle"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, start_new_session=True)
+                log(action)
         elif action == "hands_toggle":
             if value == 1:
                 # systemctl --no-block, and the pause's sounds if it plays them; the outcome goes
@@ -1465,9 +1733,21 @@ class Relay:
                 subprocess.Popen(["python3", HANDSMODE, "toggle", *(["--sound"] if self.pause.settings["sound"] else [])],
                                  stdin=subprocess.DEVNULL, start_new_session=True)
                 log(action)
+        elif action == "gaze_quickcal":
+            if value == 1:
+                # (no pointer needed: the gaze service runs the check, from a key or the palm menu)
+                try:
+                    self.screens_sock.sendto(b"quickcal", GAZED)
+                except OSError:
+                    log("gaze_quickcal: the gaze service isn't running")
+                log(action)
         elif action.startswith(KEYS):
             if value == 1:
                 self.tap_keys(keys_codes(action), now)
+        elif action == "close_app":
+            if value == 1:
+                self.tap_keys(list(CLOSE_APP_KEYS), now)
+                log(action)
         elif action.startswith(COMMAND):
             if value == 1:
                 subprocess.Popen(["sh", "-c", action[len(COMMAND):]], stdin=subprocess.DEVNULL,
@@ -1493,10 +1773,20 @@ class Relay:
                 except OSError:
                     pass  # the Frametop desktop isn't running
                 log(action)
-        elif action == "frunner":
+        elif action in TILE_ACTIONS:
             if value == 1:
+                if action in TILE_FOCUS_ACTIONS and source == "keyboard" and self.lease.current:
+                    self.lease.current.step_aside("tilekey")  # (ft-screens keeps the moved tile focused)
                 try:
-                    self.screens_sock.sendto(f"toggle {source}".encode(), FRUNNER)
+                    self.screens_sock.sendto(TILE_ACTIONS[action].encode(), SCREENS)
+                except OSError:
+                    pass  # the Frametop desktop isn't running
+                log(action)
+        elif action in ("frunner", "os_menu", "keys_list"):
+            if value == 1:
+                mode = {"os_menu": " actions", "keys_list": " keys"}.get(action, "")
+                try:
+                    self.screens_sock.sendto(f"toggle {source}{mode}".encode(), FRUNNER)
                 except OSError:
                     log("frunner: not running (the Frametop desktop starts it)")
                 log(action)
@@ -1512,18 +1802,41 @@ class Relay:
         elif self.lease.current:
             self.lease.current.action(action, value, now, source)
 
+    def palm_action(self, action, addr, uid, now):
+        """From ft-screens (unbound, no reply): a tile of the palm's Quick Access. The file says which
+        (ft_palm_menu: only what the user put on their palm and shows), read now, so a datagram from
+        anything else can't run a command that isn't there; and only from this user."""
+        if uid != os.getuid():
+            self.reply(addr, {"t": "error", "error": "another user's"})
+        elif (action not in ft_palm_menu.actions(ft_palm_menu.load()) | ft_palm_menu.ADDED
+              or not known_action(action)):
+            log(f"palm: {action!r} isn't on the palm menu")
+            self.reply(addr, {"t": "error", "error": f"not on the palm menu {action!r}"})
+        elif self.pause.paused and not works_paused(action):
+            self.reply(addr, {"t": "error", "error": "paused"})
+        else:
+            for value in (1, 0):
+                self.do_action(action, value, now, "palm")
+            self.reply(addr, {"t": "palm", "action": action})
+
     def tap_keys(self, codes, now):
         """A "keys:" action: its keys go down in order and come up in reverse, at once, where typing
         goes (the desktop's screens, else the virtual keyboard for Steam). Down and up together,
         so a release that never comes (a controller gone) can't leave a key held. Modifiers the
-        desktop holds (the key combination that did this) come up there first and go down again
-        after, and one the action has too is left as it is, so the desktop gets the action's keys
-        alone. Steam reads the keyboards itself, so there it sees the held ones too."""
+        desktop holds (the key combination that did this) come up there first, and one the action
+        has too is left as it is, so the desktop gets the action's keys alone. A keyboard's that
+        came up stay up there (held.lifted): put down again at once, each would be let go with
+        no key in between, a tap of its own there (Alt's opens a window's menu). key_binding puts
+        them down again before the next key that's typed, and drops their real release. One the
+        relay holds itself (typed_down) goes down again at once, as its release and the next key
+        come from there. Steam reads the keyboards itself, so there it sees the held ones too."""
         if not codes:
             return
         desktop = now < self.desktop_until
         held = sorted(c for c in self.held.desktop if c in MODIFIERS) if desktop else []
         lift = [c for c in held if c not in codes]
+        own = self.typed_down() if lift else ()
+        lifted = set(self.held.lifted)  # (kept: one an earlier tap lifted that this one taps is still held)
         for code in lift:
             self.to_screens(code, 0)
         for value, order in ((1, codes), (0, codes[::-1])):
@@ -1531,7 +1844,13 @@ class Relay:
                 if code not in held:
                     self.type_key(code, value, desktop)
         for code in lift:
-            self.to_screens(code, 1)
+            if code in own:
+                self.to_screens(code, 1)
+            else:
+                lifted.add(code)
+        self.held.lifted = lifted
+        for code in sorted(c for c in self.held.waiting if c in codes):
+            self.hold_back(code, 1)  # (ft-screens forgot it with the tap's press: it's still held, and still waits)
         log(f"keys {'+'.join(map(str, codes))} to {'the desktop' if desktop else 'Steam'}")
 
     def cal_enter(self, code, value, now):
@@ -1563,11 +1882,13 @@ class Relay:
                     self.cancel_talk()  # another modifier with it: a shortcut (Ctrl+Shift+T)
                 self.held.tap = mod if not self.held.modifiers and not self.held.combos else None
                 self.held.tap_code = code
-                if self.held.tap is not None and self.held.talk_code is None and self.tap_action(mod, code)[1] == "dictate_hold":
+                if (self.held.tap is not None and self.held.talk_code is None and self.tap_action(mod, code)[1] == "dictate_hold"
+                        and not self.pc_tap(mod, code, now)):
                     # Hold to talk: dictation starts on the press, not the release. The desktop
                     # doesn't get the press (cancel_talk sends it after all for a shortcut), so
-                    # live text is typed there while it's held. Steam and games read the keyboard
-                    # themselves: there the text waits for the release (typing_tick).
+                    # text that arrives while it's held (the dictation before this one, still being
+                    # recognised) is typed there. Steam and games read the keyboard themselves:
+                    # there the text waits for the release (typing_tick).
                     self.held.talk_code, self.held.talk_hidden, hide = code, True, True
                     self.do_action("dictate_hold", 1, now, "keyboard")
                     log(f"key combination {self.tap_action(mod, code)[0]}: dictate_hold (held)")
@@ -1576,11 +1897,19 @@ class Relay:
                     # sends nothing meanwhile (mice don't repeat): it isn't a tap either.
                     self.held.tap = None
             (self.held.modifiers.add if value else self.held.modifiers.discard)(mod)
+            (self.held.mod_codes.add if value else self.held.mod_codes.discard)(code)
+            if value == 0 and code in self.held.here:
+                self.to_here(code, 0)  # the Frame's own desktop had it too, for a combination that was its
             if code in (KEY_LEFTMETA, KEY_RIGHTMETA):
                 (self.held.meta.add if value else self.held.meta.discard)(code)
                 if value == 0 and code in self.held.meta_hidden:
                     self.held.meta_hidden.discard(code)
                     return True  # the desktop already had it come up (below)
+            if value == 1 and not hide and self.holds_back(mod, now):
+                # A PC has the typing: nothing gets Meta, or a modifier after it, until the key
+                # they're for says whose the combination is (see the top).
+                self.hold_back(code, 1)
+                return True
             if value == 0 and code == self.held.talk_code:
                 self.held.talk_code, self.held.tap = None, None
                 hide, self.held.talk_hidden = self.held.talk_hidden, False
@@ -1593,24 +1922,53 @@ class Relay:
             if value == 0 and self.held.tap == mod:
                 self.held.tap = None
                 self.modifier_tap(mod, self.held.tap_code, now)
+            if value == 0 and code in self.held.waiting:
+                self.hold_back(code, 0)
+                return True  # nothing had it go down
+            if value == 0 and code in self.held.lifted:
+                self.held.lifted.discard(code)
+                return True  # the desktop already had it come up (tap_keys)
             return hide
+        if value != 1 and code in self.held.here:
+            if value == 0:
+                self.to_here(code, 0)
+            return True  # (a held one's repeats are KWin's own)
         if value == 0 and code in self.held.combos:
             action = self.held.combos.pop(code)
             if self.lease.current or not needs_pointer(action):
                 self.do_action(action, 0, now, "keyboard")
             return True
         combo, action = self.combo_for(code) if value == 1 else (None, None)
-        if value == 1 and action is None and self.held.meta_hidden:
-            # Another key while Meta is still held after a combination: the desktop gets Meta
-            # back first, so Meta+that key still works there. Not for one that's a combination
-            # too (H again with Meta+Shift held): Meta stays up there, with nothing sent.
-            for c in sorted(self.held.meta_hidden):
+        if value == 1 and action is None and self.headset_combo(combo, now):
+            # A Meta combination that is neither Frametop's nor in the PC's list: typed on the
+            # Frame's own desktop, with the modifiers held, and the PC hears none of it.
+            for c in sorted(self.held.mod_codes - self.held.here):
+                self.to_here(c, 1)
+            self.to_here(code, 1)
+            log(f"key combination {combo}: the Frame's desktop's (a PC has the typing, and its list hasn't this one)")
+            return True
+        if value == 1 and action is None and (self.held.meta_hidden or self.held.lifted or self.held.waiting):
+            # Another key while Meta is still held after a combination, a modifier a "keys:"
+            # action's tap lifted, or one held back for a PC's sake: the desktop gets them first,
+            # so Meta+that key still works there. Not for one that's a combination too (H again
+            # with Meta+Shift held): they stay up there, with nothing sent.
+            for c in sorted(self.held.meta_hidden | self.held.lifted | self.held.waiting):
                 self.to_screens(c, 1)
             self.held.meta_hidden.clear()
+            self.held.lifted.clear()
+            self.held.waiting.clear()  # (ft-screens forgets one with its press)
         if action is None:
             return value == 2 and code in self.held.combos
         self.held.combos[code] = action
-        if self.held.meta - self.held.meta_hidden:
+        # Modifiers held back for a PC's sake were for this, Frametop's own: they wait no longer
+        # (ft-screens forgets them), so a click the action makes (a gaze click) isn't the PC's
+        # Meta+click. Their releases are dropped, as the desktop's Meta's is below, and a key
+        # typed next while they're still held puts them down first (above).
+        for c in sorted(self.held.waiting):
+            self.hold_back(c, 0)
+            (self.held.meta_hidden if c in self.held.meta else self.held.lifted).add(c)
+        shown = self.held.meta - self.held.meta_hidden
+        if shown:
             # The desktop saw Meta go down. Its release mustn't open Plasma's launcher, and Meta
             # comes up there now: KWin takes Meta with a mouse button for moving or resizing
             # windows, which would swallow a gaze click. Its real release is dropped (above).
@@ -1621,38 +1979,94 @@ class Relay:
             if not any(c < BTN_MISC and c not in self.held.meta for c in self.held.desktop):
                 self.to_screens(KEY_F24, 1)
                 self.to_screens(KEY_F24, 0)
-            for c in sorted(self.held.meta - self.held.meta_hidden):
+            for c in sorted(shown):
                 self.to_screens(c, 0)
-            self.held.meta_hidden.update(self.held.meta)
+            self.held.meta_hidden.update(shown)
         if self.lease.current or not needs_pointer(action):
             self.do_action(action, 1, now, "keyboard")
         log(f"key combination {combo}: {action}")
         return True
 
+    def pc_typing(self, now):
+        """Whether what's typed goes to a PC now: a remote display's desktop has the typing
+        (ft-screens' sixth word, 1 to 3). A Meta combination goes there only when the rules give
+        it one (pc_keys, pc_combo): every other one is Frametop's, or the Frame's own desktop's
+        (headset_combo)."""
+        return now < self.desktop_until and self.pc_word != "0"
+
+    def pc_keys(self, now):
+        """Whether a PC's desktop has the keys now: typing goes to a remote display's desktop, and
+        the 3D mouse is on it ("1"), or was last and sleeps ("2"). The combinations in
+        "remote_key_bindings" are the PC's then (pc_combo); the 3D mouse moved off it gives them
+        back. (Asleep: not active; the lease's Pointer stays while pointer mode is on.)"""
+        asleep = not (self.lease.current and self.lease.current.active)
+        return now < self.desktop_until and (self.pc_word == "1" or (self.pc_word == "2" and asleep))
+
+    def holds_back(self, mod, now):
+        """Whether a modifier's press (folded) is kept from everything for now: a PC has the
+        typing, and it's Meta, or a modifier pressed while one is already held back. The key it
+        is for says where it goes (key_binding), a tap what it does (modifier_tap), and a laser's
+        click takes it along (ft-screens, screens/waiting-keys.h)."""
+        return self.pc_typing(now) and (mod == KEY_LEFTMETA or bool(self.held.waiting))
+
+    def headset_combo(self, combo, now):
+        """Whether a combination nothing here acts on is typed on the Frame's own desktop
+        instead of where typing goes: Meta is in it, a PC has the typing, and the rules don't
+        give the PC this one (pc_combo)."""
+        return (combo is not None and KEY_LEFTMETA in self.held.modifiers and self.pc_typing(now)
+                and not self.pc_combo(combo, now))
+
+    def pc_combo(self, combo, now):
+        """A combination that is a PC's now ("remote_key_bindings", ft_remote_keys; its desktop has
+        the keys): (combo, None) when the PC gets it as it is, typed through, or (combo, action)
+        with the "keys:" action that taps the combination it gets instead. None: it's Frametop's."""
+        sent = self.remote_keys.get(combo) if self.pc_keys(now) else None
+        if sent is None:
+            return None
+        return combo, None if sent == combo else KEYS + sent
+
+    def pc_tap(self, mod, code, now):
+        """A lone modifier's tap that is a PC's now, as pc_combo gives it, or None. A right-hand
+        key's own entry ("97": Right Ctrl) comes before the folded one, as in tap_action, and so
+        does its own binding of Frametop's: an entry for a Ctrl tap leaves Right Ctrl's dictation."""
+        own = str(code)
+        if code != mod and own not in self.remote_keys:
+            if own in self.rules["key_bindings"]:
+                return None
+            own = str(mod)
+        return self.pc_combo(own, now)
+
     def combo_for(self, code):
         """The key combination a key's press completes with the modifiers held, and its action:
         (combo, action), the action None when it does nothing now."""
-        if not self.rules["key_bindings"]:
-            return None, None
         combo = "+".join(str(c) for c in sorted(self.held.modifiers) + [code])
+        if not self.rules["key_bindings"]:
+            return self.pc_combo(combo, time.monotonic()) or (combo, None)
         action = self.rules["key_bindings"].get(combo)
+        focused = time.monotonic() < self.tile_focus_until
+        tile = focused and self.tile_focus_app
+        if action is None and tile:
+            action = APP_TILE_KEY_BINDINGS.get(combo)  # Meta+arrows alone on an app's tile
         if not known_action(action):
-            combo, action = self.release_combo(code) or (combo, action)
+            # (release_keys with more modifiers held than its combination has: one may be stuck here too)
+            stuck = release_combo(self.rules["key_bindings"], self.held.modifiers, code)
+            if stuck:
+                combo, action = stuck, "release_keys"
+        # A PC's desktop has the keys and the rules give it this combination: its own, or another
+        # one tapped there. It comes before Frametop's action, a tile's keys too (the rules say
+        # so by name), but never before the way out of stuck keys (hazards.md).
+        pc = None if action == "release_keys" else self.pc_combo(combo, time.monotonic())
+        if pc:
+            return pc
         if not known_action(action) or action in ("key", "none") or (self.pause.paused and not works_paused(action)):
             return combo, None
+        if action in TILE_NUDGE_ACTIONS:
+            return combo, action if focused else None  # (any tile's: a display's too)
+        if action in TILE_FOCUS_ACTIONS:
+            # An app's tile has the focus: ft-screens' key, on a PC's app window too (its desktop
+            # may have the keys). None has: the desktop's key (KWin's, or a PC's).
+            return combo, action if tile else None
         return combo, action
-
-    def release_combo(self, code):
-        """A release_keys combination this key completes with the modifiers held, more of them
-        too (one may be stuck here as well): (combo, "release_keys"), or None."""
-        for combo, action in self.rules["key_bindings"].items():
-            if action != "release_keys":
-                continue
-            *mods, last = combo.split("+")
-            if mods and last == str(code) and all(m.isdecimal() for m in mods) \
-                    and {int(m) for m in mods} <= self.held.modifiers:
-                return combo, action
-        return None
 
     def tap_action(self, mod, code):
         """A lone modifier's combination and action, (combo, None) when it does nothing now. A
@@ -1670,7 +2084,9 @@ class Relay:
         """A key, mouse button or scroll while a hold-to-talk modifier is held: it was a shortcut
         (Ctrl+C), so the dictation it started is dropped, without its cancel tone."""
         if self.held.talk_code is not None:
-            if self.held.talk_hidden:
+            if self.held.talk_hidden and self.holds_back(MODIFIERS[self.held.talk_code], time.monotonic()):
+                self.hold_back(self.held.talk_code, 1)  # a PC has the typing: the key it's for says where it goes
+            elif self.held.talk_hidden:
                 self.to_screens(self.held.talk_code, 1)  # the desktop gets the modifier before the key it's for
             self.held.talk_code, self.held.talk_hidden = None, False
             try:
@@ -1682,12 +2098,30 @@ class Relay:
     def modifier_tap(self, mod, code, now):
         """A modifier pressed and released alone: its binding, if it has one ("125": Meta tap)."""
         combo, action = self.tap_action(mod, code)
+        pc = None if action == "release_keys" else self.pc_tap(mod, code, now)
+        waited = code in self.held.waiting  # nothing has had its press (hold_back)
+        if pc and pc[1] is None:
+            if waited:
+                self.held.waiting.discard(code)  # (ft-screens forgets it with its press)
+                self.to_screens(code, 1)  # the PC gets the press now, and the release as it comes
+            log(f"key combination {pc[0]}: the PC's (its desktop has the keys)")
+            return  # the PC's own tap (Windows' Start menu on Meta), with no F24 in between
+        if pc:
+            combo, action = pc  # another combination for the PC, tapped as a keys: action is
+        if action is None and waited:
+            # Nothing of Frametop's and not in the PC's list: a tap on the Frame's own desktop
+            # (Plasma's launcher on Meta), as it is off a PC.
+            self.to_here(code, 1)
+            self.to_here(code, 0)
+            log(f"key combination {combo}: the Frame's desktop's (a PC has the typing, and its list hasn't this one)")
         if action is None or action == "dictate_hold":
             return  # nothing, or hold to talk (key_binding), which started on the press
-        # The desktop gets a key in between before the release goes there, so the tap isn't one
-        # there too: a Meta tap would open Plasma's launcher.
-        self.to_screens(KEY_F24, 1)
-        self.to_screens(KEY_F24, 0)
+        if not waited:
+            # The desktop gets a key in between before the release goes there, so the tap isn't
+            # one there too: a Meta tap would open Plasma's launcher. (One held back never went
+            # down anywhere.)
+            self.to_screens(KEY_F24, 1)
+            self.to_screens(KEY_F24, 0)
         if self.lease.current or not needs_pointer(action):
             self.do_action(action, 1, now, "keyboard")
             self.do_action(action, 0, now, "keyboard")
@@ -1706,11 +2140,37 @@ class Relay:
             except OSError:
                 return  # ft-screens not running
             (self.held.desktop.add if value else self.held.desktop.discard)(code)
+            if not value:
+                # Any release ends a "keys:" tap's mark, a mouse's key's too, which key_binding never
+                # sees: a mark left behind would put the modifier down again with nobody holding it.
+                self.held.lifted.discard(code)
+
+    def to_here(self, code, value):
+        """A key for the Frame's own desktop while a PC has the typing ("key <code> <value>
+        here": ft-screens gives it to the screen KWin has the keyboard on, not the remote one).
+        A Meta combination the PC's list hasn't goes this way, and comes up this way."""
+        try:
+            self.screens_sock.sendto(f"key {code} {value} here".encode(), SCREENS)
+        except OSError:
+            return  # ft-screens not running
+        (self.held.here.add if value else self.held.here.discard)(code)
+
+    def hold_back(self, code, value):
+        """A modifier nothing is told went down ("key <code> 1 held"; holds_back), or its release
+        ("... 0 held"). ft-screens only notes it, for its own Super+drag and for a laser's click,
+        which takes it where the click goes; its release after that is a key's like any other
+        there, so nothing stays down that this relay never sent."""
+        try:
+            self.screens_sock.sendto(f"key {code} {value} held".encode(), SCREENS)
+        except OSError:
+            pass  # ft-screens not running
+        (self.held.waiting.add if value else self.held.waiting.discard)(code)
 
     def type_text(self, text, quiet=False):
         """Queue dictation's text (see the top), or with quiet, Full Keyboard's. Which keys type
         it is worked out as it goes, where typing goes then."""
         self.desktop_layout.refresh()
+        self.native_layout.refresh()
         chars = [c for c in text if c.isprintable()]
         room = max(0, TYPE_MAX - len(self.typing.queue))
         self.typing.queue.extend((("quiet", c) for c in chars[:room]) if quiet else chars[:room])
@@ -1722,6 +2182,8 @@ class Relay:
         """Send text to ft-textinput, which commits it to the focused text field. False if it
         didn't go. If ft-textinput is gone, there's no text field to send to until it says again;
         if it's only behind (its queue full), the next character tries again."""
+        if not ft_pinlock.allowed():
+            return False  # Steam PIN locked: ft-textinput commits past ft-screens' gate
         try:
             self.control.sendto(f"commit {text}".encode(), self.text_input)
             return True
@@ -1730,10 +2192,24 @@ class Relay:
                 self.text_input = None
             return False
 
-    def report_untyped(self, desktop):
+    def typing_target(self, now):
+        """Where typing goes now: "desktop" (the Frametop desktop, through ft-screens), "native"
+        (Native Desktop, with gamescope's focus: the virtual keyboard, its layout's keys), or
+        "steam" (the virtual keyboard, a US layout's keys)."""
+        if now < self.desktop_until:
+            return "desktop"
+        return "native" if self.focus.native(now) else "steam"
+
+    def target_layout(self, target):
+        """The DesktopLayout typing to target goes through, None for Steam's US one."""
+        return {"desktop": self.desktop_layout, "native": self.native_layout}.get(target)
+
+    def report_untyped(self, target):
         if self.typing.untyped and not self.typing.queue:
             where = (f"the desktop's layout ({self.desktop_layout.name}), with no text field taking text from "
-                     "the input method," if desktop else "a US layout (Steam)")
+                     "the input method," if target == "desktop" else
+                     f"Native Desktop's layout ({self.native_layout.name})" if target == "native" else
+                     "a US layout (Steam)")
             said = "".join(dict.fromkeys(c for c in self.typing.untyped if c is not None))
             log(f"typing: {len(self.typing.untyped)} characters {where} has no key for" + (f": {said}" if said else ""))
             self.typing.untyped.clear()
@@ -1774,20 +2250,35 @@ class Relay:
             if value:
                 if code in self.typing.kb_held:
                     return  # down already
-                desktop = self.typing.kb_held[code] = now < self.desktop_until
+                target = self.typing_target(now)
+                layout = self.target_layout(target)
+                if layout:
+                    layout.refresh()  # a shortcut may come before any text since kxkbrc changed
+                # A shortcut's letter as the key that types it there (kb_shortcuts.py).
+                sent = shortcut_code(code, self.typing.kb_held, layout.keys if layout else US_KEYS)
+                desktop = target == "desktop"
+                self.typing.kb_held[code] = (sent, desktop)
             elif code in self.typing.kb_held:
-                desktop = self.typing.kb_held.pop(code)
+                sent, desktop = self.typing.kb_held.pop(code)
             else:
                 return  # not down
-            self.type_key(code, value, desktop)
+            self.type_key(sent, value, desktop)
+        elif self.typing.queue and self.typing.queue[0][0] == "stroke" and not self.typing_blocked(now):
+            # The letter after a dead key (typing a character with an accent the layout has no
+            # key for), where its dead key went.
+            _, code, mods, desktop = self.typing.queue.popleft()
+            self.press_stroke(code, mods, desktop)
         elif self.typing.queue and not self.typing_blocked(now):
-            desktop = now < self.desktop_until
-            keys = self.desktop_layout.keys if desktop else US_KEYS
+            target = self.typing_target(now)
+            desktop = target == "desktop"
+            layout = self.target_layout(target)
+            keys = layout.keys if layout else US_KEYS
             item = self.typing.queue[0]
             ch = item if isinstance(item, str) else item[1]
+            strokes = keys.strokes(ch)
             # A character the desktop's layout has no key for goes to the focused text field
             # through the input method (ft-textinput), if there is one.
-            commit = ch not in keys and desktop and self.text_input is not None and now < self.text_input_until
+            commit = strokes is None and desktop and self.text_input is not None and now < self.text_input_until
             if commit != self.typing.committing:
                 self.typing.committing = commit
                 self.typing.at = now + TYPE_SWITCH
@@ -1796,19 +2287,24 @@ class Relay:
             if commit and self.commit_text(ch):
                 self.typing.at = now + TYPE_STEP
                 return
-            if ch not in keys:
+            if strokes is None:
                 self.typing.untyped.append(ch if isinstance(item, str) else None)
-                self.report_untyped(desktop)
+                self.report_untyped(target)
                 return  # the next one right away
-            code, mods = keys[ch]
-            for m in mods:
-                self.type_key(m, 1, desktop)
-            self.type_key(code, 1, desktop)
-            self.typing.down.append((code, mods, desktop))
-            self.report_untyped(desktop)
+            for code, mods in reversed(strokes[1:]):
+                self.typing.queue.appendleft(("stroke", code, mods, desktop))
+            self.press_stroke(*strokes[0], desktop)
+            self.report_untyped(target)
         else:
             return
         self.typing.at = now + TYPE_STEP
+
+    def press_stroke(self, code, mods, desktop):
+        """Press a typed character's key, its modifiers first: its release is next (typing.down)."""
+        for m in mods:
+            self.type_key(m, 1, desktop)
+        self.type_key(code, 1, desktop)
+        self.typing.down.append((code, mods, desktop))
 
     def typing_timeout(self, now, default):
         if self.typing.down or (self.typing.queue and (self.typing.queue[0][0] == "key" or not self.typing_blocked(now))):
@@ -1879,20 +2375,30 @@ class Relay:
             down.update(i * 8 + bit for i, b in enumerate(buf) if b for bit in range(8) if b >> bit & 1)
         return down
 
+    def typed_down(self):
+        """The keys the relay itself holds down on the desktop: dictation's character, coming up
+        next, and Full Keyboard's."""
+        typed = {k for code, mods, desktop in self.typing.down if desktop for k in (code, *mods)}
+        return typed | {sent for sent, desktop in self.typing.kb_held.values() if desktop}
+
     def reconcile_desktop_keys(self):
         """A key the desktop has down that no device holds comes up there, and the key
         combinations forget a Meta or modifier no device holds. A key can be left down when
         its device vanishes with it held (release_held only lets go of it here) or a release
         goes astray: on 2026-10-01, after a calibration, Meta stayed down in KWin, so typing
         opened the overview and clicks on the desktop did other things."""
-        if not self.held.desktop and not self.held.meta and not self.held.modifiers:
+        if not (self.held.desktop or self.held.meta or self.held.modifiers or self.held.lifted or self.held.here
+                or self.held.waiting):
             return
         down = self.physically_down()
-        typed = {k for code, mods, desktop in self.typing.down if desktop for k in (code, *mods)}  # dictation's, coming up next
-        typed |= {code for code, desktop in self.typing.kb_held.items() if desktop}  # Full Keyboard's
-        for code in sorted(self.held.desktop - down - typed):
+        for code in sorted(self.held.desktop - down - self.typed_down()):
             self.to_screens(code, 0)
             log(f"key {code} released on the desktop: no keyboard holds it")
+        for code in sorted(self.held.here - down):
+            self.to_here(code, 0)
+            log(f"key {code} released on the Frame's desktop: no keyboard holds it")
+        for code in sorted(self.held.waiting - down):
+            self.hold_back(code, 0)
         self.held.forget_up(down)
 
     def release_all_keys(self):
@@ -1914,6 +2420,9 @@ class Relay:
             self.screens_sock.sendto(b"keys release", SCREENS)
         except OSError:
             pass  # the Frametop desktop isn't running
+        self.held.here.clear()  # (ft-screens let go of them)
+        for code in sorted(self.held.waiting):
+            self.hold_back(code, 1)  # (...and forgot these: still held, they still wait)
         log("release_keys: every key let go")
 
     def keys_down(self, node):
@@ -1974,6 +2483,7 @@ class Relay:
         os.close(node.fd)
         if node.wfd is not None:
             os.close(node.wfd)
+        self.magic.forget(node)
         del self.nodes[node.fd]
         self.seen.pop(node.path, None)
         log(f"released {node.name} ({node.path}): {reason}")
@@ -2022,24 +2532,31 @@ class Relay:
             return
         for code, value in keys:
             (node.down.add if value else node.down.discard)(code)
+            if value == 1 and code < BTN_MISC:
+                node.typed_at = now
 
     def reply(self, addr, obj):
+        if not addr:  # an unbound sender (ft-screens' Quick Access runs actions so): nowhere to answer
+            return
         try:
             self.control.sendto(json.dumps(obj).encode(), addr)
         except OSError:
             self.watchers.pop(addr, None)
 
     def kb_tell(self, now, message=None):
-        """Tell Full Keyboard message, or with none, "kb DESKTOP SURFACE" if that changed: typing
-        goes to the desktop 0|1, and the screens show with Frametop not paused 0|1 (it may show
-        over them with the dashboard closed). From the control socket: it takes word from
-        @frametop_relay only."""
+        """Tell Full Keyboard message, or with none, "kb DESKTOP SURFACE SHUT" if that changed:
+        its typing goes through the relay 0|1 (to the Frametop desktop, or Native Desktop while
+        that has gamescope's focus), the screens show with Frametop not paused 0|1 (what it opened
+        over them closes when they hide), and Steam's own keyboard stays shut 0|1
+        (steam_keyboard_shut). From the control socket: it takes word from @frametop_relay only."""
         addr = self.kb.addr
         if addr is None:
             return
         if message is None:
-            message = (f"kb {int(now < self.desktop_until)}"
-                       f" {int(now < self.shown_until and not self.pause.paused)}")
+            through = self.target_layout(self.typing_target(now)) is not None
+            message = (f"kb {int(through)}"
+                       f" {int(now < self.shown_until and not self.pause.paused)}"
+                       f" {int(self.steam_keyboard_shut())}")
             if message == self.kb.said:
                 return
             self.kb.said = message
@@ -2052,8 +2569,8 @@ class Relay:
         """Full Keyboard stopped or restarted: its keys still to come are dropped, and the keys
         it holds come up where they went down."""
         self.kb.addr, self.kb.said = None, None
-        for code, desktop in self.typing.drop_full_keyboard():
-            self.type_key(code, 0, desktop)
+        for sent, desktop in self.typing.drop_full_keyboard():
+            self.type_key(sent, 0, desktop)
         log(f"Full Keyboard {why}")
 
     def handle_control(self, now):
@@ -2079,17 +2596,33 @@ class Relay:
         the sender's address (empty for an unbound one); pid and uid, the sender's, from the kernel."""
         if cmd == "keyboard":
             # From ft-screens (unbound, no reply): where typing goes, repeated every second.
-            # "keyboard desktop|steam 1|0 1|0 1|0": the third word, whether the screens show;
-            # the fourth, whether it's paused, the fifth whether the 3D mouse's laser is on a panel
-            # so ft-screens takes its wheel (an older ft-screens leaves them out).
+            # "keyboard desktop|steam 1|0 1|0 1|0 0|1|2|3": the third word, whether the screens
+            # show; the fourth, whether it's paused, the fifth whether the 3D mouse's laser is on a
+            # panel so ft-screens takes its wheel, the sixth whether a PC has the typing (pc_typing:
+            # 1 to 3) and its desktop the key combinations the rules give it (pc_keys: 1, 2)
+            # (an older ft-screens leaves them out).
             desktop = len(words) > 1 and words[1] == "desktop" and not self.pause.paused
             self.desktop_until = now + 3.0 if desktop else 0.0
             self.shown_until = now + 3.0 if len(words) > 2 and words[2] == "1" else 0.0
             self.wheel_until = now + 3.0 if len(words) > 4 and words[4] == "1" else 0.0
+            self.pc_word = words[5] if len(words) > 5 and words[5] in ("1", "2", "3") else "0"
             if uid == os.getuid():
                 self.pause.screens_seen(pid)  # a desktop started while paused hides too
                 if len(words) > 3 and words[3] in ("0", "1"):
                     self.pause.screens_report(words[3] == "1")
+            return
+        if cmd == "notap" and len(words) == 1:
+            # From ft-screens (no reply): a laser clicked with a modifier held (Super+drag, say).
+            # The relay never sees laser clicks, so the modifier's release isn't a tap. Nor is it
+            # on the desktop, where KWin may not have had the click either (ft-screens carried the
+            # window): with Meta held there, it gets an F24 press in between, as for a
+            # combination, so letting go of Meta doesn't open Plasma's launcher. Not with another
+            # key it holds (Shift): that already stops it, and a terminal would type F24.
+            self.held.tap = None
+            if self.held.meta - self.held.meta_hidden - self.held.waiting and not any(
+                    c < BTN_MISC and c not in self.held.meta for c in self.held.desktop):
+                self.to_screens(KEY_F24, 1)
+                self.to_screens(KEY_F24, 0)
             return
         if cmd == "vrbtn" and len(words) == 3 and words[1] in VR_BUTTONS and words[2] in ("0", "1"):
             self.vr_button(words[1], int(words[2]), now)
@@ -2103,17 +2636,28 @@ class Relay:
                 self.gamepad.stop("a VR game started")
             self.pause.game_state(words[1] == "1", now)
             return
+        if cmd == "vrlink" and len(words) == 2:
+            self.pc_game.link_state(words[1] == "1", now)
+            return
+        if cmd == "kwinscroll" and len(words) == 3:
+            # From ft-screens (no reply), while we said "kwinei 1": a KWin screen's wheel, in 120ths
+            # of a notch, through KWin's EIS (kwin_ei.py). It scrolls the desktop, so only from this user.
+            if uid == os.getuid():
+                self.kwin_ei.scroll(int(words[1]), int(words[2]))
+            return
         if cmd == "vrdash" and len(words) == 2:
             self.pause.dashboard_state(words[1] == "1")
             self.gamepad.dashboard_state(words[1] == "1")
             return
-        if cmd == "gamepad" and len(words) == 2 and words[1] in ("desktop", "remote", "off"):
-            # From ft-screens (no reply): SteamVR's Gamepad mode is Frametop's or ended. It
-            # presses buttons, so only from this user.
+        if cmd == "gamepad" and (len(words) == 2 and words[1] in ("desktop", "game", "remote", "off")
+                                 or len(words) == 3 and words[1] == "game" and words[2].isascii() and words[2].isdigit()):
+            # From ft-screens (no reply): gamepad mode is on (for a Steam game's panel, with the
+            # game's app id) or ended. It presses buttons, so only from this user.
             if uid != os.getuid():
                 log(f"gamepad from another user ({uid}): ignored")
             else:
-                self.gamepad.screens_word(None if words[1] == "off" else words[1], now, self.gamepad_blocked())
+                self.gamepad.screens_word(None if words[1] == "off" else words[1], now, self.gamepad_blocked(),
+                                          int(words[2]) if len(words) == 3 else 0)
             return
         if cmd == "vrpad" and len(words) == 8:
             # From the controller reader in gamepad mode. It presses buttons, so only from
@@ -2122,6 +2666,14 @@ class Relay:
                 log(f"vrpad from another user ({uid}): ignored")
             elif (pad_state := vrpad.parse(words[1:])) is not None:
                 self.gamepad.reader_state(pad_state, now)
+            return
+        if cmd == "vrgrips" and len(words) == 1:
+            # From the controller reader in gamepad mode: both grips squeezed. It ends the
+            # mode, so only from this user.
+            if uid != os.getuid():
+                log(f"vrgrips from another user ({uid}): ignored")
+            else:
+                self.gamepad.leave("grips", now)
             return
         if cmd == "pause" and len(words) >= 2 and words[1] in ("on", "off", "toggle", "?"):
             # From input/ft-pause, the settings app, or the gesture reader (unbound, no reply).
@@ -2132,6 +2684,32 @@ class Relay:
                 self.pause.set(words[1] == "on", reason, now)
             if addr:
                 self.reply(addr, self.pause.status())
+            return
+        if cmd == "action" and len(words) == 2:
+            # From frunner (bound): one of Frametop's own actions, picked in its search or OS menu; or
+            # Frametop Settings' keyboard button. Only those (KEY_LIST_RUNNABLE, SETTINGS_ACTIONS), and
+            # only from this user: never run:, command: or keys:.
+            name = words[1]
+            if uid != os.getuid():
+                self.reply(addr, {"t": "error", "error": "another user's"})
+            elif name not in KEY_LIST_RUNNABLE and name not in SETTINGS_ACTIONS:
+                self.reply(addr, {"t": "error", "error": f"not a menu action {name!r}"})
+            elif self.pause.paused and not works_paused(name):
+                self.reply(addr, {"t": "error", "error": "paused"})
+            else:
+                self.do_action(name, 1, now, "frunner")
+                self.do_action(name, 0, now, "frunner")
+                self.reply(addr, {"t": "action", "action": name})
+            return
+        if cmd == "palm" and len(words) >= 2:
+            self.palm_action(data.decode(errors="replace").split(None, 1)[1].strip(ft_palm_menu.SPACE), addr, uid, now)
+            return
+        if cmd == "tilefocus" and words[1:] in (["1"], ["2"], ["0"]):
+            # From ft-screens (unbound, no reply): an anchored app's tile has the focus (1), a
+            # screen's or a remote display's (2), or none any more.
+            if uid == os.getuid():
+                self.tile_focus_until = now + TILE_FOCUS_LAPSE if words[1] != "0" else 0.0
+                self.tile_focus_app = words[1] == "1"
             return
         if cmd == "pause" and words[1:] in (["enforce"], ["defer", "remote"]):
             # From frametop-session.sh (input/ft-pause enforce|defer-remote) as a desktop
@@ -2155,6 +2733,12 @@ class Relay:
             if words[2:] != ["renew"]:
                 self.text_field(words[1] == "1")
             return
+        if cmd == "remoteclick" and len(words) == 1:
+            # From ft-screens: a click on a remote display, whose host never says when a text
+            # field takes focus. It opens the keyboard, so only from this user.
+            if uid == os.getuid():
+                self.text_field(True, "click on a remote display")
+            return
         if cmd in ("hostdev", "hostev", "hostbye"):
             # A host's keyboard or mouse, from its ft-stream (see "Host devices"). Keys and
             # clicks, so only from this user.
@@ -2171,7 +2755,7 @@ class Relay:
                 log(f"type from another user ({uid}): ignored")
             return
         if cmd == "kbhello":
-            # Full Keyboard (keyboard/, --frametop), every second and when it opens or
+            # Full Keyboard (keyboard/host/ft-kbhost), every second and when it opens or
             # closes: "kbhello OPEN". Only from this user and a bound address: what it
             # types goes to the desktop. It gets the word on every hello, and ft-screens
             # hears it's there ("fullkb OPEN"), so it opens Full Keyboard, not its own.
@@ -2181,6 +2765,9 @@ class Relay:
                 if self.kb.addr is not None:
                     self.kb_gone("restarted")
                 log("Full Keyboard connected")
+                asked_for = self.kb_revive.take(now)
+            else:
+                asked_for = False
             self.kb.addr, self.kb.until, self.kb.said = addr, now + 3.0, None
             self.kb_tell(now)
             opened = "1" if len(words) > 1 and words[1] == "1" else "0"
@@ -2188,6 +2775,19 @@ class Relay:
                 self.screens_sock.sendto(f"fullkb {opened}".encode(), SCREENS)
             except OSError:
                 pass  # ft-screens not running
+            if asked_for and opened == "0":
+                self.vr_keyboard("show")  # the keyboard_toggle that started it (after "fullkb": ft-screens knows it's there)
+            return
+        if cmd == "kbsteam" and words[1:] in (["0"], ["1"]):
+            # From Full Keyboard (ft-kbhost), only the one that said hello: Steam asked its own
+            # keyboard to open (1: a text field of Steam's, a game, its keyboard button), which
+            # stays shut (steam_keyboard_shut), or put it away (0). As a text field on the
+            # desktop: the Keyboard setting decides, and ft-screens says where. Nothing opens
+            # over Steam's PIN screen.
+            if uid != os.getuid() or addr is None or addr != self.kb.addr:
+                return
+            if words[1] == "0" or ft_pinlock.allowed():
+                self.text_field(words[1] == "1", "Steam asked for a keyboard", steam=True)
             return
         if cmd in ("kbkey", "kbtext"):
             # Full Keyboard's typing, while it was told it goes to the desktop: "kbkey CODE
@@ -2202,11 +2802,14 @@ class Relay:
                   and words[2] in ("0", "1") and len(self.typing.queue) < TYPE_MAX):
                 self.typing.queue.append(("key", int(words[1]), int(words[2])))
             return
-        if cmd == "kbpanel" and len(words) == 2 and words[1] in ("show", "hide"):
+        if cmd == "kbpanel" and (words[1:] == ["hide"] or words[1:2] == ["show"] and (
+                len(words) == 2 or len(words) == 15 and words[2] in ("head", "dash")
+                and all(KB_COORD.fullmatch(w) for w in words[3:]))):
             # From ft-screens (unbound): open or close Full Keyboard, which it does for the
-            # "vrkeyboard" commands while Full Keyboard is there.
+            # "vrkeyboard" commands while Full Keyboard is there; a show says where ("head" or
+            # "dash", and a pose: twelve numbers).
             if uid == os.getuid():
-                self.kb_tell(now, f"kb {words[1]}")
+                self.kb_tell(now, "kb " + " ".join(words[1:]))
             return
         if cmd == "kbpoke":
             # From ft-screens (unbound): a fingertip on Full Keyboard's panel, "kbpoke
@@ -2215,6 +2818,14 @@ class Relay:
             if (uid == os.getuid() and len(words) in (3, 6) and words[1] in ("left", "right")
                     and words[2] in KB_POKES and all(KB_COORD.fullmatch(w) for w in words[3:])):
                 self.kb_tell(now, "kb poke " + " ".join(words[1:]))
+            return
+        if cmd == "kbturn":
+            # From the pointer helper (unbound): a two-hand turn of Full Keyboard while a ray carries it
+            # by its handle, "kbturn begin", "kbturn move" and twelve numbers (the rigid move since the
+            # begin), "kbturn end", passed on as "kb turn ...". Only from this user.
+            if uid == os.getuid() and (words[1:] in (["begin"], ["end"]) or (
+                    len(words) == 14 and words[1] == "move" and all(KB_COORD.fullmatch(w) for w in words[2:]))):
+                self.kb_tell(now, "kb turn " + " ".join(words[1:]))
             return
         if cmd == "calpanel" and len(words) == 2:
             # From the pointer helper (see the top). Only from this user: it takes Enter.
@@ -2225,10 +2836,14 @@ class Relay:
             if self.lease.current:
                 self.lease.current.gaze_awake_until = now + 12.0 if words[1] == "1" else 0.0
             return
+        if cmd == "mousehas" and len(words) == 2:
+            if self.lease.current:
+                self.lease.current.mouse_has(words[1] == "1", now)
+            return
         if cmd == "gazewoke":
             # The gaze took the pointer back (gaze mode owns it): it's on, as a wake leaves it.
             p = self.lease.current
-            if p and not p.active:
+            if p and not p.active and not self.gamepad.gaze_woke(p):
                 p.active, p.last_used = True, now
                 log("pointer on (gaze)")
             return
@@ -2274,7 +2889,7 @@ class Relay:
 
     def recover_from_restart(self):
         """What a relay that starts does for what the one before it left behind, in one place: the
-        restart fixes on the relay's side (docs/charts/README.md, G1 and G3). The pause's own
+        restart fixes on the relay's side (docs/charts/G1-lifecycle.md and G3-input.md). The pause's own
         (L5: the resume a restart cut short; L6: a pause that ends with its game)
         runs as GamePause reads its state file (game_pause.py, load), which has to come before the
         rules configure the pause."""
@@ -2309,6 +2924,7 @@ class Relay:
 
     def run(self):
         """The loop: devices, the control socket and the timers."""
+        self.pc_game.start()
         while True:
             now = time.monotonic()
             pointer = self.lease.current
@@ -2318,7 +2934,8 @@ class Relay:
             # looks the controllers up again (game_pause.py).
             if self.lease.holding_changed():
                 self.pause.controllers_changed()
-            ready, _, _ = select.select(list(self.nodes) + [self.control], [], [],
+            ready, _, _ = select.select(list(self.nodes) + [self.control] + self.magic.fds()
+                                        + ([self.kwin_ei] if self.kwin_ei.fileno() >= 0 else []), [], [],
                                         self.typing_timeout(now, min(self.volume.timeout(now, pointer.timeout() if pointer else 0.5),
                                                                      self.pause.timeout(now), self.gamepad.timeout(now))))
             now = time.monotonic()
@@ -2326,12 +2943,22 @@ class Relay:
             for fd in ready:
                 if fd is self.control:
                     self.handle_control(now)
+                elif fd is self.kwin_ei:
+                    self.kwin_ei.dispatch()
                 elif fd in self.nodes:  # (not dropped earlier in this batch: a host's "hostbye")
                     self.read_node(self.nodes[fd], now)
+                else:
+                    self.read_magic(fd, now)
 
     def scan(self, now):
         """Once a second: hosts gone quiet, keys no device holds, and event nodes come and gone."""
         self.next_scan = now + 1.0
+        self.kwin_ei.poll(now)
+        if self.kwin_ei.ready():
+            try:
+                self.screens_sock.sendto(b"kwinei 1", SCREENS)  # ft-screens sends its wheel here
+            except OSError:
+                pass  # ft-screens not running
         for node in [n for n in self.nodes.values() if n.network and now > n.until]:
             self.drop(node, "its host went quiet")
         self.reconcile_desktop_keys()
@@ -2366,6 +2993,7 @@ class Relay:
                 added = True
         if added:
             self.apply_roles()
+        self.magic.sync(self.nodes)
 
     def tick(self, now, pointer):
         """The timers, after each wait: pointer is the 3D mouse in use as the wait began."""
@@ -2382,6 +3010,7 @@ class Relay:
         self.kb_tell(now)
         self.pause.tick(now)
         self.gamepad.tick(now)
+        self.gamepad.pointer(self.lease.current, now)
         if self.vr_capture_until and now >= self.vr_capture_until:
             self.vr_bind(now)  # capture over: back to the mapped buttons
         if (now < self.desktop_until) != self.typing_applied or self.grab_waiting:
@@ -2492,6 +3121,24 @@ class Relay:
                     pointer.flush(now)
                 self.mouse.sync()
                 self.keyboard.sync()
+
+    def read_magic(self, fd, now):
+        """Wheel motions the Magic Mouse 2 hidraw has ready, as if they came from its mouse node."""
+        node, motions = self.magic.read(fd, self.nodes)
+        if not motions or node is None or node.role != "pointer":
+            return
+        pointer = self.lease.current
+        for code, value in motions:
+            self.broadcast(node, EV_REL, code, value, now)
+            self.held.tap = None
+            self.cancel_talk()
+            if pointer:
+                pointer.motion(code, value, now)
+            else:
+                self.mouse.emit(EV_REL, code, value)
+        if pointer:
+            pointer.flush(now)
+        self.mouse.sync()
 
 def main():
     can_grab = "--no-grab" not in sys.argv

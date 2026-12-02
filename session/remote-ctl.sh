@@ -1,8 +1,8 @@
 #!/bin/bash
 # Start, stop, or ask about remote access to the Frametop desktop (VNC over the tailnet):
 # remote-desktop.sh (krdp capturing the desktop on 127.0.0.1) and vnc-bridge.sh (VNC of its
-# primary screen). Runs on the Frame host; frametop-session.sh and Frametop Remote Access
-# (remote/ft-remote-settings) use it.
+# primary screen). Runs on the Frame host; frametop-session.sh and Frametop Settings' Remote
+# access page (remote/remote_access.py, from the container) use it.
 #
 #   remote-ctl.sh start | stop | restart | status
 #
@@ -29,6 +29,12 @@ stop() {
 }
 
 start() {
+  # 3: protection off. Anything else, an error included, counts as on.
+  pin=0; python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import ft_pinlock; sys.exit(3 if not ft_pinlock.enabled() else 0)' "$here/../conf" || pin=$?
+  if [ "$pin" -ne 3 ]; then
+    echo 'Remote desktop access is unavailable with Steam PIN protection enabled' >&2
+    return 3
+  fi
   if [ ! -e "$runtime/remote-capable" ]; then
     echo "this desktop didn't start with remote access on: it applies at the next desktop start" >&2
     return 3

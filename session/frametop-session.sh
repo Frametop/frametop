@@ -11,8 +11,16 @@
 #              worth of pixels, panels owned by the SteamVR dashboard.
 #
 # Settings come from ~/.config/frametop.conf (see frametop.conf.example) and, for the
-# screens backend, ~/.config/frametop-layout.json (Frametop Display Settings writes both).
+# screens backend, ~/.config/frametop-layout.json (Frametop Settings writes both).
 # FT_BACKEND, FT_SCREENS, FT_WIDTH, FT_HEIGHT, and FT_PHYS_WIDTH override them.
+#
+# FT_STREAMS_ONLY=1 (Remote Displays' Stream without the desktop, desktops.sh streams) starts
+# ft-screens alone, with no KWin or Plasma: the remote displays stream as panels, and the
+# desktop's screens aren't there. Screens backend only.
+#
+# With HANDS_MODE=always, Quick Access without the desktop (session/quickaccess.sh) runs while no
+# session does; a session with the screens backend stops it before its ft-screens starts, and
+# handsmode's "desktop down" starts it again as the session ends.
 set -eu
 
 here=$(dirname "$(readlink -f "$0")")
@@ -32,10 +40,16 @@ for var in $(compgen -e); do
       XMODIFIERS | AT_SPI_BUS_ADDRESS) unset "$var" ;;
   esac
 done
+# The gamescope login is an X11 session (XDG_SESSION_TYPE=x11), and startplasma-wayland runs
+# Plasma's env scripts before KWin says wayland: SteamOS's /etc/xdg/plasma-workspace/env/ibus.sh
+# then put QT_IM_MODULE, GTK_IM_MODULE and XMODIFIERS back as ibus, past the loop above, and no
+# desktop app's text field opened the keyboard (user, 2026-11-21). This desktop is Wayland.
+export XDG_SESSION_TYPE=wayland
 
 conf=$HOME/.config/frametop.conf
 BACKEND=screens SCREENS=2 WIDTH=1920 HEIGHT=1080 PHYS_WIDTH=1.6 REMOTE=0 FLOAT_SLOTS=16 FLOAT_MARGIN=300
-NOTIFY_FORWARD=auto FIREFOX_TITLEBAR=kwin
+NOTIFY_FORWARD=auto FIREFOX_TITLEBAR=kwin DESKTOP_CURSOR=0
+STEAM_PIN_LOCK=0
 # The file is shell, sourced, but only when every line is in its grammar (docs/config.md). A line
 # outside it (a value with a space or $(...) in it, "KEY = value") is one bash runs as a command:
 # with set -e that stopped the desktop here (exit 127), or ran whatever it named. Then
@@ -59,7 +73,23 @@ width=${FT_WIDTH:-$WIDTH}
 height=${FT_HEIGHT:-$HEIGHT}
 phys_width=${FT_PHYS_WIDTH:-$PHYS_WIDTH}
 remote=${FT_REMOTE:-$REMOTE}
+streams_only=${FT_STREAMS_ONLY:-0}
 notify_forward=${FT_NOTIFY_FORWARD:-$NOTIFY_FORWARD}
+export FT_STEAM_PIN_LOCK=${FT_STEAM_PIN_LOCK:-$STEAM_PIN_LOCK}
+if [ "$FT_STEAM_PIN_LOCK" != 0 ]; then
+  # Do not stop apps on lock. Independent capture/notification channels are
+  # unavailable in protected mode rather than pretending hidden panels secure them.
+  remote=0
+  notify_forward=off
+  if [ "$backend" != screens ]; then
+    echo 'Steam PIN protection requires the screens backend' >&2
+    exit 1
+  fi
+  if [ "${1:-}" != --inner ]; then
+    XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus \
+      systemctl --user start frametop-pin-lock.service || exit 1
+  fi
+fi
 # Floating windows (screens backend): KWin gets this many spare outputs after the screens,
 # and ft-floatd floats a window on each (docs/floating-windows.md). Changing it takes a
 # desktop restart.
@@ -67,6 +97,7 @@ float_slots=${FT_FLOAT_SLOTS:-$FLOAT_SLOTS}
 [[ $float_slots =~ ^[0-9]+$ ]] || float_slots=16
 [ "$float_slots" -le 16 ] || float_slots=16
 [ "$backend" = screens ] || float_slots=0
+[ "$streams_only" = 1 ] && float_slots=0  # no KWin, so no floating windows
 if [ "$backend" = gamescope ] && [ $((width * height)) -gt $((1920 * 1080)) ]; then
   # gamescope's VR backend aborts above 1920x1080 worth of pixels (its upload buffer;
   # see docs/design.md). Shrink a bigger size to fit, keeping its shape.
@@ -80,6 +111,19 @@ if [ "${1:-}" != --inner ]; then
   if pgrep -f '[v]r-overlay-key frametop ' >/dev/null || pgrep -x ft-screens >/dev/null; then
     echo "Frametop is already running" >&2
     exit 0
+  fi
+  # ft-layout reads this file to know the desktop's screens aren't coming (layout/ft_layout.py
+  # streams_only). Nothing runs now, so one that's there is left from a session that was killed.
+  streams_marker=$XDG_RUNTIME_DIR/frametop-streams-only
+  rm -f "$streams_marker"
+  if [ "$streams_only" = 1 ]; then
+    if [ "$backend" != screens ]; then
+      echo "frametop: streaming without the desktop needs the screens backend (BACKEND=screens)" >&2
+      exit 1
+    fi
+    # Gone again however the script ends before stop_screens takes over (below).
+    trap 'rm -f "$streams_marker"' EXIT
+    : > "$streams_marker"
   fi
   # A SteamOS update could move either of the files sourced here. The desktop still
   # starts without them (scripts/update-check.py reports it).
@@ -101,6 +145,7 @@ if [ "${1:-}" != --inner ]; then
   # from a profile's launcher entry, or the default profile), which also opens its apps, or
   # else in the saved layout (skipped when auto-arrange is off). docs/profiles.md.
   # The log starts fresh here; ft-screens appends its later ft-layout runs to it.
+  # Layout/profile state can initialize behind the independent security gate.
   setsid "$here/../layout/ft-layout" start --wait 90 > "$XDG_RUNTIME_DIR/frametop-layout.log" 2>&1 < /dev/null &
 
   if [ "$backend" = gamescope ]; then
@@ -126,12 +171,18 @@ if [ "${1:-}" != --inner ]; then
   mkdir -p "${screens_log%/*}"
   read -ra screen_args <<< "$("$here/../layout/ft-layout" screen-args)"
   export FT_SCREEN_COUNT=$(( ${#screen_args[@]} / 2 )) FT_FLOAT_SLOTS=$float_slots
+  # Quick Access without the desktop (session/quickaccess.sh, HANDS_MODE=always) has ft-screens'
+  # control socket and the palm's overlays: it goes first, and this ft-screens has them instead.
+  # "handsmode down" (stop_screens) starts it again as the session ends.
+  XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus \
+    systemctl --user stop frametop-quickaccess.service 2>/dev/null || true
   "$here/../scripts/in-box" "$here/../screens/build/ft-screens" --log "$screens_log" --socket "$socket" \
     "${screen_args[@]}" --spares "$float_slots" >> "$screens_log" 2>&1 < /dev/null &
+  screens_pid=$!  # in-box, which waits for ft-screens in the container
   # With HANDS_MODE=frametop, hand tracking and the hand view run while this desktop does
   # (hands/handsmode.py; it does nothing for the other modes).
   handsmode() { python3 "$here/../hands/handsmode.py" desktop "$1" 2>&1 || true; }
-  stop_screens() { pkill -x ft-screens 2>/dev/null || true; handsmode down; }
+  stop_screens() { pkill -x ft-screens 2>/dev/null || true; handsmode down; rm -f "$streams_marker"; }
   trap stop_screens EXIT
   for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/$socket" ] && break; sleep 0.2; done
   [ -S "$XDG_RUNTIME_DIR/$socket" ] || { echo "ft-screens didn't start (see $screens_log)" >&2; exit 1; }
@@ -139,6 +190,13 @@ if [ "${1:-}" != --inner ]; then
   # Paused for a VR game, the relay stops that hand tracking again. In the background:
   # an input relay that doesn't answer mustn't hold up the desktop.
   "$here/../input/ft-pause" enforce >/dev/null 2>&1 &
+  if [ "$streams_only" = 1 ]; then
+    # Streams only: no KWin or Plasma. The session lasts while its own ft-screens does (it ends
+    # with SteamVR), or until its unit stops (stop_screens ends ft-screens then).
+    echo "frametop: streaming the remote displays without the desktop"
+    while kill -0 "$screens_pid" 2>/dev/null; do sleep 2; done
+    exit
+  fi
   WAYLAND_DISPLAY=$XDG_RUNTIME_DIR/$socket "$0" --inner
   exit
 fi
@@ -192,9 +250,10 @@ exec /usr/bin/kwin_wayland_wrapper --width $width --height $height --output-coun
   --no-lockscreen --inputmethod $textinput "\$@"
 EOF
 chmod +x "$runtime/bin/kwin_wayland_wrapper"
-# systemctl --user and systemd-run --user in a terminal here: the user's systemd is on the
-# real runtime folder and bus, not this desktop's (session/ft-userbus, DEE-327).
-for tool in systemctl systemd-run; do ln -s "$here/ft-userbus" "$runtime/bin/$tool"; done
+# systemctl --user, systemd-run --user and podman (so distrobox too) in a terminal here: the
+# user's systemd and containers are on the real runtime folder and bus, with the user's own
+# config, not this desktop's (session/ft-userbus, DEE-327 and issue 98).
+for tool in systemctl systemd-run podman; do ln -s "$here/ft-userbus" "$runtime/bin/$tool"; done
 export PATH=$runtime/bin:$PATH
 
 # Keep the host compositor's Wayland socket reachable after moving XDG_RUNTIME_DIR.
@@ -209,6 +268,9 @@ export XDG_RUNTIME_DIR=$runtime
 export XDG_CONFIG_HOME=$HOME/.config/frametop
 export XDG_STATE_HOME=$HOME/.local/state/frametop
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
+# OpenXR and OpenVR programs started here still find SteamVR, which they look up under the
+# config folder (session/vr-links.sh, issue 78).
+"$here/vr-links.sh" "$XDG_CONFIG_HOME" || true
 
 # Title bar buttons for apps that draw their own (session/ft-gtksettings): Firefox and
 # Chromium read GTK's button layout from the Settings portal here, where nothing on SteamOS
@@ -255,13 +317,19 @@ export XDG_DATA_DIRS=$runtime/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share
 cursor_theme=$(kreadconfig6 --file kcminputrc --group Mouse --key cursorTheme)
 cursor_size=$(kreadconfig6 --file kcminputrc --group Mouse --key cursorSize)
 export XCURSOR_THEME=${cursor_theme:-breeze_cursors} XCURSOR_SIZE=${cursor_size:-24}
+# KWin hands its cursor to the compositor it runs in to draw, and ft-screens doesn't draw it:
+# the 3D mouse's dot and the lasers show where you point. Input that reaches KWin another
+# way moves a cursor nobody sees: Deskflow's, which comes through libei (issue 76), or a
+# remote desktop's. DESKTOP_CURSOR=1 has KWin draw its cursor into the screens' pictures
+# itself, so it shows wherever it is, under the 3D mouse's dot too.
+[ "$DESKTOP_CURSOR" != 1 ] || export KWIN_FORCE_SW_CURSOR=1
 
 # Remote desktop over VNC: session/remote-desktop.sh captures the desktop with
 # krdp on 127.0.0.1, and session/vnc-bridge.sh re-serves its primary screen over VNC. krdpserver runs from the container, so KWin can't
 # match it to an installed app. KWin's permission check for screencast and fake
 # input is turned off for this nested session only, and so is the check on KWin's
 # D-Bus screenshot interface, which scripts use to see the screens without the headset.
-# The marker lets remote-ctl.sh (and Frametop Remote Access) start and stop it later in
+# The marker lets remote-ctl.sh (and Frametop Settings' Remote access page) start and stop it later in
 # this session; a desktop started without it can't capture.
 if [ "$remote" = 1 ]; then
   export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1
@@ -411,6 +479,11 @@ fi
 # floating window landed on that window again (past its width, or 200 px off).
 kwriteconfig6 --file "$kwinrc" --group EdgeBarrier --key EdgeBarrier 0
 kwriteconfig6 --file "$kwinrc" --group EdgeBarrier --key CornerBarrier false
+
+# Window drag: KWin's modifier+button bindings follow WINDOW_DRAG_* (Super+left moves a window
+# from anywhere in it, Super+right resizes it, by default), as ft-screens does on floating
+# windows and PC window panels. A bad setting leaves KWin's own.
+"$here/window-drag.sh" "$kwinrc" || true
 
 # KWin draws through zink on the headset's GPU, which vrcompositor needs, so the blur and
 # background contrast behind panels and menus and the window animations cost frames for

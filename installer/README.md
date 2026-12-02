@@ -1,0 +1,91 @@
+# Frametop Installer
+
+A GTK 4 / libadwaita desktop app for installing, updating, uninstalling, and troubleshooting Frametop on a Steam Frame without a terminal. Shipped as `FrametopInstaller.flatpak` on every GitHub release. For the user-facing quick start, see [Install on the headset](../README.md#install-on-the-headset).
+
+## How it works
+
+1. **Auto-update check**: On startup (unless an install/uninstall is already active), checks GitHub for a newer `FrametopInstaller.flatpak` and installs it automatically (see [Auto-updates](#auto-updates)).
+2. **Release lookup & SteamOS check**: Fetches the latest **stable** release (GitHub's latest non-prerelease) and latest **experimental** release (newest public release with `Frametop.zip`), displaying version, download size, and compatibility status against `main`'s `pack/steamos.json` (falling back to the release's own `frametop-release.json`). Known-broken SteamOS builds cannot be selected.
+3. **Optional components**: Displays checkboxes for every optional component supported by the selected release (`install_options` in `frametop-release.json`, falling back to `pack/install-release.sh` or the 0.3.0 baseline), including **Voice dictation**, **Hand tracking**, **NPU hand tracking**, **Hand Recorder**, **Eye tracking / Gaze mode**, **Frametop eye tracker**, **Eye Recorder**, **Full Keyboard**, **Frametop Together**, **Bluetooth fixes**, and **Camera recording (Arcturus camera module)**.
+   - Dependent parts (e.g., NPU hand tracking and Hand Recorder depend on Hand tracking; Eye Recorder depends on Frametop eye tracker) lock unticked when their parent is unticked.
+   - Camera recording checks whether the headset has the Arcturus camera module (`arcimx616` on `/sys/bus/i2c/devices/*/name`) and disables the option automatically on headsets without it so `sudo` isn't requested unnecessarily.
+4. **Password handling**: If any kept component needs `sudo`, prompts once and verifies with `sudo -v` (or guides the user through setting a SteamOS password via `passwd` on a pty if none is set yet).
+5. **Background systemd job**: Runs `get.sh --release --version V --yes` with the selected flags inside a transient systemd user service (`frametop-installer`) so closing the window never interrupts an install. Progress is parsed from `~/.cache/frametop-installer/install.log`, and `run-install.sh` writes the exit code to `~/.cache/frametop-installer/result` before optionally restarting SteamVR.
+
+## Auto-updates
+
+Because standalone Flatpak bundles have no remote repository, neither `flatpak update` nor Discover checks for newer builds. **Frametop Installer** handles this automatically in `selfupdate.py` and `update_page.py`:
+
+- **Channel tracking**: An installer from an experimental release—or one that detects an experimental Frametop installed—tracks the newest public release with a `FrametopInstaller.flatpak`. All others track GitHub's latest stable release. Local/dev builds without a release version skip update checks.
+- **Verification & install**: Downloads `FrametopInstaller.flatpak` and `SHA256SUMS` from fixed GitHub release URLs derived from the validated tag, verifies the SHA-256 checksum, runs `flatpak install --bundle --or-update --assumeyes` in the same scope (`--user` or `--system`), and relaunches the new version via `flatpak-spawn --latest-version`.
+- **Non-blocking fallback**: On a `--system` install (Discover's default), SteamOS prompts for your password via polkit. If you cancel, are offline, or an error occurs, the app shows the reason with **Try again** and **Not now** so nothing ever blocks an install. With `--dry-run`, the update screen is shown interactively and verifies the download without installing.
+- **Frametop updates**: On the version screen, if a newer Frametop release is out for your installed channel, the page switches to **Update Frametop** and highlights the new version.
+
+## Resuming interrupted installs
+
+Install choices are saved to `~/.cache/frametop-installer/state.json` on start. On reopen:
+
+| Detected state | Behavior |
+| --- | --- |
+| `frametop-installer` service running | Reattaches to the live progress view (skips auto-update check) |
+| Saved state, no result, service stopped | Offers **Install again** (same version & choices; `curl -C -` resumes downloads) or **Change choices** |
+| Unseen result | Shows completion screen or failure summary with log tail |
+| Clean state / seen result | Opens the version selection screen |
+
+Installs also detect an active FrameDrop install (`frametop-framedrop-install`) and refuse to overlap.
+
+## Uninstall
+
+**Uninstall Frametop** is always available on the version screen—even offline—using the bundle's own copy of `uninstall.sh` staged into `~/.cache/frametop-installer/bin/`. That copy can also be run directly from a terminal if needed:
+
+```bash
+bash "$(flatpak info --show-location io.github.frametop.Installer)/files/share/frametop-installer/uninstall.sh"
+```
+
+1. Runs `uninstall.sh --plan` to inspect active components, `sudo` requirements, running Frametop processes, and Step 2 cleanup choices with disk sizes.
+2. Runs `uninstall.sh --yes --from-installer --delete KEY ... --keep KEY ...` inside `frametop-installer.service`, using the askpass helper when `sudo` is needed.
+3. Because `uninstall.sh` never kills your active desktop, keyboard, or mouse mid-session, Step 1 exits with status `3` if Frametop is running and offers **Restart now** (`systemctl reboot`). Reopening the installer after reboot offers **Finish uninstalling** to complete Step 2 and clean up `~/.cache/frametop-installer`.
+
+The installer app itself stays installed for future reinstalls; remove it with `flatpak uninstall --delete-data io.github.frametop.Installer`. For worst-case SSH recovery without the GUI, run `curl -fsSL https://frametop.github.io/frametop/uninstall.sh | bash` (see [Uninstall](../README.md#uninstall)).
+
+## Debug report
+
+The **Debug** button in the title bar opens a separate window that runs `host/debug-report.sh` and saves a scrubbed report to `~/Downloads/frametop-debug-<date>.txt` (works with or without Frametop installed).
+
+Collected sections include headset/SteamOS/SteamVR versions, installed releases and containers, user/system units, settings, recent warnings, per-feature logs (`host/debug-features.sh` covering desktop, input/pointer, power, gaze/eye tracker, hand tracking, NPU `ft-npud`, Voice, Together, remote displays, floating windows/frunner, custom commands, Arcturus camera recording, FrameDrop/Bluetooth fixes, and `vrcompositor`), and `scripts/report.sh` output.
+
+Before saving, `host/debug-mask.py` masks secrets, passwords, tokens, keys, URL credentials, emails, IPs, Tailscale names, Wi-Fi SSIDs, Bluetooth MACs, headset serials, hostnames, and strips private user content (Voice transcripts, typed/command output, app window titles, and Together room member names). Nothing is uploaded automatically.
+
+## Password askpass & sandbox permissions
+
+Because installs run on the host via `flatpak-spawn --host`, `sudo` authenticates through a local socket (`/run/user/UID/frametop-installer/askpass`, mode `0700`) served by `host/helper.py`. The helper verifies peer credentials and cgroup membership so only processes inside `frametop-installer.service` can receive the password. The password is sent hex-encoded over a pipe, never written to disk or argv, and zeroed in memory when done.
+
+Flatpak permissions (`installer/flatpak/build.sh`):
+
+| Permission | Purpose |
+| --- | --- |
+| `--talk-name=org.freedesktop.Flatpak` | `flatpak-spawn --host` for host installs, systemd units, `sudo`, and `passwd` (full host escape, required for a system/driver installer) |
+| `--filesystem=~/.cache/frametop-installer:create` | Staged host scripts (`bin/`), logs, state, results, and verified auto-update bundles (`update/`) |
+| `--filesystem=xdg-download:ro` | Reading generated debug reports in Downloads to copy or reveal in Dolphin |
+| `--share=network` | GitHub API, `raw.githubusercontent.com`, and release downloads for self-updates |
+| `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`, `--share=ipc` | GUI window |
+
+## Files
+
+- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
+- `host/`: Host-side scripts (`helper.py`, `askpass`, `run-install.sh`, `debug-report.sh`, `debug-features.sh`, `debug-lib.sh`, `debug-mask.py`, `fake-install.sh`); `get.sh` and `uninstall.sh` are bundled from the repo root.
+- `flatpak/`: Launcher, desktop file, AppStream metainfo, SVG icon, and `build.sh`.
+- `tests/`: Offline test suite (included in `just test`).
+
+## Build & test locally
+
+Nothing compiles, so the bundle builds directly on the Frame:
+
+```bash
+flatpak install --user flathub org.gnome.Platform//51   # usually already installed on SteamOS
+installer/flatpak/build.sh
+flatpak install --user installer/build/FrametopInstaller.flatpak
+flatpak run io.github.frametop.Installer --dry-run
+```
+
+`--dry-run` (or `FRAMETOP_INSTALLER_DRY_RUN=1`) exercises every page using `host/fake-install.sh` without downloading or modifying the system. Outside Flatpak, run `cd installer && python3 -m frametop_installer --dry-run`. Release CI (`.github/workflows/release.yml`) builds `FrametopInstaller.flatpak` on arm64, attaches it to each release, and records its checksum in `SHA256SUMS`.

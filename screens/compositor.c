@@ -15,8 +15,8 @@
 //     buffers are in pixels, so a panel position in pixels is divided by the screen's KWin
 //     scale first ("scale <screen> <s>", from ft-layout).
 //
-// Usage: ft-screens [--socket NAME] [--control NAME] [--no-vr] [--beside] [--screen WxH@METRES]...
-//                   [--spares N] [--rates F,V,H] [-- COMMAND ARGS...]
+// Usage: ft-screens [--socket NAME] [--control NAME] [--no-vr] [--beside] [--screen WxH@METRES[xSCALE]]...
+//                   [--spares N] [--rates F,V,H] [--quick-only] [-- COMMAND ARGS...]
 //   --socket    Wayland socket name in $XDG_RUNTIME_DIR (default ft-screens-0)
 //   --control   the control socket's abstract name (default ft_screens)
 //   --no-vr     run without SteamVR, for tests next to the running desktop: no panels, no
@@ -30,6 +30,9 @@
 //               turns them on and sizes them; see docs/floating-windows.md)
 //   --rates     frame rates in Hz for screens you look at, the rest you see, and hidden ones
 //               (0: every display frame; default 0,15,1; see frame_interval)
+//   --quick-only  the palm's Quick Access and Steam menu while the Frametop desktop is closed
+//               (session/quickaccess.sh): no KWin or COMMAND, its process named ft-quickaccess, and
+//               the tiles that need the desktop left out (palmtiles::WithoutDesktop)
 //   COMMAND     run with WAYLAND_DISPLAY set to our socket (e.g. the Frametop session)
 // Runs in the dev container (wlroots 0.20); KWin connects from the host.
 #define _GNU_SOURCE
@@ -37,11 +40,13 @@
 
 #include <drm_fourcc.h>
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -60,6 +65,7 @@
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_output.h>
@@ -76,11 +82,16 @@
 #include <wayland-protocols/presentation-time-enum.h>
 
 #include "vr.h"
+#include "screen-scale.h"
 #include "controller-click.h"
 #include "remote.h"
+#include "share.h"
+#include "../conf/ft_pinlock.h"
 #include "logfile.h"
 #include "relay-buttons.h"
+#include "peerinput.h"
 #include "held-keys.h"
+#include "waiting-keys.h"
 #include "rendernode.h"
 
 #define MAX_SCREENS 24  // screens and spare outputs
@@ -112,6 +123,7 @@ struct screen {
     unsigned commits;             // buffers committed, and the last one's size ("toplevels")
     uint64_t present_seq;         // wp_presentation sequence, one per toplevel commit
     int buffer_width, buffer_height;
+    bool logical;                 // its last configure was in logical units (kwin_fractional)
     struct wlr_xdg_toplevel_decoration_v1 *decoration;  // answered on the first commit
     struct wl_listener commit, destroy, decoration_destroy, set_title;
     // Its frame rate (see tick): when its last frame callback went (ms), and what its recent
@@ -137,6 +149,7 @@ struct server {
     struct wlr_seat *seat;
     struct wlr_keyboard keyboard;
     struct ft_lost_keys lost_keys;  // releases that came with no screen focused (held-keys.h)
+    struct ft_waiting_keys waiting;  // modifiers held that nothing has down yet (waiting-keys.h)
     struct wlr_xdg_shell *xdg_shell;
     struct wlr_xdg_decoration_manager_v1 *decoration;
     struct wl_listener new_toplevel, new_decoration, new_surface;
@@ -157,7 +170,9 @@ struct server {
     uint32_t typed_ms;  // the last key sent to the desktop: its screen counts as focused
     struct screen *pointer_focus;
     struct ft_relay_buttons relay_buttons;  // the input relay's mouse buttons held on the seat
+    int relay_remote[8];  // ...and those held on a remote screen: its index + 1 (0: none), by BTN_LEFT + n
     struct ft_controller_click controller_click;
+    struct ft_peer peer;  // input from the other people of a Together room, on the same seat (peerinput.h)
     pid_t child;
     // Where typing goes: the screens after a click on one, Steam after a click on another
     // panel. The input relay grabs the keyboards while it's the screens (see keys_update).
@@ -166,7 +181,14 @@ struct server {
     bool keys_shown;      // the relay was told the screens show (see keys_update)
     bool keys_paused;     // ...and that we're paused ("pause on" from it)
     bool keys_wheel;      // ...and that the 3D mouse's wheel comes here (see keys_update)
+    int keys_pc;          // ...and whether a PC's desktop has the keys, Meta's too (see keys_update)
     int key_remote;       // the last click was on this remote screen (index): typing goes to it; -1 not
+    int mouse_last;       // the panel the 3D mouse was on last, or the one clicked since; -1 none
+    int kb_asked;         // the remote screen a click asked the relay to open the keyboard for (-1 none): remote_clicked
+    int mouse_on;         // the panel the 3D mouse is on now (-1 none), and since when (ms): keys_follow_mouse
+    uint32_t mouse_on_ms;
+    bool mouse_parked;    // ...and it hasn't gone to another panel since typing last went to a remote screen,
+    int parked_on;        // ...from this one (-1 none) then
     // Frunner's search (frunner/ft-frunner) has the typing while it's open: "frunner on",
     // renewed every second, lapses SPOT_LEASE_MS after the last one (see spot_open).
     uint32_t spot_until;  // ms; 0 closed
@@ -177,10 +199,14 @@ struct server {
     // the "vrkeyboard" commands open and close it (see keyboard_command).
     unsigned kb_close_at;   // ticks: close it then (a text field lost focus), 0 not
     uint32_t fullkb_until;  // ms; it counts as running until then, 0 not
+    // The input relay's wheel into KWin's EIS ("kwinei 1" every second while it has one;
+    // input/kwin_ei.py): a KWin screen's wheel goes there instead of through the seat until then.
+    uint32_t kwinei_until;  // ms; 0 never said
     bool fullkb_open;       // it's up for Frametop
     bool fullkb_auto;       // ...opened for a focused text field
     bool vr;               // connected to SteamVR (not --no-vr)
     bool beside;           // a second instance next to the desktop (--beside): remote screens only
+    bool pin_denied;
 };
 
 static uint32_t now_ms(void) {
@@ -222,6 +248,10 @@ static void float_send(struct server *s, const char *msg) {
     sock_send(s, &to, msg);
 }
 
+static bool kwin_ei(const struct server *s) {
+    return s->kwinei_until && (int32_t)(s->kwinei_until - now_ms()) > 0;
+}
+
 static bool fullkb(const struct server *s) {
     return s->fullkb_until && (int32_t)(s->fullkb_until - now_ms()) > 0;
 }
@@ -240,6 +270,7 @@ static void spot_dismiss(struct server *s, const char *why) {
 static void buffer_destroyed(struct wl_listener *l, void *data) {
     struct tracked_buffer *t = wl_container_of(l, t, destroy);
     ft_vr_forget(t->buffer);
+    ft_share_forget(t->buffer);
     wl_list_remove(&t->destroy.link);
     wl_list_remove(&t->link);
     free(t);
@@ -260,6 +291,12 @@ static void track_buffer(struct server *s, struct wlr_buffer *buffer) {
 static bool relay_can_press(struct server *s);
 static void release_relay_buttons(struct server *s, const char *why);
 static void release_seat_buttons(struct server *s, const char *why);
+static void own_hand(struct server *s);
+static const char *peer_command(struct server *s, const char *words);
+static bool peer_at_host(const struct server *s, int screen);
+// Whether a screen (from 0) is a remote one by its number, running or not.
+static bool remote_index(int screen) { return screen >= FT_REMOTE_FIRST - 1; }
+static void own_hand(struct server *s);
 
 // A video (or anything moving over a large area) on a screen you don't look at keeps the
 // full frame rate (see frame_interval): its commits keep redrawing much of it, and keep
@@ -348,14 +385,54 @@ static void drop_pending(struct screen *sc) {
     sc->pending = NULL;
 }
 
+static enum wl_iterator_result find_fractional(struct wl_resource *r, void *found) {
+    if (strcmp(wl_resource_get_class(r), "wp_fractional_scale_v1") != 0) return WL_ITERATOR_CONTINUE;
+    *(bool *)found = true;
+    return WL_ITERATOR_STOP;
+}
+
+// KWin 6.6 takes a nested output's scale from wp_fractional_scale_v1 (preferred_scale) and makes
+// the output its configure size times that scale, so a screen's configure size is its pixels over
+// its scale there. KWin 6.2 makes no wp_fractional_scale_v1 object: it keeps the pixels of the
+// first configure and the scale kscreen-doctor sets, and makes any later configure that size
+// times its scale, so its screens are configured in pixels, once, as before.
+static bool kwin_fractional(struct screen *sc) {
+    bool found = false;
+    wl_client_for_each_resource(wl_resource_get_client(sc->toplevel->base->resource), find_fractional, &found);
+    return found;
+}
+
+// A configured screen's size to KWin: its pixels, or (kwin_fractional) its logical size after
+// its preferred scale.
+static void configure_screen(struct screen *sc) {
+    struct server *s = sc->server;
+    const double scale = s->scale[sc->index];
+    struct wlr_xdg_surface *xdg = sc->toplevel->base;
+    wlr_fractional_scale_v1_notify_scale(xdg->surface, scale);
+    // a size wants an initialized surface, or its first commit (screen_commit)
+    if (sc->index >= s->n_config || !(xdg->initialized || xdg->initial_commit)) return;
+    const struct config *c = &s->config[sc->index];
+    sc->logical = kwin_fractional(sc);
+    if (sc->logical)
+        wlr_xdg_toplevel_set_size(sc->toplevel, ft_screen_toplevel_dim(c->width, scale),
+                                  ft_screen_toplevel_dim(c->height, scale));
+    else
+        wlr_xdg_toplevel_set_size(sc->toplevel, c->width, c->height);
+}
+
 static void screen_commit(struct wl_listener *l, void *data) {
     struct screen *sc = wl_container_of(l, sc, commit);
     struct wlr_xdg_surface *xdg = sc->toplevel->base;
     if (xdg->initial_commit) {
-        // First commit: tell KWin the size of this screen.
-        const struct config spare = {640, 480, 0.5};  // until ft-floatd sizes it
-        const struct config *c = sc->index < sc->server->n_config ? &sc->server->config[sc->index] : &spare;
-        wlr_xdg_toplevel_set_size(sc->toplevel, c->width, c->height);
+        // First commit: tell KWin the size of this screen, after its preferred scale (KWin 6.6
+        // resizes from both: configure_screen). A spare is FT_SPARE_WIDTH x FT_SPARE_HEIGHT until
+        // ft-floatd sizes it.
+        if (sc->index < sc->server->n_config) {
+            configure_screen(sc);
+        } else {
+            wlr_fractional_scale_v1_notify_scale(xdg->surface, sc->server->scale[sc->index]);
+            wlr_xdg_toplevel_set_size(sc->toplevel, FT_SPARE_WIDTH, FT_SPARE_HEIGHT);
+        }
         wlr_xdg_toplevel_set_activated(sc->toplevel, true);
         if (sc->decoration)
             wlr_xdg_toplevel_decoration_v1_set_mode(sc->decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
@@ -402,19 +479,36 @@ static void screen_commit(struct wl_listener *l, void *data) {
     present(sc, buffer);
 }
 
+// A buffer's DMA-BUF, as vr.h and share.h take it (its fds stay the buffer's).
+static bool describe(void *buffer, struct ft_dmabuf *b) {
+    struct wlr_dmabuf_attributes a;
+    if (!wlr_buffer_get_dmabuf(buffer, &a)) return false;
+    *b = (struct ft_dmabuf){.width = a.width, .height = a.height, .format = a.format, .modifier = a.modifier,
+                            .n_planes = a.n_planes};
+    for (int i = 0; i < a.n_planes && i < 4; ++i) {
+        b->offset[i] = a.offset[i];
+        b->stride[i] = a.stride[i];
+        b->fd[i] = a.fd[i];
+    }
+    return true;
+}
+
+// The share tap's (share.h) look at the buffers: what is on a desktop screen's panel. Not a
+// spare output's: a floating window's picture is a part of its buffer.
+static void *shared_buffer(void *data, int index) {
+    const struct server *s = data;
+    return index >= 0 && index < s->n_config && s->screens[index] ? s->screens[index]->held : NULL;
+}
+static void keep_buffer(void *buffer) { wlr_buffer_lock(buffer); }
+static void release_buffer(void *buffer) { wlr_buffer_unlock(buffer); }
+static const struct ft_share_buffers share_buffers = {shared_buffer, describe, keep_buffer, release_buffer};
+
 // Put a buffer (locked once, for us to let go of) on the screen's panel.
 static void present(struct screen *sc, struct wlr_buffer *buffer) {
-    struct wlr_dmabuf_attributes a;
-    if (!wlr_buffer_get_dmabuf(buffer, &a)) {
+    struct ft_dmabuf b;
+    if (!describe(buffer, &b)) {
         wlr_buffer_unlock(buffer);
         return;
-    }
-    struct ft_dmabuf b = {.width = a.width, .height = a.height, .format = a.format, .modifier = a.modifier,
-                          .n_planes = a.n_planes};
-    for (int i = 0; i < a.n_planes && i < 4; ++i) {
-        b.offset[i] = a.offset[i];
-        b.stride[i] = a.stride[i];
-        b.fd[i] = a.fd[i];
     }
     track_buffer(sc->server, buffer);
     if (!ft_vr_screen_present(sc->index, buffer, &b)) {
@@ -428,6 +522,7 @@ static void present(struct screen *sc, struct wlr_buffer *buffer) {
     if (sc->held) wlr_buffer_unlock(sc->held);
     sc->held = buffer;
     wlr_buffer_unlock(buffer);
+    ft_share_presented(sc->index);
 }
 
 static void keyboard_enter(struct server *s, struct wlr_surface *surface);
@@ -536,49 +631,20 @@ static void new_decoration(struct wl_listener *l, void *data) {
 // ---------------------------------------------------------------- input from the panels
 
 // Typing goes to remote screen `index` (or to the desktop: -1). The one it leaves lets go of
-// the keys it held.
+// the keys it held; the one it goes to hears "focus" (the shared clipboard).
+static void remote_clicked(struct server *s, int index);
 static void set_key_remote(struct server *s, int index) {
     if (s->key_remote >= 0 && s->key_remote != index) ft_remote_blur(s->key_remote);
+    if (index != s->kb_asked) s->kb_asked = -1;
     s->key_remote = index;
+    if (index >= 0) ft_remote_focus(index), s->mouse_last = index, s->mouse_parked = true, s->parked_on = ft_vr_mouse_panel();
 }
 
-static void handle_vr_event(const struct ft_event *e, void *data) {
-    struct server *s = data;
-    if (e->type == FT_QUIT) {
-        wl_display_terminate(s->display);
-        return;
-    }
-    if (ft_remote_is(e->screen)) {
-        // Another machine's display: its stream takes the input, and a click or a spin to it
-        // takes the typing there too.
-        if (e->type == FT_BUTTON && e->pressed) spot_dismiss(s, "click");
-        if ((e->type == FT_BUTTON && e->pressed) || e->type == FT_FRONT) {
-            set_key_remote(s, e->screen);
-            s->keys_clicked = true;
-        }
-        ft_remote_event(e);
-        return;
-    }
-    if (e->screen < 0 || e->screen >= MAX_SCREENS || !s->screens[e->screen]) return;
-    struct ft_event filtered = *e;
-    if (e->screen < s->n_config &&
-        !ft_controller_click_filter(&s->controller_click, &filtered, s->scale[e->screen])) return;
-    e = &filtered;
-    if (e->screen < 0 || e->screen >= MAX_SCREENS || !s->screens[e->screen]) return;
+// A pointer event on one of the desktop's screens or floating windows, to the seat: the
+// wearer's (handle_vr_event), or someone else's in a Together room (peer_pointer).
+static void seat_event(struct server *s, const struct ft_event *e) {
     struct screen *sc = s->screens[e->screen];
     struct wlr_surface *surface = sc->toplevel->base->surface;
-    if (e->type == FT_FRONT) {
-        // A spin brought this panel to the front: typing goes to it, as after a click there,
-        // and ft-floatd makes its window (or the top one on a screen) KWin's active window.
-        keyboard_enter(s, surface);
-        s->keys_clicked = true;
-        set_key_remote(s, -1);
-        if (s->beside) return;
-        char msg[32];
-        snprintf(msg, sizeof msg, "front %d", e->screen + 1);
-        float_send(s, msg);
-        return;
-    }
     const uint32_t t = now_ms();
     const double x = e->x / s->scale[e->screen], y = e->y / s->scale[e->screen];  // KWin's units
     switch (e->type) {
@@ -609,11 +675,6 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
                 wlr_seat_pointer_notify_button(s->seat, t, e->button,
                                                e->pressed ? WL_POINTER_BUTTON_STATE_PRESSED
                                                           : WL_POINTER_BUTTON_STATE_RELEASED);
-                if (e->pressed) {
-                    spot_dismiss(s, "click");
-                    s->keys_clicked = true;
-                    set_key_remote(s, -1);
-                }
             }
             break;
         case FT_SCROLL:
@@ -624,6 +685,15 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
                 char msg[48];
                 snprintf(msg, sizeof msg, "scale %d %d", sc->index + 1, e->dy < 0 ? 1 : -1);
                 float_send(s, msg);
+                break;
+            }
+            if (kwin_ei(s)) {
+                // KWin's nested backend passes a seat's wheel on without its steps or source, and
+                // an app that reads a wheel only from its steps (Zed) never scrolls: KWin's EIS
+                // passes the steps on (issue 108). The motion above has put KWin's pointer here.
+                char msg[48];
+                snprintf(msg, sizeof msg, "kwinscroll %d %d", (int)lround(e->dx * 120), (int)lround(e->dy * 120));
+                relay_send(s, msg);
                 break;
             }
             if (e->dy != 0)
@@ -652,6 +722,127 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
     wlr_seat_pointer_notify_frame(s->seat);
 }
 
+static void send_key(struct server *s, uint32_t code, int pressed);
+
+// A click or a wheel on its way to a panel takes the modifiers that wait with it
+// (waiting-keys.h): down first on remote screen `remote`, or on the desktop (-1), so it's the
+// Meta+click or Meta+wheel it was pressed as. Their releases come from the relay like any key's.
+static void waiting_keys_go(struct server *s, int remote) {
+    uint32_t code;
+    while ((code = ft_waiting_keys_take(&s->waiting))) {
+        if (remote >= 0) ft_remote_key(remote, code, true);
+        else send_key(s, code, 1);
+        wlr_log(WLR_INFO, "key %u, held for its combination: down on %s with a click or the wheel", code,
+                remote >= 0 ? "the remote screen" : "the desktop");
+    }
+}
+
+static void handle_vr_event(const struct ft_event *e, void *data) {
+    if (e->type != FT_QUIT && !ft_pin_allowed()) return;
+    struct server *s = data;
+    if (e->type == FT_QUIT) {
+        wl_display_terminate(s->display);
+        return;
+    }
+    if (ft_remote_is(e->screen)) {
+        // Another machine's display: its stream takes the input, and a click or a spin to it
+        // takes the typing there too. That machine has one pointer as well, and someone of a
+        // Together room may be at it through a window of it they were given: the same turns
+        // as on the desktop, below. What the wearer holds there is the wearer's alone, so
+        // anything of theirs with a button down is their hand.
+        if (peer_at_host(s, e->screen)) {
+            if (ft_remote_held() || ft_peer_hand(&s->peer, e, false)) own_hand(s);
+            else if (ft_peer_holds(&s->peer, now_ms())) return;
+        }
+        if (e->type == FT_BUTTON && e->pressed) spot_dismiss(s, "click");
+        if ((e->type == FT_BUTTON && e->pressed) || e->type == FT_FRONT) {
+            set_key_remote(s, e->screen);
+            s->keys_clicked = true;
+        }
+        if (e->type == FT_BUTTON && e->pressed && e->button == BTN_LEFT) remote_clicked(s, e->screen);   // (as relay_button)
+        if (e->type == FT_SCROLL && ft_vr_app_scale_wheel(e->screen, e->dy)) return;
+        // (a wheel only where the typing is: the releases go where typing goes)
+        if ((e->type == FT_BUTTON && e->pressed) || (e->type == FT_SCROLL && s->key_remote == e->screen))
+            waiting_keys_go(s, e->screen);
+        ft_remote_event(e);
+        return;
+    }
+    if (e->screen < 0 || e->screen >= MAX_SCREENS || !s->screens[e->screen]) return;
+    if (e->type == FT_MOTION || e->type == FT_BUTTON || e->type == FT_SCROLL) ft_remote_pointer_away();
+    struct ft_event filtered = *e;
+    if (e->screen < s->n_config &&
+        !ft_controller_click_filter(&s->controller_click, &filtered, s->scale[e->screen])) return;
+    e = &filtered;
+    if (e->screen < 0 || e->screen >= MAX_SCREENS || !s->screens[e->screen]) return;
+    // The pointer and the keyboard are one seat's, and in a Together room someone else may be
+    // at them (peerinput.h): the wearer's hand takes them back, and their pointer only resting
+    // on a screen moves nothing meanwhile.
+    if (ft_peer_hand(&s->peer, e, s->seat->pointer_state.button_count > 0)) own_hand(s);
+    else if (ft_peer_holds(&s->peer, now_ms())) return;
+    if (e->type == FT_FRONT) {
+        // A spin brought this panel to the front: typing goes to it, as after a click there,
+        // and ft-floatd makes its window (or the top one on a screen) KWin's active window.
+        keyboard_enter(s, s->screens[e->screen]->toplevel->base->surface);
+        s->keys_clicked = true;
+        set_key_remote(s, -1);
+        if (s->beside) return;
+        char msg[32];
+        snprintf(msg, sizeof msg, "front %d", e->screen + 1);
+        float_send(s, msg);
+        return;
+    }
+    if ((e->type == FT_BUTTON && e->pressed) || e->type == FT_SCROLL) waiting_keys_go(s, -1);
+    seat_event(s, e);
+    if (e->type == FT_BUTTON && e->pressed) {  // the wearer's click: typing goes to this screen
+        spot_dismiss(s, "click");
+        s->keys_clicked = true;
+        set_key_remote(s, -1);
+    }
+}
+
+// How long the 3D mouse rests on another panel before typing leaves a remote screen for it (ms):
+// a sweep across one on the way to another spot of the PC's doesn't take it.
+#define KEYS_FOLLOW_MS 400
+
+// A click on remote screen `index`. Its host never says when a text field there takes focus, so the
+// click stands in for one (user, 2026-11-21: the keyboard set to open for text fields didn't open
+// on the PCs' screens): the relay opens Full Keyboard as for a desktop text field, by the Keyboard
+// setting. Once per remote screen while typing stays on it, so closing the keyboard there sticks
+// until typing goes somewhere else.
+static void remote_clicked(struct server *s, int index) {
+    if (s->kb_asked == index) return;
+    s->kb_asked = index;
+    relay_send(s, "remoteclick");
+}
+
+// Typing goes to panel `screen`, as after a laser's click there: a remote screen's stream, or the
+// desktop with KWin's keyboard on that screen.
+static void typing_to(struct server *s, int screen) {
+    if (ft_remote_is(screen)) {
+        set_key_remote(s, screen);
+    } else {
+        if (screen >= 0 && screen < MAX_SCREENS && s->screens[screen] && s->screens[screen]->toplevel)
+            keyboard_enter(s, s->screens[screen]->toplevel->base->surface);
+        set_key_remote(s, -1);
+    }
+    s->keys_clicked = true;
+}
+
+// The 3D mouse left the remote screen typing went to and rests on another panel (user, 2026-11-21:
+// "it's only typing into the vibepollo display and is not typing into others when I change the
+// cursor focus"): typing comes with it, to that panel, another remote screen or one of the
+// desktop's, as Meta does (keys_update's sixth word). A press held (a drag off the PC's screen)
+// moves nothing, and nor does a 3D mouse left where it was while a hand's tap or a controller's
+// click took typing to the remote screen (off every panel meanwhile too: Full Keyboard opening over it).
+static void keys_follow_mouse(struct server *s, int mouse, uint32_t t) {
+    if (mouse != s->mouse_on) s->mouse_on = mouse, s->mouse_on_ms = t;
+    if (mouse >= 0 && mouse != s->parked_on) s->mouse_parked = false;
+    if (s->key_remote < 0 || mouse < 0 || mouse == s->key_remote || s->mouse_parked) return;
+    if (t - s->mouse_on_ms < KEYS_FOLLOW_MS || ft_vr_mouse_screen() != mouse) return;
+    wlr_log(WLR_INFO, "typing leaves remote %d: the 3D mouse is on panel %d", s->key_remote, mouse);
+    typing_to(s, mouse);
+}
+
 // Tell the input relay where typing goes, and whether the screens show, on a change and every
 // second: while it's the desktop, the relay grabs pass-through keyboards so SteamVR (and the
 // Steam app with gamescope's focus) doesn't get the keys too. Without word from us for a few
@@ -664,13 +855,18 @@ static void keys_update(struct server *s) {
         s->spot_until = 0;
         wlr_log(WLR_INFO, "frunner's lease lapsed");
     }
+    keys_follow_mouse(s, ft_vr_mouse_panel(), now_ms());
     // Frunner's search takes typing from wherever it went, Steam too.
     const bool shown = ft_vr_screens_shown();
-    const bool desktop = spot_open(s) || (s->keys_clicked && shown);
-    // Gamepad mode's pill goes over the panel typing goes to: the remote screen, or the one KWin has
-    // keyboard focus on (vr.cpp, "the gamepad pill").
-    int pill = -1;
-    if (desktop && !spot_open(s)) {
+    // Only while something takes the keys: a remote screen that's still there, or a KWin window
+    // with the focus. Without one (the remote screen clicked last disconnected, with no KWin at
+    // all when streaming without the desktop) a grabbed keyboard would type nowhere.
+    const bool target = (s->key_remote >= 0 && ft_remote_is(s->key_remote)) || s->seat->keyboard_state.focused_surface;
+    const bool desktop = spot_open(s) || ft_vr_app_typing() || (s->keys_clicked && shown && target);
+    // Gamepad mode's pill goes over the panel typing goes to: a gamescope app's, the remote screen, or
+    // the one KWin has keyboard focus on (vr.cpp, "the gamepad pill").
+    int pill = spot_open(s) ? -1 : ft_vr_app_typing_panel();
+    if (desktop && !spot_open(s) && pill < 0) {
         if (s->key_remote >= 0 && ft_remote_is(s->key_remote)) pill = s->key_remote;
         for (int i = 0; i < MAX_SCREENS && pill < 0; ++i)
             if (s->screens[i] && s->screens[i]->toplevel &&
@@ -684,18 +880,36 @@ static void keys_update(struct server *s) {
     const uint32_t t = now_ms();
     // The fifth word: the 3D mouse's laser is on a panel, so its wheel comes here ("wheel").
     const bool wheel = ft_vr_mouse_screen() >= 0;
+    // The sixth: a remote screen has the typing, with the 3D mouse on it (1), or on no panel since
+    // it was (2: the relay takes that for the PC's while the 3D mouse sleeps). Then the key
+    // combinations in the rules' "remote_key_bindings" are the PC's (Super+Space opens its
+    // launcher, not frunner; the gaze clicks stay ours): input-relay.py's pc_keys. The 3D mouse on
+    // another panel, or awake off every panel, gives them back (3: the PC still gets what's
+    // typed, but no Meta combination). Whichever it is, a Meta combination the rules don't give
+    // the PC never goes there: the relay sends those keys "here" (handle_key).
+    const int mouse = ft_vr_mouse_panel();
+    if (mouse >= 0) s->mouse_last = mouse;
+    const bool remote = desktop && !spot_open(s) && !ft_vr_app_typing() && s->key_remote >= 0 &&
+                        ft_remote_is(s->key_remote);
+    // (a 3D mouse parked on another panel while a hand's tap took typing there counts as on it: the
+    // letters go to the PC, so Meta does too)
+    const int pc = !remote ? 0 : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
+                 : mouse < 0 && (s->mouse_last == s->key_remote || s->mouse_parked) ? 2 : 3;
     if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel &&
-        t - s->relay_sent < 1000)
+        pc == s->keys_pc && t - s->relay_sent < 1000)
         return;
     if (desktop != s->keys_desktop) wlr_log(WLR_INFO, "typing goes to %s", desktop ? "the desktop" : "Steam");
     s->keys_desktop = desktop;
     s->keys_shown = shown;
     s->keys_paused = paused;
     s->keys_wheel = wheel;
+    if ((pc == 1 || pc == 2) != (s->keys_pc == 1 || s->keys_pc == 2))
+        wlr_log(WLR_INFO, "Meta goes to %s", pc == 1 || pc == 2 ? "the PC" : "Frametop");
+    s->keys_pc = pc;
     s->relay_sent = t;
     char msg[40];
-    snprintf(msg, sizeof msg, "keyboard %s %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
-             wheel ? 1 : 0);
+    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
+             wheel ? 1 : 0, pc);
     relay_send(s, msg);
 }
 
@@ -704,10 +918,12 @@ static void keys_update(struct server *s) {
 // full where you look (ft_vr_screen_attention) and for a video, lower for the rest of what
 // you see, and about once a second for what you don't (hidden, behind you, paused for a VR
 // game). A screen nothing changes on costs nothing at any rate: KWin commits only when
-// something on it moved. A remote viewer ("watch") sees every screen at full rate.
+// something on it moved. A remote viewer ("watch") sees every screen at full rate, and a
+// screen someone in a Together room watches (share.h) is drawn as one in view at the least.
 static uint32_t frame_interval(struct server *s, struct screen *sc, uint32_t t) {
     if ((int32_t)(s->watch_until - t) > 0) return 0;
     enum ft_attention a = ft_vr_screen_attention(sc->index);
+    if (a == FT_HIDDEN && ft_share_wanted(sc->index)) a = FT_IN_VIEW;
     if (a == FT_IN_VIEW && (int32_t)(sc->video_until - t) > 0) a = FT_FOCUSED;
     if (a != FT_FOCUSED && t - s->typed_ms < 1500 &&
         s->seat->keyboard_state.focused_surface == sc->toplevel->base->surface)
@@ -752,8 +968,26 @@ static void schedule(struct server *s) {
 }
 
 // Each tick: SteamVR events, and frame callbacks for screens that committed and are due.
+static void release_all_keys(struct server *s, char *reply, int size);
 static int tick(int fd, uint32_t mask, void *data) {
     struct server *s = data;
+    const bool denied = s->vr && !ft_pin_allowed();
+    if (denied && !s->pin_denied) {
+        char reply[256];
+        release_all_keys(s, reply, sizeof reply);
+        release_relay_buttons(s, "Steam PIN locked");
+        release_seat_buttons(s, "Steam PIN locked");
+        s->controller_click.held = s->controller_click.dragging = false;
+        s->controller_click.buttons = 0;
+        spot_dismiss(s, "Steam PIN locked");
+        relay_send(s, "kbpanel hide");
+        s->keys_clicked = s->keys_desktop = false;
+        wlr_seat_pointer_notify_clear_focus(s->seat);
+        s->pointer_focus = NULL;
+        wlr_seat_keyboard_notify_clear_focus(s->seat);
+        keys_update(s);
+    }
+    s->pin_denied = denied;
     uint64_t expirations;
     const ssize_t got = read(fd, &expirations, sizeof expirations);  // clears it; how many doesn't matter
     (void)got;
@@ -767,8 +1001,10 @@ static int tick(int fd, uint32_t mask, void *data) {
     }
     ft_vr_poll(handle_vr_event, s);
     ft_remote_tick();
+    ft_share_tick();
     if (s->relay_buttons.held && !relay_can_press(s))
         release_relay_buttons(s, ft_vr_paused() ? "paused" : "its screen hid");
+    if ((s->peer.buttons || s->peer.n_keys) && ft_vr_paused()) peer_command(s, "letgo");
     if (++s->ticks % 9 == 0) keys_update(s);
     if (s->ticks % 450 == 0) ft_log_check(s->log_path, FT_LOG_CAP, FT_LOG_KEEP);
     if (s->kb_close_at && s->ticks >= s->kb_close_at) {
@@ -800,7 +1036,7 @@ static int child_exited(int sig, void *data) {
     int status;
     pid_t pid;
     while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
-        if (ft_remote_child(pid, status)) {
+        if (ft_remote_child(pid, status) || ft_share_child(pid, status)) {
             continue;
         } else if (pid == s->child) {
             wlr_log(WLR_INFO, "session exited");
@@ -855,6 +1091,7 @@ static void keyboard_enter(struct server *s, struct wlr_surface *surface) {
 
 // Every key ft-screens holds comes up, on the focused screen (or with the next focus).
 static void release_keys(struct server *s, const char *why) {
+    if (!remote_index(s->peer.screen)) ft_peer_keys_gone(&s->peer);  // someone else's in a Together room are among them
     for (size_t n = s->keyboard.num_keycodes; n && s->keyboard.num_keycodes; --n) {
         const uint32_t code = s->keyboard.keycodes[0];
         send_key(s, code, 0);
@@ -873,7 +1110,12 @@ static void release_all_keys(struct server *s, char *reply, int size) {
     const uint32_t stuck = s->keyboard.modifiers.depressed;
     if (spot_open(s)) spot_send(s, "keys release");
     if (s->key_remote >= 0 && ft_remote_is(s->key_remote)) ft_remote_blur(s->key_remote);
+    s->waiting.n = 0;  // (nothing has them down: there is nothing to let go)
     release_keys(s, "release all keys");
+    // ...and ft-screens' own idea of them (window drag's Super, a carry's Ctrl and Alt): a relay that
+    // restarted with one held never sends its release
+    static const uint32_t mods[] = {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTALT, KEY_RIGHTALT, KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTMETA, KEY_RIGHTMETA};
+    for (size_t i = 0; i < sizeof mods / sizeof *mods; ++i) ft_vr_key(mods[i], 0);
     ft_keyboard_release_modifiers(&s->keyboard, now_ms());
     struct wlr_surface *focus = s->seat->keyboard_state.focused_surface;
     for (size_t i = 0; i < sizeof ft_modifier_keys / sizeof *ft_modifier_keys; ++i) {
@@ -902,6 +1144,38 @@ static bool relay_can_press(struct server *s) {
 // A mouse button from the input relay (pointer mode passes a mouse's side button through as
 // a key, for Back): to the screen the pointer is on, like a laser's click, wherever typing goes.
 static void relay_button(struct server *s, uint32_t code, bool pressed, char *reply, int size) {
+    // On a remote screen (the 3D mouse's laser on it: ft_vr_mouse_screen() gives only one that
+    // shows, with nothing paused), its stream takes the button, as it takes a laser's click
+    // (ft-stream sends BTN_SIDE and BTN_EXTRA as X1 and X2, Back and Forward). The release goes
+    // to the stream the press went to, wherever the pointer is by then.
+    const int b = (int)code - BTN_LEFT;
+    if (b >= 0 && b < 8) {
+        int remote = -1;
+        if (pressed) {
+            const int screen = ft_vr_mouse_screen();
+            if (screen >= 0 && ft_remote_is(screen) && !s->relay_remote[b]) remote = screen;
+        } else if (s->relay_remote[b]) {
+            remote = s->relay_remote[b] - 1;
+        }
+        if (remote >= 0) {
+            if (pressed && code == BTN_LEFT) {
+                spot_dismiss(s, "click");
+                typing_to(s, remote);
+                remote_clicked(s, remote);
+            }
+            s->relay_remote[b] = pressed ? remote + 1 : 0;
+            struct ft_event e = {.type = FT_BUTTON, .screen = remote, .x = -1, .y = -1, .button = code, .pressed = pressed};
+            ft_remote_event(&e);  // a remote that went meanwhile: nothing to release
+            return (void)snprintf(reply, size, "ok");
+        }
+    }
+    if (pressed && relay_can_press(s)) own_hand(s);
+    // The 3D mouse's click takes the typing where it lands, as a laser's does (handle_vr_event):
+    // without this, typing stayed on the remote screen clicked by laser last.
+    if (pressed && code == BTN_LEFT && relay_can_press(s)) {
+        spot_dismiss(s, "click");
+        typing_to(s, s->pointer_focus->index);
+    }
     if (!ft_relay_button(&s->relay_buttons, code, pressed, relay_can_press(s)))
         return (void)snprintf(reply, size, pressed ? "ok no pointer, or held" : "ok not held");
     wlr_seat_pointer_notify_button(s->seat, now_ms(), code,
@@ -928,6 +1202,7 @@ static void release_relay_buttons(struct server *s, const char *why) {
 static void release_seat_buttons(struct server *s, const char *why) {
     struct wlr_seat_pointer_state *ps = &s->seat->pointer_state;
     if (!ps->button_count || !ps->focused_surface) return;
+    if (!remote_index(s->peer.screen)) ft_peer_buttons_gone(&s->peer);  // someone else's in a Together room are among them
     while (ps->button_count) {
         const uint32_t code = ps->buttons[0].button;
         const bool last = ps->buttons[0].n_pressed == 1;
@@ -937,16 +1212,112 @@ static void release_seat_buttons(struct server *s, const char *why) {
     wlr_seat_pointer_notify_frame(s->seat);
 }
 
+// ---------------------------------------------------------------- input from a Together room
+
+// What peerinput.h asks of the desktop. Its own screens, not a floating window's output; and
+// another machine's display on a stream (remote.h), which ft-roominput names only for a window
+// of the wearer's PC that the room was given. A remote screen's number is never one of the
+// desktop's, also once it has gone: what they held there is never let go on the desktop.
+static bool peer_size(void *ctx, int screen, int *width, int *height) {
+    const struct server *s = ctx;
+    if (remote_index(screen)) return ft_remote_peer_size(screen, width, height);
+    if (screen < 0 || screen >= s->n_config || !s->screens[screen]) return false;
+    *width = s->config[screen].width, *height = s->config[screen].height;
+    return true;
+}
+
+// Their pointer goes to the seat as the wearer's does, but for where typing goes: their click
+// takes KWin's keyboard focus to its screen (seat_event), not the typing away from Steam,
+// frunner's search or a remote display.
+static void peer_pointer(void *ctx, const struct ft_event *e) {
+    if (remote_index(e->screen)) ft_remote_peer_event(e);
+    else seat_event(ctx, e);
+}
+
+// Each remote display is a seat of its own: the host takes a release only through the stream
+// the press came through (g_pressed_on in remote.c).
+static int peer_seat(void *ctx, int screen) {
+    (void)ctx;
+    return remote_index(screen) ? screen + 1 : 0;
+}
+
+// Whether someone else's pointer is on a display of the machine that remote screen `screen` is of.
+static bool peer_at_host(const struct server *s, int screen) {
+    const char *theirs = remote_index(s->peer.screen) ? ft_remote_host(s->peer.screen) : NULL, *host = ft_remote_host(screen);
+    return theirs && host && *host && !strcmp(theirs, host);
+}
+
+// Their key goes down only where the wearer's would go now: typing is the desktop's, and on
+// the screen they were given. Not one that is down already (the wearer's, whose release would
+// then be theirs). A release always goes, of a key that is down. On another machine's display
+// the key goes where that machine's typing is, which is its own to say.
+static bool peer_key(void *ctx, int screen, uint32_t code, bool pressed) {
+    struct server *s = ctx;
+    if (remote_index(screen)) return ft_remote_peer_key(screen, code, pressed), true;
+    if (!pressed) {
+        if (key_held(&s->keyboard, code)) send_key(s, code, 0);
+        return true;
+    }
+    if (!s->keys_desktop || spot_open(s) || (s->key_remote >= 0 && ft_remote_is(s->key_remote))) return false;
+    if (screen < 0 || screen >= s->n_config || !s->screens[screen] || key_held(&s->keyboard, code) ||
+        s->seat->keyboard_state.focused_surface != s->screens[screen]->toplevel->base->surface) return false;
+    send_key(s, code, 1);
+    return true;
+}
+
+static struct ft_peer_desk peer_desk(struct server *s) {
+    return (struct ft_peer_desk){s, peer_size, peer_seat, peer_pointer, peer_key};
+}
+
+// The wearer's own hand is on the desktop, or on the machine someone else is at through a
+// window of it: a click, a scroll, a drag, a spin to the front, a key. What someone else holds
+// comes up, and ft-together hears "control own" while it may give a screen to someone (its
+// desk: together/room/desk.h).
+static void own_hand(struct server *s) {
+    static struct ft_sock_log to = {FT_SOCK_TOGETHER, 0, 0, 0};
+    const struct ft_peer_desk desk = peer_desk(s);
+    if (ft_peer_own(&s->peer, &desk, now_ms())) sock_send(s, &to, "control own");
+}
+
+// "peer ..." from ft-roominput: what ft-together passed on of the others' input (peerinput.h).
+// Nothing of it while everything is paused, but letting go.
+static const char *peer_command(struct server *s, const char *words) {
+    const struct ft_peer_desk desk = peer_desk(s);
+    if (ft_vr_paused() && strcmp(words, "letgo")) return "error paused";
+    return ft_peer_command(&s->peer, &desk, words, now_ms());
+}
+
 // Keys from the input relay (physical keyboards): "key <evdev code> <1 press|0 release>".
 // They go to the screen KWin has keyboard focus on (the last one clicked), while typing
 // goes to the desktop (keys_update). The release of a key the desktop got the press for
 // always goes through, or the key stays held there (a modifier held as typing moves to
 // Steam would otherwise modify every key typed after it). Mouse buttons go where the
 // pointer is instead (relay_button), and codes that are neither go nowhere.
-static void handle_key(struct server *s, uint32_t code, int value, char *reply, int size) {
+// A word after the value says otherwise (waiting-keys.h): "here" is for the desktop though a
+// remote screen has the typing (a Meta combination its computer isn't given), and "held" is a
+// modifier nothing gets yet, noted only, until a click takes it along or the relay sends it.
+static void handle_key(struct server *s, uint32_t code, int value, enum ft_key_to to, char *reply, int size) {
+    if (s->vr && !ft_pin_allowed()) return (void)snprintf(reply, size, "error Steam PIN locked");
+    if (to == FT_KEY_HELD) {
+        if (value == 1 && !ft_is_modifier(code)) return (void)snprintf(reply, size, "error only a modifier waits");
+        if (value == 1 && ft_waiting_keys_add(&s->waiting, code)) {
+            ft_vr_key(code, 1);
+            return (void)snprintf(reply, size, "ok held");
+        }
+        if (value == 0 && ft_waiting_keys_drop(&s->waiting, code)) {
+            ft_vr_key(code, 0);
+            return (void)snprintf(reply, size, "ok held");
+        }
+        if (value) return (void)snprintf(reply, size, "ok repeat ignored");
+        to = FT_KEY_TYPING;  // the release of one a click took where it went: as any key's
+    }
+    // (one the relay sends after all, with the key it was for, no longer waits)
+    if (to == FT_KEY_TYPING) ft_waiting_keys_drop(&s->waiting, code);
     ft_vr_key(code, value);
-    if (value == 2) return (void)snprintf(reply, size, "ok repeat ignored");  // KWin repeats itself
+    // a gamescope app repeats nothing itself (synthetic keys): its repeats go to it as presses
+    if (value == 2) return (void)snprintf(reply, size, ft_vr_app_key(code, 2, spot_open(s)) ? "ok app" : "ok repeat ignored");  // KWin repeats itself
     if (ft_vr_carry_key(code, value)) return (void)snprintf(reply, size, "ok the carry's");
+    if (ft_vr_app_key(code, value, spot_open(s))) return (void)snprintf(reply, size, "ok app");
     const enum ft_relay_key kind = ft_relay_key_kind(code);
     if (kind == FT_RELAY_BUTTON) {
         relay_button(s, code, value != 0, reply, size);
@@ -961,7 +1332,9 @@ static void handle_key(struct server *s, uint32_t code, int value, char *reply, 
         return (void)snprintf(reply, size, "ok frunner");
     }
     // A remote screen has the typing, except for the release of a key the desktop holds.
-    if (s->key_remote >= 0 && ft_remote_is(s->key_remote) && (value || !key_held(&s->keyboard, code))) {
+    if (to != FT_KEY_HERE && s->key_remote >= 0 && ft_remote_is(s->key_remote) &&
+        (value || !key_held(&s->keyboard, code))) {
+        if (value && peer_at_host(s, s->key_remote)) own_hand(s);
         ft_remote_key(s->key_remote, code, value != 0);
         return (void)snprintf(reply, size, "ok remote");
     }
@@ -969,13 +1342,16 @@ static void handle_key(struct server *s, uint32_t code, int value, char *reply, 
         if (!s->seat->keyboard_state.focused_surface) return (void)snprintf(reply, size, "ok no focus");
         if (!s->keys_desktop) return (void)snprintf(reply, size, "ok typing goes to Steam");
     }
+    if (value) own_hand(s);
     send_key(s, code, value);
     snprintf(reply, size, "ok");
 }
 
 // The keyboard is Full Keyboard (keyboard/). The input relay sends "vrkeyboard show" when a
-// text field on the desktop gets focus (and its setting allows), "vrkeyboard hide" when it
-// loses it, and "vrkeyboard toggle" for a mapped button; ft-layout sends "vrkeyboard close" when
+// text field on the desktop gets focus (and its setting allows), "vrkeyboard show steam" when
+// Steam asks its own keyboard to open (a text field of Steam's, a game: Full Keyboard is the
+// keyboard there too), "vrkeyboard hide" when the field loses focus or Steam puts its own
+// away, and "vrkeyboard toggle" for a mapped button; ft-layout sends "vrkeyboard close" when
 // it resets the layout. They go to Full Keyboard through the relay ("kbpanel show|hide"); whether
 // it's up comes back with its next "fullkb". A hide closes only a keyboard a text field opened,
 // and waits a moment, so moving between text fields doesn't close and reopen it. While Full
@@ -994,8 +1370,13 @@ static int focused_screen(struct server *s) {
 
 static void keyboard_command(struct server *s, const char *what, char *reply, int size) {
     const bool toggle = strcmp(what, "toggle") == 0;
+    // "show steam": Steam asked for a keyboard (the relay's "kbsteam": a text field of Steam's
+    // own, a game, its keyboard button). It opens with the screens hidden too: Steam's page and
+    // a game are there without them.
+    const bool steam = strcmp(what, "show steam") == 0;
+    if (steam) what = "show";
     if (strcmp(what, "hide") && strcmp(what, "close") && strcmp(what, "show") && !toggle)
-        return (void)snprintf(reply, size, "error show|hide|toggle|close");
+        return (void)snprintf(reply, size, "error show|show steam|hide|toggle|close");
     if (!fullkb(s)) {
         s->kb_close_at = 0;
         if (strcmp(what, "show") == 0 || toggle)
@@ -1014,12 +1395,16 @@ static void keyboard_command(struct server *s, const char *what, char *reply, in
         return (void)snprintf(reply, size, toggle ? "ok closed" : "ok");
     }
     if (s->fullkb_open) return (void)snprintf(reply, size, "ok open");
-    if (!ft_vr_screens_shown()) {
+    if (!steam && !ft_vr_screens_shown()) {
         wlr_log(WLR_INFO, "Full Keyboard not opened (%s): the screens are hidden", toggle ? "button" : "text field");
         return (void)snprintf(reply, size, "ok screens hidden");
     }
-    wlr_log(WLR_INFO, "Full Keyboard open (%s)", toggle ? "button" : "text field");
-    relay_send(s, "kbpanel show");
+    const char *why = steam ? "Steam asked" : toggle ? "button" : "text field";
+    wlr_log(WLR_INFO, "Full Keyboard open (%s)", why);
+    // Where: keyboard/host/placement.py places it from this (an open one moves there again).
+    char msg[320] = "kbpanel show", spot[300];
+    if (ft_vr_keyboard_spot(spot, sizeof spot)) snprintf(msg, sizeof msg, "kbpanel show %s", spot);
+    relay_send(s, msg);
     s->fullkb_open = true;
     s->fullkb_auto = !toggle;
     snprintf(reply, size, "ok opened");
@@ -1027,27 +1412,30 @@ static void keyboard_command(struct server *s, const char *what, char *reply, in
 
 // Where typing goes, for "debug" and "keys".
 static const char *typing_target(struct server *s) {
-    return spot_open(s) ? "frunner" : s->key_remote >= 0 ? "remote" : s->keys_desktop ? "desktop"
+    return spot_open(s) ? "frunner" : ft_vr_app_typing() ? "app" : s->key_remote >= 0 ? "remote" : s->keys_desktop ? "desktop"
            : s->keys_clicked ? "desktop (hidden)" : "steam";
 }
 
 // "keys": what ft-screens holds down and where it goes, for reports on stuck keys:
-// "ok focus=<screen>|none typing=<where> keys=<codes>|- mods=<names>|- lost=<codes>|-". keys are
-// the keys ft-screens has down (and KWin with them, unless it lost one), mods the modifiers in
-// effect with them (locked ones too: Caps, NumLock), and lost the releases still owed to KWin,
-// sent with the next focus. Only the modifiers, Esc and Tab are named (ft_key_list).
+// "ok focus=<screen>|none typing=<where> keys=<codes>|- mods=<names>|- lost=<codes>|-
+// waiting=<codes>|-". keys are the keys ft-screens has down (and KWin with them, unless it lost
+// one), mods the modifiers in effect with them (locked ones too: Caps, NumLock), lost the
+// releases still owed to KWin, sent with the next focus, and waiting the modifiers held that
+// nothing has down yet (waiting-keys.h). Only the modifiers, Esc and Tab are named (ft_key_list).
 static void keys_state(struct server *s, char *reply, int size) {
     static const char *const mod_names[] = {"Shift", "Caps", "Ctrl", "Alt", "NumLock", "Mod3", "Meta", "AltGr"};
-    char keys[128], mods[96] = "-", lost[160];
+    char keys[128], mods[96] = "-", lost[160], waiting[48];
     ft_key_list(s->keyboard.keycodes, s->keyboard.num_keycodes, keys, sizeof keys);
     ft_key_list(s->lost_keys.code, s->lost_keys.n, lost, sizeof lost);
+    ft_key_list(s->waiting.code, s->waiting.n, waiting, sizeof waiting);
     const uint32_t m = wlr_keyboard_get_modifiers(&s->keyboard);
     for (unsigned i = 0, at = 0; i < 8 && at < sizeof mods; ++i)
         if (m & (1u << i)) at += snprintf(mods + at, sizeof mods - at, "%s%s", at ? "," : "", mod_names[i]);
     const int focus = s->seat->keyboard_state.focused_surface ? focused_screen(s) : -1;
     char where[16] = "none";
     if (focus >= 0) snprintf(where, sizeof where, "%d", focus + 1);
-    snprintf(reply, size, "ok focus=%s typing=%s keys=%s mods=%s lost=%s", where, typing_target(s), keys, mods, lost);
+    snprintf(reply, size, "ok focus=%s typing=%s keys=%s mods=%s lost=%s waiting=%s", where, typing_target(s), keys, mods,
+             lost, waiting);
 }
 
 // Control socket: abstract datagram @ft_screens. Here: "size <screen> <w> <h>" (a new
@@ -1055,13 +1443,16 @@ static void keys_state(struct server *s, char *reply, int size) {
 // "toplevels" (-> "ok <count>" and a line per KWin window: "<screen> <w>x<h> <commits>
 // <title>"), "input <screen> move|down|up|leave [x y [left|right|middle]]" (pointer input
 // as if from that panel, x and y in its pixels; for tests, mostly with --no-vr),
-// "key <code> <value>", "pad ..." (gamepad mode's pad, from the input relay: to the remote screen
-// SteamVR's Gamepad mode is for), "vrkeyboard show|hide|toggle|close" (Full Keyboard,
-// from the input relay), "fullkb 0|1" (the relay: Full Keyboard runs, up or not),
+// "key <code> <value>", "peer ..." (input from the others in a Together room, from ft-roominput:
+// peerinput.h), "pad ..." (gamepad mode's pad, from the input relay: to the remote screen
+// SteamVR's Gamepad mode is for), "vrkeyboard show|show steam|hide|toggle|close" (Full Keyboard,
+// from the input relay), "fullkb 0|1" (the relay: Full Keyboard runs, up or not), "kwinei 1"
+// (the relay: a KWin screen's wheel goes to it, as "kwinscroll", for KWin's EIS),
+// "voice ..." (dictation's notice, from ft-voiced: vrvoice.cpp),
 // "frunner on|off" (frunner's search has the typing; see spot_open), "keys" (what's held:
 // keys_state), "keys release" (every key up: release_all_keys), and "click <overlay key>"
 // (from the pointer helper: a mouse click landed on that panel, "-" for none); the rest is in
-// vr.cpp (ft_vr_command).
+// vrcommand.cpp (ft_vr_command).
 static int control_readable(int fd, uint32_t mask, void *data) {
     struct server *s = data;
     char buf[512], reply[2048];
@@ -1070,11 +1461,25 @@ static int control_readable(int fd, uint32_t mask, void *data) {
     ssize_t n;
     while ((n = recvfrom(fd, buf, sizeof buf - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &len)) > 0) {
         buf[n] = 0;
+        // Drop input, not the running session's layout/float metadata. Ordinary
+        // show/resume commands cannot clear the separate OpenVR security gate.
+        if (s->vr && !ft_pin_allowed() &&
+            (!strncmp(buf, "input ", 6) || !strncmp(buf, "key ", 4) || !strncmp(buf, "pad ", 4) || !strncmp(buf, "peer ", 5) ||
+             !strncmp(buf, "wheel ", 6) || !strncmp(buf, "hwheel ", 7) || !strncmp(buf, "vrkeyboard ", 11) || !strcmp(buf, "frunner on"))) {
+            const char *locked = "error Steam PIN locked";
+            if (len > offsetof(struct sockaddr_un, sun_path))
+                sendto(fd, locked, strlen(locked), MSG_DONTWAIT, (struct sockaddr *)&from, len);
+            len = sizeof from;
+            continue;
+        }
         unsigned code;
         int value, index, w, h;
         double scale;
         char tail;
-        if (strcmp(buf, "controller-click?") == 0) {
+        if (strcmp(buf, "pinlock?") == 0) {
+            snprintf(reply, sizeof reply, "ok %s", !s->vr || !ft_pin_enabled() ? "disabled" :
+                     ft_pin_allowed() ? "unlocked" : "locked");
+        } else if (strcmp(buf, "controller-click?") == 0) {
             snprintf(reply, sizeof reply,
                 "{\"supported\":true,\"threshold\":%.3f,\"held\":%s,\"dragging\":%s,\"suppressedMotions\":%lu,\"clicks\":%lu,\"drags\":%lu}",
                 s->controller_click.threshold, s->controller_click.held ? "true" : "false",
@@ -1085,19 +1490,20 @@ static int control_readable(int fd, uint32_t mask, void *data) {
                 snprintf(reply, sizeof reply, "error threshold or held controller button");
             else { s->controller_click.threshold = scale; snprintf(reply, sizeof reply, "ok"); }
         } else if (sscanf(buf, "size %d %d %d", &index, &w, &h) == 3) {
-            // A new resolution for a screen, live: KWin resizes the screen to match. (KWin makes
-            // it this size times its scale; ft-floatd sends spares' sizes divided by theirs.)
+            // Screen resolutions are pixels; ft-floatd sends spares' logical dimensions.
             const int min_w = index - 1 < s->n_config ? 320 : 64, min_h = index - 1 < s->n_config ? 200 : 64;
             if (index < 1 || index > MAX_SCREENS || !s->screens[index - 1] || w < min_w || h < min_h || w > 16384 ||
                 h > 16384) {
                 snprintf(reply, sizeof reply, "error bad screen or size");
             } else {
-                // A screen's size is even: KWin's nested backend gives a scaled screen a whole
-                // buffer scale (1.5 -> 2), and a buffer that isn't a multiple of it is a protocol
-                // error that disconnects KWin. (ft-floatd rounds spares' sizes for their scale.)
-                if (index - 1 < s->n_config) w += w & 1, h += h & 1;
-                if (index - 1 < s->n_config) s->config[index - 1].width = w, s->config[index - 1].height = h;
-                wlr_xdg_toplevel_set_size(s->screens[index - 1]->toplevel, w, h);
+                if (index - 1 < s->n_config) {
+                    w += w & 1, h += h & 1;
+                    s->config[index - 1].width = w, s->config[index - 1].height = h;
+                    configure_screen(s->screens[index - 1]);
+                } else {
+                    // ft-floatd already sends logical dimensions for spares.
+                    wlr_xdg_toplevel_set_size(s->screens[index - 1]->toplevel, w, h);
+                }
                 snprintf(reply, sizeof reply, "ok");
             }
         } else if (sscanf(buf, "scale %d %lf", &index, &scale) == 2) {
@@ -1105,10 +1511,24 @@ static int control_readable(int fd, uint32_t mask, void *data) {
                 snprintf(reply, sizeof reply, "error bad screen or scale");
             } else {
                 if (s->scale[index - 1] != scale) wlr_log(WLR_INFO, "screen %d: KWin scale %g", index, scale);
+                double prev = s->scale[index - 1];
                 s->scale[index - 1] = scale;
                 ft_vr_screen_scale(index - 1, scale);
+                struct screen *sc = s->screens[index - 1];
+                if (sc) {
+                    // KWin 6.6 applies a new preferred scale at the next configure. KWin 6.2 would
+                    // make a configure after a scale change that many times bigger: none there.
+                    wlr_fractional_scale_v1_notify_scale(sc->toplevel->base->surface, scale);
+                    if (index - 1 < s->n_config && kwin_fractional(sc) && (fabs(scale - prev) > 1e-4 || !sc->logical))
+                        configure_screen(sc);
+                }
                 snprintf(reply, sizeof reply, "ok");
             }
+        } else if (strncmp(buf, "voice ", 6) == 0) {
+            // Dictation's notice, from ft-voiced (no reply): vrvoice.cpp.
+            if (s->vr) ft_vr_voice(buf + 6);
+            len = sizeof from;
+            continue;
         } else if (strncmp(buf, "pad ", 4) == 0) {
             // Gamepad mode's pad, from the input relay (no reply): the remote screen SteamVR's
             // Gamepad mode is for gets it (vr.cpp, "the gamepad pill"). ft-stream drops a blurred pad.
@@ -1132,12 +1552,32 @@ static int control_readable(int fd, uint32_t mask, void *data) {
             }
             len = sizeof from;
             continue;
+        } else if (sscanf(buf, "hwheel %d", &value) == 1) {
+            // The 3D mouse's horizontal wheel, from the input relay like "wheel": notches, positive
+            // right. No reply. Only the panel the laser is on; a carry or a press just started drops it.
+            const int screen = ft_vr_mouse_screen();
+            if (value && screen >= 0) {
+                struct ft_event e = {.type = FT_SCROLL, .screen = screen, .dx = value};
+                handle_vr_event(&e, s);
+            }
+            len = sizeof from;
+            continue;
         } else if (sscanf(buf, "key %u %d", &code, &value) == 2) {
-            handle_key(s, code, value, reply, sizeof reply);
+            char word[8] = "";
+            sscanf(buf, "key %*u %*d %7s", word);
+            handle_key(s, code, value, ft_key_to_word(word), reply, sizeof reply);
             len = sizeof from;
             continue;  // no reply: keys are fire-and-forget
+        } else if (strncmp(buf, "peer ", 5) == 0) {
+            snprintf(reply, sizeof reply, "%s", peer_command(s, buf + 5));
         } else if (strncmp(buf, "vrkeyboard ", 11) == 0) {
             keyboard_command(s, buf + 11, reply, sizeof reply);
+        } else if (strcmp(buf, "kwinei 1") == 0) {
+            // From the input relay (unbound, no reply): its wheel into KWin's EIS is ready.
+            if (!kwin_ei(s)) wlr_log(WLR_INFO, "the desktop's wheel goes through KWin's EIS (the input relay)");
+            s->kwinei_until = (now_ms() + 3000) | 1;
+            len = sizeof from;
+            continue;
         } else if (strcmp(buf, "fullkb 0") == 0 || strcmp(buf, "fullkb 1") == 0) {
             // From the input relay (unbound, no reply): Full Keyboard runs, and is up or not.
             if (!fullkb(s)) wlr_log(WLR_INFO, "Full Keyboard is the keyboard");
@@ -1207,12 +1647,18 @@ static int control_readable(int fd, uint32_t mask, void *data) {
                                sc->buffer_height, sc->commits, sc->toplevel->title ? sc->toplevel->title : "");
             }
         } else if (strncmp(buf, "click ", 6) == 0) {
-            // A click on another panel takes typing to Steam. Our own panels (the screens,
-            // their controls) and Full Keyboard's leave it: a click on a screen arrives as a
-            // panel event, and Full Keyboard types where typing goes.
-            if (strcmp(buf + 6, "-") != 0 && strncmp(buf + 6, "frametop.", 9) != 0 &&
-                strncmp(buf + 6, "org.framekeyboard.", 18) != 0) {
+            // A click on another panel takes typing to Steam, from the desktop and the apps. Our
+            // own panels (the screens, their controls) and Full Keyboard's leave it: a click on a
+            // screen arrives as a panel event, and Full Keyboard types where typing goes. Steam's
+            // own windows as panels of ours (frametop.steamdash, .steammenu, .steampopup:
+            // vrsteamwin.cpp) are Steam's: a click in a text field there has Steam ask for its
+            // keyboard, which opens Full Keyboard ("vrkeyboard show steam"), typing into Steam.
+            const char *key = buf + 6;
+            if (strcmp(key, "-") != 0 && strncmp(key, "org.framekeyboard.", 18) != 0 &&
+                (strncmp(key, "frametop.", 9) != 0 || strncmp(key, "frametop.steam", 14) == 0)) {
                 s->keys_clicked = false;
+                set_key_remote(s, -1);   // (and a remote screen's keys let go: typing is Steam's, not the PC's)
+                ft_vr_app_blur();
                 spot_dismiss(s, "click");
             }
             len = sizeof from;
@@ -1242,7 +1688,7 @@ static int control_readable(int fd, uint32_t mask, void *data) {
                      "%s fullkb=%s typing=%s focused_screen=%d pointer_screen=%d", vr,
                      !fullkb(s) ? "off" : s->fullkb_open ? (s->fullkb_auto ? "open-auto" : "open") : "closed",
                      typing_target(s), focused_screen(s) + 1, s->pointer_focus ? s->pointer_focus->index + 1 : 0);
-        } else if (!ft_remote_command(buf, reply, sizeof reply)) {
+        } else if (!ft_remote_command(buf, reply, sizeof reply) && !ft_share_command(buf, reply, sizeof reply)) {
             ft_vr_command(buf, reply, sizeof reply);
         }
         if (len > offsetof(struct sockaddr_un, sun_path))
@@ -1335,17 +1781,34 @@ static bool setup_dmabuf(struct server *s) {
 }
 
 int main(int argc, char **argv) {
+    // The event loop takes SIGINT, SIGTERM and SIGCHLD through a signalfd, which sees only a
+    // signal that no thread took first. Blocked here, before any thread starts (OpenVR's, in
+    // ft_vr_init), every thread has them blocked: else a stream's exit could go to another
+    // thread and be lost, its ft-stream never reaped, and its panel's next stream "waiting its
+    // turn" for good (host_busy; 2026-11-22). Children get an empty mask (child.c, RunTool).
+    sigset_t loop_signals;
+    sigemptyset(&loop_signals);
+    sigaddset(&loop_signals, SIGINT);
+    sigaddset(&loop_signals, SIGTERM);
+    sigaddset(&loop_signals, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &loop_signals, NULL);
     struct server s = {0};
     // About 0.9 degrees on a 3.4 m wide 3440-pixel screen 2 m away; 8 (the first default,
     // about 0.2 degrees) needed a very still hand to click (headset test 2026-10-03).
     s.controller_click.threshold = 32;
     for (int i = 0; i < MAX_SCREENS; ++i) s.scale[i] = 1;
     s.key_remote = -1;
+    s.mouse_last = -1;
+    s.mouse_on = -1;
+    s.parked_on = -1;
+    s.kb_asked = -1;
+    ft_peer_init(&s.peer);
     s.rate[FT_FOCUSED] = 0, s.rate[FT_IN_VIEW] = 15, s.rate[FT_HIDDEN] = 1;
     s.period_ns = 1000000000LL / 90;
     s.phase_ms = 1;
     const char *socket_name = "ft-screens-0", *control_name = FT_SOCK_SCREENS;
     char **command = NULL;
+    bool quick_only = false;
     s.vr = true;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
@@ -1360,6 +1823,8 @@ int main(int argc, char **argv) {
             s.vr = false;
         } else if (strcmp(argv[i], "--beside") == 0) {
             s.beside = true;
+        } else if (strcmp(argv[i], "--quick-only") == 0) {
+            quick_only = true;
         } else if (strcmp(argv[i], "--rates") == 0 && i + 1 < argc) {
             if (sscanf(argv[++i], "%d,%d,%d", &s.rate[FT_FOCUSED], &s.rate[FT_IN_VIEW], &s.rate[FT_HIDDEN]) != 3) {
                 fprintf(stderr, "bad --rates %s (want FOCUSED,IN_VIEW,HIDDEN in Hz, 0 full)\n", argv[i]);
@@ -1368,19 +1833,23 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--screen") == 0 && i + 1 < argc && s.n_config < MAX_SCREENS) {
             struct config *c = &s.config[s.n_config];
             c->metres = 0;
-            if (sscanf(argv[++i], "%dx%d@%lf", &c->width, &c->height, &c->metres) < 2) {
+            double scale = 1.0;
+            int n = sscanf(argv[++i], "%dx%d@%lfx%lf", &c->width, &c->height, &c->metres, &scale);
+            if (n < 2 || c->width <= 0 || c->height <= 0) {
                 fprintf(stderr, "bad --screen %s (want WxH@METRES)\n", argv[i]);
                 return 2;
             }
+            c->width += c->width & 1, c->height += c->height & 1;
             if (c->metres <= 0) c->metres = 1.5 * c->width / 1920.0;
+            if (n == 4 && scale >= 0.25 && scale <= 8.0) s.scale[s.n_config] = scale;
             ++s.n_config;
         } else if (strcmp(argv[i], "--") == 0) {
             command = &argv[i + 1];
             break;
         } else {
             fprintf(stderr,
-                    "usage: %s [--log FILE] [--socket NAME] [--control NAME] [--no-vr] [--beside] [--screen WxH@METRES]... "
-                    "[--spares N] [--rates F,V,H] [-- COMMAND ARGS...]\n",
+                    "usage: %s [--log FILE] [--socket NAME] [--control NAME] [--no-vr] [--beside] [--screen WxH@METRES[xSCALE]]... "
+                    "[--spares N] [--rates F,V,H] [--quick-only] [-- COMMAND ARGS...]\n",
                     argv[0]);
             return 2;
         }
@@ -1399,6 +1868,12 @@ int main(int argc, char **argv) {
         printf("==== ft-screens started %s (pid %d)\n", when, (int)getpid());
     }
     wlr_log_init(WLR_INFO, NULL);
+    if (quick_only) {
+        // Its own name, so what asks whether the desktop runs (pgrep -x ft-screens) doesn't count it;
+        // and before ft_vr_init, which reads the settings it leaves off (Steam's and gamescope's windows).
+        prctl(PR_SET_NAME, "ft-quickaccess");
+        ft_vr_quick_only();
+    }
     if (s.vr && !ft_vr_init()) return 1;
     if (s.beside) ft_vr_beside();
     if (!s.vr) wlr_log(WLR_INFO, "--no-vr: running without SteamVR");
@@ -1406,6 +1881,7 @@ int main(int argc, char **argv) {
     s.display = wl_display_create();
     s.loop = wl_display_get_event_loop(s.display);
     ft_remote_init(s.loop, s.vr);
+    ft_share_init(s.loop, &share_buffers, &s);
     wl_list_init(&s.buffers);
     struct wlr_compositor *comp = wlr_compositor_create(s.display, 6, NULL);
     s.new_surface.notify = surface_watch_new;
@@ -1413,14 +1889,15 @@ int main(int argc, char **argv) {
     wlr_subcompositor_create(s.display);
     // KWin 6.6's nested backend exits unless the host offers these. The names are the
     // Wayland interfaces; scripts/update-check.py looks for them in this binary.
-    if (!wlr_single_pixel_buffer_manager_v1_create(s.display) || !wlr_viewporter_create(s.display) ||
+    if (!wlr_fractional_scale_manager_v1_create(s.display, 1) ||
+        !wlr_single_pixel_buffer_manager_v1_create(s.display) || !wlr_viewporter_create(s.display) ||
         !wlr_pointer_constraints_v1_create(s.display) || !wlr_presentation_create(s.display, NULL, 2)) {
-        wlr_log(WLR_ERROR, "can't offer wp_single_pixel_buffer_manager_v1, wp_viewporter, "
+        wlr_log(WLR_ERROR, "can't offer wp_fractional_scale_manager_v1, wp_single_pixel_buffer_manager_v1, wp_viewporter, "
                            "zwp_pointer_constraints_v1, or wp_presentation");
         return 1;
     }
     wlr_log(WLR_INFO, "host protocols: wl_compositor wl_subcompositor xdg_wm_base wl_shm wl_seat "
-                      "zwp_linux_dmabuf_v1 wp_single_pixel_buffer_manager_v1 wp_viewporter "
+                      "zwp_linux_dmabuf_v1 wp_fractional_scale_manager_v1 wp_single_pixel_buffer_manager_v1 wp_viewporter "
                       "zwp_pointer_constraints_v1 wp_presentation");
     const uint32_t shm_formats[] = {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888};  // wlroots wants DRM codes
     wlr_shm_create(s.display, 1, shm_formats, 2);
@@ -1495,6 +1972,7 @@ int main(int argc, char **argv) {
     // remote panel's texture that was already gone (SIGBUS, 2026-10-07).
     ft_vr_shutdown();
     ft_remote_shutdown();
+    ft_share_shutdown();
     if (s.child > 0) kill(s.child, SIGTERM);
     wl_display_destroy_clients(s.display);
     // wlroots asserts that nothing still listens to its globals when they go.

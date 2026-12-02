@@ -90,18 +90,19 @@ RUN pointer/helper/build.sh && pointer/driver/build.sh \
  && install -t /runtime/opt/frametop/lib pointer/driver/build/driver_ft_pointer.so
 RUN gaze/build.sh \
  && install -t /runtime/opt/frametop/bin gaze/build/ft-gaze gaze/build/ft-gazepanel
-# Frametop's keyboard (TaiKeid's Full Keyboard): it stays in keyboard/build/frametop,
-# with the input method engines, Steam bridge and SteamVR manifests it finds beside
-# itself, where frametop-keyboard.service runs it from. The rest of the build goes.
-RUN keyboard/build.sh \
- && cd keyboard/build/frametop \
- && find . -mindepth 1 -maxdepth 1 ! -name framekeyboard ! -name framekeyboard-native-guard \
-      ! -name engines ! -name bridge ! -name vr -exec rm -rf {} + \
- && strip --strip-unneeded framekeyboard framekeyboard-native-guard engines/*.so
+# Frametop's keyboard: TaiKeid's Full Keyboard, the newest stable release when the image is
+# built (FULLKB_VERSION picks one; keyboard/fetch.py checks its sha256), unpacked unmodified in
+# keyboard/build/release, where ft-kbhost (frametop-keyboard.service) starts it from. `ft dev
+# build` passes FULLKB_VERSION, and GITHUB_TOKEN as the github_token secret, which no layer keeps.
+ARG FULLKB_VERSION=
+RUN --mount=type=secret,id=github_token,required=false \
+    GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" \
+    FULLKB_VERSION="$FULLKB_VERSION" keyboard/build.sh \
+ && test -x keyboard/build/release/bin/framekeyboard
 RUN power/build.sh \
  && install -t /runtime/opt/frametop/bin power/build/ft-powerd
 RUN stream/build.sh \
- && install -t /runtime/opt/frametop/bin stream/build/ft-stream \
+ && install -t /runtime/opt/frametop/bin stream/build/ft-stream stream/build/ft-appless stream/build/ft-clip \
  && rm -rf stream/build/mlc stream/build/gamestream
 # Our own eye tracker: ft-eyegrab (it runs on the host, as root) and ft-eyes'
 # build/venv, which here only points at the venv above.
@@ -117,10 +118,35 @@ RUN voice/build.sh \
 # file capabilities point, so they aren't copied to /opt/frametop.
 RUN hands/build.sh \
  && test -x hands/build/ft-camd && test -x hands/build/ft-hands
+# Camera recording's grabber, ft-camgrab (static: it runs on the host, with the file
+# capabilities camrec/install.sh sets). It stays in camrec/build/, where the recorder
+# (camrec/recording.py) runs it from.
+RUN camrec/build.sh \
+ && test -x camrec/build/ft-camgrab \
+ && rm -f camrec/build/*.o
 # The Hand Recorder's headset panel: it stays in hands/rec/build/, where the recorder
 # (hands/rec/session.py) runs it from.
 RUN hands/rec/build.sh \
  && test -x hands/rec/build/ft-handpanel
+# NPU hand tracking's root service, ft-npud: npu/build/tree, with its own CPython and numpy
+# (pinned by sha256 in npu/build.sh), which npu/install.sh copies to the home partition as root.
+# The downloads it was built from go.
+RUN npu/build.sh \
+ && test -x npu/build/tree/python/bin/python3 && test -f npu/build/tree/graphs/landmarks.npz \
+ && rm -rf npu/build/dl
+# The model importer (VRM, glTF and FBX into Frametop's own model file): it stays in
+# avatar/build/, where Settings runs it from.
+RUN avatar/build.sh \
+ && test -x avatar/build/ft-model-import
+# Frametop Together: this Frame's end of a shared room, the two panel programs, the room's
+# voices and the others' pointers, with msquic beside them (built from the commit together/build.sh pins). They
+# stay in together/build/, where their units and ft-screens run them from; msquic's source and
+# its build go.
+RUN together/build.sh \
+ && test -x together/build/ft-together && test -x together/build/ft-sharepanel \
+ && test -x together/build/ft-peerpanel && test -x together/build/ft-roomvoice && test -x together/build/ft-roompoints \
+ && test -f together/build/libmsquic.so.2 \
+ && rm -rf together/build/msquic together/build/msquic-out
 
 # A release installs from this image (pack/install-release.sh): it copies
 # /src/frametop, built, to the Frame for its host side (services, the driver,

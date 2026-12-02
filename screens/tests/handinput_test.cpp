@@ -10,6 +10,7 @@
 // test-c (unit tests only). No OpenVR, GPU or headset.
 #include "../handcut.h"
 #include "../handinput.h"
+#include "../handclear.h"
 #include "../grabthat.h"
 #include "../palmmenu.h"
 #include "../softglow.h"
@@ -65,13 +66,10 @@ Mat RotY(double rad, double x, double y, double z) {
 Panel TestPanel(double z = -0.5) {
     Panel p;
     p.index = 0, p.pose = At(0, 0, z), p.width = 1.0, p.height = 0.5625, p.pxW = 1920, p.pxH = 1080, p.glows = true;
-    // vr.cpp's controls for chrome 0.3, grip 0.04: bar, curve, roll, tab, reset
-    const double barY = -(p.height / 2 + 0.3 * 0.06 + 0.3 * 12 / 256), gap = 0.3 * 0.06;
+    // vr.cpp's controls for chrome 0.3, grip 0.04: the bar and the resize tab (Option C)
+    const double barY = -(p.height / 2 + 0.3 * 0.06 + 0.3 * 12 / 256);
     p.controls = {{Control::Bar, 0, barY, 0.15, 0.3 * 12 / 256},
-                  {Control::Curve, 0.15 + gap + 0.02, barY, 0.02, 0.02},
-                  {Control::Roll, 0.15 + gap * 2 + 0.06, barY, 0.02, 0.02},
-                  {Control::Tab, 0.5 + 0.02, -(p.height / 2 + 0.02), 0.02, 0.02},
-                  {Control::Reset, -(0.15 + gap + 0.02), barY, 0.02, 0.02}};
+                  {Control::Tab, 0.5 + 0.02, -(p.height / 2 + 0.02), 0.02, 0.02}};
     return p;
 }
 
@@ -390,7 +388,11 @@ void TestGeometry() {
     f.popups.push_back({0.55, 0, 0.2, 0.1, 2000, 600, 320, 160});   // past the window's right edge
     CHECK(ToBuffer(f, 0.55, 0, &x, &y)), NEAR(x, 2160, 1e-6), NEAR(y, 680, 1e-6);
     // controls
-    CHECK(ControlAt(p, 0.15 + 0.018 + 0.02, -(0.28125 + 0.018 + 0.3 * 12 / 256), 0) == Control::Curve);
+    const double barV = -(0.28125 + 0.018 + 0.3 * 12 / 256);
+    CHECK(ControlAt(p, 0.1, barV, 0) == Control::Bar);
+    CHECK(ControlAt(p, 0.52, -(0.28125 + 0.02), 0) == Control::Tab);
+    CHECK(ControlAt(p, 0.15 + 0.018 + 0.02, barV, 0) == Control::None);   // (where the curve button was)
+    CHECK(ControlAt(p, 0.15 + 0.005, barV, 0.01) == Control::Bar);        // (just past its end, in the margin)
 }
 
 void TestZones() {
@@ -416,6 +418,79 @@ void TestZones() {
     CHECK(GrabZone(f, {-0.4, 0.27, 0.0}, k, &sx, &sy, &e) == Zone::Title);   // the title bar next to it
     f.controls.clear();
     CHECK(GrabZone(f, {0.5, -0.28, 0.0}, k, &sx, &sy, &e) == Zone::Corner && sx == 1 && sy == -1);
+    // a panel whose size is locked (vrsizelock.cpp): no resize tab, no corners; a corner is its border's
+    Panel fixed = TestPanel();
+    fixed.fixed = true;
+    CHECK(GrabZone(fixed, {-0.5, 0.28, 0.01}, k, &sx, &sy, &e) == Zone::Edge && e <= 0);
+    for (const Hit h : {Hit{0.52, -0.30, 0}, Hit{-0.5, 0.28, 0.01}, Hit{0.5, -0.28, 0.0}, Hit{0.53, 0.30, 0.01}}) {
+        const Zone z = GrabZone(fixed, h, k, &sx, &sy, &e);
+        CHECK(z != Zone::Tab && z != Zone::Corner);
+    }
+    CHECK(GrabZone(fixed, {0.05, barY, 0.01}, k, &sx, &sy, &e) == Zone::Bar && e <= 0);   // (its bar still moves it)
+}
+
+// Two panels 4 cm apart: a pinch out past one's edge is the other's on its ground (handclear.h).
+void TestOthersGround() {
+    Panel a = TestPanel(), b = TestPanel();
+    b.index = 1, b.pose = At(1.04, 0, -0.5);   // b's left edge 4 cm right of a's right edge
+    const std::vector<Panel> both = {a, b};
+    const double z = -0.5, depth = Params().bandDepth;
+    const auto pt = [&](double x, double y) { return std::array<double, 3>{x, y, z}; };
+    // on b, 1 cm in from its edge (5 cm past a's: in a's border band): b's
+    CHECK(OthersGround(both, both[0], pt(0.55, 0).data(), depth));
+    // in the gap: the nearer one's
+    CHECK(!OthersGround(both, both[0], pt(0.51, 0).data(), depth) && OthersGround(both, both[1], pt(0.51, 0).data(), depth));
+    CHECK(OthersGround(both, both[0], pt(0.53, 0).data(), depth) && !OthersGround(both, both[1], pt(0.53, 0).data(), depth));
+    // on a itself, and out past a's far edge: a's
+    CHECK(!OthersGround(both, both[0], pt(0.49, 0).data(), depth) && !OthersGround(both, both[0], pt(-0.53, 0).data(), depth));
+    // b well in front of the spot: not level with it, so no claim
+    std::vector<Panel> apart = both;
+    apart[1].pose = At(1.04, 0, -0.2);
+    CHECK(!OthersGround(apart, apart[0], pt(0.55, 0).data(), depth));
+    // a's bar hangs 1.8 to 4.6 cm under it. A panel 6 cm under a: the bar in the gap is a's, nearer that panel's edge too
+    Panel under = TestPanel();
+    under.index = 2, under.pose = At(0, -(0.5625 + 0.06), -0.5);
+    std::vector<Panel> stacked = {a, under};
+    const double edge = -0.5625 / 2;
+    CHECK(!OthersGround(stacked, stacked[0], pt(0, edge - 0.04).data(), depth));
+    CHECK(OthersGround(stacked, stacked[1], pt(0, edge - 0.04).data(), depth));    // (a's bar is there: not the lower one's border)
+    CHECK(OthersGround(stacked, stacked[0], pt(0.3, edge - 0.04).data(), depth));  // (beside the bar: the nearer panel's)
+    // ...and 3 cm under a: the bar over that panel is that panel's
+    stacked[1].pose = At(0, -(0.5625 + 0.03), -0.5);
+    CHECK(OthersGround(stacked, stacked[0], pt(0, edge - 0.04).data(), depth));
+    CHECK(!OthersGround(stacked, stacked[0], pt(0, edge - 0.025).data(), depth));   // (the bar in the gap still a's)
+}
+
+// Two panels level, 3 cm apart: a poke on the right one's content, 1 cm in from its edge (inside the left
+// one's border, as near it as to its own), presses the right one; one a laser carries never takes it.
+void TestPokeInGap() {
+    Panel a = TestPanel(), b = TestPanel();
+    b.index = 1, b.pose = At(1.03, 0, -0.5);
+    const auto poke = [](std::vector<Panel> panels) {
+        Rig r;
+        r.panels = panels;
+        for (int mm = 60; mm >= -15; mm -= 10) {
+            SynthHand h;
+            FromSurface(panels[1], -0.49, 0, mm / 1000.0, h.tip);
+            r.Frame({h});
+        }
+        for (int k = 0; k < 6; ++k) {
+            SynthHand h;
+            FromSurface(panels[1], -0.49, 0, 0.02 + 0.01 * k, h.tip);
+            r.Frame({h});
+        }
+        const auto p = r.Last(Event::Press);
+        return r.Count(Event::Press) == 1 && p ? p->panel : -1;
+    };
+    CHECK(poke({a, b}) == 1);
+    // ContentUnder: the spot on b's content, seen from a; b carried by a laser: nobody's
+    double on[3];
+    FromSurface(b, -0.48, 0, 0.005, on);
+    const std::vector<Panel> both = {a, b};
+    CHECK(ContentUnder(both, both[0], on, Params().nearBack, Params().nearFront) == &both[1]);
+    std::vector<Panel> carried = both;
+    carried[1].held = true;
+    CHECK(!ContentUnder(carried, carried[0], on, Params().nearBack, Params().nearFront));
 }
 
 void TestCarry() {
@@ -853,18 +928,14 @@ void TestLost() {
     CHECK(q.Count(Event::Release) == 1 && q.Last(Event::Release)->lost);
 }
 
+// A poke on the bar presses it (Option C: it opens the bar's menu), and not the desktop; held there, once.
 void TestControlPoke() {
-    Rig r;
-    const Spot &c = r.panels[0].controls[1];   // the curve button
-    for (int mm = 50; mm >= -15; mm -= 10) { const double d = mm / 1000.0; r.Frame({TipAt(c.u, c.v, d)}); }
-    CHECK(r.Count(Event::Control) == 1 && r.Count(Event::Press) == 0);
-    for (int k = 0; k < 20; ++k) r.Frame({TipAt(c.u, c.v, -0.015)});   // held there: once
-    CHECK(r.Count(Event::Control) == 1);
-    // the bar takes no poke
     Rig b;
     const Spot &bar = b.panels[0].controls[0];
     for (int mm = 50; mm >= -15; mm -= 10) { const double d = mm / 1000.0; b.Frame({TipAt(bar.u, bar.v, d)}); }
-    CHECK(b.Count(Event::Control) == 0 && b.Count(Event::Press) == 0);
+    CHECK(b.Count(Event::Control) == 1 && b.Last(Event::Control)->control == Control::Bar && b.Count(Event::Press) == 0);
+    for (int k = 0; k < 20; ++k) b.Frame({TipAt(bar.u, bar.v, -0.015)});
+    CHECK(b.Count(Event::Control) == 1);
 }
 
 void TestNearClaim() {
@@ -2881,15 +2952,26 @@ void TestPalmUp() {
         // a fist: not; half curled: only once up (hysteresis)
         sh.rollDeg = 0, sh.curl = 2;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, true));
-        sh.curl = 1;
-        CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && palmmenu::PalmUp(Seen(sh), Identity(), k, true));
+        // (curled until it's between the thresholds, so the check follows their tuning)
+        sh.curl = 0;
+        for (double c = 0; c <= 2; c += 0.02) {
+            sh.curlT = c;
+            palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose);
+            if (pose.open > k.openLeave && pose.open < k.open) break;
+        }
         CHECK(pose.open > k.openLeave && pose.open < k.open);
-        // turned a little away from the face (about 50 deg off it): only once up
-        sh.curl = 0, sh.tiltDeg = 5;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && palmmenu::PalmUp(Seen(sh), Identity(), k, true));
+        // turned a little away from the face (between facing and facingLeave off it): only once up
+        sh.curlT = -1;
+        for (double t = 20; t >= -60; t -= 0.5) {
+            sh.tiltDeg = t;
+            palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose);
+            if (pose.facingDeg > k.facing + 1 && pose.facingDeg < k.facingLeave - 1) break;
+        }
         CHECK(pose.facingDeg > k.facing && pose.facingDeg < k.facingLeave);
+        CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && palmmenu::PalmUp(Seen(sh), Identity(), k, true));
         // not looked at (out to the side and low), or out of reach: not
-        sh.tiltDeg = 20, sh.palmAt[0] = right ? 0.4 : -0.4, sh.palmAt[1] = -0.15, sh.palmAt[2] = -0.2;
+        sh.tiltDeg = 20, sh.palmAt[0] = right ? 0.55 : -0.55, sh.palmAt[1] = -0.2, sh.palmAt[2] = -0.15;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, true, &pose) && pose.lookDeg > k.lookLeave);
         sh.palmAt[0] = 0, sh.palmAt[1] = -0.3, sh.palmAt[2] = -0.8;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, true));
@@ -2907,7 +2989,7 @@ struct PalmRig {
     palmmenu::PalmMenu menu;
     Synth synth;
     int64_t t = 1'000'000'000;
-    bool allowed[2] = {true, true}, busy[2] = {false, false}, atPanel[2] = {false, false};
+    bool allowed[2] = {true, true}, busy[2] = {false, false}, atPanel[2] = {false, false}, engaged[2] = {false, false};
     std::vector<int> toggles;   // the side of each toggle
     void Frame(const std::vector<SynthHand> &h, int ticks = 3) {
         synth.Write(h, t);
@@ -2917,7 +2999,7 @@ struct PalmRig {
             else hands.Feed(nullptr, 0, nullptr, Identity(), now);
             palmmenu::Input i;
             i.nowNs = now, i.hands = &hands, i.head = Identity(), i.haveHead = true;
-            for (int s = 0; s < 2; ++s) i.allowed[s] = allowed[s], i.busy[s] = busy[s], i.atPanel[s] = atPanel[s];
+            for (int s = 0; s < 2; ++s) i.allowed[s] = allowed[s], i.busy[s] = busy[s], i.atPanel[s] = atPanel[s], i.engaged[s] = engaged[s];
             menu.Update(i);
             if (menu.toggled() >= 0) toggles.push_back(menu.toggled());
         }
@@ -2942,28 +3024,44 @@ void TestPalmMenuShows() {
     r.Frames(6, {up});   // 367 ms
     CHECK(r.menu.shown(1) && !r.menu.shown(0) && !r.menu.pinched(1));
     double at[3];
-    CHECK(r.menu.Ring(1, r.hands.shown(), at));
+    CHECK(r.menu.Card(1, r.hands.shown(), at));
     const handcut::Hand h = Seen(up);
     double palm[3];
     h.Palm(palm);
     NEAR(at[1] - palm[1], r.menu.params().lift * std::cos(20 * M_PI / 180), 0.003);   // above the palm, toward the face
-    CHECK(!r.menu.Ring(0, r.hands.shown(), at));
-    // turned away for one frame: stays; for 150 ms: goes
+    CHECK(!r.menu.Card(0, r.hands.shown(), at));
+    // turned away for one frame: stays; for hideMs (250 ms): goes
     r.Frame({down});
     CHECK(r.menu.shown(1));
     r.Frame({up});
-    r.Frames(6, {down});
+    r.Frames(9, {down});
     CHECK(!r.menu.shown(1));
     // a palm up for less than showMs, twice: never shows
     r.Frames(5, {up});
     r.Frame({down});
     r.Frames(5, {up});
     CHECK(!r.menu.shown(1));
-    // the hand gone: the ring goes after lostMs
+    // the hand gone: it goes after lostMs
     r.Frames(6, {up});
     CHECK(r.menu.shown(1));
-    r.Frames(10, {});
+    r.Frames(14, {});
     CHECK(!r.menu.shown(1));
+    // Quick Access: the other hand (or a laser) on the card keeps it while the palm turns away, or
+    // the palm hand comes by a panel; let go, it goes after hideMs
+    r.Frames(11, {up});
+    CHECK(r.menu.shown(1));
+    r.engaged[1] = true, r.atPanel[1] = true;
+    r.Frames(10, {down});
+    CHECK(r.menu.shown(1));
+    r.engaged[1] = false, r.atPanel[1] = false;
+    r.Frames(9, {down});
+    CHECK(!r.menu.shown(1));
+    // ...but not once the palm hand is lost
+    r.Frames(11, {up});
+    r.engaged[1] = true;
+    r.Frames(14, {});
+    CHECK(!r.menu.shown(1));
+    r.engaged[1] = false;
     // the left hand alone
     r.Frames(11, {PalmUpHand(false, 2)});
     CHECK(r.menu.shown(0) && !r.menu.shown(1));
@@ -3007,6 +3105,22 @@ void TestPalmMenuPinch() {
         r.Frame({up});
         CHECK(r.toggles.size() == 2);
     }
+    {   // let go and pinched again in one read: a new pinch (pinchCount), toggled or not (Quick Access's
+        // drag starts afresh on it: council, 2026-11-19)
+        PalmRig r;
+        r.Frames(11, {up});
+        r.Pinch(1, true);
+        r.Frame({up});
+        CHECK(r.menu.pinchCount(1) == 1 && r.menu.pinchCount(0) == 0);
+        r.Pinch(1, false);
+        r.Pinch(1, true);
+        r.Frame({up});
+        CHECK(r.menu.pinched(1) && r.menu.pinchCount(1) == 2 && r.toggles.size() == 1);
+        r.Pinch(1, false);
+        r.Pinch(1, true);
+        r.Frame({up});   // (inside againMs: no toggle)
+        CHECK(r.menu.pinched(1) && r.menu.pinchCount(1) == 3 && r.toggles.size() == 1);
+    }
     {   // a pinch that began and ended between two reads (a quick tap): toggles too
         PalmRig r;
         r.Frames(11, {up});
@@ -3047,7 +3161,7 @@ void TestPalmMenuPinch() {
         r.Pinch(1, false);
         r.Frame({down});
         CHECK(r.toggles.empty() && r.menu.stats.cancels == 1);
-        r.Frames(6, {down});
+        r.Frames(9, {down});
         CHECK(!r.menu.shown(1));
     }
     {   // a fist pinch (curled fingers) once the ring shows: still the ring's (the leave thresholds)
@@ -4185,6 +4299,16 @@ void TestFistPair() {
     }
     CHECK(r.carries.size() == 1 && r.carries[0].kind == Carry::Stretch && r.carries[0].width > 1.15);
     if (r.carries.size() == 1) NEAR(r.carries[0].pose.m[0][3], start.m[0][3], 1e-4);
+    {   // a panel whose size is locked: the same fists stretch nothing (no width in the carry)
+        Rig locked;
+        locked.panels[0].fixed = true;
+        for (int k = 0; k < 6; ++k) locked.Frame({FistAt(-0.3, 0, 0.20, false, 1), FistAt(0.3, 0, 0.20, true, 2)});
+        for (int k = 1; k <= 30; ++k) {
+            const double f = k / 30.0;
+            locked.Frame({FistAt(-0.3 - 0.1 * f, 0, 0.20, false, 1), FistAt(0.3 + 0.1 * f, 0, 0.20, true, 2)});
+        }
+        CHECK(locked.carries.size() == 1 && locked.carries[0].kind == Carry::Stretch && locked.carries[0].width < 0);
+    }
     // the right hand opens: let go
     SynthHand o = FistAt(0.4, 0, 0.20, true, 2);
     o.curl = o.curlIndex = 0;
@@ -4654,91 +4778,79 @@ void TestGrabThatFlag() {
 // ------------------------------------------------------------------- the fourth live test (2026-10-10)
 
 // A panel as the live test had it after "grab that": 0.6 m wide, 3440x1440, half a metre ahead (as
-// TestPanel), with vr.cpp's controls for its distance (0.45 m: chrome 5.7 cm, buttons 8 mm).
+// TestPanel), with vr.cpp's controls for its distance (0.45 m: chrome 5.7 cm, grip 8 mm).
 Panel LivePanel() {
     Panel p = TestPanel();
     p.width = 0.6, p.height = 0.6 * 1440 / 3440, p.pxW = 3440, p.pxH = 1440;
     const double chrome = 0.057, grip = 0.0081, gap = chrome * 0.06, barY = -(p.height / 2 + gap + chrome * 12 / 256);
     p.controls = {{Control::Bar, 0, barY, chrome / 2, chrome * 12 / 256},
-                  {Control::Curve, chrome / 2 + gap + grip / 2, barY, grip / 2, grip / 2},
-                  {Control::Roll, chrome / 2 + gap * 2 + grip * 1.5, barY, grip / 2, grip / 2},
-                  {Control::Tab, p.width / 2 + grip / 2, -(p.height / 2 + grip / 2), grip / 2, grip / 2},
-                  {Control::Reset, -(chrome / 2 + gap + grip / 2), barY, grip / 2, grip / 2}};
+                  {Control::Tab, p.width / 2 + grip / 2, -(p.height / 2 + grip / 2), grip / 2, grip / 2}};
     return p;
 }
 
-// The pin button (2026-10-23), left of the reset button as vr.cpp's ControlUV puts it (gap: a button's width
-// or more): a poke on it presses it, not the reset button next to it, and a poke on the reset button is still that.
-void TestPinButton() {
-    Panel p = LivePanel();
-    const double chrome = 0.057, grip = 0.0081, gap = std::max(chrome * 0.06, grip), v = p.controls[0].v;
-    p.controls[4].u = -(chrome / 2 + gap + grip / 2);
-    p.controls.push_back({Control::Pin, -(chrome / 2 + gap * 2 + grip * 1.5), v, grip / 2, grip / 2});
-    const Spot reset = p.controls[4], pin = p.controls[5];
-    CHECK(PressableButton(Control::Pin));
-    CHECK(ControlAt(p, pin.u + 0.002, v, 0.005, 0.015) == Control::Pin);
-    CHECK(ControlAt(p, reset.u - 0.002, v, 0.005, 0.015) == Control::Reset);
-    for (const Spot *at : {&pin, &reset}) {
-        Rig r;
-        r.panels = {p};
-        for (int mm = 50; mm >= -15; mm -= 10) r.Frame({TipAt(at->u + 0.002, v, mm / 1000.0)});
-        CHECK(r.Count(Event::Control) == 1 && r.Last(Event::Control)->control == at->kind && r.Count(Event::Press) == 0);
-        std::printf("buttons: a poke 2 mm right of %s: %s\n", ControlName(at->kind),
-                    r.Count(Event::Control) ? ControlName(r.Last(Event::Control)->control) : "nothing");
-    }
+// Option C (2026-11-18): a poke on the grab bar presses it (vr.cpp opens its menu), as a poke on a round
+// button did, and gives the desktop no press; a pinch on it still grabs it (TestButtons).
+void TestBarPoke() {
+    const Panel p = LivePanel();
+    const Spot &bar = p.controls[0];
+    CHECK(PokeButton(Control::Bar) && !PokeButton(Control::Tab));
+    Rig r;
+    r.panels = {p};
+    for (int mm = 50; mm >= -15; mm -= 10) r.Frame({TipAt(bar.u + 0.005, bar.v, mm / 1000.0)});
+    CHECK(r.Count(Event::Control) == 1 && r.Last(Event::Control)->control == Control::Bar && r.Count(Event::Press) == 0);
+    std::printf("buttons: a poke on the grab bar: %s\n", r.Count(Event::Control) ? ControlName(r.Last(Event::Control)->control) : "nothing");
 }
 
-// Buttons for hands: the nearest control wins, round ones have a bigger hit area, a pinch presses them.
+// The bar row inside the panel's edge (2026-11-18, barside.h): a poke on the bar over the content
+// presses it, not the desktop under it; a poke clear of it is still the desktop's.
+// A bar down a side (standing on end) can be grabbed along its length.
+void TestControlsInside() {
+    Panel p = LivePanel();
+    const double chrome = 0.057, inY = -(p.height / 2 - (chrome * 0.06 + chrome * 12 / 256));
+    for (Spot &c : p.controls)
+        if (c.kind != Control::Tab) c.v = inY;
+    double x, y;
+    const Spot bar = p.controls[0];
+    CHECK(ToBuffer(p, bar.u, inY, &x, &y));   // (the bar is over the content now)
+    for (const auto &[u, want] : {std::pair{bar.u + 0.01, Control::Bar}}) {
+        Rig r;
+        r.panels = {p};
+        for (int mm = 50; mm >= -15; mm -= 10) r.Frame({TipAt(u, inY, mm / 1000.0)});
+        CHECK(r.Count(Event::Press) == 0);
+        CHECK(r.Count(Event::Control) == 1 && r.Last(Event::Control)->control == want);   // (the bar: its menu, Option C)
+        std::printf("controls inside: a poke on %s over the content: %d control(s), %d desktop press(es)\n", ControlName(want),
+                    r.Count(Event::Control), r.Count(Event::Press));
+    }
+    {
+        Rig r;
+        r.panels = {p};
+        for (int mm = 50; mm >= -15; mm -= 10) r.Frame({TipAt(0.1, 0.05, mm / 1000.0)});
+        CHECK(r.Count(Event::Press) == 1 && r.Count(Event::Control) == 0);
+    }
+    // down the right side: the bar's long half up and down (InputPanel swaps them). A far panel's 30 cm
+    // bar, grabbed 12 cm off its middle (past barReach from the middle, on the bar itself)
+    Panel side = TestPanel();
+    const double u = side.width / 2 - 0.04, far = 0.3;
+    side.controls = {{Control::Bar, u, 0, far * 12 / 256, far / 2}};
+    Params k;
+    int sx, sy;
+    double e;
+    CHECK(GrabZone(side, {u, 0.12, 0.0}, k, &sx, &sy, &e) == Zone::Bar && e <= 0);
+    CHECK(GrabZone(side, {u, -0.12, 0.0}, k, &sx, &sy, &e) == Zone::Bar && e <= 0);
+    GrabZone(side, {u - 0.1, 0.0, 0.0}, k, &sx, &sy, &e);
+    CHECK(e > 0);   // (10 cm in from it: out of every zone)
+    std::printf("controls inside: a side bar grabbed 12 cm off its middle: %s\n", ZoneName(GrabZone(side, {u, 0.12, 0.0}, k, &sx, &sy, &e)));
+}
+
+// The bar for hands: a poke near it is the bar's (the nearest control, by its own rectangle), and a
+// pinch on it grabs it.
 void TestButtons() {
     const Panel p = LivePanel();
-    const Spot &bar = p.controls[0], &curve = p.controls[1];
-    const double v = curve.v;
-    // the live log's pokes at the curve button: 3-5 mm left of its centre, which the bar took
-    CHECK(ControlAt(p, curve.u - 0.005, v, 0.01, 0.015) == Control::Curve);
-    CHECK(ControlAt(p, curve.u - 0.004, v + 0.002, 0.01) == Control::Curve);   // (nearest: even without the bigger area)
-    CHECK(ControlAt(p, bar.u + 0.02, v, 0.01, 0.015) == Control::Bar);        // on the bar: the bar
-    CHECK(ControlAt(p, curve.u, v - 0.016, 0.005, 0.015) == Control::Curve);  // 1.6 cm under it: the bigger area
-    CHECK(ControlAt(p, curve.u, v - 0.016, 0.005) == Control::None);
-    CHECK(ControlAt(p, p.controls[2].u + 0.002, v, 0.005, 0.015) == Control::Roll);   // the roll button next to it
-    // a poke 4 mm left of the curve button's centre presses it
-    {
-        Rig r;
-        r.panels = {LivePanel()};
-        for (int mm = 50; mm >= -15; mm -= 10) r.Frame({TipAt(curve.u - 0.004, v, mm / 1000.0)});
-        CHECK(r.Count(Event::Control) == 1 && r.Last(Event::Control)->control == Control::Curve && r.Count(Event::Press) == 0);
-        std::printf("buttons: a poke 4 mm left of the 8 mm curve button: %s\n", r.Count(Event::Control) ? "pressed it" : "nothing");
-    }
-    // a pinch on it: lit before (hovered, its guide), pressed once, held with the pinch, no grab
-    {
-        Rig r;
-        r.panels = {LivePanel()};
-        SynthHand h = PinchAt(curve.u - 0.003, v, 0.01);
-        h.open = 0.6;
-        for (int k = 0; k < 5; ++k) r.Frame({h});
-        CHECK(r.in.hovered().count(0) && (r.in.hovered().at(0) >> int(Control::Curve) & 1));
-        CHECK(r.in.guide(1).kind == Guide::Button && r.in.guide(1).control == Control::Curve && !r.in.guide(1).selected);
-        const double at[3] = {curve.u, v, -0.49};
-        h.open = 0;
-        r.synth.Pinch(1, true, r.t, at, 1);
-        for (int k = 0; k < 5; ++k) r.Frame({h});
-        CHECK(r.Count(Event::Control) == 1 && r.Last(Event::Control)->control == Control::Curve);
-        CHECK(r.Count(Event::GrabStart) == 0 && r.Count(Event::Press) == 0 && r.in.pressing(1) && r.in.stats.buttonPinches == 1);
-        CHECK(r.in.guide(1).kind == Guide::Button && r.in.guide(1).selected);
-        r.synth.Pinch(1, false, r.t, at, 1);
-        h.open = 1;
-        for (int k = 0; k < 4; ++k) r.Frame({h});
-        CHECK(!r.in.pressing(1) && r.Count(Event::Release) == 0 && r.Count(Event::Control) == 1);
-        // HANDS_PINCH_BUTTONS=0: the bar's grab zone takes it (before the fourth live test)
-        Rig o;
-        o.panels = {LivePanel()};
-        o.in.params().pinchButtons = false;
-        h.open = 0.6;
-        for (int k = 0; k < 5; ++k) o.Frame({h});
-        o.synth.Pinch(1, true, o.t, at, 1);
-        h.open = 0;
-        o.Frame({h});
-        CHECK(o.Count(Event::Control) == 0 && o.Count(Event::GrabStart) == 1 && o.Last(Event::GrabStart)->zone == Zone::Bar);
-    }
+    const Spot &bar = p.controls[0];
+    const double v = bar.v;
+    CHECK(ControlAt(p, bar.u + 0.02, v, 0.01) == Control::Bar);        // on the bar: the bar
+    CHECK(ControlAt(p, bar.u + bar.hw + 0.005, v, 0.01) == Control::Bar);   // 5 mm past its end: still it
+    CHECK(ControlAt(p, bar.u + bar.hw + 0.02, v, 0.01) == Control::None);   // 2 cm past: nothing
     // a pinch on the bar still takes the bar
     {
         Rig r;
@@ -4779,7 +4891,6 @@ void TestButtons() {
         CHECK(held == 1);                                     // ...held at 3.3 cm, let go at 5.9
         CHECK(!run(bar.u - 0.01, 0.3, true));                 // resting at 2.3 cm, never opened: nothing
         CHECK(!run(bar.u - 0.01, 0.6, false));                // HANDS_BAR_PINCH=0: ft-hands' pinch only
-        CHECK(!run(curve.u - 0.003, 0.6, true));              // at the curve button: left to the pinch
         Rig c;                                                // on the content, not the bar: nothing
         c.panels = {LivePanel()};
         SynthHand h = PinchAt(0, 0, 0.01);
@@ -5593,6 +5704,8 @@ int main(int argc, char **argv) {
     }
     TestGeometry();
     TestZones();
+    TestOthersGround();
+    TestPokeInGap();
     TestCarry();
     TestStretch();
     TestHover();
@@ -5647,7 +5760,8 @@ int main(int argc, char **argv) {
     TestGrabThatAtNearPanel();
     TestGrabThatAfterThrow();
     TestButtons();
-    TestPinButton();
+    TestBarPoke();
+    TestControlsInside();
     TestTouchDot();
     TestGuides();
     TestFistSettle();

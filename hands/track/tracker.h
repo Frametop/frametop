@@ -3,9 +3,14 @@
 #pragma once
 
 #include "calib.h"
+#include "detrounds.h"
+#include "landmarkbatch.h"
 #include "nets.h"
+#include "palmdetector.h"
+#include "profile.h"
 #include "skeleton.h"
 
+#include <algorithm>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -52,14 +57,30 @@ struct Hand {
     double side_evidence = 0;   // log-odds of a right hand, from every reading, fading (Tracker::set_pair_sides)
     int side = -1;              // the side the pairing settled this step (0 left, 1 right), or -1: by right_score
     V3 eye{};                   // the centre of the cameras it was seen with this frame (depth is along eye -> point)
+    V3 cams[skel::kMaxCams]{};  // each of those cameras' centres (ncams of them)
+    int ncams = 0;
     skel::Fit fit;              // the skeleton fitted to pts (track/skeleton.h); fit.valid when it fitted this frame
     bool right() const { return side >= 0 ? side == 1 : right_score > 0.5; }
 };
+
+// A hand's measurement this frame, as the skeleton fit takes it (and ft-handreplay --fit-dump writes it).
+inline skel::Obs observation(const Hand &h, int64_t t_ns) {
+    skel::Obs o;
+    std::copy(h.pts, h.pts + 21, o.pts);
+    std::copy(h.res_pt, h.res_pt + 21, o.res_pt);
+    o.right = h.right(), o.right_score = h.right_score, o.nviews = h.nviews, o.residual = h.residual;
+    o.eye = h.eye, o.scale = h.scale, o.t_ns = t_ns, o.ncams = h.ncams;
+    std::copy(h.cams, h.cams + skel::kMaxCams, o.cams);
+    return o;
+}
 
 struct Stats {
     int palm_calls = 0, hand_calls = 0, sets = 0;
     double palm_ms = 0, hand_ms = 0, step_ms = 0;   // summed batch times
     int palm_batches = 0, hand_batches = 0;
+    int npu_calls = 0, npu_fallbacks = 0;   // landmark calls the batch backend (the NPU) ran, and refused
+    int det_rounds = 0, det_fallbacks = 0;  // cameras the palm detector searched, and searches it couldn't (tiles ran)
+    double det_ms = 0;                      // steps' time posting and collecting its requests
     // why views and hands come and go
     int lost = 0;         // a tracked view's landmarks fell below min presence
     int handoff_miss = 0; // a view projected from the hand's 3D (new camera or retry) found no hand
@@ -68,6 +89,8 @@ struct Stats {
     int created = 0, merged = 0, forgotten = 0;   // merged: views re-paired across cameras
     // diagnostics: on stereo frames, each view's single-view palm distance / the stereo one
     std::vector<std::pair<int, double>> mono_ratio;   // (hand id, ratio)
+    std::vector<double> mono_ratio_new;               // the same in a hand's first 10 frames: before it has
+                                                      // learned its own size (what a profile's is for)
 };
 
 // A hand the landmark model found in one camera (Tracker::views_now, Tracker::exhaustive).
@@ -82,11 +105,17 @@ struct Seen {
 
 class Tracker {
 public:
+    // max_views: the cameras a hand's landmarks run in a step at most
     Tracker(const std::map<std::string, Camera> &cams, const Nets &nets, Pool &pool, int max_views = 2);
     // images: calibration name -> frame. Returns the hands seen in this set.
     std::vector<const Hand *> step(const std::map<std::string, Image> &images, int64_t t_ns);
-    // Seconds until the next frame set is worth processing (30 Hz fast hands, 15 Hz slow, 5 Hz none).
+    // Seconds until the next frame set is worth processing (max_hz for fast hands, half that slow, 5 Hz none).
     double interval() const;
+    // Slow hands get max_hz too, so every set with a hand in view is tracked (HANDS_FULL_RATE). No hand: still 5 Hz.
+    void set_full_rate(bool on) { full_rate_ = on; }
+    // The fastest rate interval() asks for (30 by default; XRService's 60 and 120 Hz SLAM modes allow more).
+    void set_max_hz(double hz) { max_hz_ = std::clamp(hz, 10.0, 120.0); }
+    double max_hz() const { return max_hz_; }
     Stats stats;
     size_t views() const { return views_.size(); }
     std::vector<Seen> views_now() const;   // the views this step updated
@@ -111,6 +140,14 @@ public:
     // makes views and hands come and go (lost, handoff miss, search, palm rejected, new, forgotten...),
     // so a gap in a hand's track can be put down to its cause. Off (null) live.
     void set_trace(std::vector<std::string> *trace) { trace_ = trace; }
+    // Landmarks through a batch backend (the NPU student, track/npulandmarks.h) instead of Nets::landmarks on
+    // the pool; a call it refuses runs on the pool as before. Null (the default): the pool only.
+    void set_landmark_batch(LandmarkBatch *b) { batch_ = b; }
+    // Palms from a detector over whole images (the NPU detector, track/npudetector.h) in the cameras it covers,
+    // instead of the CPU palm search's tiles there (aimed and rotation tiles): a search starts a round, one
+    // camera a step (DetectorRounds), and its palms are searched on the step after each. After a request fails,
+    // the tiles as before until one succeeds. Null (the default): tiles only.
+    void set_palm_detector(PalmDetector *d) { rounds_ = d ? std::make_unique<DetectorRounds>(*d) : nullptr; }
     // Re-acquiring lost hands: for window_s after a hand (seen 3+ frames) stops being seen, the palm
     // search puts up to `tiles` of its tiles on where that hand should be, in the cameras that see that
     // spot best, before its usual rotation; with every_step, it searches on every processed set while
@@ -133,6 +170,9 @@ public:
     // round runs its tiles in parallel, one per model thread, so up to --threads tiles cost one
     // tile's wall time (but each tile's CPU).
     void set_search_budget(int none, int one) { search_budget_ = std::max(1, none), search_budget1_ = std::max(1, one); }
+    // Landmark crops a step at most (4): the hands' best views past it wait for a later step. With 2 an NPU
+    // request stays a 2-crop DSP job.
+    void set_hand_budget(int n) { hand_budget_ = std::max(1, n); }
     // Testing re-acquisition (ft-handreplay --drop-every): until until_ns, the landmark model "misses"
     // this hand: its views read presence 0, and new views within 15 cm of where it was are dropped.
     // Returns false if there's no such hand with 3D.
@@ -142,6 +182,25 @@ public:
     // The skeleton fit (track/skeleton.h), after each hand's 3D. On by default.
     void set_skeleton(bool on) { skeleton_on_ = on; }
     skel::Skeleton &skeleton() { return skel_; }
+    // The wearer's hand size (track/profile.h), per side (0 left, 1 right): learned from every clean
+    // stereo frame, like Hand::scale, but kept past the hand, and by a profile past the run. When on,
+    // a new hand starts at this run's settled scale (falling back to the saved prior before this run
+    // settles) instead of at the model's average hand (1.0), so the first one-view frames of a hand
+    // this wearer's size aren't placed nearer or further than it is. Off by default, so old replays
+    // repeat; ft-hands turns it on with the profile.
+    void set_user_scale(bool on) { user_scale_on_ = on; }
+    void set_scale_prior(int side, const profile::Running &r) { prior_scale_[side > 0] = r; }
+    void clear_scale_prior() { prior_scale_[0] = prior_scale_[1] = {}; }
+    const profile::Running &user_scale(int side) const { return user_scale_[side > 0]; }
+    double start_scale() const;   // a new hand's: the settled sides' mean (its side isn't known yet), else 1
+    // Where the palm search finds this wearer's hands (profile::TileStat). When on, the rotation
+    // counts each tile it tries with no tracked hand in it, and each hand that turns up there, and
+    // gives a tile credit by its fixed weight times profile::tile_boost: the tiles the wearer's hands
+    // come into view in come round up to 4 times as often, the others at least half as often. Off by
+    // default, so old replays repeat. Counts are per camera, in the tiles' order.
+    void set_tile_learning(bool on) { tile_learning_ = on; }
+    std::map<std::string, std::vector<profile::TileStat>> tile_stats() const;
+    void seed_tile_stats(const std::map<std::string, std::vector<profile::TileStat>> &stats);
     // One view's 3D hand: each landmark along its ray, as far as how big the palm looks says
     // for a hand `scale` times the model's (Hand::scale). False if the palm is degenerate.
     static bool single_view(const Camera &cam, const Landmarks &lm, double scale, V3 out[21]);
@@ -187,12 +246,16 @@ private:
     V3 blind_at_{};
     double near_frac_ = 0.5;
     double hold_s_ = 0.3;
+    double max_hz_ = 30;
+    bool full_rate_ = false;
     double reacquire_s_ = 0, reacquire_clear_ = 0.12;   // a lost hand this near a tracked one isn't aimed at
     int reacquire_tiles_ = 2;
     bool reacquire_fast_ = false;
 
     std::map<std::string, const Camera *> cams_;
     const Nets &nets_;
+    LandmarkBatch *batch_ = nullptr;
+    std::unique_ptr<DetectorRounds> rounds_;
     Pool &pool_;
     int max_views_, hand_budget_ = 4, search_budget_ = 3, search_budget1_ = 2;
     double min_presence_ = 0.5, keep_presence_ = 0.5;
@@ -201,6 +264,11 @@ private:
     void note(const char *fmt, ...) const __attribute__((format(printf, 2, 3)));
     bool skeleton_on_ = true;
     skel::Skeleton skel_;
+    bool user_scale_on_ = false;
+    profile::Running prior_scale_[2];  // left, right (loaded prior; read-only during a run)
+    profile::Running user_scale_[2];   // left, right (this run's fresh samples)
+    bool tile_learning_ = false;
+    std::vector<profile::TileStat> tile_stats_;   // one per tile, as tiles_
     std::vector<View> views_;
     std::map<int, Hand> hands_;
     std::vector<Tile> tiles_;

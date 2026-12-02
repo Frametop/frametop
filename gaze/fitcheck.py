@@ -51,10 +51,12 @@ GUIDE = [
 
 
 class FitCheck:
-    def __init__(self, ignore=None):
-        # The eye SteamVR's tracker ignores (0 left, 1 right) with Track Dominant Eye Only on
-        # (gazecal.tracked_eye), or None: its losses say nothing about the fit.
+    def __init__(self, ignore=None, one_eyed=False):
+        # The eye that doesn't count (0 left, 1 right), or None: its losses say nothing about the
+        # fit. SteamVR's tracker ignores it with Track Dominant Eye Only on (gazecal.tracked_eye),
+        # or `one_eyed`: Frametop's One-eyed mode leaves it out (gaze/oneeye.py).
         self.ignore = ignore
+        self.one_eyed = one_eyed
         self.reset()
 
     def reset(self):
@@ -148,7 +150,7 @@ class FitCheck:
 
     def status(self, k):
         if k == self.ignore:
-            return "not tracked", (0.6, 0.6, 0.6)
+            return "not used" if self.one_eyed else "not tracked", (0.6, 0.6, 0.6)
         if not self.samples:
             return "no data", (0.6, 0.6, 0.6)
         if self.lost[k]:
@@ -180,7 +182,9 @@ class FitCheck:
             return ["Look around slowly (the screen's corners, then down at your keyboard, up, left and right) "
                     "or press Enter for a guided check."]
         out = []
-        if self.ignore is not None:
+        if self.ignore is not None and self.one_eyed:
+            out.append(f"One-eyed mode: only your {EYES[1 - self.ignore].lower()} counts here.")
+        elif self.ignore is not None:
             out.append(f"SteamVR tracks only your {EYES[1 - self.ignore].lower()} (Track Dominant Eye Only in "
                        f"SteamVR's settings), so your {EYES[self.ignore].lower()} doesn't count here.")
         bad = {}

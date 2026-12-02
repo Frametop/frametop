@@ -1,6 +1,8 @@
 // See host.h.
 #include "host.h"
 
+#include "clipboard.h"
+
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <sys/socket.h>
@@ -28,11 +30,14 @@ void http_cleanup(void);  // in http.c, not in http.h
 namespace ftstream {
 namespace {
 
-// What a Frametop client may do on a Vibepollo host: list apps, view and launch them, and
-// send mouse and keyboard input (crypto::PERM in Vibepollo's crypto.h).
+// What a Frametop client may do on a Vibepollo host: list apps, view and launch them, send
+// mouse and keyboard input, and set and read the host's clipboard (the shared clipboard, used
+// only while its host's switch is on) (crypto::PERM in Vibepollo's crypto.h).
 constexpr uint32_t kPermMouse = 1u << 11, kPermKeyboard = 1u << 12;
+constexpr uint32_t kPermClipboardSet = 1u << 16, kPermClipboardRead = 1u << 17;
 constexpr uint32_t kPermList = 1u << 24, kPermView = 1u << 25, kPermLaunch = 1u << 26;
-constexpr uint32_t kFrametopPerm = kPermList | kPermView | kPermLaunch | kPermMouse | kPermKeyboard;
+constexpr uint32_t kFrametopPerm =
+    kPermList | kPermView | kPermLaunch | kPermMouse | kPermKeyboard | kPermClipboardSet | kPermClipboardRead;
 constexpr const char *kNoId = "0123456789ABCDEF";  // libgamestream's id without uniqueid.dat
 
 // Percent-encodes a query value (device ids are {GUID}, display names \\.\DISPLAYn).
@@ -89,6 +94,18 @@ size_t Append(char *data, size_t size, size_t n, void *out) {
     return size * n;
 }
 
+// As Append, refusing more than the shared clipboard takes (curl then fails the request).
+struct ClipboardBody {
+    std::string data;
+    size_t max;
+};
+size_t AppendClipboard(char *data, size_t size, size_t n, void *out) {
+    auto *body = static_cast<ClipboardBody *>(out);
+    if (body->data.size() + size * n > body->max) return 0;
+    body->data.append(data, size * n);
+    return size * n;
+}
+
 std::string Base64(const std::string &v) {
     std::string out(4 * ((v.size() + 2) / 3) + 1, '\0');
     const int n = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(&out[0]),
@@ -123,7 +140,13 @@ std::string KeyDir(const std::string &id) {
     return std::string(home ? home : ".") + "/.local/share/frametop-stream/" + id;
 }
 
-std::string TokenFile(const std::string &host) { return KeyDir("hosts") + "/" + host + ".token"; }
+std::string TokenFile(const std::string &host, int port) {
+    if (port) {
+        const std::string own = KeyDir("hosts") + "/" + host + "-" + std::to_string(port) + ".token";
+        if (std::ifstream(own).good()) return own;
+    }
+    return KeyDir("hosts") + "/" + host + ".token";
+}
 
 bool SplitPort(std::string *host, int *port) {
     *port = 0;
@@ -138,12 +161,15 @@ bool SplitPort(std::string *host, int *port) {
     return *port > 0 && *port < 65535;
 }
 
-bool WebApi::Load(const std::string &host, const std::string &file) {
+bool WebApi::Load(const std::string &host, const std::string &file, int port) {
     std::ifstream f(file);
     if (!(f >> token)) return false;
-    base = "https://" + host + ":" + std::to_string(kGameStreamPort + 1);
+    // An instance with a token of its own (a host's second Vibepollo, for its windows) has its
+    // Web UI next to it, as LoadLogin's.
+    base = "https://" + host + ":" + std::to_string((port ? port : kGameStreamPort) + 1);
     // The Web UI's public key as Remote Displays saw it when signing in (HOST.pin next to
-    // HOST.token): another one is refused. Without one, any (a host from make-frametop-token).
+    // HOST.token, HOST-PORT.pin next to an instance's own): another one is refused. Without
+    // one, any (a host from make-frametop-token).
     const std::string pinFile = file.size() > 6 && file.compare(file.size() - 6, 6, ".token") == 0
                                     ? file.substr(0, file.size() - 6) + ".pin" : "";
     std::ifstream p(pinFile);
@@ -159,8 +185,8 @@ bool WebApi::LoadLogin(const std::string &host, int port, FILE *in) {
     login = std::string(user) + ":" + pass;
     std::memset(pass, 0, sizeof pass);
     base = "https://" + host + ":" + std::to_string((port ? port : kGameStreamPort) + 1);
-    // Every instance on a host shares the Web UI certificate Remote Displays pinned (the Mac's
-    // host setup gives them one), so one pin per address.
+    // A login is for a host without tokens (a Mac): its instances share the Web UI certificate
+    // Remote Displays pinned (the Mac's host setup gives them one), so the host's pin.
     std::ifstream p(KeyDir("hosts") + "/" + host + ".pin");
     if (!(p >> pin)) pin.clear();
     return true;
@@ -250,7 +276,7 @@ bool Client::Pair(WebApi *api) {
     char pin[5];
     std::snprintf(pin, sizeof pin, "%04u", rd() % 10000);
     if (!api) {
-        std::printf("PIN %s: enter it in the host's Web UI (PIN pairing), with the device name %s\n", pin, id.c_str());
+        std::printf("PIN %s: enter it on the host (its Web UI's PIN pairing), with the device name %s\n", pin, id.c_str());
         std::fflush(stdout);
         if (gs_pair(&server, pin) != GS_OK) return std::fprintf(stderr, "pairing failed: %s\n", gs_error ? gs_error : "?"), false;
         std::printf("paired. Now allow it to launch apps and use the mouse and keyboard in the Web UI (Clients).\n");
@@ -263,13 +289,7 @@ bool Client::Pair(WebApi *api) {
     std::atomic<int> result{GS_FAILED};
     std::atomic<bool> done{false};
     std::thread pairing([&] { result = gs_pair(&server, pin), done = true; });
-    bool given = false;
-    for (int i = 0; i < 40 && !given && !done; ++i) {
-        usleep(250'000);
-        const nlohmann::json body = {{"pin", pin}, {"name", id}};
-        nlohmann::json r;
-        given = api->Call("POST", "/api/pin", &body, &r) == 200 && r.is_object() && r.value("status", false);
-    }
+    const bool given = GivePin(*api, pin, id, done);
     if (!given) {
         std::fprintf(stderr, "the host took no PIN for this pairing (token scopes?)\n");
         std::fflush(stderr);
@@ -288,18 +308,50 @@ bool Client::Pair(WebApi *api) {
     return true;
 }
 
-// Sunshine: gs_pair's request waits on the host until it's approved with its PIN. The host
-// lists waiting requests with an id (GET /api/pin); this one is libgamestream's device name
-// from this end's address.
+// The PIN for the pairing gs_pair is waiting on, through the Web UI API (POST /api/pin with the
+// PIN and the client's name), tried every 250 ms for 10 s: the host takes it only once gs_pair's
+// request has reached it. True once it did; false if it never did, or gs_pair ended first.
+bool Client::GivePin(WebApi &api, const char *pin, const std::string &name, const std::atomic<bool> &done) {
+    for (int i = 0; i < 40 && !done; ++i) {
+        usleep(250'000);
+        const nlohmann::json body = {{"pin", pin}, {"name", name}};
+        nlohmann::json r;
+        if (api.Call("POST", "/api/pin", &body, &r) == 200 && r.is_object() && r.value("status", false)) return true;
+    }
+    return false;
+}
+
+// Sunshine: gs_pair's request waits on the host until it's approved with its PIN. Sunshine's
+// pre-releases list waiting requests with an id (GET /api/pin); this one is libgamestream's
+// device name from this end's address. Its releases (2025.924 and before) have no such list:
+// they take the PIN and a name as Vibepollo does (issue 107: an unmodified Sunshine).
 bool Client::PairByLogin(WebApi &api, char *pin) {
     // The login first: a request left waiting by a failed try blocks this client's next one
     // until the host drops it.
     nlohmann::json r;
     const long first = api.Call("GET", "/api/pin", nullptr, &r);
     if (first == 401) return std::fprintf(stderr, "wrong user name or password\n"), false;
-    if (first != 200) return std::fprintf(stderr, "the host's Web UI answered %ld\n", first), false;
     std::atomic<int> result{GS_FAILED};
     std::atomic<bool> done{false};
+    if (first == 400 || first == 404 || first == 405) {  // a release: no list of requests
+        // Its answer to a path it doesn't have comes before any login check, so check it here.
+        const long login = api.Call("GET", "/api/clients/list", nullptr, &r);
+        if (login == 401) return std::fprintf(stderr, "wrong user name or password\n"), false;
+        if (login != 200) return std::fprintf(stderr, "the host's Web UI answered %ld\n", login), false;
+        std::thread pairing([&] { result = gs_pair(&server, pin), done = true; });
+        const bool given = GivePin(api, pin, id, done);
+        if (!given && !done) {
+            std::fprintf(stderr, "the host took no PIN for this pairing\n");
+            std::fflush(stderr);
+            std::_Exit(1);  // gs_pair is still waiting
+        }
+        pairing.join();
+        DropConnection();
+        if (result != GS_OK) return std::fprintf(stderr, "pairing failed: %s\n", gs_error ? gs_error : "?"), false;
+        std::printf("paired as %s\n", id.c_str());
+        return true;
+    }
+    if (first != 200) return std::fprintf(stderr, "the host's Web UI answered %ld\n", first), false;
     std::thread pairing([&] { result = gs_pair(&server, pin), done = true; });
     const std::string me = LocalAddress(host, port ? port : kGameStreamPort);
     bool given = false;
@@ -344,7 +396,7 @@ bool Client::GrantByName(WebApi &api) {
         if (c.first == id) named.push_back(u);
     if (named.size() != 1) return std::fprintf(stderr, "the host has %zu clients named %s\n", named.size(), id.c_str()), false;
     if (!api.Grant(named[0], id)) return false;
-    std::printf("%s may now launch and use the mouse and keyboard (perm was %u)\n", id.c_str(), clients[named[0]].second);
+    std::printf("%s may now launch, use the mouse and keyboard, and share the clipboard (perm was %u)\n", id.c_str(), clients[named[0]].second);
     return true;
 }
 
@@ -374,6 +426,59 @@ bool Client::Unpair() {
     DropConnection();
     std::printf("unpair: %s\n", ok ? "done" : why.c_str());
     return ok;
+}
+
+// Vibepollo's /actions/clipboard (Apollo's), with this client's certificate: the host takes
+// it only from a client that streams. Its certificate is the Web UI's, so the Web UI's pin
+// holds here too, and is required: the text never goes to a host it can't check. A
+// connection of its own each time, closed after (see DropConnection). The status, or
+// clipboard::kNoAnswer, kTooBig (the host's is over kMaxText, or kMaxImage), kNoPin.
+long Client::Clipboard(bool set, bool image, std::string *data, const std::string &pin, const std::atomic<bool> *stop) {
+    if (pin.empty()) return clipboard::kNoPin;
+    CURL *c = curl_easy_init();
+    if (!c) return clipboard::kNoAnswer;
+    std::random_device rd;
+    char url[4096];
+    std::snprintf(url, sizeof url, "https://%s:%u/actions/clipboard?type=%s&uniqueid=%s&uuid=%08x-0000-4000-8000-%012x",
+                  server.serverInfo.address, server.httpsPort, image ? "image" : "text", uniqueId.c_str(), rd(), rd());
+    const std::string cert = dir + "/client.pem", key = dir + "/key.pem";
+    ClipboardBody got{{}, image ? clipboard::kMaxImage : clipboard::kMaxText};
+    curl_slist *headers = nullptr;
+    curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_SSLCERTTYPE, "PEM");
+    curl_easy_setopt(c, CURLOPT_SSLCERT, cert.c_str());
+    curl_easy_setopt(c, CURLOPT_SSLKEYTYPE, "PEM");
+    curl_easy_setopt(c, CURLOPT_SSLKEY, key.c_str());
+    curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+    curl_easy_setopt(c, CURLOPT_PINNEDPUBLICKEY, pin.c_str());
+    curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 1L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, image ? 20L : 5L);  // 32 MiB at a slow Wi-Fi's pace
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, AppendClipboard);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &got);
+    if (stop) {
+        curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, +[](void *s, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+            return static_cast<const std::atomic<bool> *>(s)->load() ? 1 : 0;  // curl aborts the transfer
+        });
+        curl_easy_setopt(c, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool> *>(stop));
+        curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+    }
+    if (set) {
+        headers = curl_slist_append(headers, image ? "Content-Type: image/png" : "Content-Type: text/plain; charset=utf-8");
+        headers = curl_slist_append(headers, "Expect:");  // no 100-continue wait before a big body
+        curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(c, CURLOPT_POST, 1L);
+        curl_easy_setopt(c, CURLOPT_POSTFIELDS, data->data());
+        curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, curl_off_t(data->size()));
+    }
+    long code = clipboard::kNoAnswer;
+    const CURLcode r = curl_easy_perform(c);
+    if (r == CURLE_OK) curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+    else if (r == CURLE_WRITE_ERROR) code = clipboard::kTooBig;  // AppendClipboard's cap
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(c);
+    if (!set && code == 200) *data = std::move(got.data);
+    return code;
 }
 
 int Client::FindApp(const std::string &want) {

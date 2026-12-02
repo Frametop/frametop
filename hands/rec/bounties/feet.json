@@ -1,0 +1,247 @@
+{
+ "version": 1,
+ "name": "feet",
+ "record_hz": 30,
+ "intro_s": 4,
+ "between_s": 3,
+ "welcome": {
+  "title": "Feet",
+  "seconds": 8,
+  "text": "For this round you need bare feet: shoes and socks off. You'll sit, then stand, and look down at your feet, so your feet and the floor around them are recorded. Steps without windows come first, then a window will appear low down: it doesn't move or click.|Press the button on the right side of the headset to start each step. Pressed while recording, it pauses."
+ },
+ "done": {
+  "title": "All done",
+  "seconds": 6,
+  "text": "Thank you! This recording session will close. Continue in the application.|Review your recordings in the Hand recorder window."
+ },
+ "stopped": {
+  "title": "Stopped",
+  "seconds": 4,
+  "text": "What was recorded so far is saved. Review it in the Hand recorder window."
+ },
+ "sections": [
+  {
+   "id": "hand-size",
+   "title": "Hand size",
+   "requires": [],
+   "go": "Hold",
+   "quick": true,
+   "intro": "First, your hand size: both hands up about 40 cm out, still.",
+   "prompts": [
+    {
+     "text": "Both hands about 40 cm out, still|Palms toward you",
+     "seconds": 6,
+     "hands": "both",
+     "distance": "mid",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "backs toward you",
+       "text": "Both hands about 40 cm out, still|Backs toward you"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "seated",
+   "title": "Feet, sitting",
+   "intro": "Sit down with bare feet. In most steps only your feet are in view: keep your hands on your lap or behind you, out of view, until a step asks for them. If the panel says it can see a hand while only your feet are in view, carry on: that's the mistake this round teaches the tracker to stop making.",
+   "prompts": [
+    {
+     "id": "seated/flat",
+     "hands": "none",
+     "seconds": 14,
+     "text": "Look down at both feet flat on the floor. Wiggle your toes, spread them, curl them,|lift your heels and put them down."
+    },
+    {
+     "id": "seated/forward",
+     "hands": "none",
+     "seconds": 14,
+     "text": "Stretch both legs out in front of you and look at your feet. Point them, pull them back,|turn them in and out, tap your toes."
+    },
+    {
+     "id": "seated/crossed",
+     "hands": "none",
+     "seconds": 16,
+     "text": "Cross your legs, right over left, and look at the foot that's up. Point it, flex it, circle it,|curl and spread the toes.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "left leg over right",
+       "text": "Cross your legs, left over right, and look at the foot that's up. Point it, flex it, circle it,|curl and spread the toes."
+      }
+     ]
+    },
+    {
+     "id": "seated/knee",
+     "hands": "none",
+     "seconds": 16,
+     "text": "Put your right foot up on your left knee and look at it closely, without holding it if you can. Show the top, then the sole,|then wiggle the toes.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "the left foot up",
+       "text": "Put your left foot up on your right knee and look at it closely, without holding it if you can. Show the top, then the sole,|then wiggle the toes."
+      }
+     ]
+    },
+    {
+     "id": "seated/hands",
+     "hands": "both",
+     "pose": "spread",
+     "seconds": 16,
+     "text": "Lean forward and hold both hands just above your feet, fingers spread. Move them around and between your feet without touching them,|fingers moving.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "hands on your knees",
+       "text": "Sit back with your hands on your knees, fingers moving,|your feet in view below them."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "standing",
+   "title": "Feet, standing",
+   "intro": "Stand up, still barefoot, with room to take a step. Hands at your sides or behind your back, out of view, until a step asks for them. As before, if the panel says it can see a hand, carry on.",
+   "prompts": [
+    {
+     "id": "standing/look",
+     "hands": "none",
+     "seconds": 14,
+     "text": "Look down at your feet, then slowly around them: close to your toes, out to each side and a step ahead.|Wiggle your toes as you look."
+    },
+    {
+     "id": "standing/step",
+     "hands": "none",
+     "seconds": 16,
+     "text": "Look down and step in place slowly, then take small steps forward and back,|turning a little each way."
+    },
+    {
+     "id": "standing/lift",
+     "hands": "none",
+     "seconds": 16,
+     "text": "Lift your right foot a little off the floor in front of you and look at it. Point it, turn it, spread the toes,|then put it down.",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "the left foot",
+       "text": "Lift your left foot a little off the floor in front of you and look at it. Point it, turn it, spread the toes,|then put it down."
+      }
+     ]
+    },
+    {
+     "id": "standing/hands",
+     "hands": "both",
+     "pose": "open-close",
+     "seconds": 14,
+     "text": "Look down at your feet with both hands low in front of you, between your eyes and your feet. Open and close them, wiggle the fingers,|tap thumb to index."
+    }
+   ]
+  },
+  {
+   "id": "feet-taps",
+   "title": "Taps above your feet",
+   "kind": "scene",
+   "intro": "Keep standing, still barefoot. A window will appear low in front of you, with your feet in view behind it. Tap as each button says. Nothing happens when you tap: the cameras record your hand.",
+   "prompts": [
+    {
+     "id": "right",
+     "hands": "right",
+     "text": "Look down at the window, your feet behind it. Right hand low, in front of the window. Cyan: tap thumb to index. Purple: thumb to middle.|Orange with a cross: stop about 1 cm short, without touching.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.8,
+        -0.9
+       ],
+       "size": [
+        0.7,
+        0.45
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 1.5,
+      "seconds": 12,
+      "mix": {
+       "tap": 1,
+       "middle": 1,
+       "nogo": 1
+      }
+     }
+    },
+    {
+     "id": "left",
+     "hands": "left",
+     "text": "Look down at the window, your feet behind it. Left hand low, in front of the window. Cyan: tap thumb to index. Purple: thumb to middle.|Orange with a cross: stop about 1 cm short, without touching.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.8,
+        -0.9
+       ],
+       "size": [
+        0.7,
+        0.45
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 1.5,
+      "seconds": 12,
+      "mix": {
+       "tap": 1,
+       "middle": 1,
+       "nogo": 1
+      }
+     }
+    },
+    {
+     "id": "both-hands",
+     "hands": "both",
+     "text": "Both hands low, your feet in view behind the window. Each lit button says L or R: tap with that hand.|Cyan thumb to index, purple thumb to middle, orange with a cross stop short.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.8,
+        -0.9
+       ],
+       "size": [
+        0.7,
+        0.45
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 2.4,
+      "seconds": 14,
+      "mix": {
+       "tap": 1,
+       "middle": 1,
+       "nogo": 1
+      },
+      "hands": [
+       "left",
+       "right"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

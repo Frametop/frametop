@@ -1,13 +1,26 @@
 ## Install
 
-On a Steam Frame (SteamOS, VR variant). Download **Frametop.zip** below (about 1.2 GB), then either:
+For a Steam Frame running SteamOS (VR variant; tested on **SteamOS 0.5.11 Stable**).
 
-- **With [FrameDrop](https://framedropvr.com) on a PC:** drop Frametop.zip on your paired headset. In the headset, open Frametop in your library and press Play.
-- **On the headset:** unpack Frametop.zip (in the desktop's Dolphin or Konsole) and run `Frametop/frametop-install.sh`.
-- **In a terminal on the headset:** `curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release`
+### Recommended: Frametop Installer (no terminal)
 
-A window asks what to install, and your SteamOS password for the optional parts that need it (hand tracking, the Hand Recorder, our own eye tracker, and the Bluetooth fixes); the password is only used for this install. Nothing is compiled on the headset. Restart SteamVR once afterwards.
+1. On the headset desktop, download **`FrametopInstaller.flatpak`** from the assets below.
+2. Double-click it in Downloads to install via Discover, then open **Frametop Installer** from the application menu.
+3. Pick **Latest stable** (or **Latest experimental**), choose your optional components, and enter your SteamOS password once if any selected component needs `sudo`.
 
-Before installing, the installer checks your SteamOS build against the builds Frametop was tested on, and stops if this release is known not to work there.
+Frametop Installer checks SteamOS compatibility before downloading, updates itself automatically when newer versions are released, and also handles Frametop updates, uninstalls, and debug reports. Nothing is compiled on the headset.
 
-To show another computer's monitors as screens (remote displays), set that computer up once with its host kit: [Windows](https://github.com/Frametop/frametop/releases/tag/windows-host-1), [Mac](https://github.com/Frametop/frametop/releases/tag/macos-host-1), or [Linux](https://github.com/Frametop/frametop/blob/experimental/host/linux/README.md). The README's [Remote displays](https://github.com/Frametop/frametop/blob/experimental/README.md#remote-displays) section has the steps.
+### Other install methods
+
+- **Terminal on the headset (or over SSH):** `curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release`
+  Pass flags after `--release` to pre-answer prompts (e.g., `--together`, `--no-npu`, `--no-camera`, `--no-keyboard`).
+- **FrameDrop from a PC:** Download **`Frametop.zip`** (~1.2 GB) and drop it onto your paired headset in [FrameDrop](https://framedropvr.com), then press Play on Frametop in your Steam library.
+- **Manual zip on the headset:** Unpack **`Frametop.zip`** and run `Frametop/frametop-install.sh`.
+
+Restart SteamVR once after installing (or reboot the headset).
+
+### Remote displays
+
+To stream monitors from another computer into Frametop:
+- **Windows / Linux PC:** Install our fork of Vibepollo from [Frametop/frametop-vibepollo](https://github.com/Frametop/frametop-vibepollo).
+- **Mac (Apple silicon):** Use built-in macOS Screen Sharing or the [macOS host kit](https://github.com/Frametop/frametop/releases/tag/macos-host-1).

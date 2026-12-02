@@ -18,6 +18,7 @@ stops, or restarts anything.
 """
 import base64
 import glob
+import hashlib
 import importlib.util
 import json
 import mmap
@@ -48,8 +49,6 @@ EYE_MMAP = "/dev/shm/eye-server.mmap"
 # SteamVR's settings, where SteamOS 0.4's Track Dominant Eye Only lives (as gaze/gazecal.py reads it).
 STEAMVR_SETTINGS = (os.path.join(HOME, ".config/openvr/config/steamvr.vrsettings"),
                     os.path.join(HOME, ".steam/steam/config/steamvr.vrsettings"))
-EYE_LOG = os.path.join(HOME, ".local/share/Steam/logs/eyetracking.txt")
-EYE_RATE_MARK = os.path.join(HOME, ".local/state/frametop/gaze/steamvr-eye-rate")  # gaze/eye-rate.py
 VRSERVER = "http://127.0.0.1:27062"  # its web socket: input/vrws.py
 PAUSE_STATE = f"/run/user/{os.getuid()}/frametop-pause.json"  # input/game_pause.py
 HOST_GLIBC = (2, 39)  # the newest the pointer driver may need (pointer/driver/build.sh)
@@ -57,25 +56,69 @@ HOST_GLIBC = (2, 39)  # the newest the pointer driver may need (pointer/driver/b
 # Packages in the OS image that Frametop depends on, and what to try by hand when one changes.
 PACKAGES = {
     "deckard-steamvr-rel": "the 3D mouse on the dashboard, on SteamVR Settings, and on a SteamVR "
-                           "window's grab bar; picking up a controller; mapped controller buttons; gaze, "
+                           "window's grab bar; Steam PIN lock/unlock with STEAM_PIN_LOCK=1, including boot, "
+                           "suspend/resume and observer/UI restart (securitystore internal API, not logind); "
+                           "locked panels and Full Keyboard stay hidden and ignore input without ending apps; "
+                           "picking up a controller; mapped controller buttons; gaze, "
                            "and a gaze calibration with Track Dominant Eye Only on; the reset countdown stays "
                            "visible while turning, accepts no pointer input, and disappears before reset; "
+                           "drag-bar GRAB_BAR_PADDING_X and GRAB_BAR_PADDING_Y add centimetres to laser hit dimensions "
+                           "without enlarging the pill; the preview matches the target and stays outside content "
+                           "and neighboring buttons (SetOverlayMouseScale, padded texture); "
+                           "move-bar hover haptics buzz only the physical controller whose laser enters, never the other hand or virtual pointer; "
+                           "resize corners use shaped controller masks and pointer regions, never a bounding-box hit: "
+                           "both arms and bend drag, window content and RESIZE_CORNER_EXCLUSION do not; "
+                           "preview matches the region before/during hover growth on flat, curved and pinned panels "
+                           "(SetOverlayIntersectionMask, mouse/UV coordinates); "
+                           "resize hover haptics buzz only the controller whose laser enters, never the other hand or 3D mouse; "
+                           "original soft-glow mode retains its old glow/proximity and square target; "
+                           "controller-laser clicks between a Frametop window and a native gamescope window "
+                           "switch physical-keyboard typing without a mouse click (dashboard focus stack: "
+                           "m_entryAtTopOfStack, m_bPanelVisible, m_bCanTakeKeyboardFocus); "
                            "Full Keyboard (keyboard/) opens for a desktop text field over the screens with "
                            "the dashboard closed, in the dashboard, and in place of Steam's own keyboard in a "
-                           "Steam field, and its lasers, controller tips and fingertips press keys",
-    "kwin": "clicks near the far edge of a screen whose scale isn't 1; every screen comes back "
+                           "Steam field (keyboard/host/steamhook.js: VirtualKeyboardManager."
+                           "SetVirtualKeyboardShownInternal, execCommand), and its lasers and fingertips press keys; "
+                           "displays off with tracking paused (DISPLAY_OFF_STANDBY=1): with SteamVR taking the headset "
+                           "as worn, the Power tab's Turn displays off now logs \"0 - entering standby\" in "
+                           "vrserver.txt within 10 s, and a key wakes it (the ft_pointer driver's write to the "
+                           "headset's /proximity, pointer/driver/worn.h); NPU hand tracking: ft-npud's "
+                           "self-test passes (journalctl -u ft-npud says self-test ok; it talks to this "
+                           "package's dsp_service and runs on its DSP firmware, npu/README.md); the Enter Gamepad "
+                           "Mode pill on a Steam game's panel (no Steam menu needed) and, with the Steam menu "
+                           "open, on a desktop panel (the menu closes: CLOSE in pointer/dashpatch/gamepadmode.py): "
+                           "no laser on any panel, sticks and buttons drive the panel's app (in a Steam Input "
+                           "game such as Slay the Spire 2 the left stick moves the highlight as the d-pad does: "
+                           "input/steamactions.py finds such a game by Steam's libraryfolders.vdf, its "
+                           "appmanifest and the game's controller_config/game_actions file), and both grips "
+                           "squeezed bring the lasers back within a second (SteamVR's "
+                           "inputFocusStore.ForceActivateLaserMouse, LASER there; screens/padmode.h); "
+                           "a Remote Play stream from a PC, and a PC's SteamVR over Steam Link: screens.log says "
+                           "\"PC stream: ...\" as each starts and ends, and meanwhile dashboard apps and Steam's "
+                           "windows are gamescope's and Steam's own panels (screens/pcstream.h)",
+    "kwin": "clicks near the far edge of a screen whose scale isn't 1, and that screen still has "
+            "its scale a minute after the desktop starts (KWin's support information shows it; "
+            "kscreen-doctor shows 1 from 6.6); every screen comes back "
             "after a desktop restart; floating a window; no blur behind the taskbar's menus; "
             "logging out with a Deskflow client connected (6.2.5 crashes there, and the session's "
-            "logout watcher ends it: if it no longer crashes, the watcher can go)",
+            "logout watcher ends it: if it no longer crashes, the watcher can go); a layout "
+            "picked on Frametop Settings' Keyboard page applies at once (KWin's "
+            "org.kde.keyboard.reloadConfig on /Layouts); the wheel scrolls Zed (the input relay's "
+            "libei sender into KWin's EIS, input/kwin_ei.py: its log says \"KWin's EIS has the scroll "
+            "device\"), and if KWin's Wayland backend now sends a wheel's steps itself, kwin_ei can go",
     "plasma-workspace": "the taskbar and panels after a desktop restart; no DiscoverNotifier or "
                         "ibus-daemon inside the desktop; a notification in the desktop shows in the "
                         "Steam session and its buttons work (ft-notifyfwd)",
     "at-spi2-core": "an AT-SPI-aware app appears on the nested desktop's accessibility bus; "
                     "the registry stops and comes back after a desktop restart",
     "gamescope": "the headset's volume buttons with nothing focused; typing goes where you last clicked; "
-                 "Full Keyboard types into a Steam field and a game (libei)",
-    "libei": "Full Keyboard types into a Steam field and a game (its own libei client, built in, "
-             "talks to gamescope's EIS server from this package)",
+                 "Full Keyboard types into a Steam field and a game (libei); a Steam game with "
+                 "steam/ft-ondesktop in its launch options opens on a Frametop screen, with no theater; in "
+                 "Native Desktop with a French layout, Full Keyboard types \u00e9 and \u00ea, and a Steam "
+                 "field over it still types \"a\" (the relay's GamescopeFocus)",
+    "libei": "Full Keyboard types into a game and a gamescope app (its own libei client, in its "
+             "release, talks to gamescope's EIS server from this package); the wheel scrolls Zed "
+             "(input/kwin_ei.py loads libei.so.1 through ctypes into KWin's EIS)",
     "deckard-steamvr-session": "Full Keyboard starts with SteamVR and its panel draws (frametop-keyboard.service "
                                "reads its /usr/share/deckard/mesavars.sh)",
     "bluez": "a Bluetooth mouse reconnecting after it sleeps",
@@ -88,7 +131,8 @@ PACKAGES = {
     "xdg-desktop-portal": "Firefox or Chromium in the desktop shows minimize, maximize, and close, and dark "
                           "mode still follows the desktop (ft-gtksettings, the desktop's own portal folder)",
 }
-KERNEL_HINT = "display power (ft-powerd) and hand tracking"
+KERNEL_HINT = ("display power (ft-powerd), hand tracking, and the video driver: a remote display's picture "
+               "and size (the decoder), and a Together panel shared and seen (the encoder's picture format)")
 
 # KWin's nested backend exits when one of these is missing. The warning text is not always
 # the Wayland interface ft-screens has to offer (xdg_shell is xdg_wm_base, wp_presentation_time
@@ -214,6 +258,30 @@ def check_versions(versions):
 
 # --- the host, without SteamVR
 
+def check_readouts(supplies="/sys/class/power_supply", zones="/sys/class/thermal"):
+    """What the palm menu's temperature and battery lines read (screens/vrstats.cpp)."""
+    def text(path):
+        try:
+            with open(path) as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    own = [d for d in glob.glob(supplies + "/*") if text(d + "/scope") != "Device"]
+    batteries = [d for d in own if text(d + "/type") == "Battery"]
+    missing = [what for what, there in (
+        ("CPU core thermal zone", any(re.match(r"cpu\d", text(z)) for z in glob.glob(zones + "/thermal_zone*/type"))),
+        ("battery capacity", any(text(d + "/capacity") for d in batteries)),
+        ("battery voltage_now", any(text(d + "/voltage_now") for d in batteries)),
+        ("battery current_avg", any(text(d + "/current_avg") for d in batteries)),
+        ("charger online", any(text(d + "/online").isdigit() for d in own if d not in batteries)),
+    ) if not there]
+    if missing:
+        report("warn", "palm menu readouts", f"no {', no '.join(missing)}: it shows a dash or a wrong state")
+    else:
+        report("ok", "palm menu readouts", "the core temperatures, battery and charger can be read")
+
+
 def check_host():
     needed = [
         ("/usr/bin/kwin_wayland_wrapper", "FAIL", "the desktop can't start KWin"),
@@ -221,6 +289,14 @@ def check_host():
         ("/usr/bin/dbus-run-session", "FAIL", "the desktop can't start its session bus"),
         ("/usr/bin/python3", "warn", "nested accessibility can't run its startup helper"),
         ("/usr/bin/gdbus", "warn", "nested accessibility can't discover or check its bus"),
+        # session/ft-userbus hands these the user's own runtime folder and bus inside the desktop.
+        ("/usr/bin/systemctl", "warn", "systemctl --user in the desktop's terminals has nothing to run"),
+        ("/usr/bin/systemd-run", "warn", "systemd-run in the desktop's terminals has nothing to run"),
+        ("/usr/bin/podman", "warn", "podman and distrobox in the desktop's terminals have nothing to run"),
+        ("/usr/share/X11/xkb/rules/evdev.xml", "warn",
+         "Frametop Settings' Keyboard page lists no desktop layouts (xkeyboard-config's list moved)"),
+        ("/usr/lib/qt6/plugins/plasma/kcms/systemsettings/kcm_keyboard.so", "warn",
+         "the desktop's System Settings has no Keyboard page (Frametop Settings' More layouts)"),
         ("/usr/lib/at-spi-bus-launcher", "warn", "nested accessibility can't start its bus"),
         ("/usr/lib/at-spi2-registryd", "warn", "nested accessibility has no fallback registry"),
         ("/usr/share/dbus-1/services/org.a11y.Bus.service", "warn",
@@ -252,14 +328,9 @@ def check_host():
         report("ok", "KWin", "has --output-count (one output per screen)")
     else:
         report("FAIL", "KWin", "no --output-count option: the desktop gets one screen at most")
-    # The session turns these built-in effects off by id (blurEnabled, contrastEnabled in kwinrc).
-    gone = [e for e in ("blur", "contrast") if b"KWin::%s_factory" % e.encode() not in kwin]
-    if not gone:
-        report("ok", "KWin effects", "blur and contrast, which the desktop turns off, keep their ids")
-    else:
-        report("warn", "KWin effects", f"no built-in {', '.join(gone)} effect: renamed? The desktop's "
-               "kwinrc may no longer turn it off (session/frametop-session.sh)")
+    report(*kwin_effects(kwin))
     check_kwin_host_protocols()
+    report(*kwin_eis())
 
     # Frunner (frunner/ft_frunner.py) runs on the host's Python: GdkPixbuf's SVG loader
     # draws the apps' icons, and libxkbcommon turns keys into text on the desktop's layout.
@@ -372,6 +443,22 @@ def check_host():
             report("FAIL", "backlight", f"{BACKLIGHT} isn't writable, so ft-powerd can't turn the displays off")
 
 
+def kwin_effects(kwin):
+    """(state, label, detail) for the built-in effects the session turns off by id (blurEnabled,
+    contrastEnabled in kwinrc), from kwin_wayland's bytes. KWin 6.6.2 has no contrast effect of
+    its own (it keeps blur and the background contrast protocol, and has no ContrastEffect
+    class), so only a missing blur means an effect the kwinrc keys no longer reach."""
+    blur, contrast = (b"KWin::%s_factory" % e in kwin for e in (b"blur", b"contrast"))
+    if not blur:
+        gone = "blur" if contrast else "blur, contrast"
+        return ("warn", "KWin effects", f"no built-in {gone} effect: renamed? The desktop's "
+                "kwinrc may no longer turn it off (session/frametop-session.sh)")
+    if contrast:
+        return ("ok", "KWin effects", "blur and contrast, which the desktop turns off, keep their ids")
+    return ("ok", "KWin effects", "blur, which the desktop turns off, keeps its id; this KWin has no "
+            "contrast effect of its own (as in KWin 6.6)")
+
+
 def host_protocol_names(blob):
     needle = b" isn't supported by the host compositor"
     names, start = [], 0
@@ -407,6 +494,20 @@ def ft_screens_binary():
         return os.path.join(HOME, "frametop/screens/build/ft-screens")
 
 
+def kwin_eis(plugin="/usr/lib/qt6/plugins/kwin/plugins/eis.so"):
+    """Whether KWin's EIS plugin still offers connectToEIS on org.kde.KWin.EIS.RemoteDesktop: the
+    input relay sends the desktop's wheel through it, with its steps (input/kwin_ei.py, issue 108)."""
+    try:
+        with open(plugin, "rb") as f:
+            data = f.read()
+    except OSError:
+        data = b""
+    if b"org.kde.KWin.EIS.RemoteDesktop" in data and b"connectToEIS" in data:
+        return "ok", "KWin EIS", "has connectToEIS (the desktop's wheel keeps its steps)"
+    return ("warn", "KWin EIS", "no org.kde.KWin.EIS.RemoteDesktop connectToEIS: the wheel goes through "
+            "KWin's nested backend without its steps, and Zed doesn't scroll (input/kwin_ei.py)")
+
+
 def check_kwin_host_protocols():
     """KWin 6.6 exits when ft-screens lacks a host protocol. The built binary names the ones it offers."""
     blob, src, newest = b"", "", ""
@@ -430,6 +531,9 @@ def check_kwin_host_protocols():
         return
     names = host_protocol_names(blob)
     required = [KWIN_HOST_PROTOCOLS[n] for n in names if n in KWIN_HOST_PROTOCOLS]
+    # KWin binds this for nested scaling without a missing-protocol warning.
+    if b"wp_fractional_scale_manager_v1" in blob and "wp_fractional_scale_manager_v1" not in required:
+        required.append("wp_fractional_scale_manager_v1")
     unknown = [n for n in names if n not in KWIN_HOST_PROTOCOLS and n not in KWIN_HOST_OPTIONAL]
     if unknown:
         report("warn", "KWin host protocols",
@@ -447,11 +551,11 @@ def check_kwin_host_protocols():
     missing = [iface for iface in required if not binary_has_token(built, iface)]
     if missing:
         report("FAIL", "KWin host protocols",
-               "this KWin exits unless the host compositor offers " + ", ".join(missing)
+               "this KWin needs the host compositor to offer " + ", ".join(missing)
                + "; rebuild ft-screens (screens/build.sh)")
     elif required:
         report("ok", "KWin host protocols",
-               f"ft-screens offers the {len(required)} {os.path.basename(src)} requires to start")
+               f"ft-screens offers the {len(required)} {os.path.basename(src)} requires for nested outputs")
     elif not unknown:
         report("warn", "KWin host protocols",
                f"{os.path.basename(src)} has the warning text but no known interface names")
@@ -511,6 +615,50 @@ ROOT_PARTS = [
 ]
 
 
+# NPU hand tracking (npu/README.md): ft-npud talks to SteamVR's dsp_service (an undocumented socket) and
+# runs its programs on the DSP firmware SteamVR brings, the build it was tested with. A SteamVR update
+# can change either; the daemon's self-test at start says whether it still works.
+NPU_UNIT = "/etc/systemd/system/ft-npud.service"
+NPU_FIRMWARE = "/opt/steamvr/drivers/cv/bin/linuxarm64/cdsp_sm8650.mbn"
+NPU_FIRMWARE_SHA = "4f9fd567eb582c24f1f960a6525fafb0bd75733223ffa7ce8d6541cfd2a62b1c"
+
+
+def npu_verdict(installed, active, firmware_sha):
+    """(state, detail) for ft-npud, or None when it isn't installed."""
+    if not installed:
+        return None
+    if firmware_sha is None:
+        return ("FAIL", f"{NPU_FIRMWARE} is gone (a SteamVR update moved it): hand tracking uses the CPU")
+    changed = firmware_sha != NPU_FIRMWARE_SHA
+    if active != "active":
+        return ("warn", f"ft-npud isn't running ({active or 'unknown'}), so hand tracking uses the CPU"
+                + ("; the DSP firmware changed since it was tested" if changed else "")
+                + ": journalctl -u ft-npud says why")
+    if changed:
+        return ("warn", "running, but the DSP firmware changed since it was tested (a SteamVR update): "
+                "check journalctl -u ft-npud says self-test ok")
+    return ("ok", "running, on the DSP firmware it was tested with")
+
+
+def file_sha256(path):
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def check_npu():
+    installed = os.path.exists(NPU_UNIT)
+    active = run("systemctl", "is-active", "ft-npud.service")[1].strip() if installed else ""
+    v = npu_verdict(installed, active, file_sha256(NPU_FIRMWARE) if installed else None)
+    if v:
+        report(v[0], "NPU hand tracking (ft-npud)", v[1])
+
+
 def check_root_files():
     for label, unit, program, keep, install in ROOT_PARTS:
         if not os.path.exists(unit):
@@ -530,6 +678,20 @@ def check_root_files():
             report("ok", label, "installed, and kept through SteamOS updates")
 
 
+def remote_play_verdict(steam):
+    """ft-screens knows a Remote Play stream by the name SteamVR gives Steam's client for it,
+    system.generated.streaming_client, which is its program's (screens/pcstream.h). A Steam client
+    update that renames the program leaves gamescope's and Steam's windows Frametop's panels during
+    a stream. Steam updates itself, so this isn't only a SteamOS update's."""
+    if not os.path.isdir(steam):
+        return "skip", f"no Steam folder at {steam}"
+    if os.path.exists(os.path.join(steam, "steamrtarm64/streaming_client")):
+        return "ok", "Steam's Remote Play client is still steamrtarm64/streaming_client"
+    return "warn", ("Steam has no steamrtarm64/streaming_client: its Remote Play client has another name now, so "
+                    "during a Remote Play stream dashboard apps and Steam's windows stay Frametop's panels; find "
+                    "its new app key in vrserver.txt and update kRemotePlayKey in screens/pcstream.h")
+
+
 CHAPERONE = os.path.join(HOME, ".config/openvr/config/chaperone_info.vrchap")
 
 
@@ -546,8 +708,10 @@ def check_chaperone():
         return report("warn", "SteamVR's saved universes", f"{CHAPERONE} unreadable ({e}): screens placed while "
                       "SteamVR has lost the room jump when it finds it again")
     universes = data.get("universes") if isinstance(data, dict) else None
-    if universes == []:
-        return report("skip", "SteamVR's saved universes", "none yet (no room set up)")
+    # SteamVR leaves the list out once it has dropped the last universe (seen with 2.19.5: this file
+    # exactly). Anything else without the list is a changed format.
+    if universes == [] or data == {"jsonid": "chaperone_info", "version": 5}:
+        return report("skip", "SteamVR's saved universes", "none saved")
 
     def number(v):
         return isinstance(v, (int, float)) and not isinstance(v, bool)
@@ -606,6 +770,15 @@ def check_overlays(desktop_up):
         report("FAIL", "vrcmd --overlays", f"lists {len(keys)} overlays, but none of the desktop's screens")
     else:
         report("ok", "vrcmd --overlays", f"{len(keys)} overlays in the format the pointer parses")
+    # Dashboard pins follow Steam's bar under the dashboard (screens/vr.cpp kDashKey, dashanchor.h): a
+    # Steam-internal overlay key. Only checked with Steam's VR UI up (it lists other gamepadui overlays).
+    if any(k.startswith("valve.steam.gamepadui.") for k in keys):
+        if "valve.steam.gamepadui.bar" in keys:
+            report("ok", "dashboard pins", "Steam's valve.steam.gamepadui.bar overlay is there to follow")
+        else:
+            report("warn", "dashboard pins", "vrcmd --overlays lists Steam's UI but no valve.steam.gamepadui.bar: "
+                   "screens pinned to the dashboard won't follow it (screens/vr.cpp kDashKey; probe its new "
+                   "name with an Absolute transform that moves with the dashboard)")
 
 
 def check_services(sockets, desktop_up):
@@ -768,6 +941,65 @@ def check_launch_list():
         report("ok", label, f"{len(hidden)} of Frametop's entries are in the Frametop menu, not in the list")
 
 
+def steam_game_envs(proc="/proc"):
+    """The environment of each of this user's processes Steam started as a game: the ones with
+    Steam's list of pads for SDL to ignore."""
+    envs = []
+    for pid in os.listdir(proc):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat(os.path.join(proc, pid)).st_uid != UID:
+                continue
+            with open(os.path.join(proc, pid, "environ"), "rb") as f:
+                env = dict(v.split("=", 1) for v in f.read().decode(errors="replace").split("\0") if "=" in v)
+        except OSError:
+            continue  # gone, or not ours to read
+        if "SDL_GAMECONTROLLER_IGNORE_DEVICES" in env:
+            envs.append(env)
+    return envs
+
+
+def game_pad_verdict(envs):
+    """Gamepad mode's pad for a Steam game on a Frametop panel (input/vrpad.py, STEAM) goes by the
+    ids of Steam's own virtual gamepad, 28de:11ff. A game Steam started reads it because Steam sets
+    SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1 next to its ignore list, which names those
+    ids too. A Steam client update can change that, not just a SteamOS one."""
+    if not envs:
+        return "skip", "no Steam game runs: run this again with one open to check the pad a game on a panel reads"
+    if all(e.get("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD") == "1" for e in envs):
+        return "ok", "Steam starts games with its virtual gamepad (28de:11ff) allowed: gamepad mode's pad for a game goes by those ids"
+    return "warn", ("Steam started a game without SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1: gamepad mode's pad for "
+                    "a game on a Frametop panel (28de:11ff, STEAM in input/vrpad.py) may be on its ignore list now. Retest "
+                    "the Enter Gamepad Mode pill on a Steam game's panel")
+
+
+def check_native_focus():
+    """The relay's GamescopeFocus reads gamescope's GAMESCOPE_FOCUSED_WINDOW and
+    GAMESCOPE_FOCUSABLE_WINDOWS (window, app id, pid) on its first Xwayland, an undocumented
+    layout, to type in Native Desktop (a kwin_wayland window there) with its own layout."""
+    label = "Native Desktop's focus"
+    code, out = run("xprop", "-display", ":0", "-root", "GAMESCOPE_FOCUSED_WINDOW", "GAMESCOPE_FOCUSABLE_WINDOWS")
+    if code != 0:
+        report("skip", label, "gamescope's Xwayland (:0) didn't answer")
+        return
+    if "not found" in out or "GAMESCOPE_FOCUSABLE_WINDOWS" not in out:
+        report("warn", label, "gamescope no longer sets GAMESCOPE_FOCUSED_WINDOW or GAMESCOPE_FOCUSABLE_WINDOWS: "
+               "Frametop's keyboard types in Native Desktop with a US layout's keys again")
+        return
+    if run("pgrep", "-f", "steamos-nested-desktop")[0] != 0:
+        report("skip", label, "Native Desktop isn't running")
+        return
+    kwin = [int(p) for p in run("pgrep", "-x", "kwin_wayland")[1].split()]
+    focusable = [int(n) for n in re.findall(r"\d+", out.split("GAMESCOPE_FOCUSABLE_WINDOWS", 1)[1])]
+    if not any(p in focusable[2::3] for p in kwin):
+        report("warn", label, "Native Desktop's KWin isn't among gamescope's focusable windows' pids (every "
+               "third number), so the relay won't see it focused: Frametop's keyboard types there with a US "
+               "layout's keys again")
+        return
+    report("ok", label)
+
+
 def check_vr_socket():
     """vrserver's web socket, which the pause gesture reads the controllers from (input/vrws.py,
     input/game_pause.py). It's undocumented: SteamVR's controller binding page uses it."""
@@ -781,7 +1013,7 @@ def check_vr_socket():
         report("FAIL", label, f"/input/getstate.json didn't answer ({e}); the pause gesture can't read the controllers")
         return
     # The 3D mouse's virtual controller as a treadmill (the driver's default role 4): SteamVR gives it
-    # /user/treadmill, where its compositor binding has its laser entries (docs/design.md, "Treadmill role").
+    # /user/treadmill, where its compositor binding has its laser entries (docs/design-input.md, "Treadmill role").
     for d in devices:
         if d.get("controller_type") == "ft_pointer":
             path = d.get("root_path") or "?"
@@ -904,38 +1136,155 @@ def check_eye_tracker():
            "check again after that")
 
 
-def check_eye_rate():
-    """gaze/eye-rate.py: SteamVR runs the eye cameras at 15 fps unless steamvr.gazeDepEyeToHeadEnable
-    is on, and at 15 our tracker can't calibrate. The setting counts from SteamVR's start, and the
-    rate is the last "Set framerate" since the eye tracker's (none: it starts at 90)."""
-    if systemctl("is-enabled", "frametop-gaze") != "enabled":
-        return
-    out = run(f"{STEAMVR_BIN}/vrcmd", "--settings-bool", "steamvr.gazeDepEyeToHeadEnable",
-              env=dict(os.environ, LD_LIBRARY_PATH=STEAMVR_BIN))[1]
-    on = re.search(r"^steamvr\.gazeDepEyeToHeadEnable=(true|1)\b", out, re.M) is not None
-    try:
-        with open(EYE_LOG, errors="replace") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        lines = []
-    starts = [i for i, line in enumerate(lines) if " startup with PID" in line]
-    rates = re.findall(r"CStereoAdspCams: Set framerate ([\d.]+)", "\n".join(lines[starts[-1]:])) if starts else []
-    rate = float(rates[-1]) if rates else 90.0 if starts else None
-    ours = os.path.exists("/etc/systemd/system/frametop-eyegrab.service")
+def eye_rate_verdict(setting, on, rate, started, marked_at, ours, failed=None):
+    """What the eye check says: (state, detail). setting: the name the driver reads; on: it is;
+    rate: the cameras' fps since the eye tracker's last start (None: unknown); started: when
+    SteamVR (which reads the setting) last started; marked_at: when Frametop turned the setting
+    on (None: it didn't); ours: our eye tracker is installed; failed: the log line that says
+    the eye tracker's last start failed."""
+    if failed:
+        return ("FAIL" if ours else "warn", f"SteamVR's eye tracker didn't start ({failed}), so the eye cameras "
+                "don't run: restart SteamVR, and if it says this again, restart the Frame")
     if rate is not None and rate < 90:
         why = (f"SteamVR runs the eye cameras at {rate:g} fps, so our eye tracker can't calibrate (a dot needs "
                "15 frames in 0.6 s) and the gaze moves only that often")
+        if on and marked_at is not None and started is not None and started > marked_at:
+            # SteamVR started since Frametop turned it on and still asked for 15: a SteamVR that
+            # reads another setting (as SteamOS 0.5 renamed it). Restarting won't help.
+            return ("FAIL" if ours else "warn", f"{why}: {setting} is on and SteamVR started after Frametop "
+                    "turned it on, so this SteamVR doesn't go by it: send a report (scripts/report.sh)")
         if on:
-            report("warn", "eye cameras", f"{why}: steamvr.gazeDepEyeToHeadEnable is on, but SteamVR started "
-                   "before that; restart SteamVR")
-        else:
-            report("FAIL" if ours else "warn", "eye cameras", f"{why}: run gaze/eye-rate.py on, then restart SteamVR")
-    elif not on:
-        report("warn", "eye cameras", "steamvr.gazeDepEyeToHeadEnable is off, so SteamVR may run the eye cameras "
-               "at 15 fps from its next start: run gaze/eye-rate.py on")
-    else:
-        report("ok", "eye cameras", (f"{rate:g} fps" if rate else "rate unknown (no eyetracking.txt)") +
-               " (steamvr.gazeDepEyeToHeadEnable on" + (", set by Frametop)" if os.path.exists(EYE_RATE_MARK) else ")"))
+            return "warn", f"{why}: {setting} is on, but SteamVR started before that; restart SteamVR"
+        return "FAIL" if ours else "warn", f"{why}: run gaze/eye-rate.py on, then restart SteamVR"
+    if not on:
+        return "warn", (f"{setting} is off, so SteamVR may run the eye cameras at 15 fps from its next start: "
+                        "run gaze/eye-rate.py on")
+    return "ok", ((f"{rate:g} fps" if rate else "rate unknown (no eyetracking.txt)") +
+                  f" ({setting} on" + (", set by Frametop)" if marked_at is not None else ")"))
+
+
+def repo_module(name, *path):
+    """One of this checkout's Python programs, loaded as a module (they aren't on sys.path, and
+    some have a dash in their name)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location(name, os.path.join(here, "..", *path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_eye_rate():
+    """gaze/eye-rate.py: SteamVR runs the eye cameras at 15 fps unless its eye-to-head setting is on
+    (steamvr.gazeDepEyeToHeadEnable2 on SteamOS 0.5, gazeDepEyeToHeadEnable on 0.4: eye-rate.py
+    reads which from the driver), and at 15 our tracker can't calibrate. The setting counts from
+    SteamVR's start, and the rate is the last "Set framerate" since the eye tracker's (none: it
+    starts at 90)."""
+    if systemctl("is-enabled", "frametop-gaze") != "enabled":
+        return
+    try:
+        er = repo_module("eye_rate", "gaze", "eye-rate.py")
+        name = er.key()
+        marked_at = os.path.getmtime(er.MARK) if name in er.marked() else None
+        state, detail = eye_rate_verdict(f"{er.SECTION}.{name}", er.get(name) is True, er.camera_rate(),
+                                         er.steamvr_start(), marked_at,
+                                         os.path.exists("/etc/systemd/system/frametop-eyegrab.service"),
+                                         er.start_failed())
+    except Exception as e:  # a broken checkout: say so rather than stop the whole check
+        state, detail = "warn", f"couldn't read gaze/eye-rate.py: {e}"
+    report(state, "eye cameras", detail)
+
+
+def hands_rate_verdict(hands, pending, rates):
+    """What the 60 fps hand tracking check says with the switch on: (state, detail). hands:
+    "running", "stopped" or "missing" (ft-camd, which measures the cameras); pending: the camera
+    mode was written after XRService started, so it doesn't count yet; rates:
+    handsrate.camera_rates since XRService started."""
+    off = "python3 hands/handsrate.py off --now"
+    again = "find the mode again with hands/tools/slam-rate.py and fix HIGH in hands/handsrate.py"
+    if hands == "missing":
+        return "warn", f"on, so the controllers don't track, but hand tracking isn't installed: turn it off ({off})"
+    if pending:
+        return "warn", "on, but SteamVR started before that, so the cameras are in their old mode: restart SteamVR"
+    if hands == "stopped":
+        return "skip", ("on, but hand tracking isn't running, so the cameras aren't measured (and the controllers "
+                        f"don't track meanwhile): check again while it runs, or turn it off ({off})")
+    best, minutes, dark = rates["best"], rates["minutes"], rates["dark"]
+    # Measured 2026-11-23 over 47 runs of ft-camd: 0 to 1.3% in the mode, 30 to 51% in SteamVR's own.
+    if dark is not None and dark >= 0.05:
+        return "FAIL", (f"on, but {dark:.0%} of the tracking cameras' frames are dark: this SteamVR doesn't run "
+                        "slamFrameFPSMode 3 without dark frames, so hand tracking loses those frames and the "
+                        f"mode may do something else. Turn it off ({off}), then {again}")
+    if best > 75:
+        return "warn", (f"on, and the tracking cameras give {best:g} frames a second, not 60: this SteamVR runs "
+                        f"slamFrameFPSMode 3 faster, and ft-hands tracks at most 60 (HANDS_MAX_HZ): {again}")
+    if best >= 50:
+        return "ok", f"on: {best:g} bright frames a second, {dark or 0:.1%} dark (the controllers don't track)"
+    if minutes >= 3:
+        return "warn", (f"on, but in {minutes} full minutes the tracking cameras gave at most {best:g} bright frames a "
+                        f"second, not 60: this SteamVR may run slamFrameFPSMode 3 slower: {again}")
+    return "skip", ("on; the tracking cameras haven't run long enough since SteamVR started to be measured (with "
+                    "the headset off they idle): wear it for a few minutes and check again")
+
+
+def check_hands_rate(hr=None):
+    """hands/handsrate.py, the 60 fps hand tracking switch: its camera mode is two numbers in
+    SteamVR's XRServiceSettings.json that Valve doesn't document (measured on SteamOS 0.5.9), and
+    XRService reads them as it starts. With the switch on, ft-camd's status lines since XRService
+    started say whether the cameras still give 60 bright frames a second and no dark ones.
+    hr: handsrate, for tests."""
+    try:
+        hr = hr or repo_module("handsrate", "hands", "handsrate.py")
+        if not hr.state()["on"]:
+            return
+        pending, status = False, ""
+        pids = run("pgrep", "-f", hr.XRSERVICE)[1].split()
+        ages = [int(a) for a in run("ps", "-o", "etimes=", "-p", ",".join(pids))[1].split()] if pids else []
+        if ages:   # the newest XRService: the one that has the cameras
+            started = time.time() - min(ages)
+            pending = os.path.getmtime(hr.XR_PATH) > started
+            status = run("journalctl", "--user", "-u", "frametop-camd", "-o", "cat", "--no-pager",
+                         "--since", f"@{int(started)}", "-g", r"fps \(dark ")[1]   # no -n: with -g that's newest first
+        # Loaded, not enabled: hands/handsmode.py starts the units by HANDS_MODE.
+        unit = systemctl("show", "-p", "LoadState,ActiveState", "--value", "frametop-camd.service").split()
+        hands = "missing" if unit[:1] != ["loaded"] else "running" if unit[1:] == ["active"] else "stopped"
+        said = hands_rate_verdict(hands, pending, hr.camera_rates(status))
+    except Exception as e:  # a broken checkout, or an answer that doesn't parse: say so rather than stop the whole check
+        said = "warn", f"couldn't check it: {e}"
+    report(said[0], "60 fps hand tracking", said[1])
+
+
+# What pointer/dashpatch needs of SteamVR's dashboard, by name. treadmill-move.js wraps the first;
+# ft-dashpatch's SteamVR watch reads the rest (Gamepad mode, the theater game and Steam's page in the
+# theater, for ft-screens; steampage.py hides the controls under Steam's page by their frame's id),
+# and Frametop's gamepad mode (pointer/dashpatch/gamepadmode.py) uses GAMEPAD_MARKERS too. Not its
+# ForceActivateLaserMouse: without it SteamVR's laser comes back a moment later by itself.
+GAMEPAD_MARKERS = {"computedInputFocus", "m_eSystemPanelInteractionMode"}
+DASHBOARD_MARKERS = GAMEPAD_MARKERS | {"startFloatingWindowMove", "window.inputFocusStore=", "m_entryAtTopOfStack",
+                     "m_unPanelSGID", "window.OverlayStore=", "m_mapAllOverlays", "sOverlayKey",
+                     "window.FrameStore=", "summonOverlayKey", "window.Dashboard=",
+                     "window.DashboardStore=", "m_rgTheaterFrameStack", "m_unFrameID", "legacy-frame-controls-",
+                     "SetInTheater", '".ResizeHandle"'}
+# ...and the pill, clicked with the Steam menu open, closes the dashboard with either of these: the
+# first up to SteamVR 2.18, the second from 2.19 (SteamOS 0.5).
+DASHBOARD_CLOSERS = {"hideDashboard", "showOrHideDashboardOrFrameInternal"}
+
+
+def dashboard_missing(folder):
+    """The names pointer/dashpatch needs that no .js file under folder has. Of the two ways to
+    close the dashboard one is enough: both are named only when neither is there."""
+    missing = DASHBOARD_MARKERS | DASHBOARD_CLOSERS
+    for root, _, files in os.walk(folder):
+        for name in files:
+            if name.endswith(".js") and missing:
+                try:
+                    with open(os.path.join(root, name), errors="replace") as f:
+                        text = f.read()
+                    missing = {m for m in missing if m not in text}
+                except OSError:
+                    pass
+    if not DASHBOARD_CLOSERS <= missing:
+        missing -= DASHBOARD_CLOSERS
+    return missing
 
 
 def check_dashpatch():
@@ -945,22 +1294,7 @@ def check_dashpatch():
     if systemctl("is-enabled", "frametop-dashpatch") != "enabled":
         return
     label = "dashboard patch"
-    # treadmill-move.js wraps the first; ft-dashpatch's SteamVR watch reads the rest (Gamepad mode
-    # and the theater game, for ft-screens), and the gamepad pill's click uses the last line's
-    markers = {"startFloatingWindowMove", "window.inputFocusStore=", "m_eSystemPanelInteractionMode",
-               "window.OverlayStore=", "m_mapAllOverlays", "sOverlayKey",
-               "window.FrameStore=", "summonOverlayKey", "unVRInputPID", "m_unPIDForVRInput", "m_unSteamInputAppID",
-               "PushInputFocus", "window.Dashboard=", "hideDashboard"}
-    missing = set(markers)
-    for root, _, files in os.walk(DASHBOARD_JS):
-        for name in files:
-            if name.endswith(".js") and missing:
-                try:
-                    with open(os.path.join(root, name), errors="replace") as f:
-                        text = f.read()
-                    missing = {m for m in missing if m not in text}
-                except OSError:
-                    pass
+    missing = dashboard_missing(DASHBOARD_JS)
     if "startFloatingWindowMove" in missing:
         report("FAIL", label, "SteamVR's dashboard has no startFloatingWindowMove any more, so the 3D mouse "
                "(a treadmill) can't move SteamVR's windows; pointer/dashpatch/treadmill-move.js needs updating")
@@ -968,8 +1302,9 @@ def check_dashpatch():
     if missing:
         report("FAIL", label, f"SteamVR's dashboard lacks {', '.join(sorted(missing))}, so ft-dashpatch can't tell "
                "ft-screens about Gamepad mode or a theater game (pointing at a screen may take the pad from a game), "
-               "or give a panel Gamepad mode (the gamepad pill); STEAMVR_STATE and GAMEPAD_PUSH in "
-               "pointer/dashpatch/ft-dashpatch.py need updating")
+               "close the Steam menu for a panel's gamepad mode (the gamepad pill), or hand Steam's page to SteamVR's "
+               "theater; STEAMVR_STATE in pointer/dashpatch/ft-dashpatch.py, pointer/dashpatch/gamepadmode.py or "
+               "pointer/dashpatch/steampage.py need updating")
         return
     import urllib.request
     try:
@@ -1000,8 +1335,12 @@ def main():
     versions = current_versions()
     check_versions(versions)
     check_host()
+    check_readouts()
     check_root_files()
+    check_npu()
     check_chaperone()
+    state, detail = remote_play_verdict(os.path.join(HOME, ".steam/steam"))
+    report(state, "Remote Play streams", detail)
     steamvr_up = run("pgrep", "-x", "vrserver")[0] == 0
     if not steamvr_up:
         report("skip", "SteamVR checks", "SteamVR isn't running")
@@ -1015,8 +1354,12 @@ def main():
         check_dashboard_apps()
         check_launch_list()
         check_vr_socket()
+        check_native_focus()
+        state, detail = game_pad_verdict(steam_game_envs())
+        report(state, "gamepad mode's pad for a game", detail)
         check_eye_tracker()
         check_eye_rate()
+        check_hands_rate()
         check_dashpatch()
 
     if args == ["--mark-good"]:

@@ -19,25 +19,26 @@ import ft_menu  # noqa: E402
 # Every menu entry template Frametop installs, and the submenu it goes in. A new one goes here
 # (and in scripts/tests/test_install_lib.py).
 TEMPLATES = {
-    "display-settings/ft-display-settings.desktop": "settings",
-    "input-settings/ft-input-settings.desktop": "settings",
-    "remote-displays/ft-remote-displays.desktop": "settings",
-    "remote/ft-remote-settings.desktop": "settings",
+    "settings/ft-settings.desktop": "settings",
     "display-settings/ft-layout-reset.desktop": "screens",
     "display-settings/ft-screens-toggle.desktop": "screens",
     "tour/ft-tour.desktop": "help",
     "tour/ft-recenter-help.desktop": "help",
     "hands/rec/ft-handrec.desktop": "tools",
+    "camrec/ft-camrec.desktop": "tools",
     "gaze/rec/ft-eyerec.desktop": "tools",
     "gaze/bench/ft-gazebench.desktop": "tools",
     "gaze/probe/ft-gazeprobe.desktop": "tools",
 }
 # The names the installers give them, where it isn't the template's.
 INSTALLED_AS = {"hands/rec/ft-handrec.desktop": "frametop-handrec.desktop",
+                "camrec/ft-camrec.desktop": "frametop-camrec.desktop",
                 "gaze/rec/ft-eyerec.desktop": "frametop-eyerec.desktop",
                 "gaze/bench/ft-gazebench.desktop": "frametop-gazebench.desktop"}
 # Entries that stay in Steam's list: the Frametop menu itself and the launcher's Desktop.
 STAY = {"menu/ft-menu.desktop", "session/deckard-nested-desktop.desktop"}
+# Entries no Frametop installer puts on the Frame: the Frametop Installer's own ships in its Flatpak.
+NOT_INSTALLED = {"installer/flatpak/io.github.frametop.Installer.desktop"}
 
 
 def keys(path):
@@ -59,7 +60,8 @@ class Templates(unittest.TestCase):
         found = {str(p.relative_to(REPO)) for p in REPO.glob("**/*.desktop")
                  if not {".worktrees", "build", "node_modules"} & set(p.relative_to(REPO).parts)
                  and "test" not in p.relative_to(REPO).parts}
-        self.assertEqual(found - STAY - set(TEMPLATES), set(), "a new menu entry: give it a submenu here")
+        self.assertEqual(found - STAY - NOT_INSTALLED - set(TEMPLATES), set(),
+                         "a new menu entry: give it a submenu here")
         self.assertEqual(set(TEMPLATES) - found, set())
 
     def test_they_leave_steams_list_only(self):
@@ -91,7 +93,7 @@ class Menu(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.apps = pathlib.Path(self.tmp.name) / "applications"
-        install_into(self.apps, ["display-settings/ft-display-settings.desktop",
+        install_into(self.apps, ["settings/ft-settings.desktop",
                                  "display-settings/ft-layout-reset.desktop", "tour/ft-tour.desktop",
                                  "hands/rec/ft-handrec.desktop", "menu/ft-menu.desktop"])
         (self.apps / "frametop-profile-work.desktop").write_text(
@@ -114,12 +116,12 @@ class Menu(unittest.TestCase):
         return {g: [n for n, _ in items] for g, items in ft_menu.entries().items()}
 
     def test_lists_whats_installed(self):
-        self.assertEqual(self.names(), {"settings": ["Display Settings"], "screens": ["Reset Screen Layout"],
+        self.assertEqual(self.names(), {"settings": ["Settings"], "screens": ["Reset Screen Layout"],
                                         "help": ["Tour"], "tools": ["Hand Recorder"], "profiles": ["Work"]})
 
     def test_top_menu_order(self):
         self.assertEqual(ft_menu.top_items(ft_menu.entries()),
-                         [("group:settings", "Settings ›"), ("group:screens", "Screens ›"),
+                         [("open:settings", "Settings"), ("group:screens", "Screens ›"),
                           ("group:profiles", "Profiles ›"), ("group:help", "Help ›"),
                           ("group:tools", "Recorders and tools ›"), ("update", "Update Frametop…")])
 
@@ -142,6 +144,17 @@ class Menu(unittest.TestCase):
         self.assertEqual(shown[1], ("Screens", [("app:0", "Reset Screen Layout"), ("back", "‹ Back")]))
         self.assertEqual(opened, [str(self.apps / "ft-layout-reset.desktop")])
         self.assertEqual((did, updated), ("opened ft-layout-reset.desktop", []))
+
+    def test_settings_opens_from_the_top(self):
+        did, shown, opened, updated = self.run_menu(["open:settings"])
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(opened, [str(self.apps / "ft-settings.desktop")])
+        self.assertEqual(did, "opened ft-settings.desktop")
+
+    def test_more_settings_entries_get_a_submenu(self):
+        (self.apps / "ft-more.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Frametop More\nExec=x\nX-Frametop-Menu=settings\n")
+        self.assertEqual(ft_menu.top_items(ft_menu.entries())[0], ("group:settings", "Settings ›"))
 
     def test_back_and_update(self):
         did, shown, opened, updated = self.run_menu(["group:help", "back", "update"])
@@ -293,6 +306,13 @@ class Update(unittest.TestCase):
         self.assertIn("read -r -p", argv[-1])
         r = subprocess.run(["bash", "-n", "-c", argv[-1]], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_release_opens_flatpak_installer_when_present(self):
+        t = self.tree(".local/share/frametop/releases/0.4.0", release=True)
+        self.assertEqual(ft_menu.update_argv(t, flatpak_installed=True),
+                         ["flatpak", "run", ft_menu.INSTALLER_APP_ID])
+        fallback = ft_menu.update_argv(t, flatpak_installed=False)
+        self.assertEqual(fallback[:5], ["konsole", "-p", "tabtitle=Update Frametop", "-e", "bash"])
 
 
 class Installer(unittest.TestCase):

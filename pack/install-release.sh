@@ -4,7 +4,7 @@
 # are frametop-image.tar (Frametop, built, as a container image) and frametop-release.json (its
 # version, commit, the image file's sha256 and the image's ID, and the SteamOS table). Nothing
 # builds on the headset, and nothing else is downloaded, but voice dictation's speech models
-# (about 320 MB, fixed URLs checked by sha256: voice/models.sh) if you install it. Hand tracking
+# (about 870 MB, fixed URLs checked by sha256: voice/models.sh) if you install it. Hand tracking
 # and the Hand Recorder come built too: their installs only set their camera broker's file
 # capabilities (sudo), and the recorder's adds its menu entry.
 #
@@ -21,16 +21,23 @@
 # A release whose folder has fast-installed files is refused until scripts/fast-install undo.
 #
 # Usage: install-release.sh [--yes] [--any-steamos] [--unpack-only] [--dir DIR]
-#                           [--no-voice] [--no-hands] [--no-hand-recorder] [--no-eye-tracker]
-#                           [--no-eye-recorder]
-#                           [--no-bluetooth | --bluetooth]
+#                           [--no-voice] [--no-hands] [--no-npu] [--no-hand-recorder] [--no-gaze]
+#                           [--no-eye-tracker] [--no-eye-recorder] [--no-keyboard]
+#                           [--no-together | --together] [--no-bluetooth | --bluetooth]
+#                           [--no-camera]
+#        install-release.sh --list-options
 #   --unpack-only  stop after step 2 and the copy: don't run install.sh
 #   --dir DIR      where the releases go (default ~/.local/share/frametop/releases)
+#   --list-options  print the options it passes to install.sh, one a line, and stop: the
+#                  Frametop Installer reads them from frametop-release.json (pack/release-info.py)
 # The rest go to install.sh. FRAMETOP_STEAMOS_TABLE names another table to fetch (a URL), or
 # "none" to use only the release's. Exit status 3: the image file is damaged.
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+# The options that go on to install.sh: the one list both the parsing and --list-options use.
+INSTALL_OPTIONS=(--no-voice --no-hands --no-npu --no-hand-recorder --no-gaze --no-eye-tracker --no-eye-recorder
+  --no-keyboard --no-together --together --no-bluetooth --bluetooth --no-camera)
 TABLE_URL=${FRAMETOP_STEAMOS_TABLE:-https://raw.githubusercontent.com/Frametop/frametop/main/pack/steamos.json}
 
 # check_release RELEASE_JSON TABLE_JSON BUILD_ID: is the release usable, and is it for this
@@ -116,9 +123,13 @@ main() {
       --any-steamos) any=1 ;;
       --unpack-only) unpack_only=1 ;;
       --dir) base=${2:?--dir needs a folder}; shift ;;
-      --no-voice|--no-hands|--no-hand-recorder|--no-eye-tracker|--no-eye-recorder|--no-bluetooth|--bluetooth) pass+=("$1") ;;
-      -h|--help) sed -n '2,27p' "$0"; return 0 ;;
-      *) echo "unknown option: $1" >&2; return 2 ;;
+      --list-options) printf '%s\n' "${INSTALL_OPTIONS[@]}"; return 0 ;;
+      -h|--help) sed -n '2,33p' "$0"; return 0 ;;
+      *)
+        local o known=0
+        for o in "${INSTALL_OPTIONS[@]}"; do [ "$1" = "$o" ] && known=1; done
+        [ "$known" = 1 ] || { echo "unknown option: $1" >&2; return 2; }
+        pass+=("$1") ;;
     esac
     shift
   done
@@ -181,7 +192,10 @@ main() {
     return 1
   fi
 
-  printf '\n\033[1m== 0/12 loading Frametop %s (a minute or two)\033[0m\n' "$version"
+  printf '\n\033[1m== 0/14 loading Frametop %s (a minute or two)\033[0m\n' "$version"
+  if [ "$tty" = 1 ] && [ "$unpack_only" = 0 ] && [ "$yes" = 0 ]; then
+    echo "Then it asks what to install, all at once, and your password once if a part needs it."
+  fi
   if [ "$(podman image inspect -f '{{.Id}}' "$image" 2>/dev/null)" = "$id" ]; then
     echo "already loaded"
   else
@@ -223,7 +237,7 @@ main() {
   fi
   # The release "current" named before this install: install.sh makes this one current when it
   # finishes, so it's read first.
-  local prev= d old_image old_box
+  local prev=
   [ -L "$base/current" ] && prev=$(readlink "$base/current")
   if [ "$tty" = 1 ]; then
     "$dest/install.sh" ${pass[@]+"${pass[@]}"} </dev/tty
@@ -231,14 +245,40 @@ main() {
     "$dest/install.sh" ${pass[@]+"${pass[@]}"} </dev/null
   fi
 
-  # This release is now "current"; the one before stays, to go back to. Older ones go, with
-  # their containers and images (only Frametop's: frametop-... and localhost/frametop:...).
+  # This release is now "current"; the one before stays, to go back to.
   ln -sfn "$version" "$base/current"
+  prune "$base" "$version" "$prev"
+}
+
+# in_use DIR...: a running process names a file in one of the DIRs. The desktop and its session stay
+# on the release they started from until SteamVR restarts, an install or two later too, in its
+# container. Any owner counts: a program with file capabilities (kwin_wayland, ft-camd) has a
+# root-owned /proc entry, and keeping a release a while longer is the safe mistake.
+in_use() {
+  local f d pats=()
+  for d; do pats+=(-e "$d/"); done
+  for f in /proc/[0-9]*/cmdline; do
+    grep -qaF "${pats[@]}" "$f" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+# prune BASE VERSION PREV: the releases in BASE other than VERSION (just installed) and PREV (the
+# one before it) go, with their containers and images (only Frametop's: frametop-... and
+# localhost/frametop:...). One that still runs stays: removing its container would end it (the
+# desktop, mid-session), so a later install removes it.
+prune() {
+  local base=$1 version=$2 prev=$3 d old_image old_box
   for d in "$base"/*/; do
     d=${d%/}
     [ -L "$d" ] && continue  # "current" itself, a link to the release just installed
     [ -f "$d/.frametop-release" ] || continue
     case ${d##*/} in "$version"|"$prev") continue ;; esac
+    # by the path as given and as resolved: processes name it either way (a --dir with a link or a "//")
+    if in_use "$d" "$(cd -P "$d" && pwd)"; then
+      echo "keeping Frametop ${d##*/} for now: something still runs from it (the desktop stays on its release until SteamVR restarts); a later install removes it"
+      continue
+    fi
     old_image=$(sed -n 's/^IMAGE=//p' "$d/.frametop-release")
     old_box=$(sed -n 's/^BOX=//p' "$d/.frametop-release")
     echo "removing Frametop ${d##*/}, two releases back"

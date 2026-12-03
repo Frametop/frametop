@@ -352,7 +352,6 @@ bool GuessDash(const Mat &head);   // before the bar's first read: its frame gue
 Mat OnSurface(const Screen &s, double u, double v, double dz);   // a point on its surface (along the arc when curved)
 double DashWidth();   // the bar's width in the room, metres (0: not known)
 double DashHeight();   // ...its height
-double SteamPageWidth();   // Steam's page over it, metres wide (0: not known)
 uint32_t ButtonBit(uint32_t linuxButton);
 uint32_t LinuxButton(uint32_t vrButton);
 bool FromLaser(const vr::VREvent_t &ev);

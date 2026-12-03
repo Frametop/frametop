@@ -299,18 +299,18 @@ void RetileDash() {
 }
 
 namespace {
-// Steam's menu over its bar a slot in the strip, for the group frame now (`g`) and the bar: its middle
-// round you and its width (0: none), set on the tiles.
-void ReserveSlot(const double g[3][4], double *barAz, double *slot) {
+// Steam's menu over its bar, for the group frame now (`g`): its middle round you (for the log). It
+// keeps no slot in the strip. With Steam's windows its own (STEAM_DASH_PANEL off), a slot split the
+// strip either side of it, so a lone centre display stood all to one side, and with a split in use
+// nothing turned the strip to bring it straight ahead (user, 2026-12-02: "the primary main center
+// display should always be primary main and center"; Steam's page draws over it while the dashboard
+// is open). With them ours, Steam's menu is glued to Steam's tile, which tiles like the rest.
+void PlaceSteamMenu(const double g[3][4], double *barAz) {
     const Mat bar = DashFrame();
-    const double b[3] = {bar.m[0][3], bar.m[1][3], bar.m[2][3]}, barW = DashWidth();
-    // (at the bar, Steam's page over it, just in front of the tiles: the slot as wide as the page, or they'd show behind it)
-    const double slotW = g_tileWallAtBar ? std::max(barW, SteamPageWidth()) : barW;
-    if (Dash().guessed || !dashtiles::SteamSlot(g, b, slotW, barAz, slot)) *slot = 0;
-    // Steam's window a tile itself (STEAM_DASH_PANEL), its menu glued to it: no slot kept (it isn't
-    // tiled yet when the dashboard opens, so not Tiled(steam): that kept a slot's gap in the strip)
-    if (SteamDashIndex() >= 0) *slot = 0;
-    g_tiles.params.reserveAzDeg = *barAz, g_tiles.params.reserveDeg = *slot;
+    const double b[3] = {bar.m[0][3], bar.m[1][3], bar.m[2][3]};
+    double span = 0;   // (unused: no slot)
+    if (!Dash().guessed) dashtiles::SteamSlot(g, b, DashWidth(), barAz, &span);
+    g_tiles.params.reserveAzDeg = *barAz, g_tiles.params.reserveDeg = 0;
     g_tiles.SlotMoved();
 }
 
@@ -333,8 +333,8 @@ bool Regroup(bool atHead = false) {
     g_tileWallKeepBar = atHead && g_tileAtBar && g_tileWallBarKnown;
     ApplyWall();
     for (int r = 0; r < 3; ++r) g[r][3] += g[r][2] * g_tiles.params.backM;   // (the arc's centre behind your eyes: its +Z)
-    double barAz = 0, slot = 0;
-    ReserveSlot(g, &barAz, &slot);
+    double barAz = 0;
+    PlaceSteamMenu(g, &barAz);
     const int steam = SteamDashIndex();
     // the strip centred again (moves since kept it where it was), its middle straight ahead, Steam's
     // page too (user, 2026-11-19: "the tiling doesn't keep itself centered"; Steam's page over the bar
@@ -352,32 +352,36 @@ bool Regroup(bool atHead = false) {
     const tiling::Layout &l = g_tiles.Last();
     // (the facing in the room, 0 its -Z, right positive; the bar from there)
     std::printf("dashboard tiles: round the head at %.2f %.2f %.2f, facing %.0f degrees; Steam's bar %.0f degrees "
-                "round, %.2f m wide, its slot %.0f degrees (0: none), %d columns left of it (-1: the strip doesn't reach it); "
-                "the wall %.2f m away %s%s, the desk %.0f degrees up, the tallest column to %.0f, the strip %.0f..%.0f\n",
-                h[0], h[1], h[2], tiling::Deg(std::atan2(-g[0][2], g[2][2])), barAz, DashWidth(), slot, l.split,
+                "round, %.2f m wide; the wall %.2f m away %s%s, the desk %.0f degrees up, the tallest column to %.0f, "
+                "the strip %.0f..%.0f\n",
+                h[0], h[1], h[2], tiling::Deg(std::atan2(-g[0][2], g[2][2])), barAz, DashWidth(),
                 g_tiles.params.radius, g_tileWallAtBar ? "(at Steam's bar)" : g_tileWallKeepBar ? "(as at Steam's bar)" : "(as set)",
                 g_tileSteamOverBar ? ", Steam's page over the bar" : "", l.el0, l.el1, l.az0, l.az1);
     return true;
 }
-// The dashboard opened with you still where the tiles were put by hand or last brought round you
-// (tilekeep.h): they stay, only Steam's menu a slot in them where it is now. False: they come round you (Regroup).
+// The dashboard opened with you still where the tiles were put by hand or last brought round you, or
+// with Steam's windows its own (tilekeep.h's KeepsOnOpen): they stay where they are. False: they come
+// round you (Regroup).
 bool KeepPut() {
     Mat head;
     if (!g_tileGroupSet || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) ||
-        !g_tilePut.Holds(head, g_tileWorld, g_tiles.params.radius))
+        !g_tilePut.KeepsOnOpen(SteamDashIndex() >= 0, head, g_tileWorld, g_tiles.params.radius))
         return false;
+    // (nothing put yet, as round a guessed bar: from here, so the bar settling holds them, tilekeep.h's Kept)
+    if (!g_tilePut.on) g_tilePut.At(head, g_tileWorld, false);
     TileGroupTo(g_tileWorld);
     g_tilePut.Kept(NowMs());
     g_tileLeft = true;
-    double g[3][4], barAz = 0, slot = 0;
+    double g[3][4], barAz = 0;
     for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 4; ++c) g[r][c] = g_tileWorld.m[r][c];
-    ReserveSlot(g, &barAz, &slot);
+    PlaceSteamMenu(g, &barAz);
     const int steam = SteamDashIndex();
     g_tileSteamOverBar = steam >= 0 && g_tiles.Tiled(steam);   // (nothing more to wait for: UpdateDashTiles)
     RetileDash();
-    std::printf("dashboard tiles: left where they %s; Steam's slot %.0f degrees at %.0f\n",
-                g_tilePut.byHand ? "were put (Move All Windows)" : "last came round you", slot, barAz);
+    std::printf("dashboard tiles: left where they %s; Steam's bar %.0f degrees round\n",
+                SteamDashIndex() < 0 ? "are (Steam's windows its own)" : g_tilePut.byHand ? "were put (Move All Windows)" : "last came round you",
+                barAz);
     return true;
 }
 }  // namespace
@@ -815,7 +819,7 @@ namespace {
 // restart of Frame Top until you open the Steam menu and then close it"). Till the first read, the
 // bar is guessed in front of you and the tiles grouped round you on it, again when the headset goes
 // back on (put on after a restart with it off: they'd be round where it lay). The first opening
-// groups them at the bar as always (g_tileRegroup is still set).
+// groups them at the bar while Steam's windows are ours (g_tileRegroup is still set); with them Steam's own it leaves them (KeepPut).
 constexpr long kGuessAgainTicks = 90;   // the head's pose lost this long (about 1 s): off and on again
 long g_guessHeadLost = -1;              // ticks the head's pose has been lost (-1: it's valid)
 bool g_guessAgain = false;              // ...back again: guessed again once the head is steady

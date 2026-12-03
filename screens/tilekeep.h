@@ -5,6 +5,11 @@
 // brings them to you; a layout reset does at once. Put by hand (Move All Windows; vrlayoutgrab.cpp)
 // they keep to a wider spot than brought round you, since you put them there on purpose.
 //
+// With Steam's windows its own (gamescope doesn't forward them to Frametop: STEAM_DASH_PANEL off),
+// an opening never moves them, wherever you are (user, 2026-12-02: "when we're not forwarding
+// GameScope to our own compositor, it should not reset the layout or set offsets for the main
+// display"; KeepsOnOpen). Only a layout reset brings them round you then.
+//
 // They come round you only from a head that's steady (Steady): the headset worn a while and the head
 // not moving. An opening as the headset comes off or goes on, or with the head's pose jumping, waited
 // for that and brought them round wherever the head was then (user, 2026-11-26: "it seems like the
@@ -56,6 +61,12 @@ struct Put {
         const double tx = -h.m[0][3], tz = -wallM - h.m[2][3], t = std::hypot(tx, tz);
         if (f < 0.1 || t < 1e-6) return true;   // (the head on its side, or in their middle: no telling)
         return fx * tx + fz * tz >= std::cos(rule.facingDeg * M_PI / 180) * f * t;
+    }
+    // An opening leaves them where they are: always while Steam's windows are its own (`steamOurs`
+    // false: the Steam menu isn't one of the tiles, so it has no say in where they go), else as Holds says.
+    template <class M>
+    bool KeepsOnOpen(bool steamOurs, const M &head, const M &group, double wallM) const {
+        return !steamOurs || Holds(head, group, wallM);
     }
 };
 

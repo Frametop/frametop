@@ -145,7 +145,6 @@
 #include "panelmenu.h"
 #include "dashanchor.h"
 #include "dashtiles.h"
-#include "steamshrink.h"
 #include "gscontrol.h"
 #include "gsdisplay.h"
 #include "gslink.h"
@@ -681,18 +680,6 @@ double DashHeight() {
         !(px.v[1] > 0))
         return 0;
     return w * px.v[1] / px.v[0];
-}
-
-// Steam's page over the bar (valve.steam.gamepadui.main), metres wide: its width at the bar's scale
-// (Steam draws the dashboard's panels at one scale), the width it had if it's shrunk now
-// (steamshrink.h). 0 when it isn't known.
-double SteamPageWidth() {
-    vr::VROverlayHandle_t main = vr::k_ulOverlayHandleInvalid;
-    float w = 0;
-    if (!g_dash.a.ever || vr::VROverlay()->FindOverlay("valve.steam.gamepadui.main", &main) != vr::VROverlayError_None ||
-        vr::VROverlay()->GetOverlayWidthInMeters(main, &w) != vr::VROverlayError_None || !(w > 0))
-        return 0;
-    return (steamshrink::Shrunk(w) ? steamshrink::Back(w) : w) * g_dash.a.scale;
 }
 
 Mat DashFrame() {

@@ -44,7 +44,7 @@ See the [standalone recorder README](https://github.com/Frametop/frametop-hand-r
 ### Using Frametop Installer (recommended)
 
 1. Open **Launch a program → Desktop**, download **[FrametopInstaller.flatpak](https://github.com/Frametop/frametop/releases/latest/download/FrametopInstaller.flatpak)**, and install it via Discover.
-2. Open **Frametop Installer**, pick **Latest stable** (or **Latest experimental**), and leave **Hand tracking** and **Hand Recorder** checked.
+2. Open **Frametop Installer**, pick **Latest stable** (or **Latest experimental**), and tick **Hand Recorder** (it starts unticked unless it's installed already). It doesn't need **Hand tracking**.
 3. Enter your `sudo` password when asked and restart SteamVR once the install finishes.
 4. Open **Frametop Hand Recorder** from the desktop application menu or **Launch a program → Frametop → Recorders and tools**.
 
@@ -54,7 +54,7 @@ See the [standalone recorder README](https://github.com/Frametop/frametop-hand-r
 curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release
 ```
 
-Say yes to **Hand tracking** and **Hand Recorder** when prompted. To add the Hand Recorder to an existing Frametop release:
+Say yes to **Hand Recorder** when prompted (it says no by default and doesn't need hand tracking), or add `--hand-recorder` to install it without asking. To add the Hand Recorder to an existing Frametop release:
 
 ```bash
 ~/.local/share/frametop/releases/current/hands/rec/install.sh

@@ -61,8 +61,9 @@ class Table(unittest.TestCase):
         keys = [p.key for p in options.PARTS]
         self.assertEqual(len(keys), len(set(keys)))
         for p in options.PARTS:
-            if p.needs:
-                self.assertLess(keys.index(p.needs), keys.index(p.key), "a part comes after the one it needs")
+            for need in (p.needs, p.needs_before_on):
+                if need:
+                    self.assertLess(keys.index(need), keys.index(p.key), "a part comes after the one it needs")
 
 
 class Picks(unittest.TestCase):
@@ -143,6 +144,28 @@ class Picks(unittest.TestCase):
         self.assertEqual(options.availability(options.BY_KEY["camera"], now), "choice")
         self.assertIn("--no-camera", options.install_flags(dict(self.ALL, camera=False), now))
         self.assertTrue(options.needs_password({k: k == "camera" for k in self.ALL}, now))
+
+    def test_the_hand_recorder_is_an_opt_in_where_a_release_takes_it(self):
+        now = subprocess.run(["bash", str(REPO / "pack/install-release.sh"), "--list-options"],
+                             capture_output=True, text=True, check=True).stdout.split()
+        # unticked by default, so --yes leaves it out, and no box of its own asks for the password
+        defaults = {}
+        self.assertFalse(options.effective(defaults, now)["hand_recorder"])
+        no_hands = {"hands": False, "npu": False, "eye_tracker": False, "bluetooth": False, "camera": False}
+        self.assertNotIn("--hand-recorder", options.install_flags(no_hands, now))
+        self.assertIn("--no-hand-recorder", options.install_flags(no_hands, now))
+        self.assertFalse(options.needs_password(no_hands, now))
+        # ticked, it doesn't need hand tracking, and its box doesn't lock without it
+        picks = dict(no_hands, hand_recorder=True)
+        flags = options.install_flags(picks, now)
+        self.assertIn("--no-hands", flags)
+        self.assertIn("--hand-recorder", flags)
+        self.assertTrue(options.needs_password(picks, now))
+        self.assertNotIn("hand_recorder", options.boxes(picks, now))
+        # a release before --hand-recorder: --yes adds it, with hand tracking, as it always did
+        self.assertEqual(options.availability(options.BY_KEY["hand_recorder"], EXP24), "choice")
+        self.assertNotIn("--hand-recorder", options.install_flags(self.ALL, EXP24))
+        self.assertFalse(options.effective(picks, EXP24)["hand_recorder"])
 
     def test_only_sudo_parts_need_the_password(self):
         picks = {k: False for k in self.ALL}

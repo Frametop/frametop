@@ -42,6 +42,7 @@ UNIT = "frametop-framedrop-install"
 HOME = Path.home()
 STATE = HOME / ".cache" / "frametop-framedrop"
 LOG = STATE / "install.log"
+HANDREC_ENTRY = HOME / ".local/share/applications/frametop-handrec.desktop"   # hands/rec/install.sh's
 RELEASE = (HERE / "install-release.sh").exists() and (HERE / "frametop-image.tar").exists()
 SOCK_DIR = Path(f"/run/user/{os.getuid()}/frametop-install")
 SOCK = SOCK_DIR / "askpass"
@@ -114,8 +115,8 @@ def install_command(eye_tracker, bluetooth, voice=True, hands=True, hand_recorde
         args.append("--no-voice")
     if not hands:
         args.append("--no-hands")
-    if RELEASE and not hand_recorder:   # a clone (get.sh) doesn't offer it: hands/rec/install.sh builds it
-        args.append("--no-hand-recorder")
+    if RELEASE:   # a clone (get.sh) doesn't offer it: hands/rec/install.sh builds it
+        args.append("--hand-recorder" if hand_recorder else "--no-hand-recorder")   # --yes alone leaves it out
     if not eye_tracker:
         args.append("--no-eye-tracker")
     if bluetooth:
@@ -313,10 +314,12 @@ class Window(Gtk.ApplicationWindow):
                                            "what you say is typed (downloads about 870 MB)", active=True)
         self.hands = Gtk.CheckButton(label="Hand tracking (experimental): poke, pinch and grab the screens with "
                                            "your hands. It uses a lot of the headset's CPU", active=True)
-        # A release brings it built; a clone builds it with hands/rec/install.sh, so isn't offered it
+        # A release brings it built; a clone builds it with hands/rec/install.sh, so isn't offered it.
+        # An opt-in of its own (it doesn't need hand tracking): ticked only when it's installed already.
         self.recorder = Gtk.CheckButton(label="Hand Recorder: record your hands for Frametop's open hand "
                                               "dataset, which trains hand tracking (nothing is uploaded "
-                                              "until you press Upload)", active=True, visible=RELEASE)
+                                              "until you press Upload; it doesn't need hand tracking)",
+                                        active=RELEASE and HANDREC_ENTRY.exists(), visible=RELEASE)
         self.eye = Gtk.CheckButton(label="Our own eye tracker for gaze mode (more accurate than SteamVR's)",
                                    active=True)
         self.bt = Gtk.CheckButton(label="Bluetooth fixes (LE mice and keyboards, like the Swiftpoint Z3, "

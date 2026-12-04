@@ -498,6 +498,106 @@ class InstallOnce(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertEqual(entry.exists(), stays, out)
 
+    def handrec_entry(self, exec_root):
+        entry = self.home / ".local/share/applications/frametop-handrec.desktop"
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text(f"[Desktop Entry]\nExec={exec_root}/hands/rec/ft-handrec\n")
+        return entry
+
+    def test_the_hand_recorder_is_an_opt_in_of_its_own(self):
+        """No to hand tracking asks for no password through the Hand Recorder: it's its own choice,
+        no by default, and it doesn't need hand tracking."""
+        self.release()
+        # voice, hands, Hand Recorder (Enter), gaze, Together, Bluetooth, restart
+        code, out = self.run_install(["n", "n", "", "n", "n", "n", "n"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(PROMPT.findall(out)), 7, out)
+        self.assertRegex(out, r"Add the Hand Recorder to the app menu\?.*Needs your password \(sudo\).*\[y/N\]")
+        self.assertNotIn("hands/rec/install.sh", self.steps())
+        self.assertEqual(self.sudo_calls(), [])
+        self.assertIn("the Hand Recorder (records your hands for Frametop's open hand dataset): skipped.", out)
+        # picked without hand tracking: the password once, for its capabilities, then its step
+        self.log.write_text("")
+        code, out = self.run_install(["n", "n", "y", "n", "n", "n", "n"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("the Hand Recorder: file capabilities for hand tracking's camera broker", out)
+        self.assertEqual(len(self.asked()), 1, self.entries())
+        self.assertIn("hands/rec/install.sh", self.steps())
+        self.assertNotIn("hands/run.sh", self.steps())
+        # with hand tracking, still no by default, and no password of its own
+        self.log.write_text("")
+        code, out = self.run_install(["n", "y", "n", "", "n", "n", "n", "n"], FAKE_CAPS="1")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"Add the Hand Recorder to the app menu\? [^\n]*hand tracking\. \[y/N\]")
+        self.assertNotIn("hands/rec/install.sh", self.steps())
+
+    def test_yes_adds_the_hand_recorder_only_when_asked_to(self):
+        self.release()
+        self.cached()
+        code, out = self.run_install(args=["--yes"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("hands/run.sh", self.steps())
+        self.assertNotIn("hands/rec/install.sh", self.steps())
+        # --hand-recorder adds it, and --no-hands no longer leaves it out
+        self.log.write_text("")
+        self.cached()
+        code, out = self.run_install(args=["--yes", "--no-hands", "--hand-recorder"])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("hands/run.sh", self.steps())
+        self.assertIn("hands/rec/install.sh", self.steps())
+        # nothing cached: --yes doesn't ask, so it's skipped, and nothing asks mid-install
+        self.log.write_text("")
+        code, out = self.run_install(args=["--yes", "--no-hands", "--hand-recorder"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.asked(), [])
+        self.assertNotIn("hands/rec/install.sh", self.steps())
+        self.assertIn("Hand Recorder (records your hands for Frametop's open hand dataset): skipped: it needs "
+                      "your password (sudo), and --yes doesn't ask", out)
+
+    def test_an_installed_hand_recorder_is_asked_about_not_renewed_unasked(self):
+        self.release()
+        entry = self.handrec_entry("/somewhere/else")
+        # no hand tracking, and this release's ft-camd lacks its capabilities: Enter says no, asks
+        # for no password, and takes out the entry that points into the other folder
+        code, out = self.run_install(["n", "n", "", "n", "n", "n", "n"])
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"Keep the Hand Recorder, updated to this version\?.*Needs your password.*\[y/N\]")
+        self.assertEqual(self.sudo_calls(), [])
+        self.assertNotIn("hands/rec/install.sh", self.steps())
+        self.assertFalse(entry.exists(), out)
+        self.assertIn("taken out of the app menu. Add it again with: hands/rec/install.sh", out)
+        # --yes that can't use sudo skips it: the entry from the other folder goes, as camera recording's does
+        entry = self.handrec_entry("/somewhere/else")
+        self.log.write_text("")
+        code, out = self.run_install(args=["--yes"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.asked(), [])
+        self.assertFalse(entry.exists(), out)
+        self.assertIn("the Hand Recorder from another Frametop folder: its menu entry is removed", out)
+        # needing no password, Enter keeps it, renewed at its step
+        entry = self.handrec_entry("/somewhere/else")
+        self.log.write_text("")
+        code, out = self.run_install(["n", "n", "", "n", "n", "n", "n"], FAKE_CAPS="1")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"Keep the Hand Recorder, updated to this version\? [^\n]*stay\)\. \[Y/n\]")
+        self.assertIn("hands/rec/install.sh", self.steps())
+        self.assertEqual(self.sudo_calls(), [])
+        # no to keeping one in this folder takes it out too
+        entry = self.handrec_entry(self.root)
+        self.log.write_text("")
+        code, out = self.run_install(["n", "n", "n", "n", "n", "n", "n"], FAKE_CAPS="1")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(entry.exists(), out)
+        self.assertIn("Hand Recorder (records your hands for Frametop's open hand dataset): taken out of the app menu", out)
+        self.assertEqual(self.sudo_calls(), [])
+        # --no-hand-recorder keeps one already in this folder
+        entry = self.handrec_entry(self.root)
+        self.log.write_text("")
+        code, out = self.run_install(args=["--yes", "--no-hand-recorder"])
+        self.assertEqual(code, 0, out)
+        self.assertTrue(entry.exists(), out)
+        self.assertNotIn("hands/rec/install.sh", self.steps())
+
     def test_a_signal_still_ends_the_keep_alive(self):
         def stop_at_hands(p):
             deadline = time.monotonic() + 30

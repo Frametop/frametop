@@ -119,6 +119,12 @@ def has_camera_module():
     return None
 
 
+def has_hand_recorder():
+    """Is the Hand Recorder in the app menu (hands/rec/install.sh's entry)? Its box starts ticked then."""
+    code, _, _ = run(["test", "-e", str(HOME / ".local/share/applications/frametop-handrec.desktop")], timeout=10)
+    return code == 0
+
+
 def password_set():
     """Does this user have a password sudo can take? SteamOS starts without one."""
     out = text(["passwd", "-S", os.environ.get("USER") or HOME.name]).split()

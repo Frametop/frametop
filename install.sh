@@ -9,19 +9,24 @@
 # It asks every question first, then your password once if a part you picked needs it (each
 # question that needs it says so), and then installs without asking anything else.
 #
-# Usage: ./install.sh [--yes] [--no-voice] [--no-hands] [--no-npu] [--no-hand-recorder] [--no-gaze]
+# Usage: ./install.sh [--yes] [--no-voice] [--no-hands] [--no-npu]
+#                    [--no-hand-recorder | --hand-recorder] [--no-gaze]
 #                    [--no-eye-tracker] [--no-eye-recorder] [--no-keyboard]
 #                    [--no-together | --together] [--no-bluetooth | --bluetooth] [--no-camera]
 #   --yes           don't ask; installs voice dictation, gaze mode and the Eye Recorder, and hand
-#                   tracking, NPU hand tracking, the Hand Recorder, our eye tracker and (on a
-#                   headset with the Arcturus camera module) camera recording if sudo can
-#                   run without a password prompt; skips the Bluetooth fixes, the SteamVR
-#                   restart, and Frametop Together unless it's installed already
+#                   tracking, NPU hand tracking, our eye tracker and (on a headset with the
+#                   Arcturus camera module) camera recording if sudo can run without a password
+#                   prompt; skips the Bluetooth fixes, the SteamVR restart, Frametop Together
+#                   unless it's installed already, and the Hand Recorder unless it's installed
+#                   already or --hand-recorder adds it
 #   --no-voice      don't offer voice dictation (Frametop Voice: it downloads about 870 MB)
-#   --no-hands      don't offer hand tracking, NPU hand tracking or the Hand Recorder
+#   --no-hands      don't offer hand tracking or NPU hand tracking (the Hand Recorder is its own
+#                   choice: it doesn't need hand tracking)
 #   --no-npu        don't offer NPU hand tracking (ft-npud: hand tracking's model on the NPU)
 #   --no-hand-recorder  don't offer the Hand Recorder (a release's; a clone builds it with
 #                   hands/rec/install.sh)
+#   --hand-recorder add the Hand Recorder without asking (with --yes: if it needs no password, or
+#                   sudo can run without a password prompt)
 #   --no-gaze       don't offer gaze mode (or our eye tracker and the Eye Recorder, which need it)
 #   --no-eye-tracker  don't offer our own eye tracker (or the Eye Recorder, which needs it)
 #   --no-eye-recorder  don't offer the Eye Recorder (a release's; a clone builds it with
@@ -52,13 +57,14 @@ for arg in "$@"; do
     --no-eye-tracker) eye_tracker=0 eye_recorder=0 ;;
     --no-eye-recorder) eye_recorder=0 ;;
     --no-voice) voice=0 ;;
-    --no-hands) hands=0 hand_recorder=0 npu=0 ;;
+    --no-hands) hands=0 npu=0 ;;
     --no-npu) npu=0 ;;
     --no-hand-recorder) hand_recorder=0 ;;
+    --hand-recorder) hand_recorder=2 ;;
     --no-keyboard) keyboard=0 ;;
     --no-together) together=0 ;;
     --together) together=2 ;;
-    -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,43p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -286,22 +292,36 @@ elif [ "$npu_installed" = 0 ] && ask "Install NPU hand tracking? Recommended: ha
   do_npu=1
 fi
 
-# The Hand Recorder (hands/rec): a release brings it built, so it's only ft-camd's capabilities
-# (set already if hand tracking installs) and the menu entry. An entry from the release before
-# points into that release's folder, which goes two releases on: it's renewed without asking.
-# A clone builds it with hands/rec/install.sh (a few minutes), so it isn't offered here.
-# rec_hands: 1 add it, 2 renew it.
+# The Hand Recorder (hands/rec): an optional part of its own. Hand tracking doesn't bring it, and it
+# doesn't need hand tracking. A release brings it built, so it's only ft-camd's capabilities and the
+# menu entry. Nothing adds it unless picked: its question says no by default, and --yes adds it
+# only with --hand-recorder. One already in the menu is asked about (--yes keeps it), since its
+# entry points into the folder it was installed from, which goes two releases on; that question
+# says yes by default only when it needs no password (hand tracking sets the capabilities, or this
+# release's ft-camd has them), so pressing Enter never asks for a password you didn't pick. A clone
+# builds it with hands/rec/install.sh (a few minutes), so it isn't offered here.
+# rec_hands: 1 add it, 2 renew it. rec_drop=1: you said no to keeping it, so its entry goes.
 recorder="the Hand Recorder (records your hands for Frametop's open hand dataset)"
-rec_hands=0 rec_hands_skip=
+rec_hands=0 rec_hands_skip= rec_drop=0
 if [ "$FRAME_RELEASE" = 1 ]; then
   rec_hands_skip="$recorder: skipped. Add it later with: hands/rec/install.sh"
+  rec_sudo=1 rec_default=n rec_needs=" Needs your password (sudo): hand tracking's camera broker gets file capabilities."
+  if [ "$do_hands" = 1 ] || camd_has_caps; then
+    rec_sudo=0 rec_default=y rec_needs=
+  fi
+  rec_yes_skip="$recorder: skipped: it needs your password (sudo), and --yes doesn't ask. Add it later with: hands/rec/install.sh"
   if [ "$hand_recorder" = 0 ]; then
-    :
+    rec_hands_skip="$recorder: skipped (--no-hand-recorder). Add it later with: hands/rec/install.sh"
+  elif [ "$assume_yes" = 1 ] && [ "$rec_sudo" = 1 ] && ! sudo_quiet; then
+    rec_hands_skip=$rec_yes_skip
   elif on_frame '[ -e ~/.local/share/applications/frametop-handrec.desktop ]'; then
-    rec_hands=2
-  elif [ "$assume_yes" = 1 ] && [ "$do_hands" = 0 ] && ! sudo_quiet; then
-    rec_hands_skip="$recorder: skipped: it needs your password (sudo), and --yes doesn't ask. Add it later with: hands/rec/install.sh"
-  elif ask "Add the Hand Recorder to the app menu? It records your hands for Frametop's open hand dataset, which trains hand tracking; nothing leaves the headset until you press Upload. Needs your password (sudo), as hand tracking does: its camera broker gets file capabilities." y; then
+    if [ "$assume_yes" = 1 ] || [ "$hand_recorder" = 2 ] ||
+       ask "Keep the Hand Recorder, updated to this version? It's in the app menu from an earlier install; no takes it out of the menu (your recordings stay).$rec_needs" $rec_default; then
+      rec_hands=2
+    else
+      rec_drop=1 rec_hands_skip="$recorder: taken out of the app menu. Add it again with: hands/rec/install.sh"
+    fi
+  elif [ "$hand_recorder" = 2 ] || ask "Add the Hand Recorder to the app menu? It records your hands for Frametop's open hand dataset, which trains hand tracking; nothing leaves the headset until you press Upload. It doesn't need hand tracking.$rec_needs" n; then
     rec_hands=1
   fi
 fi
@@ -568,6 +588,14 @@ elif [ "$rec_hands" = 1 ]; then
     echo "$recorder: not installed (above). Try again later with: hands/rec/install.sh"
 elif [ -n "$rec_hands_skip" ]; then
   echo "$rec_hands_skip"
+  # A menu entry from another Frametop folder (the release before) would go on running that
+  # folder's recorder, and fail once that folder goes. One you said no to goes wherever it points
+  # (only the entry: ft-camd's capabilities stay until uninstall.sh, as taking them needs sudo).
+  on_frame "f=~/.local/share/applications/frametop-handrec.desktop
+[ -f \$f ] || exit 0
+[ $rec_drop = 1 ] && { rm -f \$f; exit 0; }
+! grep -qF -- $(printf %q "$FRAME_REPO/") \$f || exit 0
+rm -f \$f; echo 'the Hand Recorder from another Frametop folder: its menu entry is removed'" || true
 fi
 
 step "10/14 gaze mode (optional, experimental: the pointer goes where you look)"

@@ -1,7 +1,7 @@
 """The Frametop Installer's window (GTK 4, styled by libadwaita when it's there, as in the Flatpak).
 
 Pages, in order: the version (newest stable or newest experimental), the parts (checkboxes,
-all ticked), your password if a part needs it (or setting one, as SteamOS starts without), then
+all ticked but the Hand Recorder, unless it's installed already), your password if a part needs it (or setting one, as SteamOS starts without), then
 the install's progress, which follows the install's service until it ends. Opened while an
 install runs, it goes straight to the progress; opened after one stopped without finishing (the
 headset restarted or crashed), it offers to run the same install again.
@@ -52,7 +52,7 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
         self.dry_run = dry_run
         self.releases = {}
         self.release = None
-        self.picked = {p.key: True for p in options.PARTS}
+        self.picked = {p.key: p.default for p in options.PARTS}
         self.has_camera_module = None
         self.restart = True
         self.password = None            # bytearray, until the install ends or the window closes
@@ -148,11 +148,16 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
                   label("Looking up the newest Frametop releases on GitHub...", css=("title-3",), xalign=0.5))
         # This look shares the answers the look for a newer installer got; the next asks afresh.
         build, get, self.get = self.osr.get("BUILD_ID", ""), self.get, releases.memo()
-        in_thread(lambda: (releases.lookup_both(build, get), host.installed(), host.has_camera_module()),
+        in_thread(lambda: (releases.lookup_both(build, get), host.installed(), host.has_camera_module(),
+                           host.has_hand_recorder()),
                   self.versions_found, self.went_wrong)
 
     def versions_found(self, found):
-        if len(found) == 3:
+        if len(found) == 4:   # a fresh look
+            self.releases, (inst_version, inst_channel), self.has_camera_module, has_recorder = found
+            if has_recorder:   # an opt-in, but one you have stays ticked, so an update renews it
+                self.picked["hand_recorder"] = True
+        elif len(found) == 3:
             self.releases, (inst_version, inst_channel), self.has_camera_module = found
         else:
             self.releases, (inst_version, inst_channel) = found

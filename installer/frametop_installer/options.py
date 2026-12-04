@@ -1,8 +1,9 @@
 """The parts the Frametop Installer offers as checkboxes, and the get.sh options they turn into.
 
-Every part is ticked by default. The install runs get.sh --release --yes, so a part that --yes
-installs by itself is left out with its --no- option, and a part --yes leaves out (Frametop
-Together, the Bluetooth fixes) is put in with its own option. A release takes only the options
+Every part is ticked by default but the Hand Recorder, an opt-in (ticked when it's installed
+already: ui.py). The install runs get.sh --release --yes, so a part that --yes installs by itself
+is left out with its --no- option, and a part --yes leaves out (Frametop Together, the Bluetooth
+fixes, the Hand Recorder) is put in with its own option. A release takes only the options
 its install-release.sh knows: frametop-release.json lists them (install_options, from
 pack/release-info.py); older releases don't, and supported_options() works them out instead.
 installer/tests/test_options.py checks this table against install.sh, get.sh and
@@ -22,6 +23,10 @@ class Part:
     sudo: bool = False     # needs your password
     needs: str = ""        # the part it needs (unticked, this one goes too)
     added: bool = False    # releases before it don't have it: absent where off isn't taken
+    default: bool = True   # ticked until you change it
+    # Releases that don't take `on` yet: --yes installs it, and leaves it out with this part (unticked,
+    # this one goes too). Its own --no- option still leaves it out there.
+    needs_before_on: str = ""
 
 
 PARTS = (
@@ -37,7 +42,8 @@ PARTS = (
          off="--no-npu", sudo=True, needs="hands", added=True),
     Part("hand_recorder", "Hand Recorder",
          "Record hand rounds for Frametop's open hand-tracking dataset. Nothing leaves the headset until "
-         "you click Upload.", off="--no-hand-recorder", sudo=True, needs="hands"),
+         "you click Upload. It doesn't need hand tracking.", on="--hand-recorder", off="--no-hand-recorder",
+         sudo=True, default=False, needs_before_on="hands"),
     Part("gaze", "Eye tracking / Gaze mode (experimental)",
          "Moves the pointer where you look. Enable and calibrate it on the Eye tracking page of Frametop "
          "Settings.", off="--no-gaze"),
@@ -98,10 +104,20 @@ def supported_options(release_json, script_text=None):
     return BASELINE
 
 
+def old_style(part, supported):
+    """Does this release install the part as it did before it took `on` (--yes puts it in)?"""
+    return bool(part.on and part.needs_before_on and part.on not in supported)
+
+
+def needs(part, supported):
+    """The key of the part this one needs in this release, or ''."""
+    return part.needs_before_on if old_style(part, supported) else part.needs
+
+
 def availability(part, supported):
     """'choice' (a checkbox), 'always' (the release installs it, and can't leave it out), or
     'absent' (the release doesn't have it)."""
-    if part.on:
+    if part.on and not old_style(part, supported):
         return "choice" if part.on in supported and (not part.off or part.off in supported) else "absent"
     if part.off in supported:
         return "choice"
@@ -118,8 +134,9 @@ def effective(picked, supported):
         elif kind == "always":
             on = True
         else:
-            on = bool(picked.get(part.key, True))
-        if part.needs and not out[part.needs]:
+            on = bool(picked.get(part.key, part.default))
+        need = needs(part, supported)
+        if need and not out[need]:
             on = False   # install.sh leaves it out with the part it needs
         out[part.key] = on
     return out
@@ -131,10 +148,11 @@ def boxes(wanted, supported):
     on = effective(wanted, supported)
     out = {}
     for part in PARTS:
-        if (part.needs and availability(part, supported) != "absent"
-                and availability(BY_KEY[part.needs], supported) != "absent"):
-            parent_on = on[part.needs]
-            out[part.key] = (bool(wanted.get(part.key, True)) and parent_on, parent_on)
+        need = needs(part, supported)
+        if (need and availability(part, supported) != "absent"
+                and availability(BY_KEY[need], supported) != "absent"):
+            parent_on = on[need]
+            out[part.key] = (bool(wanted.get(part.key, part.default)) and parent_on, parent_on)
     return out
 
 
@@ -148,7 +166,7 @@ def install_flags(picked, supported):
         if kind != "choice":
             continue
         if on[part.key]:
-            if part.on:
+            if part.on and not old_style(part, supported):
                 flags.append(part.on)
         else:
             flags.append(part.off)

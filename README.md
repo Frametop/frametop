@@ -40,7 +40,8 @@ What the installer does:
 - Lets you choose **Latest stable** or **Latest experimental** (both prebuilt—nothing compiles on the headset) and checks SteamOS compatibility before downloading.
 - Lets you toggle optional components:
   - **Voice dictation** (~870 MB of local speech models)
-  - **Hand tracking** (`sudo`), **NPU hand tracking** (`sudo`, recommended), and **Hand Recorder** (`sudo`)
+  - **Hand tracking** (`sudo`) and **NPU hand tracking** (`sudo`, recommended)
+  - **Hand Recorder** (`sudo` unless hand tracking is picked too; unticked unless it's installed already, and it doesn't need hand tracking)
   - **Eye tracking / Gaze mode**, **Frametop eye tracker** (`sudo`), and **Eye Recorder**
   - **Frametop keyboard (Full Keyboard)**
   - **Frametop Together** (requires Tailscale; off until enabled in Settings)
@@ -58,7 +59,7 @@ See [installer/README.md](installer/README.md) for architecture, sandbox permiss
   ```bash
   curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release
   ```
-  Add `--experimental` for the latest experimental release, or pass flags such as `--no-npu`, `--no-camera`, `--no-voice`, `--no-hands`, `--no-gaze`, `--no-keyboard`, `--together`, or `--bluetooth` (`bash -s -- --release ...`).
+  Add `--experimental` for the latest experimental release, or pass flags such as `--no-npu`, `--no-camera`, `--no-voice`, `--no-hands`, `--hand-recorder`, `--no-gaze`, `--no-keyboard`, `--together`, or `--bluetooth` (`bash -s -- --release ...`).
 - **Build from source via terminal**:
   ```bash
   curl -fsSL https://frametop.github.io/frametop/get.sh | bash

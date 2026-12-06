@@ -13,7 +13,8 @@
 //   ft-handview --thumb FILE.png [--res PX]
 //   ft-handview --models
 //
-//   --status S   every S seconds a line to the log: Room View, each hand, renders and their cost
+//   --status S   every S seconds a line to the log: Room View, each hand, renders and their cost, and
+//                the time from the cameras to the eyes, stage by stage (handtiming.h)
 //   --res PX     each eye's half of a hand's buffer, PX square (default 320)
 //   --demo       two slowly opening and turning hands 45 cm ahead of where your head is at the start,
 //                whatever Room View, the tracking or the helper say (trying the look, the cost)
@@ -27,14 +28,17 @@
 //                your avatars folder, handmodels.h; built: drawn from the skeleton in code)
 //
 // The hands come from ft-hands' shared files, as ft-screens reads them (handcut::Hands, in the
-// standing universe, moved ahead to when the frame is on the displays). A hand holding a
+// standing universe), moved ahead to when what's drawn reaches the eyes (handtiming.h: the vsync the
+// buffer makes, plus SteamVR's time to photons). A hand holding a
 // controller isn't drawn: the pointer helper's word ("hands <L> <R> <allowed>" on @ft_handview,
 // as on @ft_screens), and while the helper is silent, a hand within 15 cm of its side's controller.
 // The hands draw in games too (it's only a picture; hand input has its own rules).
 //
 // Each hand has an overlay of its own (handmesh.h): a square at the hand, facing the head, side by
-// side, one half per eye. A hand is drawn again for each new hands frame, and in between (at most
-// every 20 ms) while it moves, with the GPU (EGL on GBM, GLES 2) into buffers SteamVR imports as
+// side, one half per eye. A hand is drawn again for each new hands frame, and once a display frame
+// while it moves (it's predicted on between the tracking's frames), waking just in time for the next
+// frame the compositor composes (handtiming.h), and its buffer goes up as soon as the GPU is done with
+// it. Drawn with the GPU (EGL on GBM, GLES 2) into buffers SteamVR imports as
 // they are (DMA-BUF, IVRIPCResourceManagerClient). Two passes: the body into a scratch buffer
 // (with depth, so only the surface nearest the eye: how squarely it faces the eye, the fade, the
 // light from above, the fingertips), the model's wrist end capped there (kCapFs), then the colour
@@ -67,6 +71,7 @@
 #include "handhold.h"
 #include "handmesh.h"
 #include "handskin.h"
+#include "handtiming.h"
 #include "handmodels.h"
 #include "handrobot.h"
 #include "rendernode.h"
@@ -781,6 +786,10 @@ struct Side {
     int draws = 0, busy = 0;
     double cpuMs = 0, worstMs = 0, meshMs = 0, gpuMs = 0;
     int64_t drawnAt = 0;
+    // the buffer being drawn: shown when up (the hand's still to be drawn), its tick, the camera frame it
+    // comes from, and when it was drawn to be seen
+    bool show = false;
+    int64_t tickNs = 0, captureNs = 0, photonNs = 0;
 };
 
 // The pointer helper's word (see the top); older than 3 s it lapses.
@@ -1189,6 +1198,49 @@ int main(int argc, char **argv) {
     size_t headNext = 0;
     constexpr size_t kHeadPoses = 600;
     int64_t headAt = 0;
+    // the displays' timing (handtiming.h): SteamVR's, its rate and time to photons read every 2 s; how long
+    // a draw takes from its tick to its buffer being up (followed, with some slack); the way there, timed
+    handtiming::Vsync vsync;
+    bool haveVsync = false;
+    int64_t displayAt = INT64_MIN / 2;
+    double readyS = 0.004;
+    constexpr double kReadySlackS = 0.001;
+    handtiming::Stages stages;
+    uint64_t readFrame = 0;
+    auto readVsync = [&](int64_t at) {
+        if (at - displayAt >= 2'000'000'000) {
+            displayAt = at;
+            vr::ETrackedPropertyError e = vr::TrackedProp_Success;
+            const float hz = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_DisplayFrequency_Float, &e);
+            if (e == vr::TrackedProp_Success && hz >= 30 && hz <= 240) vsync.hz = hz;
+            const float ph = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
+                                                                           vr::Prop_SecondsFromVsyncToPhotons_Float, &e);
+            if (e == vr::TrackedProp_Success && ph >= 0 && ph < 0.05) vsync.toPhotonsS = ph;
+        }
+        float since = 0;
+        uint64_t count = 0;
+        haveVsync = vr::VRSystem()->GetTimeSinceLastVsync(&since, &count) && since >= 0 && since < 1;
+        if (haveVsync) vsync.sinceS = since;
+        return haveVsync;
+    };
+    // a finished buffer goes up, with the square it was drawn for (shown unless the hand went)
+    auto submit = [&](Side &s) {
+        Output &o = s.out[s.drawing];
+        vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(o.quad.size));
+        vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &o.quad.pose);
+        vr::Texture_t tex = {&o.handle, vr::TextureType_SharedTextureHandle, vr::ColorSpace_Gamma};
+        vr::VROverlay()->SetOverlayTexture(s.overlay, &tex);
+        s.before = s.shown, s.shown = s.drawing, s.drawing = -1;
+        const int64_t up = MonoNs();
+        s.gpuMs += (up - s.drawnAt) / 1e6;
+        if (!s.visible && s.show) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
+        // later than its tick planned for: a frame missed. How long the draws take is followed (up fast,
+        // down slowly) so they start in time
+        const double took = (up - s.tickNs) / 1e9;
+        readyS += (took - readyS) * (took > readyS ? 0.3 : 0.02);
+        const bool late = haveVsync && readVsync(up) && up + int64_t(handtiming::Photons(vsync, 0) * 1e9) > s.photonNs + 2'000'000;
+        stages.Up(s.captureNs, s.tickNs, up, late ? up + int64_t(handtiming::Photons(vsync, 0) * 1e9) : s.photonNs, late);
+    };
 
     while (!g_stop && (seconds <= 0 || (MonoNs() - start) / 1e9 < seconds)) {
         const auto tick = std::chrono::steady_clock::now();
@@ -1283,9 +1335,14 @@ int main(int argc, char **argv) {
                 shown = {DemoHand(demoHead, false, t), DemoHand(demoHead, true, t)};
                 frame = uint64_t(t * 30);   // a "hands frame" 30 times a second
             }
-        } else if (hp.bPoseIsValid && (!roomOn || look.inRoom) && hands.Update(head, now)) {
+        }
+        // when what's drawn now reaches the eyes: the hands are moved ahead to then
+        const double photonS = readVsync(now) ? handtiming::Photons(vsync, readyS + kReadySlackS) : 0.025;
+        hands.SetPrediction(true, photonS * 1000);
+        if (!demo && hp.bPoseIsValid && (!roomOn || look.inRoom) && hands.Update(head, now)) {
             shown = hands.shown();
             frame = hands.frame();
+            if (frame != readFrame) readFrame = frame, stages.Read(hands.captureNs(), hands.publishNs(), now);
         }
         double eyes[2][3];
         if (hp.bPoseIsValid) handcut::EyePositions(head, eyes);
@@ -1312,33 +1369,25 @@ int main(int argc, char **argv) {
             else h = s.hold.Update(tracked, frame, now, holdK);
             if (!why && !h) why = "not tracked";
             if (h && h != tracked) h->Palm(palm);
-            // a finished buffer goes up, with the square it was drawn for (shown unless the hand went)
-            if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) {
-                Output &o = s.out[s.drawing];
-                vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(o.quad.size));
-                vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &o.quad.pose);
-                vr::Texture_t tex = {&o.handle, vr::TextureType_SharedTextureHandle, vr::ColorSpace_Gamma};
-                vr::VROverlay()->SetOverlayTexture(s.overlay, &tex);
-                s.before = s.shown, s.shown = s.drawing, s.drawing = -1;
-                s.gpuMs += (MonoNs() - s.drawnAt) / 1e6;
-                if (!s.visible && !why) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
-            }
+            s.show = !why;
+            if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) submit(s);
             if (why) {
                 s.why = why;
                 if (s.visible) vr::VROverlay()->HideOverlay(s.overlay), s.visible = false;
                 continue;
             }
             s.why = s.hold.frozen() ? "held" : "shown";
-            // draw on a new hands frame, or every 20 ms while it moves (3 mm or more), and every 15 ms
-            // while a frame blends in; a held hand stays as it was drawn
+            // draw on a new hands frame, and every display frame while it moves (half a millimetre or more:
+            // it's predicted on) or a frame blends in; a held hand stays as it was drawn
             const double moved = std::sqrt((palm[0] - s.lastPalm[0]) * (palm[0] - s.lastPalm[0]) +
                                            (palm[1] - s.lastPalm[1]) * (palm[1] - s.lastPalm[1]) +
                                            (palm[2] - s.lastPalm[2]) * (palm[2] - s.lastPalm[2]));
             // and through a flash, until it's drawn without it again
             const bool flashing = (flash > 0 || s.flash > 0) && now - s.lastDraw >= 20'000'000;
             const bool held = s.hold.frozen();
-            const bool want = (frame != s.lastFrame && !held) || (moved > 0.003 && now - s.lastDraw >= 20'000'000) ||
-                              (s.hold.blending(now) && now - s.lastDraw >= 15'000'000) || !s.visible || flashing;
+            const bool again = now - s.lastDraw >= 5'000'000;   // (not twice for one display frame)
+            const bool want = (frame != s.lastFrame && !held) || (moved > 0.0005 && again) || (s.hold.blending(now) && again) ||
+                              !s.visible || flashing;
             if (!want) continue;
             if (s.drawing >= 0) {   // the GPU is still on the last one
                 s.busy += s.visible;
@@ -1360,6 +1409,7 @@ int main(int argc, char **argv) {
             }
             s.flash = flash;
             s.drawing = pick, s.drawnAt = MonoNs();
+            s.tickNs = now, s.captureNs = demo || held ? 0 : hands.captureNs(), s.photonNs = now + int64_t(photonS * 1e9);
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
             s.lastFrame = frame, s.lastDraw = now;
@@ -1368,7 +1418,7 @@ int main(int argc, char **argv) {
 
         if (now - lastStatus >= int64_t((statusS > 0 ? statusS : 2) * 1e9)) {
             const double dt = (now - lastStatus) / 1e9, cpu1 = CpuSeconds();
-            char line[768];
+            char line[1024];
             int k = std::snprintf(line, sizeof line, "room view %s (%s%s), helper %s; %s, %s; CPU %.1f%%", roomOn ? "on" : "off",
                                   room.why(), roomOn && !look.inRoom ? ": not drawn" : "", heard ? "heard" : "silent",
                                   ModelName(look.model), look.style->name, 100 * (cpu1 - cpu0) / dt);
@@ -1378,16 +1428,28 @@ int main(int argc, char **argv) {
                                    s.name, s.why, s.draws / dt, s.draws ? s.cpuMs / s.draws : 0.0,
                                    s.draws ? s.meshMs / s.draws : 0.0, s.worstMs,
                                    s.draws ? s.gpuMs / s.draws : 0.0, s.busy, s.hold.holds, s.hold.jumps);
+            k += std::snprintf(line + k, sizeof line - k, "; %s", stages.Line().c_str());
             statusLine = line;
             if (statusS > 0) std::printf("%s\n", line);
             for (Side &s : sides) s.draws = s.busy = s.hold.holds = s.hold.jumps = 0, s.cpuMs = s.worstMs = s.meshMs = s.gpuMs = 0;
             lastStatus = now, cpu0 = cpu1;
         }
-        // about the displays' rate while a hand shows; else 20 times a second, and 10 with Room View
+        // once a display frame while a hand shows, just in time for the next frame composed (handtiming.h),
+        // meanwhile putting a buffer up as soon as it's drawn; else 20 times a second, and 10 with Room View
         // on (nothing to draw: a hand shows up a little later, for less waking)
         const bool busy = sides[0].visible || sides[1].visible || sides[0].drawing >= 0 || sides[1].drawing >= 0 || flash > 0;
         const bool idle = roomOn && !demo && !look.inRoom;
-        std::this_thread::sleep_until(tick + std::chrono::microseconds(busy ? 11111 : idle ? 100000 : 50000));
+        const auto at = std::chrono::steady_clock::now();
+        auto next = tick + std::chrono::microseconds(busy ? 11111 : idle ? 100000 : 50000);
+        if (busy && readVsync(MonoNs()))
+            next = at + std::chrono::microseconds(int64_t(handtiming::Wake(vsync, readyS + kReadySlackS, 0.002) * 1e6));
+        while (!g_stop && (sides[0].drawing >= 0 || sides[1].drawing >= 0) &&
+               std::chrono::steady_clock::now() + std::chrono::microseconds(500) < next) {
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
+            for (Side &s : sides)
+                if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) submit(s);
+        }
+        std::this_thread::sleep_until(next);
     }
     for (Side &s : sides) {
         vr::VROverlay()->DestroyOverlay(s.overlay);

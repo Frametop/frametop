@@ -16,13 +16,15 @@
 //           the same, of the fingertip against the palm
 //   still   frames where it moves slower than 0.05 m/s: the mean distance (mm), and the shake: the rms of the
 //           filtered point's second difference from frame to frame (mm), whatever the reference
-//   ahead   the palm's centre carried on by its filtered velocity --ahead seconds (0.03), against the reference
-//           then (mm), on moving frames
+//   ahead   the palm's centre carried on --ahead seconds (0.03), against the reference then (mm), on moving
+//           frames: by the filter's velocity, and (carried) by the palm's velocity followed from the points as
+//           the drawn hands follow it (screens/handcut.cpp: fhpredict::Blend, then fhpredict::Carry)
 // The first and last three reference widths of a track aren't measured.
 #include "handsmooth.h"
 #include "questfilter.h"
 #include "questgeom.h"
 #include "questruns.h"
+#include "../include/fh_predict.h"
 
 #include <algorithm>
 #include <cmath>
@@ -71,8 +73,8 @@ std::vector<Pts> reference(const std::vector<Pts> &pts, const std::vector<double
 
 const int kTips[5] = {4, 8, 12, 16, 20};
 
-// F against the reference Z over frames [lo, hi); VEL the palm's velocity F's filter gives (or empty)
-void score(const std::vector<Pts> &F, const std::vector<V3> &vel, const std::vector<Pts> &Z, const std::vector<double> &t,
+// F against the reference Z over frames [lo, hi); LEAD how far F's palm is carried on AHEAD s (or empty)
+void score(const std::vector<Pts> &F, const std::vector<V3> &lead, const std::vector<Pts> &Z, const std::vector<double> &t,
            size_t lo, size_t hi, double ahead, Sums &s) {
     for (size_t i = std::max<size_t>(lo, 1); i < hi; ++i) {
         const double dt = t[i] - t[i - 1];
@@ -99,7 +101,7 @@ void score(const std::vector<Pts> &F, const std::vector<V3> &vel, const std::vec
                 }
             }
         }
-        if (vel.empty()) continue;
+        if (lead.empty()) continue;
         // the palm, carried on
         const double then = t[i] + ahead;
         size_t j = i;
@@ -108,7 +110,7 @@ void score(const std::vector<Pts> &F, const std::vector<V3> &vel, const std::vec
         const double u = (then - t[j]) / (t[j + 1] - t[j]);
         const V3 zp = palm(Z[j]) + (palm(Z[j + 1]) - palm(Z[j])) * u;
         if (norm((palm(Z[i]) - palm(Z[i - 1])) * (1 / dt)) < 0.2) continue;
-        s.ahead += norm(palm(F[i]) + vel[i] * ahead - zp), ++s.n_ahead;
+        s.ahead += norm(palm(F[i]) + lead[i] - zp), ++s.n_ahead;
     }
 }
 
@@ -147,8 +149,9 @@ int main(int argc, char **argv) {
     std::string err;
     if (!generic.load(dir + "/hand_model.json", err)) return std::fprintf(stderr, "ft-questtune: %s\n", err.c_str()), 1;
 
-    Sums total[3];
-    const char *names[3] = {"unfiltered", "landmark", "quest"};
+    Sums total[4];
+    const char *names[4] = {"unfiltered", "landmark", "quest", "carried"};
+    const fhpredict::Params carry;
     int tracks = 0, frames = 0;
     double seconds = 0, sigma_sum = 0;
     for (const std::string &file : files) {
@@ -163,7 +166,8 @@ int main(int argc, char **argv) {
                 if (b - a >= 30) {
                     std::vector<double> t;
                     std::vector<Pts> raw, lm, qf;
-                    std::vector<V3> lm_vel, qf_vel;
+                    std::vector<V3> lm_lead, qf_lead, carried;
+                    V3 cv{};
                     QuestFilter filter(params);
                     Pts smooth{};
                     V3 dpalm{};
@@ -174,10 +178,15 @@ int main(int argc, char **argv) {
                         raw.push_back(quest::to_mediapipe(skel.skin(r.angles, r.wrist), skel.thumb_base(r.wrist)));
                         if (i == a) smooth = raw.back(), dpalm = {0, 0, 0};
                         else handsmooth::step(smooth.data(), dpalm, raw.back().data(), t.back() - t[t.size() - 2]);
-                        lm.push_back(smooth), lm_vel.push_back(dpalm);
+                        lm.push_back(smooth), lm_lead.push_back(dpalm * ahead);
                         const QuestFilter::Pose &f = filter.step(t.back(), {r.angles, r.wrist}, r.sigma);
                         qf.push_back(quest::to_mediapipe(skel.skin(f.angles, f.wrist), skel.thumb_base(f.wrist)));
-                        qf_vel.push_back(filter.velocity_at(palm(qf.back())));
+                        qf_lead.push_back(filter.velocity_at(palm(qf.back())) * ahead);
+                        if (i > a) {
+                            const double dt = t.back() - t[t.size() - 2];
+                            cv = cv + ((palm(qf.back()) - palm(qf[qf.size() - 2])) * (1 / dt) - cv) * fhpredict::Blend(dt);
+                        }
+                        carried.push_back(cv * fhpredict::Carry(norm(cv), ahead, carry));
                         for (float s : r.sigma) sigma_sum += s / 21;
                     }
                     const std::vector<Pts> Z = reference(raw, t, ref);
@@ -185,8 +194,9 @@ int main(int argc, char **argv) {
                     while (lo < hi && t[lo] - t.front() < 3 * ref) ++lo;
                     while (hi > lo && t.back() - t[hi - 1] < 3 * ref) --hi;
                     score(raw, {}, Z, t, lo, hi, ahead, total[0]);
-                    score(lm, lm_vel, Z, t, lo, hi, ahead, total[1]);
-                    score(qf, qf_vel, Z, t, lo, hi, ahead, total[2]);
+                    score(lm, lm_lead, Z, t, lo, hi, ahead, total[1]);
+                    score(qf, qf_lead, Z, t, lo, hi, ahead, total[2]);
+                    score(qf, carried, Z, t, lo, hi, ahead, total[3]);
                     ++tracks, frames += int(b - a), seconds += t.back() - t.front();
                 }
                 a = b;
@@ -195,6 +205,6 @@ int main(int argc, char **argv) {
     }
     std::printf("%d tracks, %d frames, %.1f s (%.1f frames/s), mean sigma %.4f\n", tracks, frames, seconds,
                 seconds > 0 ? frames / seconds : 0.0, frames ? sigma_sum / frames : 0.0);
-    for (int k = 0; k < 3; ++k) total[k].print(names[k]);
+    for (int k = 0; k < 4; ++k) total[k].print(names[k]);
     return 0;
 }

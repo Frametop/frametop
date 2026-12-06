@@ -67,6 +67,8 @@ A hand the model leads is smoothed in the model's own terms ([track/questfilter.
 
 Shake is the rms of a resting fingertip's second difference from frame to frame. The settings were picked from a grid of 2,600 on these recordings: lag and shake trade against each other almost in a line, and these halve the lag at a little less shake. Scaling each digit's cutoffs by the model's uncertainty for its landmarks (`QuestFilterParams::sigma_ref`) moved that line by 0.2 ms, so it's off. No recording yet runs at the live 60 sets a second.
 
+Its last row, `carried`, is the palm carried on as the drawn hands carry it (ft-handview, `screens/handcut.cpp`: the palm's velocity followed from the published points, then `fhpredict::Carry`): 5.4 mm off 30 ms ahead against the filter's own velocity's 4.8, and closer at 45 and 60 ms ([rendered-hands.md](../rendered-hands.md), Timing), so the filter's velocity isn't published.
+
 When ft-npud doesn't serve this conversion's backbone (not installed with `--quest`, another conversion's, or down), the whole model runs on the CPU instead, and ft-hands says so once in its log. Its status line counts the views whose backbone ran on the NPU and on the CPU.
 
 ## What it costs

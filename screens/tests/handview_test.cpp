@@ -1,7 +1,8 @@
 // Offline tests for ft-handview's CPU side: Room View's detector (roomview.h) against a fake
 // shared state, the rendered hand's mesh and square (handmesh.cpp), the hand model's posing
 // (handskin.cpp) for the bundled models and a person's own (handmodels.cpp), the robot hand's
-// (handrobot.cpp), and the drawn hand between and past the tracking's frames (handhold.h). No
+// (handrobot.cpp), the drawn hand between and past the tracking's frames (handhold.h), and when it
+// reaches the eyes (handtiming.h). No
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
@@ -11,6 +12,7 @@
 #include "../handhold.h"
 #include "../handrobot.h"
 #include "../handskin.h"
+#include "../handtiming.h"
 #include "../roomview.h"
 
 #include <sys/stat.h>
@@ -610,11 +612,27 @@ void TestHold() {
     NEAR(PalmX(d), PalmX(&b), 1e-6);
     CHECK(!s.blending(t + 40 * ms));
     t += 40 * ms;
-    // one misread frame 60 cm off: not drawn; the next one back on the track is
-    handcut::Hand wild = HeldHand(0.64), c = HeldHand(0.05);
+    // a frame taken while the hand moves on as it's predicted (the same frame, further each tick): the drawn
+    // hand moves with it from the start, only the jump to it shrinking
+    handcut::Hand m = HeldHand(0.06);
+    t += 33 * ms, ++frame;
+    d = s.Update(&m, frame, t, k);
+    const double jump = PalmX(d) - PalmX(&m);   // where it was drawn, against the new frame
+    NEAR(jump, PalmX(&b) - PalmX(&m), 1e-6);
+    for (int i = 1; i <= 3; ++i) {
+        const handcut::Hand ahead = HeldHand(0.06 + 0.005 * i);   // 5 mm a tick
+        const double u = 8.0 * i / k.blendMaxMs;   // the blend: the 73 ms since the last frame taken, at most 70
+        d = s.Update(&ahead, frame, t + 8 * i * ms, k);
+        NEAR(PalmX(d) - PalmX(&ahead), jump * (1 - u), 1e-5);
+    }
+    d = s.Update(&m, frame, t + 70 * ms, k);
+    NEAR(PalmX(d), PalmX(&m), 1e-6);
+    t += 70 * ms;
+    // one misread frame 80 cm off: not drawn; the next one back on the track is
+    handcut::Hand wild = HeldHand(0.86), c = HeldHand(0.07);
     t += 33 * ms, ++frame;
     d = s.Update(&wild, frame, t, k);
-    NEAR(PalmX(d), PalmX(&b), 1e-6);
+    NEAR(PalmX(d), PalmX(&m), 1e-6);
     CHECK(s.frozen() && s.jumps == 1);
     t += 33 * ms, ++frame;
     s.Update(&c, frame, t, k);
@@ -758,9 +776,38 @@ void TestOwnModels() {
     CHECK(handmodels::Folder() == "/home/me/.local/share/frametop/avatars");
 }
 
+// When a drawn hand is seen and when to wake to draw it (handtiming.h), and the stages' line.
+void TestTiming() {
+    const handtiming::Vsync v{0.002, 90, 0.010};   // 2 ms after a vsync, 11.1 ms frames, 10 ms to photons
+    const double period = 1 / 90.0;
+    // up 4 ms from now (and 3 ms to compose): the next vsync, 9.1 ms away
+    NEAR(handtiming::NextVsync(v, 0.004), period - 0.002, 1e-9);
+    NEAR(handtiming::Photons(v, 0.004), period - 0.002 + 0.010, 1e-9);
+    // up 7 ms from now misses it: the one after
+    NEAR(handtiming::NextVsync(v, 0.007), 2 * period - 0.002, 1e-9);
+    // the latest start that makes a vsync: up 3 ms before it
+    const double w = handtiming::Wake(v, 0.004, 0.002);
+    NEAR(w + 0.004 + handtiming::kComposeS, period - 0.002, 1e-9);
+    // not sooner than asked: the frame after
+    NEAR(handtiming::Wake(v, 0.004, w + 0.001), w + period, 1e-9);
+    // a draw that takes longer than a frame starts in time for a later vsync, never in the past
+    CHECK(handtiming::Wake(v, 0.030, 0.002) >= 0.002);
+
+    handtiming::Stages st;
+    const int64_t ms = 1'000'000;
+    st.Read(100 * ms, 112 * ms, 113 * ms);
+    st.Up(100 * ms, 114 * ms, 118 * ms, 130 * ms, false);
+    st.Up(100 * ms, 125 * ms, 129 * ms, 141 * ms, true);
+    const std::string line = st.Line();
+    CHECK(line.find("tracking 12.0/12.0, read 1.0/1.0, drawn 4.0/4.0, photons 12.0/12.0, glass to glass 41.0/41.0") == 0);
+    CHECK(line.find("1 late") != std::string::npos);
+    CHECK(st.Line().find("tracking -, read -") == 0);   // it started over
+}
+
 int main() {
     TestRoomView();
     TestHold();
+    TestTiming();
     TestRobot();
     TestMesh();
     TestModels();

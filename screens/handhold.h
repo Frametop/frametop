@@ -5,7 +5,11 @@
 // lost it's preferable the rendered hand display freeze instead of make impossible movements, spaz
 // out, or vanish until a few seconds have passed". Per side, so:
 // - Interpolation: a new frame blends in from the pose drawn now over about the time since the frame
-//   before (Params::blendMinMs to blendMaxMs), joint by joint, and is drawn in between.
+//   before (Params::blendMinMs to blendMaxMs), joint by joint, and is drawn in between. What blends out
+//   is the jump from the pose drawn to the new frame's, not the pose drawn: the new frame moves on as it
+//   is predicted (handcut::Hands moves it ahead to when it's shown) from the moment it's taken, with
+//   that jump shrinking on top. Blending from the pose drawn held the hand back about a frame's
+//   interval, more the faster it moved.
 // - Freezing: a hand that stops being tracked stays where it was last drawn for holdS, then goes.
 // - Impossible movements: a frame whose palm is further from the last one taken than the hand could have
 //   moved (jumpM, or jumpSpeed m/s over the time since), or turned over (flipDeg) in one frame, isn't
@@ -57,19 +61,20 @@ inline bool Plausible(const handcut::Hand &a, const handcut::Hand &b, double gap
     return c >= std::cos(k.flipDeg * M_PI / 180);
 }
 
-// a + (b - a) t, joint by joint (the side, the ids and the flags are b's)
-inline handcut::Hand Lerp(const handcut::Hand &a, const handcut::Hand &b, double t) {
-    handcut::Hand o = b;
-    const float u = float(std::clamp(t, 0.0, 1.0));
-    auto mix = [u](const float *x, const float *y, float *out, int n) {
-        for (int i = 0; i < n; ++i) out[i] = x[i] + (y[i] - x[i]) * u;
+// h + (from - to) k, joint by joint: H with K of the jump from TO back to FROM still on it (the side, the ids
+// and the flags are h's)
+inline handcut::Hand Offset(const handcut::Hand &h, const handcut::Hand &from, const handcut::Hand &to, double k) {
+    handcut::Hand o = h;
+    const float u = float(std::clamp(k, 0.0, 1.0));
+    auto add = [u](const float *x, const float *a, const float *b, float *out, int n) {
+        for (int i = 0; i < n; ++i) out[i] = x[i] + (a[i] - b[i]) * u;
     };
-    for (int j = 0; j < 21; ++j) mix(a.p[j], b.p[j], o.p[j], 3);
-    mix(a.radius, b.radius, o.radius, 21);
-    mix(a.bone, b.bone, o.bone, 20);
-    mix(a.elbow, b.elbow, o.elbow, 3);
-    mix(a.pinchPoint, b.pinchPoint, o.pinchPoint, 3);
-    mix(a.contact, b.contact, o.contact, 3);
+    for (int j = 0; j < 21; ++j) add(h.p[j], from.p[j], to.p[j], o.p[j], 3);
+    add(h.radius, from.radius, to.radius, o.radius, 21);
+    add(h.bone, from.bone, to.bone, o.bone, 20);
+    add(h.elbow, from.elbow, to.elbow, o.elbow, 3);
+    add(h.pinchPoint, from.pinchPoint, to.pinchPoint, o.pinchPoint, 3);
+    add(h.contact, from.contact, to.contact, o.contact, 3);
     return o;
 }
 
@@ -103,7 +108,7 @@ public:
             return &shown_;
         }
         const double t = blendMs_ > 0 ? (nowNs - blendNs_) / 1e6 / blendMs_ : 1;
-        shown_ = t >= 1 ? *hand : Lerp(from_, *hand, t);
+        shown_ = t >= 1 ? *hand : Offset(*hand, from_, to_, 1 - t);
         return &shown_;
     }
     // Drop the hand now (Room View, a controller in it, no head pose).
@@ -123,14 +128,15 @@ private:
         return pending_ >= k.confirmFrames || nowNs - pendingNs_ > int64_t(k.confirmMaxS * 1e9);
     }
     void Accept(const handcut::Hand &h, int64_t nowNs, bool snap, const Params &k) {
-        from_ = snap ? h : shown_;
+        from_ = snap ? h : shown_, to_ = h;
         blendMs_ = snap ? 0 : std::clamp((nowNs - acceptNs_) / 1e6, k.blendMinMs, k.blendMaxMs);
         blendNs_ = acceptNs_ = nowNs;
         last_ = h;
         if (snap) shown_ = h;
         have_ = true, pending_ = 0, lostNs_ = 0;
     }
-    handcut::Hand shown_{}, from_{}, last_{}, candidate_{};   // drawn, blended from, last taken, waiting
+    // drawn, drawn when the last frame was taken, that frame as it was then, last taken, waiting
+    handcut::Hand shown_{}, from_{}, to_{}, last_{}, candidate_{};
     bool have_ = false;
     uint64_t frame_ = ~uint64_t(0);
     int pending_ = 0;

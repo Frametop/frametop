@@ -37,4 +37,6 @@ Meta's backbone is a small ResNet: a 3x3 stem, a max pool, four stages of residu
 
 Before it serves, the daemon checks four crops alone against `quest_plan.reference`, then 4-, 3-, 2- and 1-crop requests bit-equal to the crops alone.
 
-Measured on the Frame (2026-12-06): four views in 10.1 ms on the DSP, about 12 ms from request to reply at 60 requests a second, and the daemon at 9.6% of one core (1.2% of the eight).
+Measured on the Frame (2026-12-06): four views in 10.1 ms on the DSP, about 12 ms from request to reply at 60 requests a second, and the daemon at 9.6% of one core (1.2% of the eight). With `NPUD_PHASES=1` in its environment the daemon logs where a request's time goes when a client leaves: of the 1.8 ms beyond the DSP, staging the crops took 0.26 ms, reading the features 0.09 ms, and framenpu's claim, HMX power and completion check about 0.8 ms; the rest is the paced wait.
+
+The daemon keeps all its memory in RAM (`MemorySwapMax=0` in `npu/ft-npud.service`, and `mlockall` in `quest_serve.py`). A page read back from swap in the middle of a job can miss the DSP's 40 ms completion window, and the DSP then needs a reboot. That happened once, with swap nearly full.

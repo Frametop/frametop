@@ -306,24 +306,44 @@ bool make_crop(const Camera &cam, const V3 *pts, int n, bool mirror, V3 up, doub
 
 namespace {
 
+// Where each crop pixel is in the camera image: exact (the fisheye model) on a grid every kGrid pixels, bilinear
+// between, the model on 25 x 25 points instead of 96 x 96. On the Frame's lenses that's within 0.07 of a crop pixel
+// of the exact point for a hand 25 cm away and 55 degrees off the camera's axis, closer for the rest
+// (questgeom_test). Exact everywhere when a grid point is behind the camera.
+constexpr int kGrid = 4, kNodes = kCrop / kGrid + 1;
+static_assert(kCrop % kGrid == 0, "the grid's last points are on the crop's far edges");
+
 // each crop pixel's bilinear sample of IMAGE, 0-255 (0 outside it), to PUT(index, value)
 template <class Put>
 void warp(const Camera &cam, const CropCamera &crop, const uint8_t *image, int width, int height, int stride, Put put) {
     const Mat4 cam_from_eye = head_from_camera(cam).inverse() * crop.world_to_eye.inverse();
+    auto ray = [&](double x, double y) { return cam_from_eye.rotate({(x - crop.c) / crop.f, (y - crop.c) / crop.f, 1.0}); };
+    V2 node[kNodes][kNodes];
+    bool grid = true;
+    for (int j = 0; j < kNodes && grid; ++j)
+        for (int i = 0; i < kNodes && grid; ++i) {
+            const V3 p = ray(i * kGrid, j * kGrid);
+            grid = p[2] > 0;
+            if (grid) node[j][i] = cam.project_cam(p);
+        }
+    auto sample = [&](V2 uv) {
+        if (!(uv[0] >= 0 && uv[1] >= 0 && uv[0] < width - 1 && uv[1] < height - 1)) return 0.0f;
+        const int x0 = int(uv[0]), y0 = int(uv[1]);
+        const float fx = float(uv[0] - x0), fy = float(uv[1] - y0);
+        const uint8_t *r0 = image + size_t(y0) * stride + x0, *r1 = r0 + stride;
+        return (r0[0] * (1 - fx) + r0[1] * fx) * (1 - fy) + (r1[0] * (1 - fx) + r1[1] * fx) * fy;
+    };
     for (int y = 0; y < kCrop; ++y)
         for (int x = 0; x < kCrop; ++x) {
-            const V3 p = cam_from_eye.rotate({(x - crop.c) / crop.f, (y - crop.c) / crop.f, 1.0});
-            float value = 0;
-            if (p[2] > 0) {
-                const V2 uv = cam.project_cam(p);
-                if (uv[0] >= 0 && uv[1] >= 0 && uv[0] < width - 1 && uv[1] < height - 1) {
-                    const int x0 = int(uv[0]), y0 = int(uv[1]);
-                    const float fx = float(uv[0] - x0), fy = float(uv[1] - y0);
-                    const uint8_t *r0 = image + size_t(y0) * stride + x0, *r1 = r0 + stride;
-                    value = (r0[0] * (1 - fx) + r0[1] * fx) * (1 - fy) + (r1[0] * (1 - fx) + r1[1] * fx) * fy;
-                }
+            if (grid) {
+                const int i = x / kGrid, j = y / kGrid;
+                const double a = double(x % kGrid) / kGrid, b = double(y % kGrid) / kGrid;
+                put(y * kCrop + x, sample((node[j][i] * (1 - a) + node[j][i + 1] * a) * (1 - b) +
+                                          (node[j + 1][i] * (1 - a) + node[j + 1][i + 1] * a) * b));
+                continue;
             }
-            put(y * kCrop + x, value);
+            const V3 p = ray(x, y);
+            put(y * kCrop + x, p[2] > 0 ? sample(cam.project_cam(p)) : 0.0f);
         }
 }
 

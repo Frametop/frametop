@@ -77,11 +77,15 @@ build/pinch-test: tests/pinch_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/pinch_test.cpp $(TRACK) $(LDLIBS)
 
+build/questgeom-test: tests/questgeom_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/questgeom_test.cpp $(TRACK) $(LDLIBS)
+
 build/flagbuf-test: tests/flagbuf_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/flagbuf_test.cpp $(TRACK) $(LDLIBS)
 
-check: build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/flagbuf-test build/calibfile-test build/npuheads-test \
+check: build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/questgeom-test build/flagbuf-test build/calibfile-test build/npuheads-test \
        build/npudetector-test build/npuclient-test build/npuserver-test build/npurequests-test build/trackerdet-test \
        build/cpus-test build/park-test
 	build/cpus-test
@@ -98,6 +102,7 @@ check: build/sides-test build/skeleton-test build/trust-test build/predict-test 
 	build/predict-test
 	build/profile-test
 	build/pinch-test
+	build/questgeom-test
 	build/flagbuf-test
 	build/calibfile-test
 
@@ -161,6 +166,6 @@ build/ncnn/install/lib/libncnn.a:
 	cmake --build build/ncnn/build --target install > build/ncnn/build.log
 
 clean:
-	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
+	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/questgeom-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
 
 .PHONY: all tools check clean

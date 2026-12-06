@@ -267,11 +267,12 @@ def items(root, env=os.environ):
         out.append(Skip("power/ft-powerd.cpp (compiles): SKIPPED: no power/build/include/openvr.h "
                         "(power/build.sh fetches it)"))
     if has("hands/build/ncnn/install/lib/libncnn.a"):
-        make = ("make", "-s", "-C", "hands", "build/sides-test", "build/pinch-test", "build/flagbuf-test")
+        make = ("make", "-s", "-C", "hands", "build/sides-test", "build/pinch-test", "build/flagbuf-test",
+                "build/questgeom-test")
         out += [Check(f"hands/tests/{n}_test.cpp", (f"hands/build/{n}-test",), prep=make, watch=("hands",))
-                for n in ("sides", "pinch", "flagbuf")]
+                for n in ("sides", "pinch", "flagbuf", "questgeom")]
     else:
-        out.append(Skip("hands/tests/{sides,pinch,flagbuf}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
+        out.append(Skip("hands/tests/{sides,pinch,flagbuf,questgeom}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
                         "(hands/build.sh)"))
     # ft-gaze's eye-server.mmap layout detection: the pinned OpenVR header gaze/build.sh fetches (no download
     # in a test), and an OpenVR API library to link (OPENVR_LIB in the image)

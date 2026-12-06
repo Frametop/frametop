@@ -83,7 +83,7 @@ COMPONENTS = {
                 ('ft-screens', 'ft-handtest', 'ft-handview', 'ft-spotpanel', 'ft-avatars')),
     'layout/countdown': ((OPENVR, STB), ('ft-reset-timer',)),
     'pointer/helper': ((HANDS_API, 'pointer/common', OPENVR), ('ft-pointer',)),
-    'pointer/driver': (('pointer/common', OPENVR), ('driver_ft_pointer.so',)),
+    'pointer/driver': ((HANDS_API, 'pointer/common', OPENVR), ('driver_ft_pointer.so',)),
     'gaze': (('pointer/common', OPENVR, STB), ('ft-gaze', 'ft-gazepanel')),
     'gaze/tracker': ((), ('ft-eyegrab',)),
     # Full Keyboard's newest release (keyboard/fetch.py), unpacked as it comes: a fetch is its build

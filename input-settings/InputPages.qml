@@ -2146,6 +2146,16 @@ Item {
                     Layout.fillWidth: true
                     Layout.maximumWidth: Kirigami.Units.gridUnit * 30
                 }
+
+                // The hands as Frame controllers in VR games, and which chord presses which button:
+                // HandButtons.qml (hand_buttons.py).
+                HandButtons {
+                    view: root.backend.handButtons
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                }
             }
 
             footer: Ft.HelpFooter {

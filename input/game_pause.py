@@ -10,7 +10,9 @@ Paused:
     copying, the models stay loaded), and it unparks while the dashboard is open, so the hands work
     there during the game. Without hand interaction the park still holds ft-cutouts' tracker,
     which pausing doesn't stop. With HANDS_MODE=always it keeps running, unparked: the hands show
-    in the game (hands/handsmode.py).
+    in the game (hands/handsmode.py). With hand controllers on (HANDS_CONTROLLERS, on unless 0) it
+    keeps running unparked too, and CONTROLLERS_PATH tells the ft_pointer driver to put the hands
+    in the game as Frame controllers (pointer/driver/hands/README.md).
   - The desktop, by "pause_desktop": "hide" (the default) hides every screen and floating window
     and slows the desktop down ("pause on" to ft-screens: KWin gets one frame callback a second
     instead of 90, so it and the apps on it hardly draw), and remote desktop stops if it runs
@@ -78,6 +80,9 @@ UNITS = ("frametop-gaze.service", "frametop-hands.service", "frametop-camd.servi
 # also holds ft-cutouts' tracker, whose transient units aren't in UNITS.
 HAND_UNITS = ("frametop-hands.service", "frametop-camd.service")
 PARK_PATH = f"/run/user/{os.getuid()}/frametop-hands/park"
+# There while Frametop is paused with hand controllers on: the ft_pointer driver's hand controllers
+# are in SteamVR only then (pointer/driver/hands/handcontrollers.h).
+CONTROLLERS_PATH = f"/run/user/{os.getuid()}/frametop-hands/controllers"
 # What still works while paused, besides commands ("command:CMD"): the toggle itself, Steam's menu,
 # and dictation (Frametop Voice types into games too).
 PAUSED_ACTIONS = ("pause_toggle", "steam_menu", "dictate", "dictate_hold", "release_keys")
@@ -745,6 +750,8 @@ class GamePause:
         self.settings = settings_of({}, buttons)
         self.hands = False  # hand interaction is on (set_hands)
         self.hands_always = False  # HANDS_MODE=always: hand tracking runs through games (set_hands)
+        self.hand_controllers = False  # HANDS_CONTROLLERS: the hands are controllers in games (set_hands)
+        self.controllers = None  # the hand controllers' file, as last applied (None: not yet)
         self.dashboard = False  # the SteamVR dashboard is open (the helper's "vrdash")
         self.parked = None  # hand tracking parked, as last applied (None: not yet)
         self.screens_pid = None  # the ft-screens that last said where typing goes (screens_seen)
@@ -852,16 +859,19 @@ class GamePause:
         """Gamepad mode (vrpad.py): read the controllers as a pad, and say it to the relay."""
         self.watch.set_pad(on)
 
-    def set_hands(self, on, always=False, with_desktop=False):
+    def set_hands(self, on, always=False, with_desktop=False, controllers=False):
         """Hand interaction (POINTER_HANDS=1): feed the helper who holds a controller, and park hand
         tracking for games instead of stopping it. always (HANDS_MODE=always): neither.
-        with_desktop (HANDS_MODE=frametop): a resume starts hand tracking only with the desktop."""
-        self.hands, self.hands_always = on, always
+        with_desktop (HANDS_MODE=frametop): a resume starts hand tracking only with the desktop.
+        controllers (HANDS_CONTROLLERS): in a pause, hand tracking runs unparked and the hands are
+        Frame controllers in the game."""
+        self.hands, self.hands_always, self.hand_controllers = on, always, controllers
         kept = self.worker.keep
-        self.worker.keep = HAND_UNITS if on or always else ()
+        self.worker.keep = HAND_UNITS if on or always or controllers else ()
         self.worker.hands_with_desktop = with_desktop
         self.watch.set_touch_feed(on)
         self.update_park()
+        self.update_controllers()
         if self.paused and kept and not self.worker.keep:
             # Switched off mid-pause: what the pause kept for parking stops now, as the pause
             # would have stopped it.
@@ -878,7 +888,7 @@ class GamePause:
         the hand units from the game; without it the pause stops them, and the park holds
         ft-cutouts' tracker, which the pause doesn't stop and whose cutouts show through the
         screens a pause hides."""
-        want = self.paused and not self.hands_always and not self.dashboard
+        want = self.paused and not self.hands_always and not self.hand_controllers and not self.dashboard
         if want == self.parked:
             return
         try:
@@ -898,6 +908,26 @@ class GamePause:
                      f"{' (the dashboard is open)' if not want and self.paused else ''}")
         self.parked = want
 
+    def update_controllers(self):
+        """The hands are Frame controllers in SteamVR while Frametop is paused with hand controllers
+        on: CONTROLLERS_PATH says so to the ft_pointer driver, which reads it twice a second."""
+        want = self.paused and self.hand_controllers
+        if want == self.controllers:
+            return
+        try:
+            if want:
+                os.makedirs(os.path.dirname(CONTROLLERS_PATH), mode=0o700, exist_ok=True)
+                with open(CONTROLLERS_PATH, "w") as f:
+                    f.write("hand controllers on: Frametop is paused (the input relay)\n")
+            elif os.path.exists(CONTROLLERS_PATH):
+                os.remove(CONTROLLERS_PATH)
+        except OSError as e:
+            self.log(f"hand controllers: can't turn them {'on' if want else 'off'}: {e}")
+            return
+        if self.controllers is not None or want:
+            self.log(f"hand controllers {'on' if want else 'off'}")
+        self.controllers = want
+
     def pause(self, reason, now):
         if self.paused:
             return
@@ -909,6 +939,7 @@ class GamePause:
         self.tell_screens(True)
         self.tell_helper()
         self.update_park()  # at once, even when the desktop is closing: that takes a while
+        self.update_controllers()
         self.on_change(True)
         self.worker.submit(self.worker.pause, self.settings["desktop"])
         self.save()
@@ -922,6 +953,7 @@ class GamePause:
         self.tell_screens(False)
         self.tell_helper()
         self.update_park()
+        self.update_controllers()
         self.on_change(False)
         self.worker.submit(self.worker.resume)
         self.save()

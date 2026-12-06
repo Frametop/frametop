@@ -16,6 +16,11 @@
 //     row, tracked normally (a knock on the desk is one or two samples);
 //   - a tracked hand within nearGrip (12 cm) of it, moving with it over togetherFor (200 ms): held
 //     by the ring, no skin on a sensor.
+//   - a hand-tracking driver's hand (Controller::handTracker: UmeFrame's fht_hand) that is tracked:
+//     it has no touch sensors and is tracked only while its hand is seen, so tracked means in use,
+//     as if it were moving. The side goes back to the hand stillHold (3 s) after it stops being
+//     tracked. The pointer helper leaves these devices out while another producer publishes the
+//     hands file (run_dir/held): they are bare hands then (hands/include/fh_hands.md, "Producers").
 // Goes back to hand only when all of these hold: no touch for touchHold (1.5 s), no press for
 // pressHold (3 s), not moving for stillHold (3 s), and no tracked hand within nearGrip of it.
 // Or at once when that side has no controller (disconnected, gone from the web socket), it's
@@ -73,6 +78,8 @@ struct Controller {
     V3 pos;                  // where a hand holds it (room)
     V3 vel;                  // m/s
     double spin = 0;         // rad/s
+    bool handTracker = false;  // a hand-tracking driver's hand (UmeFrame's fht_hand): no touch sensors,
+                               // and tracked only while the hand is seen, so tracked means in use
 };
 
 // A tracked bare hand, this frame (room frame).
@@ -134,7 +141,7 @@ public:
         for (int k = 0; k < 2; ++k) {
             S &s = side_[k];
             const Owner before = s.owner;
-            bool any = false, allCharging = true, lostAway = false, near = false, together = false;
+            bool any = false, allCharging = true, lostAway = false, near = false, together = false, trackedHand = false;
             std::string why;
             for (const Controller &c : ctls) {
                 if (c.side != k || !c.connected) continue;
@@ -142,6 +149,10 @@ public:
                 allCharging = allCharging && c.charging;
                 D &d = dev_[c.id];
                 d.seen = t;
+                if (c.handTracker && c.tracked) {
+                    if (s.owner != Owner::Controller && why.empty()) why = "tracked hand (hand-tracking driver)";
+                    trackedHand = true;
+                }
                 // moving, in a row, tracked normally
                 const bool fast = c.tracked && (Len(c.vel) > p_.moveSpeed || c.spin > p_.moveSpin);
                 if (!fast) {
@@ -194,6 +205,7 @@ public:
             }
             if (near) s.lastNear = t;
             if (together) s.lastMove = t;
+            if (trackedHand) s.lastMove = t;  // in use, as if moving: a dropout keeps the side for stillHold
             const bool noController = !any || s.gone;
 
             // to controller at once

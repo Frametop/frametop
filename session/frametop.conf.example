@@ -214,6 +214,9 @@ POINTER_RAY_HAND_WEIGHT=0  # hand ray: 0..1, how far the ray turns toward where 
 POINTER_RAY_HAND_PITCH=-30 # hand ray: with a weight, degrees the hand's own direction tilts from the wrist-to-knuckles line (negative: toward the palm) ...
 POINTER_RAY_HAND_YAW=8     # ... and turns out, away from the thumb
 POINTER_RAY_ANCHOR=0       # hand ray: 1 = during a pinch, the knuckle point the ray aims through is pinned to the palm (measured no steadier, so 0)
+POINTER_RAY_HEAD_PIVOT=1   # hand ray: 1 = the shoulders the ray starts from hang from a neck that turns with the whole head, so nodding or tilting doesn't lift the ray | 0 = the old model: the neck rides the headset and turns only with its heading (looking down aimed the ray high)
+POINTER_RAY_NECK_SMOOTH=0  # hand ray: 0..1 s, the neck's position low-passed this long, so a quick head bob moves the ray less (0 = off; it lags walking)
+POINTER_RAY_AIM_BELOW_VIEW=35  # hand ray: looking down, the ray may aim this many degrees under where you look (to a keyboard low in front of you), never under -80; looking level it still hides past -45 | 0 = always -45
 POINTER_GAZE_PINCH=1       # hands in gaze mode: 1 = a pinch clicks where you look (middle pinch: right click; a pinch by each hand holds left and right together) | 0 = no clicks at the gaze (direct touch, and a ray with POINTER_GAZE_HAND_RAY=1, still work)
 POINTER_GAZE_TWO_HAND=1    # hands in gaze mode, as Meta+J then Meta+K: while one hand's pinch is held back (aiming, nudged), the other hand's pinch presses the left button where the dot is; the drag lasts while either pinch is held, the hand still pinching drags | 0 = off
 POINTER_GAZE_RIGHT_DRAG=0  # hands in gaze mode: an index pinch within this many seconds of the other hand's index tap holds the right button where you look (the tap itself clicks) | 0 = off

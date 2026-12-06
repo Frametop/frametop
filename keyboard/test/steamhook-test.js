@@ -251,6 +251,13 @@ check("SteamOS's keyboard button for a Frame window: Steam's keyboard put away, 
     assert.deepStrictEqual(poll(true), NONE);
     fire(true, 13, text, 0, false, "valve.steam.desktopgame.620");
     assert.deepStrictEqual(poll(true), {kept: 1, ask: false, done: false, button: true});
+    root.SteamClient.OpenVR.Keyboard.Hide = () => { throw Error("gone"); };   // not put away: Steam's serves it
+    fire(true, 13, text, 0, false, "gamescope.gamescope-0");
+    assert.deepStrictEqual(poll(true), NONE);
+    root.SteamClient.OpenVR.Keyboard.Hide = () => { hides.push(1); };
+    clock += 1501;                                                         // the lease lapsed: Steam's again
+    fire(true, 13, text, 0, false, "gamescope.gamescope-0");
+    assert.strictEqual(hides.length, 2);                                   // the two presses before only
     api().dispose();
     assert.strictEqual(statusFns.length, 0);
     delete root.SteamClient;

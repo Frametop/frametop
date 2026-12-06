@@ -53,14 +53,15 @@ class SteamHookTest(unittest.TestCase):
 
     def test_installs_and_polls_with_whether_frametops_keyboard_is_in_service(self):
         session = FakeSession([{"kept": 0, "ask": False, "done": False}, {"kept": 2, "ask": True, "done": False},
-                               {"kept": 0, "ask": False, "done": True}])
+                               {"kept": 0, "ask": False, "done": True},
+                               {"kept": 1, "ask": False, "done": False, "button": True}])
         hook = steamhook.SteamHook(lambda: session, source="(function install(root, leaseMs) {})")
         hook.shut = True
         hook.start()
         try:
-            got = self.results(hook, 4)
+            got = self.results(hook, 6)
             # a poll with nothing kept, asked or done says nothing
-            self.assertEqual(got, [("steam", True), ("kept", 2), ("ask",), ("done",)])
+            self.assertEqual(got, [("steam", True), ("kept", 2), ("ask",), ("done",), ("kept", 1), ("button",)])
             self.assertEqual(session.seen[0], "((function install(root, leaseMs) {}))(globalThis, 1500)")
             self.assertIn("poll(true)", session.seen[1])
             hook.shut = False

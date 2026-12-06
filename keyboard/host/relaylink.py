@@ -56,6 +56,11 @@ class RelayLink:
         as for a text field on the desktop."""
         self.send(f"kbsteam {int(bool(wants))}")
 
+    def steam_button(self):
+        """SteamOS's keyboard button was pressed: the relay opens Full Keyboard, as for
+        keyboard_toggle, with a keyboard connected too."""
+        self.send("kbsteam button")
+
     def text(self, now, text):
         return self.fresh(now) and self.send(f"kbtext {text}")
 

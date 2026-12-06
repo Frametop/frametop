@@ -12,10 +12,12 @@ Steam's PIN lock holds (it then opens for nothing).
 
 It's Steam's keyboard too (user, 2026-11-28: "make it the keyboard across the board"). While the
 relay says so (the third word: every Keyboard setting but "never"), Steam's own stays shut
-(steam.shut, steamhook), and what Steam asks its keyboard for (a text field of its own, a game,
-its keyboard button) goes to the relay as "kbsteam 1", which opens this one as it would for a
-text field on the desktop; Steam putting its own away goes as "kbsteam 0". Not while Steam's PIN
-lock holds, whose screen needs Steam's keyboard.
+(steam.shut, steamhook), and what Steam asks its keyboard for (a text field of its own, a game)
+goes to the relay as "kbsteam 1", which opens this one as it would for a text field on the
+desktop; Steam putting its own away goes as "kbsteam 0". SteamOS's keyboard button (the
+dashboard's) goes as "kbsteam button", which opens it with a keyboard connected too, or, while it
+shows, closes it here (issue 124). Not while Steam's PIN lock holds, whose screen needs Steam's
+keyboard.
 
 Collaborators come in (DIP): keyboard (hosted.Hosted's send), relay (relaylink.RelayLink),
 steam (steamhook.SteamHook's shut), allowed (ft_pinlock.allowed), clock.
@@ -136,8 +138,10 @@ class Host:
             return
         if what == "button" and self.visible:
             self.hide()
+        elif what == "button":
+            self.relay.steam_button()
         else:
-            self.relay.steam(what != "done")
+            self.relay.steam(what == "ask")
 
     # ---- from the relay
     def on_relay(self, now, words):

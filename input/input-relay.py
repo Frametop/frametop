@@ -224,7 +224,9 @@ sends on as "kb show ... | hide". What Steam asks its own keyboard for (a text f
 Steam's, a game, its keyboard button) comes from ft-kbhost as "kbsteam 1", and opens Full
 Keyboard as a text field on the desktop would (the same "vr_keyboard" rule): ft-screens opens it
 ("vrkeyboard show steam"), or it opens in place ("kb show") while ft-screens isn't there. "kbsteam
-0" says Steam put its own away, as a text field losing focus. A fingertip on its panel comes from ft-screens as "kbpoke SIDE VERB [x y z]" and goes
+0" says Steam put its own away, as a text field losing focus. "kbsteam button" is SteamOS's keyboard
+button (the dashboard's), which opens Full Keyboard whatever keyboards are connected, as
+keyboard_toggle does. A fingertip on its panel comes from ft-screens as "kbpoke SIDE VERB [x y z]" and goes
 to it as "kb poke SIDE VERB [x y z]", so its keys take hands as our screens do, with no laser.
 Its typing for the desktop comes as "kbkey CODE 0|1" and "kbtext TEXT", only from
 the address that said hello: they go in order with dictation's typing, keys as they are (a held
@@ -2788,6 +2790,19 @@ class Relay:
                 return
             if words[1] == "0" or ft_pinlock.allowed():
                 self.text_field(words[1] == "1", "Steam asked for a keyboard", steam=True)
+            return
+        if cmd == "kbsteam" and words[1:] == ["button"]:
+            # From Full Keyboard (ft-kbhost), only the one that said hello: SteamOS's keyboard
+            # button was pressed (issue 124). A press asks for a keyboard on purpose, so it opens
+            # Full Keyboard as keyboard_toggle does, with a keyboard connected too (the Keyboard
+            # setting only says no with "never", which leaves Steam's keyboard Steam's anyway).
+            # ft-screens says where, or it opens in place. Nothing opens over Steam's PIN screen.
+            if uid != os.getuid() or addr is None or addr != self.kb.addr:
+                return
+            if ft_pinlock.allowed() and self.vr_keyboard_mode() != "never":
+                if not self.vr_keyboard("show steam"):
+                    self.kb_tell(time.monotonic(), "kb show")
+                log("SteamOS's keyboard button: opening Frametop's keyboard")
             return
         if cmd in ("kbkey", "kbtext"):
             # Full Keyboard's typing, while it was told it goes to the desktop: "kbkey CODE

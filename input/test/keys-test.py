@@ -1650,6 +1650,18 @@ def tests():
           ([m for m in typed() if m.startswith("vrkeyboard")], steam_said()),
           ([], ["Steam asked for a keyboard: not opening Frametop's keyboard: a keyboard is connected (test keyboard), "
                 "and the Keyboard setting opens it only without one"]))
+    from_kb("kbsteam button")
+    check("SteamOS's keyboard button, a keyboard connected (default setting): it opens all the same (issue 124)",
+          [m for m in typed() if m.startswith("vrkeyboard")], ["vrkeyboard show steam"])
+    from_kb("kbsteam button", other := socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM))
+    check("...not from an address that isn't Full Keyboard's", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    other.close()
+    was_allowed, relay.ft_pinlock.allowed = relay.ft_pinlock.allowed, lambda: False
+    from_kb("kbsteam button")
+    check("...nor over Steam's PIN screen", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    relay.ft_pinlock.allowed = was_allowed
+    from_kb("kbhello 0")   # Full Keyboard's word lasts 3 s: say it again for what follows
+    heard()
     vr_keyboard["mode"] = "always"
     use({})
     from_kb("kbsteam 1")
@@ -1672,7 +1684,8 @@ def tests():
     from_kb("kbhello 0")
     check("the rule never: Steam's keyboard is Steam's", heard()[-1:], ["kb 0 1 0"])
     from_kb("kbsteam 1")
-    check("...and an ask opens nothing", [m for m in typed() if m.startswith("vrkeyboard")], [])
+    from_kb("kbsteam button")
+    check("...and an ask or the button opens nothing", [m for m in typed() if m.startswith("vrkeyboard")], [])
     vr_keyboard["mode"] = None
     use({})
     to_relay("keyboard desktop 1")   # ft-screens' word lasts 3 s: say it again for what follows

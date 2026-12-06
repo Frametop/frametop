@@ -162,8 +162,8 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def style(self):
-        style = self._setting("HANDS_VIEW_STYLE", "ghost")
-        return style if any(style == s for s, _ in hand_models.STYLES) else "ghost"
+        style = self._setting("HANDS_VIEW_STYLE", "quest")
+        return style if any(style == s for s, _ in hand_models.STYLES) else "quest"
 
     @Property("QVariantList", constant=True)
     def styles(self):

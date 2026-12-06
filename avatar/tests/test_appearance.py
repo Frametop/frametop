@@ -207,7 +207,7 @@ class Page(unittest.TestCase):
 
     def test_a_setting_that_names_no_model_shows_the_generic_hand(self):
         self.conf.write_text("HANDS_VIEW_MODEL=gone\nHANDS_VIEW_STYLE=odd\n")
-        self.assertEqual((self.b.model, self.b.style, self.b.inRoom), ("asset", "ghost", True))
+        self.assertEqual((self.b.model, self.b.style, self.b.inRoom), ("asset", "quest", True))
 
     def test_import(self):
         self.b.refresh()

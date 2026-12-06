@@ -71,8 +71,19 @@ struct Rig : RigNodes {
         return chain;
     }
 
+    // The number a node's name ends in (Meta's "b_l_thumb0" is 0), -1 for none.
+    int Number(int node) const {
+        const std::vector<std::string> &w = words[size_t(node)];
+        for (auto it = w.rbegin(); it != w.rend(); ++it)
+            if (std::isdigit(static_cast<unsigned char>((*it)[0]))) return it->size() > 3 ? -1 : std::stoi(*it);
+        return -1;
+    }
+
     // A finger's joints from its chain, by how many nodes it has (handbones.h).
-    bool FromChain(int hand, int finger, const std::vector<int> &chain, HandBones &out, std::string &why) const {
+    bool FromChain(int hand, int finger, std::vector<int> chain, HandBones &out, std::string &why) const {
+        // a thumb numbered from 0 then 1 (Meta's hands: thumb0 is a wrist bone, thumb1 the
+        // metacarpal) starts with a carpal, not one of WebXR's joints: it gives its weight to the wrist
+        if (finger == 0 && chain.size() >= 4 && Number(chain[0]) == 0 && Number(chain[1]) == 1) chain.erase(chain.begin());
         const size_t n = chain.size();
         int *joint = out.joint + (finger == 0 ? 1 : 5 * finger);   // the thumb's four, a finger's five
         if (finger == 0) {

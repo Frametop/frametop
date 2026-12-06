@@ -10,6 +10,7 @@ temp ones, and nothing is sent to the real ft-handview or the real mirror, or st
   python3 avatar/tests/test_appearance.py
 """
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -194,6 +195,15 @@ class Page(unittest.TestCase):
         self.assertEqual(self.sent[1:], ["style solid", "inroom 0"])
         self.assertEqual((self.b.style, self.b.inRoom), ("solid", False))
         self.assertIn("HANDS_VIEW_ROOMVIEW=0", self.conf.read_text())
+        self.b.setStyle("quest")
+        self.assertEqual((self.sent[-1], self.b.style), ("style quest", "quest"))
+        self.assertIn("HANDS_VIEW_STYLE=quest", self.conf.read_text())
+
+    def test_the_looks_are_ft_handviews(self):
+        """The page offers the looks ft-handview has (screens/handstyle.h's kStyles), in its order."""
+        header = (Path(__file__).resolve().parents[2] / "screens/handstyle.h").read_text()
+        table = header[header.index("kStyles[] = {"):header.index("};", header.index("kStyles[] = {"))]
+        self.assertEqual([s for s, _ in hand_models.STYLES], re.findall(r'^    \{"(\w+)"', table, re.M))
 
     def test_a_setting_that_names_no_model_shows_the_generic_hand(self):
         self.conf.write_text("HANDS_VIEW_MODEL=gone\nHANDS_VIEW_STYLE=odd\n")

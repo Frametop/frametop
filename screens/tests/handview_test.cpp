@@ -2,7 +2,7 @@
 // shared state, the rendered hand's mesh and square (handmesh.cpp), the hand model's posing
 // (handskin.cpp) for the bundled models and a person's own (handmodels.cpp), the robot hand's
 // (handrobot.cpp), the drawn hand between and past the tracking's frames (handhold.h), and when it
-// reaches the eyes (handtiming.h). No
+// reaches the eyes (handtiming.h), and the looks' fingertip glow (handstyle.h). No
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
@@ -12,6 +12,7 @@
 #include "../handhold.h"
 #include "../handrobot.h"
 #include "../handskin.h"
+#include "../handstyle.h"
 #include "../handtiming.h"
 #include "../roomview.h"
 
@@ -865,7 +866,44 @@ void TestTiming() {
     CHECK(st.Line().find("tracking -, read -") == 0);   // it started over
 }
 
+// The looks: every fingertip glows in ghost and solid; in quest only the thumb and index finger,
+// and only as they close into a pinch with the index finger out, not in a fist.
+void TestStyles() {
+    CHECK(handstyle::Names() == "ghost|solid|quest");
+    CHECK(handstyle::Find("quest") && !handstyle::Find("Quest") && !handstyle::Find(""));
+    const double at[3] = {0.1, -0.2, -0.4}, palm[3] = {-0.3, 0.2, 1}, up[3] = {0.2, 1, -0.2};
+    const handstyle::Style &ghost = *handstyle::Find("ghost"), &quest = *handstyle::Find("quest");
+    float glow[3] = {};   // quest's thumb glow in the open hand, the fist and the pinch
+    const char *poses[3] = {"open", "fist", "pinch"};
+    for (int k = 0; k < 3; ++k)
+        for (int right = 0; right < 2; ++right) {
+            handcut::Hand h;
+            CHECK(handskin::DemoPose(poses[k], right, at, palm, up, 0, h));
+            const handstyle::Tips g = handstyle::TipsFor(ghost, h.p), q = handstyle::TipsFor(quest, h.p);
+            for (int f = 0; f < 5; ++f) {
+                CHECK(g.weight[f] == 1.0f);
+                if (f > 1) CHECK(q.weight[f] == 0.0f);
+                for (int i = 0; i < 3; ++i) CHECK(q.at[3 * f + i] == h.p[4 + 4 * f][i]);
+            }
+            CHECK(q.weight[0] == q.weight[1] && g.reach == 0.016f);
+            glow[k] = q.weight[0];
+        }
+    NEAR(glow[0], 0, 1e-6);
+    NEAR(glow[1], 0, 1e-6);
+    CHECK(glow[2] > 0.9f);
+    // a pinch closing: none apart, all of it shut; a hand that isn't numbers doesn't glow
+    handcut::Hand h;
+    CHECK(handskin::DemoPose("pinch", true, at, palm, up, 0, h));
+    float apart[21][3];
+    std::memcpy(apart, h.p, sizeof apart);
+    for (int i = 0; i < 3; ++i) apart[4][i] = apart[8][i] + (i == 0 ? handstyle::kPinchOpen : 0);
+    NEAR(handstyle::TipsFor(quest, apart).weight[0], 0, 1e-6);
+    apart[4][0] = NAN;
+    NEAR(handstyle::TipsFor(quest, apart).weight[0], 0, 1e-6);
+}
+
 int main() {
+    TestStyles();
     TestRoomView();
     TestHold();
     TestHoldMoving();

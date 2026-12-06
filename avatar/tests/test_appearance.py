@@ -41,7 +41,7 @@ FAKE = textwrap.dedent('''\
     args = sys.argv[1:]
     folder = os.environ.get("FT_AVATARS_DIR", "")
     if "--models" in args:
-        print("asset\\tbundled\\nbabylon\\tbundled\\ngodot\\tbundled")
+        print("asset\\tbundled\\nbabylon\\tbundled\\ngodot\\tbundled\\nultraleap\\tbundled")
         for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
             if f.endswith(".ftmodel"):
                 print(f[:-8] + "\\town")
@@ -166,16 +166,16 @@ class Page(unittest.TestCase):
         return [m["name"] for m in self.b.models]
 
     def test_models_and_their_pictures(self):
-        self.assertEqual(self.b.model, "godot")
+        self.assertEqual(self.b.model, "ultraleap")
         self.assertIn("robot", self.names())   # before ft-handview has answered: the ones every build has
         self.b.refresh()
         self.settle()
-        self.assertEqual(self.names(), ["asset", "babylon", "godot", "robot", "capsules"])
+        self.assertEqual(self.names(), ["asset", "babylon", "godot", "ultraleap", "robot", "capsules"])
         for m in self.b.models:
             self.assertTrue(m["thumb"].startswith("file://"), m)
-            self.assertEqual(m["current"], m["name"] == "godot")
+            self.assertEqual(m["current"], m["name"] == "ultraleap")
         drawn = len([c for c in self.ran if "--thumb" in c])
-        self.assertEqual(drawn, 5)
+        self.assertEqual(drawn, 6)
         self.b.refresh()   # pictures are kept: none drawn again
         self.settle()
         self.assertEqual(len([c for c in self.ran if "--thumb" in c]), drawn)
@@ -207,7 +207,7 @@ class Page(unittest.TestCase):
 
     def test_a_setting_that_names_no_model_shows_the_default_hand(self):
         self.conf.write_text("HANDS_VIEW_MODEL=gone\nHANDS_VIEW_STYLE=odd\n")
-        self.assertEqual((self.b.model, self.b.style, self.b.inRoom), ("godot", "quest", True))
+        self.assertEqual((self.b.model, self.b.style, self.b.inRoom), ("ultraleap", "quest", True))
 
     def test_import(self):
         self.b.refresh()
@@ -220,7 +220,7 @@ class Page(unittest.TestCase):
         self.assertEqual(self.b.busy, "")
         self.assertEqual(self.said, [("Imported My Avatar (right hand 100 triangles, mirrored from the left)", False)])
         self.assertTrue((self.folder / "my-avatar.ftmodel").exists())
-        self.assertEqual(self.names(), ["asset", "babylon", "godot", "my-avatar", "robot", "capsules"])
+        self.assertEqual(self.names(), ["asset", "babylon", "godot", "ultraleap", "my-avatar", "robot", "capsules"])
         self.assertEqual((self.b.model, self.sent), ("my-avatar", ["model my-avatar"]))
         mine = next(m for m in self.b.models if m["name"] == "my-avatar")
         self.assertTrue(mine["own"] and mine["current"] and mine["thumb"])
@@ -240,7 +240,7 @@ class Page(unittest.TestCase):
         self.b.importFile(str(bad), False)
         self.settle()
         self.assertEqual(self.said, [("Couldn't import bad.glb: no hands were found: the ring finger has 2 bones: 3 to 5 are read", True)])
-        self.assertEqual((self.b.model, self.sent, self.b.busy), ("godot", [], ""))
+        self.assertEqual((self.b.model, self.sent, self.b.busy), ("ultraleap", [], ""))
 
     def test_remove(self):
         source = Path(self.tmp.name) / "glove.glb"
@@ -252,8 +252,8 @@ class Page(unittest.TestCase):
         self.b.remove("glove")
         self.settle()
         self.assertFalse((self.folder / "glove.ftmodel").exists())
-        self.assertEqual(self.names(), ["asset", "babylon", "godot", "robot", "capsules"])
-        self.assertEqual((self.b.model, self.sent[-1]), ("godot", "model godot"))
+        self.assertEqual(self.names(), ["asset", "babylon", "godot", "ultraleap", "robot", "capsules"])
+        self.assertEqual((self.b.model, self.sent[-1]), ("ultraleap", "model ultraleap"))
         self.assertEqual([f for f in os.listdir(self.cache) if f.startswith("glove-")], [])
 
     def test_your_avatars_and_their_pictures(self):
@@ -374,7 +374,7 @@ class Page(unittest.TestCase):
         self.b.remove("fox")
         self.settle()
         self.assertEqual((self.b.avatars, self.b.avatar, self.b.mirror, self.told), ([], "", False, ["quit"]))
-        self.assertEqual((self.b.model, self.sent[-1]), ("godot", "model godot"))
+        self.assertEqual((self.b.model, self.sent[-1]), ("ultraleap", "model ultraleap"))
         self.assertFalse((self.folder / "fox.ftmodel").exists())
         self.assertNotIn("AVATAR_MODEL=fox", self.conf.read_text())
 

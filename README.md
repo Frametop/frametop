@@ -311,4 +311,4 @@ MIT. See [LICENSE](LICENSE). `testbench/` is MIT, copyright Donn Green ([testben
 
 - Dashboard panel anchoring began from Yoshey's [dashboard-anchor branch](https://github.com/Yoshey/frametop-dashboardanchor/tree/dashboard-anchor).
 - On-screen keyboard is [Full Keyboard for Steam Frame](https://github.com/TaiKeid/steam-frame-full-keyboard) by TaiKeid and contributors (MIT), fetched unmodified at build time ([keyboard/FRAMETOP.md](keyboard/FRAMETOP.md)).
-- 3D hand meshes in [screens/assets/hands](screens/assets/hands/README.md): W3C WebXR Input Profiles `generic-hand` (MIT, Amazon), Babylon.js hand meshes by Patrick Ryan (CC BY 4.0), Microsoft MRTK3 (BSD-3-Clause) and MRTK2 (MIT), and Godot XR Tools hands by DigitalN8m4r3 (CC0 1.0).
+- 3D hand meshes in [screens/assets/hands](screens/assets/hands/README.md): W3C WebXR Input Profiles `generic-hand` (MIT, Amazon), Babylon.js hand meshes by Patrick Ryan (CC BY 4.0), Microsoft MRTK3 (BSD-3-Clause) and MRTK2 (MIT), Godot XR Tools hands by DigitalN8m4r3 (CC0 1.0), and Ultraleap's GenericHand (Apache-2.0, Ultraleap Limited).

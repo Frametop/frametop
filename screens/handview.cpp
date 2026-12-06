@@ -47,7 +47,7 @@
 // fingertips' glow, the outline smoothed, and (quest) an outline drawn round it.
 //
 // Room View: roomview.h. HANDS_ROOMVIEW=auto|on|off in ~/.config/frametop.conf forces it.
-// Settings (~/.config/frametop.conf): HANDS_VIEW_MODEL asset|babylon|mrtk3|godot|mrtk2|robot|capsules
+// Settings (~/.config/frametop.conf): HANDS_VIEW_MODEL ultraleap|asset|babylon|mrtk3|godot|mrtk2|robot|capsules
 // (screens/assets/hands/README.md) or one of your own (handmodels.h: a model ft-model-import put in
 // your avatars folder, by its file's name), HANDS_VIEW_STYLE ghost|solid|quest,
 // HANDS_VIEW_ROOMVIEW 1|0 (draw with Room View on too), HANDS_VIEW_SMOOTH 1|0 and HANDS_VIEW_HOLD S
@@ -895,7 +895,7 @@ Look ReadLook(std::string &log) {
     Look k;
     ScanModels();
     // the default (avatar/hand_models.py's DEFAULT too), also for a setting naming no model
-    constexpr const char *kDefaultModel = "godot";
+    constexpr const char *kDefaultModel = "ultraleap";
     ParseModel(kDefaultModel, k.model);
     const std::string m = handcut::Setting("HANDS_VIEW_MODEL", kDefaultModel), st = handcut::Setting("HANDS_VIEW_STYLE", "quest"),
                       r = handcut::Setting("HANDS_VIEW_ROOMVIEW", "1"), g = handcut::Setting("HANDS_VIEW_GIRTH", "");

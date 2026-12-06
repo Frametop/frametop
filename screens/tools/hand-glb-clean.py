@@ -5,6 +5,7 @@ screens/tools/hand-asset.py reads: one of the steps that made screens/assets/han
 
     screens/tools/hand-glb-clean.py IN.(glb|gltf) OUT.glb [--scale S] [--mirror]
         [--identity NODE ...] [--rest-from-bind] [--rename A=B ...]
+        [--cut-behind WRIST KNUCKLE METRES]
 
 - collapses assimp's '$AssimpFbx$' helper nodes (keeping the world transforms exact)
 - --scale S: a uniform scale (0.01: centimetres to metres) of the vertices, the nodes'
@@ -15,6 +16,9 @@ screens/tools/hand-asset.py reads: one of the steps that made screens/assets/han
   skinning ignores it)
 - --rest-from-bind: every joint's rest pose made its bind pose
 - --rename A=B: in node names
+- --cut-behind WRIST KNUCKLE METRES: the triangles lying wholly more than METRES behind the
+  WRIST joint (along WRIST to KNUCKLE, in the bind pose) dropped, and the vertices left unused
+  (a forearm)
 - the skin weights renormalised to add up to 1, nodes written as TRS, one plain material
 
 Written for Frametop's hand models (2026-10-09). Standard library only; the input is read as
@@ -177,25 +181,43 @@ def main():
             acc['min'] = [min(r[i] for r in data) for i in range(len(data[0]))]
             acc['max'] = [max(r[i] for r in data) for i in range(len(data[0]))]
         accs.append(acc); return len(accs)-1
+    cut = None
+    if '--cut-behind' in a:
+        k = a.index('--cut-behind')
+        s0 = g['skins'][0]
+        at_bind = {nodes[j].get('name'): inv_affine(fixm(b))[12:15]
+                   for j, b in zip(s0['joints'], accessor(g, bins, s0['inverseBindMatrices']))}
+        w0, k0 = at_bind[a[k+1]], at_bind[a[k+2]]
+        d = [y - x for x, y in zip(w0, k0)]; dn = math.sqrt(sum(v*v for v in d))
+        cut = (w0, [v/dn for v in d], float(a[k+3]))
     meshes = []
     for m in g['meshes']:
         prims = []
         for p in m['primitives']:
             at = p['attributes']; na = {}
             P = [(x*scale*(-1 if mirror else 1), y*scale, z*scale) for x, y, z in accessor(g, bins, at['POSITION'])]
-            na['POSITION'] = add(P, 'f', 'VEC3', 5126, 34962, True)
-            if 'NORMAL' in at:
-                N = [(-x if mirror else x, y, z) for x, y, z in accessor(g, bins, at['NORMAL'])]
-                na['NORMAL'] = add(N, 'f', 'VEC3', 5126, 34962)
-            if 'TEXCOORD_0' in at:
-                na['TEXCOORD_0'] = add(accessor(g, bins, at['TEXCOORD_0']), 'f', 'VEC2', 5126, 34962)
+            N = [(-x if mirror else x, y, z) for x, y, z in accessor(g, bins, at['NORMAL'])] if 'NORMAL' in at else None
+            UV = accessor(g, bins, at['TEXCOORD_0']) if 'TEXCOORD_0' in at else None
+            J = W = None
             if 'JOINTS_0' in at:
                 J = accessor(g, bins, at['JOINTS_0']); W = accessor(g, bins, at['WEIGHTS_0'])
                 W = [tuple(w/sum(ww) for w in ww) if sum(ww) > 0 else (1,0,0,0) for ww in W]
-                na['JOINTS_0'] = add(J, 'H', 'VEC4', 5123, 34962)
-                na['WEIGHTS_0'] = add(W, 'f', 'VEC4', 5126, 34962)
             I = [i[0] for i in accessor(g, bins, p['indices'])]
             T = [tuple(I[k:k+3]) for k in range(0, len(I), 3)]
+            if cut:
+                w0, ax, behind = cut
+                along = [sum((q[i] - w0[i]) * ax[i] for i in range(3)) for q in P]
+                T = [t for t in T if max(along[v] for v in t) >= -behind]
+                used = sorted({v for t in T for v in t}); new = {o: n for n, o in enumerate(used)}
+                T = [tuple(new[v] for v in t) for t in T]
+                pick = lambda xs: [xs[o] for o in used] if xs is not None else None
+                P, N, UV, J, W = pick(P), pick(N), pick(UV), pick(J), pick(W)
+            na['POSITION'] = add(P, 'f', 'VEC3', 5126, 34962, True)
+            if N is not None: na['NORMAL'] = add(N, 'f', 'VEC3', 5126, 34962)
+            if UV is not None: na['TEXCOORD_0'] = add(UV, 'f', 'VEC2', 5126, 34962)
+            if J is not None:
+                na['JOINTS_0'] = add(J, 'H', 'VEC4', 5123, 34962)
+                na['WEIGHTS_0'] = add(W, 'f', 'VEC4', 5126, 34962)
             if mirror: T = [(c, b, a_) for a_, b, c in T]
             ii = add([(x,) for t in T for x in t], 'I', 'SCALAR', 5125, 34963)
             prims.append({'attributes': na, 'indices': ii, 'material': 0})

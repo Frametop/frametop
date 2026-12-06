@@ -4,7 +4,8 @@ ft-handview draws your hands with one of these (`HANDS_VIEW_MODEL` in `~/.config
 
 | `HANDS_VIEW_MODEL` | Files | From | Licence | Per hand |
 |---|---|---|---|---|
-| `asset` (the default) | `left.glb`, `right.glb` (this folder) | WebXR Input Profiles' `generic-hand` | MIT, (c) 2019 Amazon | 1360 vertices, 2314 triangles |
+| `ultraleap` (the default) | [ultraleap/](ultraleap/README.md) (left; the right mirrored) | Ultraleap's GenericHand, as UmeFrame draws it | Apache-2.0, (c) 2025 Ultraleap Limited | 2142, 3780 |
+| `asset` | `left.glb`, `right.glb` (this folder) | WebXR Input Profiles' `generic-hand` | MIT, (c) 2019 Amazon | 1360 vertices, 2314 triangles |
 | `babylon` | [babylon/](babylon/README.md) | Babylon.js's hand meshes, by Patrick Ryan | CC BY 4.0 (attribution) | 1070, 1808 |
 | `mrtk3` | [mrtk3/](mrtk3/README.md) (right; the left mirrored) | MRTK3's OpenXR hand | BSD-3-Clause, (c) 2025 Mixed Reality Toolkit Contributors | 1399, 2794 |
 | `godot` | [godot/](godot/README.md) | Godot XR Tools' hands, by DigitalN8m4r3 (Miodrag Sejic) | CC0 1.0 | 1764, 3052 |
@@ -16,7 +17,7 @@ ft-handview draws your hands with one of these (`HANDS_VIEW_MODEL` in `~/.config
 
 Robot hands looked at on 2026-10-09, none taken. MuJoCo Menagerie's `shadow_hand` (Apache-2.0, from Shadow Robot Company; a rigid OBJ part per finger segment, five fingers) has the right licence and parts, but about 51,000 triangles without the forearm (each fingertip about 5,000), so it would need decimating to a tenth, its MJCF body transforms turned into bone-bound parts, and its proportions aren't a human hand's. Menagerie's `tetheria_aero_hand_open` and `sharpa_wave` (Apache-2.0) are segmented too but heavier (STL, no normals); `leap_hand` (MIT) and `wonik_allegro` (BSD) have four fingers. Quaternius' 2018 "Animated LowPoly Robot" (CC0 on OpenGameArt) has a mitten hand with three finger bones, and Quaternius' current licence forbids redistributing its packs. Kenney, Poly Pizza, OpenGameArt and itch.io had no finger-rigged robot hand; Sketchfab needs a login to download; InMoov is non-commercial.
 
-Not taken: Ultraleap's hands (Apache-2.0; GenericHand is left only with a forearm, 4350 triangles; LowPoly is faceted), MRTK2's hand coach (21 joints, no tips, unshared vertices), Meta's hands (as in A-Frame's and three.js's older examples) and MANO (non-commercial). For a hand that looks like the Quest's, `HANDS_VIEW_STYLE=quest` draws these models in the Quest's look (`screens/handstyle.h`), and a person who has Meta's hand mesh can import it as a model of their own ([avatar/README.md](../../../avatar/README.md), "Finding the hand bones"); nothing of Meta's is here.
+Not taken: Ultraleap's LowPoly hand (faceted), MRTK2's hand coach (21 joints, no tips, unshared vertices), Meta's hands (as in A-Frame's and three.js's older examples) and MANO (non-commercial). For a hand that looks like the Quest's, `HANDS_VIEW_STYLE=quest` draws these models in the Quest's look (`screens/handstyle.h`), and a person who has Meta's hand mesh can import it as a model of their own ([avatar/README.md](../../../avatar/README.md), "Finding the hand bones"); nothing of Meta's is here.
 
 ## asset: generic-hand
 

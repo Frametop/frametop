@@ -157,8 +157,8 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def model(self):
-        name = self._setting("HANDS_VIEW_MODEL", "asset")
-        return name if any(name == n for n, _ in self._listed) else "asset"
+        name = self._setting("HANDS_VIEW_MODEL", hand_models.DEFAULT)
+        return name if any(name == n for n, _ in self._listed) else hand_models.DEFAULT
 
     @Property(str, notify=changed)
     def style(self):
@@ -268,7 +268,7 @@ class Backend(QObject):
             self._save("AVATAR_MODEL", "")
         self._avatars = [a for a in self._avatars if a["name"] != name]
         if was_current:
-            self._put("HANDS_VIEW_MODEL", "asset", "model asset")
+            self._put("HANDS_VIEW_MODEL", hand_models.DEFAULT, "model " + hand_models.DEFAULT)
         self.changed.emit()
         self.refresh()
 

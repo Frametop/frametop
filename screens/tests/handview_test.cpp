@@ -316,6 +316,39 @@ void TestSkin(int model) {
             off = std::max(off, double(std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])));
         }
         CHECK(off < 1e-3);
+        NEAR(b.width, 1.2, 1e-3);
+
+        // a broader hand: the bind pose stretched 20% across the palm (index to little knuckle)
+        // and nothing along it. The skin widens with it, palm and fingers, and keeps its length.
+        {
+            const float *w0 = bind.p[0], *ix = bind.p[5], *lt = bind.p[17], *md = bind.p[9];
+            double ac[3] = {lt[0] - ix[0], lt[1] - ix[1], lt[2] - ix[2]}, fw[3] = {md[0] - w0[0], md[1] - w0[1], md[2] - w0[2]};
+            const double ff = fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2];
+            const double af = (ac[0] * fw[0] + ac[1] * fw[1] + ac[2] * fw[2]) / ff;
+            for (int i = 0; i < 3; ++i) ac[i] -= af * fw[i];   // square to the palm's length
+            const double an = std::sqrt(ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2]);
+            for (double &c : ac) c /= an;
+            auto Across = [&](const float p[3]) {
+                return (p[0] - w0[0]) * ac[0] + (p[1] - w0[1]) * ac[1] + (p[2] - w0[2]) * ac[2];
+            };
+            handcut::Hand broad = bind;
+            for (auto &p : broad.p) {
+                const double a = Across(p);
+                for (int i = 0; i < 3; ++i) p[i] += float(0.2 * a * ac[i]);
+            }
+            CHECK(handskin::Pose(model, broad, b));
+            CHECK(b.width > 1.15 * b.scale && b.width < 1.25 * b.scale);
+            CHECK(b.scale > 0.97 && b.scale < 1.1);
+            // each finger's own girth, not just its knuckle moved over: its first bone's matrix
+            // stretches across the palm about 20% (a skinny model's fingers fill out)
+            for (int j : {7, 12, 17, 22}) {
+                const float *m = b.m[j];
+                double v[3];
+                for (int r = 0; r < 3; ++r) v[r] = m[r * 4] * ac[0] + m[r * 4 + 1] * ac[1] + m[r * 4 + 2] * ac[2];
+                const double grew = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                CHECK(grew > 1.12 && grew < 1.25);
+            }
+        }
 
         // the index finger bent 60 degrees at its middle joint (MediaPipe 6): its last two bones
         // (the model's index intermediate, distal and tip joints, 7-9) turn that much, nothing else

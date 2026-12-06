@@ -22,6 +22,9 @@ TITLES = {
     "asset": "Generic", "babylon": "Babylon", "mrtk3": "Mixed Reality 3", "godot": "Godot XR",
     "mrtk2": "Mixed Reality 2", "robot": "Robot", "capsules": "Tubes",
 }
+# The hand drawn when the settings name none (or one that's gone): ft-handview's default too
+# (screens/handview.cpp), Godot XR Tools' hand, the fullest of the bundled ones.
+DEFAULT = "godot"
 # Shown while ft-handview isn't built (a checkout without screens/build): the models every build has.
 FALLBACK = [(name, "built" if name in ("robot", "capsules") else "bundled") for name in TITLES]
 STYLES = [("ghost", "Ghost (see-through)"), ("solid", "Solid"), ("quest", "Quest (dark, outlined)")]

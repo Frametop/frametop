@@ -12,8 +12,11 @@
 // rule on both sides: a left hand is drawn with the model's left hand, whose bind pose is a left
 // hand's, so nothing needs mirroring.
 //
-// The model is scaled to the tracked hand: by the palm's size overall, and each bone along its
-// length to the tracked bone's (within 0.6-1.6 times). A joint's matrix takes a model point to the
+// The model is scaled to the tracked hand: by the palm's size overall, each bone along its length
+// to the tracked bone's (within 0.6-1.6 times), and its width and thickness (palm and fingers) to
+// the tracked knuckles' span, so a model drawn slimmer or wider than the hand it shows takes that
+// hand's build (0.9-1.35 times the palm's scale: a cupped palm's narrower span doesn't thin it).
+// A joint's matrix takes a model point to the
 // room: p_tracked + R_tracked S R_bind^T (v - p_bind). The GPU blends up to four per vertex.
 //
 // No GPU or SteamVR calls here (tests use it).
@@ -35,6 +38,7 @@ struct Bones {
     float wrist[3];         // the tracked wrist, and the direction from it along the hand
     float fwd[3];
     float scale = 1;        // the palm's size against the model's
+    float width = 1;        // ...and across, the knuckles' span against the model's
 };
 
 // The skinning matrices for the model's hand of h's side posed as h. False if the hand is degenerate.

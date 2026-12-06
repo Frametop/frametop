@@ -94,11 +94,13 @@ bool Pose(int model, const handcut::Hand &h, Bones &out) {
     double bs, ts;
     if (!Palm(B, bp, bs) || !Palm(J, tp, ts)) return false;
     const double s = std::clamp(ts / bs, 0.6, 1.6);
+    // across: the knuckles' span (the hand's build), within a cupped palm's narrowing and a wide hand's
+    const double w = std::clamp((J[21] - J[6]).norm() / (B[21] - B[6]).norm(), 0.9 * s, 1.35 * s);
     // the metacarpals: where the model has them, moved with the palm
     for (int j : {5, 10, 15, 20}) {
         const V l = B[j] - B[0];
         const V local(l.dot(bp.x), l.dot(bp.y), l.dot(bp.d));
-        J[j] = J[0] + (tp.x * local.x + tp.y * local.y + tp.d * local.z) * s;
+        J[j] = J[0] + (tp.x * local.x + tp.y * local.y) * w + tp.d * (local.z * s);
     }
     Frame bf[kJoints], tf[kJoints];
     Frames(B, bp, bf);
@@ -118,7 +120,7 @@ bool Pose(int model, const handcut::Hand &h, Bones &out) {
             const double tx[3] = {t.x.x, t.x.y, t.x.z}, ty[3] = {t.y.x, t.y.y, t.y.z}, td[3] = {t.d.x, t.d.y, t.d.z};
             for (int c = 0; c < 3; ++c) {
                 const double bx[3] = {b.x.x, b.x.y, b.x.z}, by[3] = {b.y.x, b.y.y, b.y.z}, bd[3] = {b.d.x, b.d.y, b.d.z};
-                M[r][c] = s * tx[r] * bx[c] + s * ty[r] * by[c] + k * td[r] * bd[c];
+                M[r][c] = w * tx[r] * bx[c] + w * ty[r] * by[c] + k * td[r] * bd[c];
             }
         }
         const double bj[3] = {B[j].x, B[j].y, B[j].z}, tj[3] = {J[j].x, J[j].y, J[j].z};
@@ -130,7 +132,7 @@ bool Pose(int model, const handcut::Hand &h, Bones &out) {
     }
     for (int i = 0; i < 3; ++i) out.wrist[i] = h.p[0][i];
     out.fwd[0] = float(tp.d.x), out.fwd[1] = float(tp.d.y), out.fwd[2] = float(tp.d.z);
-    out.scale = float(s);
+    out.scale = float(s), out.width = float(w);
     out.model = model >= 0 && model < handmodels::Count() ? model : 0;
     return true;
 }

@@ -883,7 +883,10 @@ const char *ModelName(int model) { return model == kRobot ? "robot" : model < 0 
 Look ReadLook(std::string &log) {
     Look k;
     ScanModels();
-    const std::string m = handcut::Setting("HANDS_VIEW_MODEL", "asset"), st = handcut::Setting("HANDS_VIEW_STYLE", "quest"),
+    // the default (avatar/hand_models.py's DEFAULT too), also for a setting naming no model
+    constexpr const char *kDefaultModel = "godot";
+    ParseModel(kDefaultModel, k.model);
+    const std::string m = handcut::Setting("HANDS_VIEW_MODEL", kDefaultModel), st = handcut::Setting("HANDS_VIEW_STYLE", "quest"),
                       r = handcut::Setting("HANDS_VIEW_ROOMVIEW", "1");
     if (!ParseModel(m.c_str(), k.model)) log += "HANDS_VIEW_MODEL=" + m + " (ignored: " + ModelNames() + ") ";
     if (const Style *f = handstyle::Find(st.c_str())) k.style = f;

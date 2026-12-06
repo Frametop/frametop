@@ -128,10 +128,16 @@ class Host:
 
     # ---- from Steam (steamhook)
     def on_steam(self, now, what):
-        """Steam asked for a keyboard ("ask"), or put its own away after asking ("done")."""
+        """Steam asked for a keyboard ("ask"), or put its own away after asking ("done"), or
+        SteamOS's keyboard button was pressed ("button"), which opens Full Keyboard or, while
+        it shows, closes it, as the button does with Full Keyboard's own replacement."""
         self.shut_steam(now)
-        if self.steam.shut:
-            self.relay.steam(what == "ask")
+        if not self.steam.shut:
+            return
+        if what == "button" and self.visible:
+            self.hide()
+        else:
+            self.relay.steam(what != "done")
 
     # ---- from the relay
     def on_relay(self, now, words):

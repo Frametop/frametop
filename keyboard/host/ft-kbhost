@@ -142,8 +142,9 @@ def main():
                                 else "Steam's UI isn't reachable: its keyboard is left as it is")
                         elif item[0] == "kept":
                             log(f"kept Steam's keyboard shut ({item[1]})")
-                        elif item[0] in ("ask", "done"):
-                            log("Steam asked for a keyboard" if item[0] == "ask" else "Steam put its keyboard away")
+                        elif item[0] in ("ask", "done", "button"):
+                            log({"ask": "Steam asked for a keyboard", "done": "Steam put its keyboard away",
+                                 "button": "SteamOS's keyboard button was pressed"}[item[0]])
                             host.on_steam(now, item[0])
             now = time.monotonic()
             keyboard.tick(now)

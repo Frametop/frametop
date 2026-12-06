@@ -46,7 +46,8 @@ class SteamHook:
     def results(self):
         """What the thread produced since the last call: ("steam", True|False) when the hook went
         in or Steam went away, ("kept", N) when it kept Steam's keyboard shut N times, ("ask",)
-        when Steam asked for a keyboard, ("done",) when it put its own away after an ask."""
+        when Steam asked for a keyboard, ("done",) when it put its own away after an ask,
+        ("button",) when SteamOS's keyboard button was pressed for one of the Frame's windows."""
         try:
             while os.read(self.wake_r, 4096):
                 pass
@@ -111,7 +112,7 @@ class SteamHook:
             kept = state.get("kept") if isinstance(state, dict) else None
             if isinstance(kept, int) and kept > 0:
                 self._post(("kept", kept))
-            for word in ("ask", "done"):
+            for word in ("ask", "done", "button"):
                 if isinstance(state, dict) and state.get(word) is True:
                     self._post((word,))
             self.stopping.wait(POLL)

@@ -12,8 +12,13 @@
 // shows again for a field that keeps its focus (its window taking focus back, say): that's the
 // same ask, so a keyboard the user closed stays closed until they press in that Steam window
 // again (a laser's or finger's tap, a gamepad's button) or focus moves to another field. Steam's
-// hide after an ask is reported too: the field is done. Without renewal for leaseMs the hook
-// takes itself out, and Steam's keyboard is Steam's again, as SteamOS has it.
+// hide after an ask is reported too: the field is done. SteamOS's keyboard button (the
+// dashboard's) with one of the Frame's own windows in front reaches no manager: Steam opens its
+// VR keyboard for that window directly (SteamClient.OpenVR.Keyboard's status: open, flags 13,
+// not dispatched to SteamVR, the window's overlay key; Full Keyboard's own replacement takes the
+// same request). While in service that keyboard is put away at once and the press is reported
+// as a button press. Without renewal for leaseMs the hook takes itself out, and Steam's keyboard
+// is Steam's again, as SteamOS has it.
 (function install(root, leaseMs) {
     "use strict";
     const NAME = "__frametopKeyboardV1", TAP_MS = 1000;
@@ -27,6 +32,7 @@
     };
     const field = e => !!e && (e.tagName === "INPUT" || e.tagName === "TEXTAREA" || e.isContentEditable === true);
     let lease = now() + leaseMs, shut = false, kept = 0, ask = false, done = false, disposed = false;
+    let button = false;  // the keyboard button was pressed for one of the Frame's own windows
     let wanting = null;   // the manager whose ask is out, until Steam hides for it
     const undo = [], hooked = new WeakSet();
     const pressed = new WeakMap();   // manager -> when the user last pressed in its window
@@ -104,14 +110,35 @@
         for (const step of undo.reverse()) { try { step(); } catch (_) { /* gone with its window */ } }
         if (root[NAME]?.dispose === dispose) delete root[NAME];
     }
+    // The keyboard button's request, from Steam's keyboard status. Its text (the third
+    // argument) is never read.
+    const LOCAL_KEY = /^(?:gamescope\.gamescope-[0-9]+(?:\.window\.[0-9]+)?|valve\.steam\.desktopgame\.[0-9]+)$/;
+    const keyboard = root.SteamClient?.OpenVR?.Keyboard;
+    function status(open, flags, _text, _app, dispatch, key) {
+        if (open !== true || !shut || !fresh() || flags !== 13 || dispatch !== false ||
+            typeof key !== "string" || !LOCAL_KEY.test(key)) return;
+        try { keyboard.Hide(); } catch (_) { return; }  // not put away: Steam's keyboard serves it
+        kept++;
+        button = true;
+    }
+    if (typeof keyboard?.RegisterForStatus === "function" && typeof keyboard.Hide === "function") {
+        try {
+            const registration = keyboard.RegisterForStatus(status);
+            undo.push(() => {
+                if (typeof registration === "function") registration();
+                else registration?.unregister?.();
+            });
+        } catch (_) { /* the button keeps Steam's keyboard */ }
+    }
     const timer = root.setInterval(() => { if (!fresh()) dispose(); }, 250);
     each(adopt);
     root[NAME] = {
         dispose,
         // Renews the lease, says whether Frametop's keyboard is in service (Steam's then stays
-        // shut), and returns what happened since the last poll: {kept, ask, done}. kept: how many
-        // shows it kept shut or closed; ask: Steam asked for a keyboard; done: Steam put its own
-        // away after an ask, with no ask since.
+        // shut), and returns what happened since the last poll: {kept, ask, done, button}. kept:
+        // how many shows it kept shut or closed; ask: Steam asked for a keyboard; done: Steam put
+        // its own away after an ask, with no ask since; button: the keyboard button was pressed
+        // for one of the Frame's own windows.
         poll(inService) {
             if (disposed) return null;
             lease = now() + leaseMs;
@@ -121,9 +148,9 @@
             each(forget);
             if (shut && !was) each(close);
             if (!shut) wanting = null;
-            const out = {kept, ask: shut && ask, done: shut && done};
+            const out = {kept, ask: shut && ask, done: shut && done, button: shut && button};
             kept = 0;
-            ask = done = false;
+            ask = done = button = false;
             return out;
         },
     };

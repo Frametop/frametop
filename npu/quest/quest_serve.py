@@ -189,7 +189,12 @@ if __name__ == '__main__':
                     'is root-only all the way up (trust.py)')
     a = ap.parse_args()
     a.det = None
-    ctypes.CDLL(None, use_errno=True).prctl(29, 1000, 0, 0, 0)   # PR_SET_TIMERSLACK, 1 us (as ft_npud.py)
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(29, 1000, 0, 0, 0)   # PR_SET_TIMERSLACK, 1 us (as ft_npud.py)
+    # all its pages kept in RAM, code included: a page read back from disk mid-job can miss the DSP's 40 ms
+    # completion window (the unit's MemorySwapMax=0 covers only what would be swapped)
+    if libc.mlockall(3) != 0:                                     # MCL_CURRENT | MCL_FUTURE
+        print('mlockall: %s' % os.strerror(ctypes.get_errno()), file=sys.stderr, flush=True)
     if os.geteuid() != 0:
         ap.error('root required')
     cpus = pick_cpus(a.cpus)

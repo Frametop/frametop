@@ -117,13 +117,13 @@ public:
     // Slow hands get max_hz too, so every set with a hand in view is tracked (HANDS_FULL_RATE). No hand: still 5 Hz.
     void set_full_rate(bool on) { full_rate_ = on; }
     // The fastest rate interval() asks for (30 by default; XRService's 60 and 120 Hz SLAM modes allow more).
+    void set_max_hz(double hz) { max_hz_ = std::clamp(hz, 10.0, 120.0); }
+    double max_hz() const { return max_hz_; }
     // Research only (track/questhands.h): Meta's Quest hand model sets each hand's points after triangulation.
     // With lead (HANDS_ENGINE=quest), a hand it was sure of keeps being tracked by it alone (track/trackerquest.cpp):
     // its next crops come from its own points, the landmark model doesn't run on the hand, and its views follow
     // Meta's points, until the model is unsure and the landmark model takes the hand back.
     void set_quest(QuestHands *q, bool lead = false) { quest_ = q, quest_lead_ = q && lead; }
-    void set_max_hz(double hz) { max_hz_ = std::clamp(hz, 10.0, 120.0); }
-    double max_hz() const { return max_hz_; }
     Stats stats;
     size_t views() const { return views_.size(); }
     std::vector<Seen> views_now() const;   // the views this step updated

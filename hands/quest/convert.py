@@ -21,6 +21,7 @@ the graph is checked op by op, and anything unexpected stops the conversion with
 Standard library and numpy only (the release image's Python), files written 0600.
 """
 import hashlib
+import io
 import json
 import os
 import sys
@@ -158,7 +159,6 @@ def convert(folder):
             'ops': ops}
     arrays = dict(weights)
     arrays['meta'] = np.frombuffer(json.dumps(meta).encode(), np.uint8)
-    import io
     buf = io.BytesIO()
     np.savez(buf, **arrays)
     write(os.path.join(folder, 'quest_backbone.npz'), buf.getvalue())

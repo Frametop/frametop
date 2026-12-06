@@ -135,6 +135,7 @@ void QuestHands::backbone_on_npu(std::vector<Job> &jobs, const std::map<std::str
     for (size_t j = 0; j < jobs.size();) {
         size_t k = j;
         int n = 0;
+        const auto t0 = std::chrono::steady_clock::now();
         while (k < jobs.size() && n + jobs[k].V() <= NpuClient::kMaxCrops) {
             for (int v = 0; v < jobs[k].V(); ++v) {
                 const Image &im = images.at(jobs[k].cams[size_t(v)]->name);
@@ -143,7 +144,7 @@ void QuestHands::backbone_on_npu(std::vector<Job> &jobs, const std::map<std::str
             }
             n += jobs[k].V(), ++k;
         }
-        if (k == j || !features_->run(n)) return;
+        if (k == j || !features_->run(n, ms_since(t0))) return;
         for (int at = 0; j < k; ++j) {
             Job &job = jobs[j];
             job.views = {kFeatures, {job.V(), QuestFeatures::kC, QuestFeatures::kH, QuestFeatures::kW}, {}};

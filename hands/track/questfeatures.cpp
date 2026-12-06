@@ -19,13 +19,13 @@ bool QuestFeatures::ready() {
     return false;
 }
 
-bool QuestFeatures::run(int n) {
+bool QuestFeatures::run(int n, double crop_ms) {
     if (n < 1 || n > NpuClient::kMaxCrops) return false;
     NpuClient &cl = s_.client();
     const auto t0 = std::chrono::steady_clock::now();
     std::string e;
     if (!cl.run(n, NpuSession::kTimeoutMs, e)) return s_.fail(e), false;
-    times.add(0, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), cl);
+    times.add(crop_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), cl);
     return true;
 }
 

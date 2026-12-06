@@ -143,6 +143,11 @@ def tensor(buf):
     return a.reshape(dims).astype(dtype.newbyteorder('='))
 
 
+def _rewired(raw, names):
+    """A NodeProto's bytes with each input in NAMES ({old: new}, as bytes) renamed."""
+    return encode([(f, w, names.get(v, v) if f == NODE_INPUT else v) for f, w, v in decode(raw)])
+
+
 class Node:
     """A NodeProto: its fields, and the parts the converter reads."""
 
@@ -167,12 +172,6 @@ class Node:
                 self.attrs[name] = struct.unpack('<f', first(a, ATTR_F))[0]
             elif first(a, ATTR_S) is not None:
                 self.attrs[name] = first(a, ATTR_S)
-
-
-    def with_input(self, old, new):
-        """This node's bytes with every input OLD read as NEW."""
-        return encode([(f, w, new.encode() if f == NODE_INPUT and v == old.encode() else v)
-                       for f, w, v in decode(self.raw)])
 
 
 class Model:
@@ -225,12 +224,10 @@ class Model:
             if id(n) not in keep:
                 keep.add(id(n))
                 todo.extend(i for i in n.inputs if i)
-        rewire = rewire or {}
+        rewire = {old.encode(): new.encode() for old, new in (rewire or {}).items()}
         nodes = [n for n in self.nodes if id(n) in keep]
-        raws = [n.raw for n in nodes]
-        for old, new in rewire.items():
-            raws = [Node(r).with_input(old, new) if old in Node(r).inputs else r for r in raws]
-        read = {i for r in raws for i in Node(r).inputs}
+        raws = [_rewired(n.raw, rewire) if rewire else n.raw for n in nodes]
+        read = {i for r in raws for i in strings(decode(r), NODE_INPUT)}
         fields = []
         for f, w, v in self.graph:
             if f == GRAPH_NODE or f == GRAPH_VALUE_INFO:

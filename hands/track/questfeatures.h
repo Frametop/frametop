@@ -21,8 +21,8 @@ public:
     // The i-th view's slot: kCrop x kCrop gray bytes, row by row, written before run().
     uint8_t *crop(int i) { return s_.client().crop(i); }
     // n views in (n <= NpuClient::kMaxCrops), features(i) out; false (the session counts the failure) when the
-    // request fails.
-    bool run(int n);
+    // request fails. crop_ms: the time spent writing the slots, for times.
+    bool run(int n, double crop_ms);
     const float *features(int i) const { return reinterpret_cast<const float *>(s_.client().output(i)); }
     NpuTimes times;
 

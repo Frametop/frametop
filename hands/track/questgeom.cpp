@@ -85,6 +85,44 @@ void axis_angle(V3 axis, double angle, double R[3][3]) {
     R[2][0] = t * x * z - s * y, R[2][1] = t * y * z + s * x, R[2][2] = t * z * z + c;
 }
 
+// A symmetric 4x4 matrix's eigenvector with the largest eigenvalue (unit length), by cyclic Jacobi
+// rotations. A is destroyed.
+void largest_eigenvector(double A[4][4], double out[4]) {
+    double V[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+    for (int sweep = 0; sweep < 50; ++sweep) {
+        double off = 0, scale = 0;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) (i == j ? scale : off) += A[i][j] * A[i][j];
+        if (off <= 1e-30 * (scale + 1e-300)) break;
+        for (int p = 0; p < 3; ++p)
+            for (int r = p + 1; r < 4; ++r) {
+                if (std::fabs(A[p][r]) < 1e-300) continue;
+                const double theta = (A[r][r] - A[p][p]) / (2 * A[p][r]);
+                const double t = (theta >= 0 ? 1 : -1) / (std::fabs(theta) + std::sqrt(theta * theta + 1));
+                const double c = 1 / std::sqrt(t * t + 1), s = t * c;
+                for (int k = 0; k < 4; ++k) {   // A = A J
+                    const double akp = A[k][p], akr = A[k][r];
+                    A[k][p] = c * akp - s * akr, A[k][r] = s * akp + c * akr;
+                }
+                for (int k = 0; k < 4; ++k) {   // A = J^T A
+                    const double apk = A[p][k], ark = A[r][k];
+                    A[p][k] = c * apk - s * ark, A[r][k] = s * apk + c * ark;
+                }
+                for (int k = 0; k < 4; ++k) {   // V = V J
+                    const double vkp = V[k][p], vkr = V[k][r];
+                    V[k][p] = c * vkp - s * vkr, V[k][r] = s * vkp + c * vkr;
+                }
+            }
+    }
+    int best = 0;
+    for (int i = 1; i < 4; ++i)
+        if (A[i][i] > A[best][best]) best = i;
+    double len = 0;
+    for (int k = 0; k < 4; ++k) len += V[k][best] * V[k][best];
+    len = std::sqrt(len);
+    for (int k = 0; k < 4; ++k) out[k] = len > 0 ? V[k][best] / len : (k == 0);
+}
+
 bool vec3(const Json::Value &v, V3 &out) {
     if (!v.isArray() || v.size() != 3) return false;
     for (int k = 0; k < 3; ++k) out[k] = v[k].asDouble();
@@ -105,26 +143,17 @@ Mat4 procrustes(const V3 *from, const V3 *to, int n) {
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 3; ++c) S[r][c] += p[r] * q[c];
     }
-    // Horn's quaternion method: the largest eigenvector of N, by power iteration on N shifted to be positive
+    // Horn's quaternion method: the eigenvector of N with the largest eigenvalue, by Jacobi rotations
+    // (power iteration from the identity stuck at a half turn, where it is an eigenvector too, and
+    // crawled near one)
     const double xx = S[0][0], xy = S[0][1], xz = S[0][2], yx = S[1][0], yy = S[1][1], yz = S[1][2], zx = S[2][0],
                  zy = S[2][1], zz = S[2][2];
     double N[4][4] = {{xx + yy + zz, yz - zy, zx - xz, xy - yx},
                       {yz - zy, xx - yy - zz, xy + yx, zx + xz},
                       {zx - xz, xy + yx, -xx + yy - zz, yz + zy},
                       {xy - yx, zx + xz, yz + zy, -xx - yy + zz}};
-    double shift = 0;
-    for (auto &row : N)
-        for (double v : row) shift += std::fabs(v);
-    for (int i = 0; i < 4; ++i) N[i][i] += shift;
-    double q[4] = {1, 0, 0, 0};
-    for (int it = 0; it < 200; ++it) {
-        double nq[4] = {};
-        for (int r = 0; r < 4; ++r)
-            for (int c = 0; c < 4; ++c) nq[r] += N[r][c] * q[c];
-        const double len = std::sqrt(nq[0] * nq[0] + nq[1] * nq[1] + nq[2] * nq[2] + nq[3] * nq[3]);
-        if (len < 1e-300) break;
-        for (int r = 0; r < 4; ++r) q[r] = nq[r] / len;
-    }
+    double q[4];
+    largest_eigenvector(N, q);
     const double w = q[0], x = q[1], y = q[2], z = q[3];
     const double R[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)},
                             {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)},

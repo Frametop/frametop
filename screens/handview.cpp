@@ -1203,7 +1203,7 @@ int main(int argc, char **argv) {
     handtiming::Vsync vsync;
     bool haveVsync = false;
     int64_t displayAt = INT64_MIN / 2;
-    double readyS = 0.004;
+    handtiming::Ready ready;
     constexpr double kReadySlackS = 0.001;
     handtiming::Stages stages;
     uint64_t readFrame = 0;
@@ -1235,8 +1235,7 @@ int main(int argc, char **argv) {
         s.gpuMs += (up - s.drawnAt) / 1e6;
         if (!s.visible && s.show) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
         // how long the draws take is followed (up fast, down slowly) so they start in time; and when it's seen
-        const double took = (up - s.tickNs) / 1e9;
-        readyS += (took - readyS) * (took > readyS ? 0.3 : 0.02);
+        ready.Add((up - s.tickNs) / 1e9);
         stages.Up(s.captureNs, s.tickNs, up, s.photonNs, readVsync(up) ? up + int64_t(handtiming::Photons(vsync, 0) * 1e9) : s.photonNs);
     };
 
@@ -1335,7 +1334,7 @@ int main(int argc, char **argv) {
             }
         }
         // when what's drawn now reaches the eyes: the hands are moved ahead to then
-        const double photonS = readVsync(now) ? handtiming::Photons(vsync, readyS + kReadySlackS) : 0.025;
+        const double photonS = readVsync(now) ? handtiming::Photons(vsync, ready.s + kReadySlackS) : 0.025;
         hands.SetPrediction(true, photonS * 1000);
         if (!demo && hp.bPoseIsValid && (!roomOn || look.inRoom) && hands.Update(head, now)) {
             shown = hands.shown();
@@ -1441,7 +1440,7 @@ int main(int argc, char **argv) {
         auto next = tick + std::chrono::microseconds(busy ? 11111 : idle ? 100000 : 50000);
         if (busy && readVsync(MonoNs()))
             next = at + std::chrono::microseconds(
-                            int64_t(handtiming::Wake(vsync, readyS + kReadySlackS + handtiming::kWakeEarlyS, 0.002) * 1e6));
+                            int64_t(handtiming::Wake(vsync, ready.s + kReadySlackS + handtiming::kWakeEarlyS, 0.002) * 1e6));
         while (!g_stop && (sides[0].drawing >= 0 || sides[1].drawing >= 0) &&
                std::chrono::steady_clock::now() + std::chrono::microseconds(500) < next) {
             std::this_thread::sleep_for(std::chrono::microseconds(500));

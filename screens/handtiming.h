@@ -53,6 +53,19 @@ inline double Wake(const Vsync &v, double readyS, double minS) {
     return t;
 }
 
+// How long a draw takes to be up (from its tick), followed: up fast, down slowly, so draws start in
+// time. One draw that took far longer (a stall: a shader compiled, a game loading) raises it by at
+// most kStepS, so a hitch doesn't move the hands a vsync or more too far ahead for seconds after;
+// draws that stay slower raise it a step each, and get there within a few.
+struct Ready {
+    static constexpr double kStepS = 0.0012;
+    double s = 0.004;
+    void Add(double took) {
+        if (!std::isfinite(took) || took < 0) return;
+        s = took > s ? s + std::min((took - s) * 0.3, kStepS) : s + (took - s) * 0.02;
+    }
+};
+
 class Stages {
 public:
     // A new hands frame read at READ_NS: when its cameras saw it and when ft-hands published it.

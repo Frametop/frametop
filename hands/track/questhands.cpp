@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <system_error>
 #include <thread>
 
 using quest::CropCamera;
@@ -233,8 +235,16 @@ void QuestHands::infer(std::vector<Job> &jobs) {
         rest.data.insert(rest.data.end(), {float(skel_.rest[j][0]), float(skel_.rest[j][1]), float(skel_.rest[j][2])});
     }
     std::vector<std::thread> others;
-    for (size_t k = 1; k < jobs.size(); ++k) others.emplace_back([&, k] { infer(jobs[k], axes, rest); });
-    if (!jobs.empty()) infer(jobs[0], axes, rest);
+    std::vector<size_t> here = {0};   // the jobs run on this thread (a thread that can't start: its job too)
+    for (size_t k = 1; k < jobs.size(); ++k) {
+        try {
+            others.emplace_back([&, k] { infer(jobs[k], axes, rest); });
+        } catch (const std::system_error &) {
+            here.push_back(k);
+        }
+    }
+    for (size_t k : here)
+        if (k < jobs.size()) infer(jobs[k], axes, rest);
     for (std::thread &t : others) t.join();
 }
 
@@ -262,17 +272,28 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
         st.has_mem = false;
         return;
     }
+    // an output that isn't numbers would stay in the filter for as long as the hand is held: a failed run
+    for (size_t i = 0; i < 21; ++i)
+        if (!std::isfinite(wp.data[i]) || (i < 20 && !std::isfinite(ja.data[i]))) {
+            if (last_err_ != "not numbers") std::fprintf(stderr, "ft-hands: quest model: an output that isn't numbers\n");
+            last_err_ = "not numbers";
+            ++stats.errors;
+            st.has_mem = false;
+            return;
+        }
     quest::Angles angles{};
     for (int j = 0; j < 20; ++j) angles[size_t(j)] = ja.data[size_t(j)];
     V3 wpts[7];
     for (int i = 0; i < 7; ++i) wpts[i] = {wp.data[size_t(i * 3)], wp.data[size_t(i * 3 + 1)], wp.data[size_t(i * 3 + 2)]};
     const Mat4 wrist = job.E[0].inverse() * quest::procrustes(skel_.wrist_rigid.data(), wpts, 7);
-    st.mem = mo.data, st.prev_cam0 = job.E[0], st.has_mem = true;
 
     double sigma = 0;
     for (size_t i = 0; i < 21 && i < sg.data.size(); ++i) sigma += sg.data[i] / 21;
     const double existence = existence_ && !he.data.empty() ? he.data[0] : 1.0;
     const bool exists = existence >= s_.existence_min, sure = exists && sigma <= s_.doubt_sigma;
+    // the model's memory goes on only from a view with a hand in it (one without would seed the next)
+    st.has_mem = exists;
+    if (exists) st.mem = mo.data, st.prev_cam0 = job.E[0];
     stats.unsure += !sure;
     if (!keep_points(sure, exists, job.held, s_.grace, st.doubted)) return;
     stats.kept += !sure;
@@ -288,7 +309,8 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
         const QuestFilter::Pose &f = st.filter.step(t_ns / 1e9, {angles, wrist}, sigmas ? sg.data.data() : nullptr);
         const quest::Points fp = quest::to_mediapipe(skel_.skin(f.angles, f.wrist), skel_.thumb_base(f.wrist));
         std::copy(fp.begin(), fp.end(), hand.smooth);
-        hand.palm_vel = st.filter.velocity_at((fp[0] + fp[5] + fp[9] + fp[13] + fp[17]) * 0.2);
+        // (led afresh, the filter knows no velocity yet: the hand keeps the one Frametop's filter gave it)
+        if (job.held) hand.palm_vel = st.filter.velocity_at((fp[0] + fp[5] + fp[9] + fp[13] + fp[17]) * 0.2);
         hand.smoothed = true;
     }
     if (on_run) {

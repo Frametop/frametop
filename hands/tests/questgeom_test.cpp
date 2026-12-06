@@ -80,6 +80,36 @@ int main() {
                 CHECK(e < 0.1, "%dx%d at %.0f deg, %.2f m: a crop pixel %.4f crop px from the model's", cam.width,
                       cam.height, off_deg, dist, e);
             }
+    // procrustes: the turn and move that take a palm's points onto the same points turned and moved,
+    // at every angle up to a half turn and past it (power iteration from the identity stuck at 180
+    // degrees and was slow near it on a narrow palm, a hand turned round or rolled palm up)
+    const std::vector<V3> palms[2] = {
+        {{0, 0, 0}, {0.09, 0.02, 0.01}, {0.095, 0, 0}, {0.09, -0.02, 0}, {0.08, -0.04, -0.005}},
+        {{0, 0, 0}, {0.09, 0.004, 0.002}, {0.095, 0, 0}, {0.09, -0.004, 0}, {0.08, -0.008, -0.001}}};
+    const V3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0.3, -0.5, 0.81}};
+    for (const auto &palm : palms)
+        for (const V3 &axis0 : axes)
+            for (double deg : {0.0, 90.0, 170.0, 178.0, 179.9, 180.0, 185.0, 270.0}) {
+                const double n = std::sqrt(axis0[0] * axis0[0] + axis0[1] * axis0[1] + axis0[2] * axis0[2]);
+                const double x = axis0[0] / n, y = axis0[1] / n, z = axis0[2] / n, th = deg * M_PI / 180;
+                const double c = std::cos(th), sn = std::sin(th), t = 1 - c;
+                const double R[3][3] = {{t * x * x + c, t * x * y - sn * z, t * x * z + sn * y},
+                                        {t * x * y + sn * z, t * y * y + c, t * y * z - sn * x},
+                                        {t * x * z - sn * y, t * y * z + sn * x, t * z * z + c}};
+                std::vector<V3> moved;
+                for (const V3 &p : palm)
+                    moved.push_back(V3{R[0][0] * p[0] + R[0][1] * p[1] + R[0][2] * p[2] + 0.1,
+                                       R[1][0] * p[0] + R[1][1] * p[1] + R[1][2] * p[2] - 0.2,
+                                       R[2][0] * p[0] + R[2][1] * p[1] + R[2][2] * p[2] + 0.3});
+                const quest::Mat4 m = quest::procrustes(palm.data(), moved.data(), int(palm.size()));
+                double worst = 0;
+                for (size_t i = 0; i < palm.size(); ++i) {
+                    const V3 d = m.apply(palm[i]) - moved[i];
+                    worst = std::max(worst, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+                }
+                CHECK(worst < 1e-9, "procrustes %.1f deg about (%.2f %.2f %.2f): a point %.6f m off", deg, x, y, z, worst);
+                CHECK(std::fabs(m.det3() - 1) < 1e-9, "procrustes %.1f deg: not a turn (det %.6f)", deg, m.det3());
+            }
     if (failures) return std::printf("%d failures\n", failures), 1;
     std::printf("questgeom: ok\n");
     return 0;

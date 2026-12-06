@@ -203,7 +203,8 @@ int main(int argc, char **argv) {
         for (auto &[id, rs] : by_id) {
             for (size_t a = 0; a < rs.size();) {
                 size_t b = a + 1;
-                while (b < rs.size() && rs[b]->t_ns - rs[b - 1]->t_ns <= 100'000'000) ++b;
+                // a track: runs 0 < dt <= 100 ms apart (a repeated or backward time would divide by zero)
+                while (b < rs.size() && rs[b]->t_ns > rs[b - 1]->t_ns && rs[b]->t_ns - rs[b - 1]->t_ns <= 100'000'000) ++b;
                 if (b - a >= 30) {
                     std::vector<double> t;
                     std::vector<Pts> raw, lm, qf;

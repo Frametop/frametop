@@ -588,6 +588,40 @@ double PalmX(const handcut::Hand *h) {
     return p[0];
 }
 
+// A hand moving steadily, its every frame predicted exactly to when it's drawn: the drawn hand is
+// where the hand is on every display frame, whether frames come slower than the display or as fast
+// (it never stands still for a frame and catches up after), and between frames it moves with them.
+void TestHoldMoving() {
+    const int64_t ms = 1'000'000;
+    struct Rates { double trackHz, displayHz; };
+    for (const Rates r : {Rates{30, 90}, Rates{60, 90}, Rates{60, 72}, Rates{60, 60}, Rates{90, 90}, Rates{60, 120}}) {
+        handhold::Params k;
+        handhold::Side s;
+        const double speed = 1.0;   // m/s along x
+        const int64_t start = 1000 * ms;
+        double worst = 0;
+        int still = 0;
+        double lastX = 0;
+        for (int tick = 0; tick < int(r.displayHz); ++tick) {
+            const int64_t now = start + int64_t(tick * 1e9 / r.displayHz);
+            const uint64_t frame = 1 + uint64_t((now - start) / 1e9 * r.trackHz + 1e-6);
+            handcut::Hand h = HeldHand(speed * (now - start) / 1e9);
+            h.v[0] = float(speed);
+            const handcut::Hand *d = s.Update(&h, frame, now, k);
+            if (!d || tick < 10) {
+                if (d) lastX = PalmX(d);
+                continue;
+            }
+            worst = std::max(worst, std::fabs(PalmX(d) - PalmX(&h)));
+            still += PalmX(d) - lastX < 1e-4;
+            lastX = PalmX(d);
+        }
+        const bool ok = worst < 1e-3 && still == 0;
+        if (!ok) std::printf("  %.0f Hz tracking, %.0f Hz display: %.1f mm behind at worst, %d frames standing still\n", r.trackHz, r.displayHz, worst * 1e3, still);
+        CHECK(ok);
+    }
+}
+
 void TestHold() {
     handhold::Params k;
     handhold::Side s;
@@ -777,6 +811,28 @@ void TestOwnModels() {
 }
 
 // When a drawn hand is seen and when to wake to draw it (handtiming.h), and the stages' line.
+// The draws' time, followed: one stall moves it a step, not the stall's length, and it's back
+// within a vsync's worth of draws; draws that stay slower are followed within a few.
+void TestReady() {
+    handtiming::Ready r;
+    r.Add(0.2);   // a 200 ms hitch
+    CHECK(r.s <= 0.004 + handtiming::Ready::kStepS + 1e-12);
+    for (int i = 0; i < 30; ++i) r.Add(0.004);
+    CHECK(r.s < 0.0047);
+    for (int i = 0; i < 12; ++i) r.Add(0.010);   // the GPU busy with a game: 10 ms a draw from now on
+    CHECK(r.s > 0.0097);
+    const double before = r.s;
+    r.Add(NAN), r.Add(-1);
+    CHECK(r.s == before);
+    // a still hand blends nothing: not drawn again for it
+    handhold::Params k;
+    handhold::Side side;
+    const int64_t ms = 1'000'000;
+    handcut::Hand h = HeldHand(0.1);
+    side.Update(&h, 1, 1000 * ms, k), side.Update(&h, 2, 1033 * ms, k), side.Update(&h, 3, 1066 * ms, k);
+    CHECK(!side.blending(1070 * ms));
+}
+
 void TestTiming() {
     const handtiming::Vsync v{0.002, 90, 0.010};   // 2 ms after a vsync, 11.1 ms frames, 10 ms to photons
     const double period = 1 / 90.0;
@@ -812,7 +868,9 @@ void TestTiming() {
 int main() {
     TestRoomView();
     TestHold();
+    TestHoldMoving();
     TestTiming();
+    TestReady();
     TestRobot();
     TestMesh();
     TestModels();

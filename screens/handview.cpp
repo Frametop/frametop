@@ -62,6 +62,7 @@
 //                             standing universe>" (ft-handsctl saves them with a flag)
 #include "../conf/ftsock.h"
 #include "../conf/ft_pinlock.h"
+#include "../conf/vrdevices.h"
 #include "gpuctx.h"
 #include "handcut.h"
 #include "handhold.h"
@@ -806,7 +807,7 @@ bool ControllerAt(int side, const double palm[3], const vr::TrackedDevicePose_t 
             if (role != vr::TrackedControllerRole_LeftHand && role != vr::TrackedControllerRole_RightHand) continue;
             char type[64] = "";
             vr::VRSystem()->GetStringTrackedDeviceProperty(i, vr::Prop_ControllerType_String, type, sizeof type);
-            if (!std::strcmp(type, "ft_pointer")) continue;
+            if (!ftdev::IsHeld(type)) continue;   // our 3D mouse, or UmeFrame's bare hand (conf/vrdevices.h)
             g_controllers[role == vr::TrackedControllerRole_RightHand].push_back(i);
         }
     }

@@ -2,7 +2,7 @@
 // the landmark model's filter (track/handsmooth.h, on the model's points) against the model's own
 // (track/questfilter.h), and the points unfiltered.
 //
-//   ft-questtune MODEL_DIR RUNS... [--ref S] [--ahead S] [NAME=VALUE...]
+//   ft-questtune MODEL_DIR RUNS... [--ref S] [--ahead S] [NAME=VALUE...] [--against OTHER...]
 //
 // MODEL_DIR: the model's folder (its hand_model.json). NAME=VALUE: a QuestFilterParams field (pos_min, pos_beta,
 // rot_min, rot_beta, ang_min, ang_beta, d_cutoff, sigma_ref, sigma_lo, sigma_hi).
@@ -20,6 +20,10 @@
 //           frames: by the filter's velocity, and (carried) by the palm's velocity followed from the points as
 //           the drawn hands follow it (screens/handcut.cpp: fhpredict::Blend, then fhpredict::Carry)
 // The first and last three reference widths of a track aren't measured.
+//
+// --against OTHER...: as many runs files again, of the same recordings in the same order, run another way (one
+// view against two, say): each run is matched to OTHER's of the same side and frame, and the unfiltered points'
+// distance from them told (median, 90th percentile, at the fingertips and the palm's centre).
 #include "handsmooth.h"
 #include "questfilter.h"
 #include "questgeom.h"
@@ -124,10 +128,46 @@ bool set_param(QuestFilterParams &p, const std::string &name, double v) {
     return true;
 }
 
+// --against: each file's runs against the other's of the same side and frame
+bool compare(const quest::Skeleton &generic, const std::vector<std::string> &files, const std::vector<std::string> &against) {
+    std::vector<double> tips, palms;
+    size_t runs = 0;
+    for (size_t f = 0; f < files.size(); ++f) {
+        std::vector<QuestHands::Run> a, b;
+        if (!questruns::read(files[f].c_str(), a) || !questruns::read(against[f].c_str(), b))
+            return std::fprintf(stderr, "ft-questtune: %s or %s: not a runs file\n", files[f].c_str(), against[f].c_str()), false;
+        std::map<std::pair<int64_t, bool>, const QuestHands::Run *> by_frame;
+        for (const QuestHands::Run &r : b) by_frame[{r.t_ns, r.right}] = &r;
+        runs += a.size();
+        auto points = [&](const QuestHands::Run &r) {
+            const quest::Skeleton skel = generic.scaled(r.scale);
+            return quest::to_mediapipe(skel.skin(r.angles, r.wrist), skel.thumb_base(r.wrist));
+        };
+        for (const QuestHands::Run &r : a) {
+            const auto it = by_frame.find({r.t_ns, r.right});
+            if (it == by_frame.end()) continue;
+            const Pts p = points(r), q = points(*it->second);
+            for (int k : kTips) tips.push_back(norm(p[size_t(k)] - q[size_t(k)]) * 1000);
+            palms.push_back(norm(palm(p) - palm(q)) * 1000);
+        }
+    }
+    auto spread = [](std::vector<double> v) {
+        if (v.empty()) return std::string("-");
+        std::sort(v.begin(), v.end());
+        char s[48];
+        std::snprintf(s, sizeof s, "%.1f/%.1f", v[v.size() / 2], v[v.size() * 9 / 10]);
+        return std::string(s);
+    };
+    std::printf("against: %zu of %zu runs matched; fingertips %s mm, palm %s mm apart (median/90th)\n", palms.size(), runs,
+                spread(tips).c_str(), spread(palms).c_str());
+    return true;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
-    std::vector<std::string> files;
+    std::vector<std::string> files, against;
+    bool others = false;
     std::string dir;
     double ref = 0.04, ahead = 0.03;
     QuestFilterParams params;
@@ -137,14 +177,15 @@ int main(int argc, char **argv) {
         const size_t eq = a.find('=');
         if (a == "--ref" && more) ref = std::atof(argv[++i]);
         else if (a == "--ahead" && more) ahead = std::atof(argv[++i]);
+        else if (a == "--against") others = true;
         else if (eq != std::string::npos && a[0] != '/' && a[0] != '.') {
             if (!set_param(params, a.substr(0, eq), std::atof(a.c_str() + eq + 1)))
                 return std::fprintf(stderr, "ft-questtune: no setting %s\n", a.substr(0, eq).c_str()), 2;
         } else if (dir.empty()) dir = a;
-        else files.push_back(a);
+        else (others ? against : files).push_back(a);
     }
-    if (dir.empty() || files.empty())
-        return std::fprintf(stderr, "usage: ft-questtune MODEL_DIR RUNS... [--ref S] [--ahead S] [NAME=VALUE...]\n"), 2;
+    if (dir.empty() || files.empty() || (others && against.size() != files.size()))
+        return std::fprintf(stderr, "usage: ft-questtune MODEL_DIR RUNS... [--ref S] [--ahead S] [NAME=VALUE...] [--against OTHER...]\n"), 2;
     quest::Skeleton generic;
     std::string err;
     if (!generic.load(dir + "/hand_model.json", err)) return std::fprintf(stderr, "ft-questtune: %s\n", err.c_str()), 1;
@@ -206,5 +247,6 @@ int main(int argc, char **argv) {
     std::printf("%d tracks, %d frames, %.1f s (%.1f frames/s), mean sigma %.4f\n", tracks, frames, seconds,
                 seconds > 0 ? frames / seconds : 0.0, frames ? sigma_sum / frames : 0.0);
     for (int k = 0; k < 4; ++k) total[k].print(names[k]);
+    if (others && !compare(generic, files, against)) return 1;
     return 0;
 }

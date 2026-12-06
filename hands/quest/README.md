@@ -40,6 +40,7 @@ The settings, in `~/.config/frametop.conf`:
 - `HANDS_QUEST_INT8` (`1`): `0` runs the float files when the whole model runs on the CPU.
 - `HANDS_QUEST_THREADS` (`2`): the CPU threads for the whole model. The heads always run on one.
 - `HANDS_QUEST_FILTER` (`1`): the hands the model leads are smoothed in its own terms (below). `0` smooths them as Frametop's own hands.
+- `HANDS_QUEST_ONE_VIEW` (`0`): `1` gives each hand one view a step, its two best cameras in turn, with the 1-view head. It halves the NPU's work but loses too much (What it costs).
 - `HANDS_QUEST_ORT`: a `libonnxruntime.so` to use instead of the one the release image already has (Frametop's voice brings it).
 
 ## How it tracks
@@ -48,7 +49,7 @@ Each step, a hand the model was sure of at its last run is the model's alone:
 
 1. Its crops come from its own points of the step before, moved on by its palm's speed (for at most 50 ms). The two cameras that see the most of its points each get a 96 x 96 crop, head up, mirrored for a right hand.
 2. All hands' views go to ft-npud in one request (four views at most), and the backbone's features come back.
-3. The 2-view head (the 1-view head with one camera) runs on the CPU, one hand at a time, with the hand's memory from its last step. It gives joint angles and a wrist pose, which the hand's skeleton turns into the 21 points.
+3. The 2-view head (the 1-view head with one camera) runs on the CPU, the two hands' at the same time, each with the hand's memory from its last step. It gives joint angles and a wrist pose, which the hand's skeleton turns into the 21 points.
 4. When the model's hand-existence score and its own uncertainty say it's sure, the hand takes its points, and its views in this step's cameras are set from them. Neither the landmark model nor the triangulation runs on it. Frametop's skeleton fit leaves its points as they are (fitting Meta's points to Frametop's skeleton shrank the hand and bent the thumb), and the pinch, grip and curl tests read Meta's points as its views' world landmarks.
 
 A hand the model leads keeps its points through two doubtful runs in a row (the hand-existence score passed, only the uncertainty didn't): handing it back costs a landmark-model step on the CPU, about 6 ms, and the model often takes it again a step later. After that, or when the model says the hand is gone, Frametop's palm finder and landmark model take it back, and the model is tried on it again from their points. The 10-second log line says how many unsure runs were used. Hands are found by Frametop's models either way.
@@ -84,4 +85,6 @@ Latency here is from the views' bytes going in to both heads' outputs; the crops
 
 - While ft-npud serves the Quest backbone, Frametop's landmark model and palm finder run on the CPU. With the Quest engine they run only until the model holds a hand.
 - The sizing model runs on two-view frames while it learns your hand's size: every one until it has 40 samples, then every 8th until it has 500.
+- The two hands' heads run at the same time, on a thread each (ORT runs one session's calls concurrently). On the replays of two-hand recordings (`desk-work`, `fists`: both hands in about nine sets of ten), that took a step from 15.1 to 14.8 ms: ft-npud's request for the four views takes 11.7 ms (10.3 ms of it on the DSP), and the heads about 1 ms together.
+- `HANDS_QUEST_ONE_VIEW=1` halves the request: each hand gets one of its two cameras a step, in turn, and both on the steps the sizing model runs. On the three recordings above, against both hands' two views every step, a resting fingertip shook 6.7 mm unfiltered (1.4 mm with two views) and 2.2 mm filtered (0.6), fingers lagged 25.6 ms (17.4), and fingertips were 4.2 mm off two views' (13.5 mm for the worst tenth). So it's off. `ft-questtune DIR FILE --against OTHER` measures how far two runs' hands are apart, matched by time and side.
 - Requests are not overlapped with the next frame's cropping: at 60 Hz a request and the heads fit in the 16.7 ms between frames, and a frame waiting behind another would only add latency.

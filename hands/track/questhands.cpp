@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <thread>
 
 using quest::CropCamera;
 using quest::kCrop;
@@ -124,6 +125,7 @@ void QuestHands::run(std::vector<Hand> &hands, const std::map<std::string, Image
                              job.views.data.data() + size_t(v) * kCrop * kCrop);
         }
     }
+    infer(jobs);
     for (Job &job : jobs) finish(job, t_ns);
     stats.ms += ms_since(t0);
     log_stats(t_ns);
@@ -179,6 +181,9 @@ bool QuestHands::prepare(Hand &hand, const std::map<std::string, Image> &images,
     }
     std::stable_sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
     if (ranked.size() > 2) ranked.resize(2);
+    const bool sizing = sizes_.size() < kSizeQuick || (sizes_.size() < kSizeFinal && st.turn % 8 == 0);
+    if (s_.one_view && ranked.size() == 2 && !sizing) ranked.erase(ranked.begin() + (st.turn & 1));
+    ++st.turn;
     for (const auto &[name, cam] : cams)
         for (const auto &r : ranked) {
             CropCamera c;
@@ -217,29 +222,40 @@ bool QuestHands::prepare(Hand &hand, const std::map<std::string, Image> &images,
     return true;
 }
 
-void QuestHands::finish(Job &job, int64_t t_ns) {
-    State &st = *job.st;
-    Hand &hand = *job.hand;
-    const int V = job.V();
+void QuestHands::infer(std::vector<Job> &jobs) {
+    for (Job &job : jobs)   // (the sizing model changes the skeleton: first; one_view's two-view steps are its 8th)
+        if (job.V() == 2 && sizes_.size() < kSizeFinal &&
+            (sizes_.size() < kSizeQuick || s_.one_view || ++size_calls_ % 8 == 0))
+            measure_size(job);
     Tensor axes{"skel_axes", {1, 22, 3}, {}}, rest{"skel_rest", {1, 22, 3}, {}};
     for (int j = 0; j < quest::kJoints; ++j) {
         axes.data.insert(axes.data.end(), {float(skel_.axes[j][0]), float(skel_.axes[j][1]), float(skel_.axes[j][2])});
         rest.data.insert(rest.data.end(), {float(skel_.rest[j][0]), float(skel_.rest[j][1]), float(skel_.rest[j][2])});
     }
-    if (V == 2 && sizes_.size() < kSizeFinal && (sizes_.size() < kSizeQuick || ++size_calls_ % 8 == 0))
-        measure_size(job);
+    std::vector<std::thread> others;
+    for (size_t k = 1; k < jobs.size(); ++k) others.emplace_back([&, k] { infer(jobs[k], axes, rest); });
+    if (!jobs.empty()) infer(jobs[0], axes, rest);
+    for (std::thread &t : others) t.join();
+}
 
-    Tensor ja{"joint_angles", {}, {}}, wp{"wrist_pts", {}, {}}, sg{"sigmas", {}, {}}, mo{"mem_out", {}, {}},
-        he{"hand_existence", {}, {}};
-    std::vector<Tensor *> ins = {&job.views, &job.xf_view, &job.mem_in, &job.xf_mem, &axes, &rest};
-    if (V == 2) ins.push_back(&job.xf_canon);
-    std::vector<Tensor *> outs = {&ja, &wp, &sg, &mo};
-    if (existence_) outs.push_back(&he);
-    std::string err;
-    OrtModel &net = job.features ? head_[V - 1] : net_[V - 1];
-    const bool ran = net.run(ins, outs, err) && ja.data.size() >= 20 && wp.data.size() >= 21 &&
-                     mo.data.size() == mem_size_;
-    if (!ran) {
+void QuestHands::infer(Job &job, const Tensor &axes, const Tensor &rest) {
+    Tensor ax = axes, re = rest;
+    std::vector<Tensor *> ins = {&job.views, &job.xf_view, &job.mem_in, &job.xf_mem, &ax, &re};
+    if (job.V() == 2) ins.push_back(&job.xf_canon);
+    std::vector<Tensor *> outs = {&job.ja, &job.wp, &job.sg, &job.mo};
+    if (existence_) outs.push_back(&job.he);
+    OrtModel &net = job.features ? head_[job.V() - 1] : net_[job.V() - 1];
+    job.ran = net.run(ins, outs, job.err) && job.ja.data.size() >= 20 && job.wp.data.size() >= 21 &&
+              job.mo.data.size() == mem_size_;
+}
+
+void QuestHands::finish(Job &job, int64_t t_ns) {
+    State &st = *job.st;
+    Hand &hand = *job.hand;
+    const int V = job.V();
+    const Tensor &ja = job.ja, &wp = job.wp, &sg = job.sg, &mo = job.mo, &he = job.he;
+    if (!job.ran) {
+        const std::string &err = job.err;
         if (err != last_err_) std::fprintf(stderr, "ft-hands: quest model: %s\n", err.empty() ? "short output" : err.c_str());
         last_err_ = err;
         ++stats.errors;

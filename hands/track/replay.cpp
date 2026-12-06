@@ -31,7 +31,8 @@
 //             HANDS_QUEST); --quest-float uses its float files, --quest-threads N (2). --quest-lead: it also leads the
 //             hands it holds, as ft-hands' HANDS_ENGINE=quest (with --npu, its backbone through ft-npud when it serves
 //             it, as live). --quest-filter 0|1: its own filter on the hands it leads (1, track/questfilter.h; as
-//             HANDS_QUEST_FILTER). --quest-runs FILE: each run whose points were used, as the model gave them, for
+//             HANDS_QUEST_FILTER). --quest-one-view: each hand one view a step (as HANDS_QUEST_ONE_VIEW=1).
+//             --quest-runs FILE: each run whose points were used, as the model gave them, for
 //             ft-questtune (track/questtune.cpp has the format).
 // --npu DIR: landmarks from the NPU student through ft-npud in DIR (/run/ft-npud; track/npulandmarks.h), the
 //             --models hand model where it refuses a call. --npu-det: the side cameras' palm search on the NPU
@@ -184,7 +185,7 @@ int main(int argc, char **argv) {
     std::string quest_dir;   // --quest
     bool quest_int8 = true;
     int quest_threads = 2;
-    bool quest_lead = false, quest_filter = true;
+    bool quest_lead = false, quest_filter = true, quest_one_view = false;
     std::string quest_runs;
     double reacquire = 0;
     int reacquire_tiles = 2;
@@ -246,6 +247,7 @@ int main(int argc, char **argv) {
         else if (a == "--quest-threads" && more) quest_threads = std::atoi(argv[++i]);
         else if (a == "--quest-lead") quest_lead = true;
         else if (a == "--quest-filter" && more) quest_filter = std::string(argv[++i]) != "0";
+        else if (a == "--quest-one-view") quest_one_view = true;
         else if (a == "--quest-runs" && more) quest_runs = argv[++i];
         else if (a == "--reacquire" && more) reacquire = std::atof(argv[++i]);
         else if (a == "--reacquire-tiles" && more) reacquire_tiles = std::atoi(argv[++i]);
@@ -375,7 +377,7 @@ int main(int argc, char **argv) {
     if (!quest_dir.empty() && !(quest = make_quest_hands(quest_dir, "", quest_int8, quest_threads))) return 1;
     std::unique_ptr<FILE, int (*)(FILE *)> runs_out(nullptr, fclose);
     if (quest) {
-        quest->set_filter(quest_filter);
+        quest->set_filter(quest_filter), quest->set_one_view(quest_one_view);
         if (!quest_runs.empty()) {
             runs_out.reset(std::fopen(quest_runs.c_str(), "wb"));
             if (!runs_out) return std::perror(quest_runs.c_str()), 1;

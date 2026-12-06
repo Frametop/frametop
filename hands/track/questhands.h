@@ -39,6 +39,9 @@ struct QuestSettings {
     double focal = 0.95;          // crop zoom (UmeFrame's, for a hand at rest)
     bool filter = true;           // smooth a used run's points with QuestFilter (HANDS_QUEST_FILTER=0: off)
     QuestFilterParams filter_params;
+    // Each hand one view a step, its two best cameras in turn, with the one-view head (HANDS_QUEST_ONE_VIEW=1): half
+    // the backbone's work. Both views while the sizing model has its first samples, and every 8th step after.
+    bool one_view = false;
 };
 
 // Whether a run's points are used. SURE: they passed both gates. EXISTS: the hand-existence gate passed (only the
@@ -59,6 +62,7 @@ public:
     bool has_heads() const { return heads_; }
     // QuestSettings::filter and its settings
     void set_filter(bool on, const QuestFilterParams &p = {}) { s_.filter = on, s_.filter_params = p; }
+    void set_one_view(bool on) { s_.one_view = on; }
     uint64_t backbone_id() const { return backbone_id_; }
 
     struct Hand {
@@ -107,6 +111,7 @@ private:
         quest::Mat4 prev_cam0;
         bool has_mem = false, right = false, sure = false;
         int doubted = 0;   // keep_points' count
+        unsigned turn = 0;  // QuestSettings::one_view's steps
         QuestFilter filter;
         int64_t t_ns = 0;
     };
@@ -120,11 +125,20 @@ private:
         Tensor views, xf_view, xf_canon, mem_in, xf_mem;
         bool features = false;   // views holds the backbone's features (the heads run), else images (the whole model)
         bool held = false;       // the model led the hand at its last run
+        // the model's outputs (infer)
+        Tensor ja{"joint_angles", {}, {}}, wp{"wrist_pts", {}, {}}, sg{"sigmas", {}, {}}, mo{"mem_out", {}, {}},
+            he{"hand_existence", {}, {}};
+        bool ran = false;
+        std::string err;
         int V() const { return int(crops.size()); }
     };
     bool prepare(Hand &hand, const std::map<std::string, Image> &images,
                  const std::map<std::string, const Camera *> &cams, int64_t t_ns, Job &job);
     void backbone_on_npu(std::vector<Job> &jobs, const std::map<std::string, Image> &images);
+    // Every job's heads (or whole model), the hands at once, each on a thread of its own: they only read the
+    // skeleton and the models, which ONNX Runtime runs concurrently.
+    void infer(std::vector<Job> &jobs);
+    void infer(Job &job, const Tensor &axes, const Tensor &rest);
     void finish(Job &job, int64_t t_ns);
     void measure_size(const Job &job);
     void log_stats(int64_t t_ns);

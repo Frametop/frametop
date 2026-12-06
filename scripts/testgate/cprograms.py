@@ -268,9 +268,9 @@ def items(root, env=os.environ):
                         "(power/build.sh fetches it)"))
     if has("hands/build/ncnn/install/lib/libncnn.a"):
         make = ("make", "-s", "-C", "hands", "build/sides-test", "build/pinch-test", "build/flagbuf-test",
-                "build/questgeom-test", "build/questhands-test")
+                "build/questgeom-test", "build/questfilter-test", "build/questhands-test")
         out += [Check(f"hands/tests/{n}_test.cpp", (f"hands/build/{n}-test",), prep=make, watch=("hands",))
-                for n in ("sides", "pinch", "flagbuf", "questgeom", "questhands")]
+                for n in ("sides", "pinch", "flagbuf", "questgeom", "questfilter", "questhands")]
     else:
         out.append(Skip("hands/tests/{sides,pinch,flagbuf,questgeom,questhands}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
                         "(hands/build.sh)"))

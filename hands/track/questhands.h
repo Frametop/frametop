@@ -17,8 +17,10 @@
 #include "geom.h"
 #include "nets.h"
 #include "ortrun.h"
+#include "questfilter.h"
 #include "questgeom.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -35,6 +37,8 @@ struct QuestSettings {
     double doubt_sigma = 0.017;   // UmeFrame's: mean landmark uncertainty above this is unsure
     int grace = 2;                // doubtful runs in a row a led hand keeps the model's points through (keep_points)
     double focal = 0.95;          // crop zoom (UmeFrame's, for a hand at rest)
+    bool filter = true;           // smooth a used run's points with QuestFilter (HANDS_QUEST_FILTER=0: off)
+    QuestFilterParams filter_params;
 };
 
 // Whether a run's points are used. SURE: they passed both gates. EXISTS: the hand-existence gate passed (only the
@@ -53,6 +57,8 @@ public:
     // backbone's id (has_heads).
     void set_features(QuestFeatures *f) { features_ = f; }
     bool has_heads() const { return heads_; }
+    // QuestSettings::filter and its settings
+    void set_filter(bool on, const QuestFilterParams &p = {}) { s_.filter = on, s_.filter_params = p; }
     uint64_t backbone_id() const { return backbone_id_; }
 
     struct Hand {
@@ -60,7 +66,23 @@ public:
         bool right = false;
         V3 pts[21]{};       // in: where the hand is (head frame, MediaPipe order); out: Meta's points when sure
         bool sure = false;  // out
+        // out, when sure and QuestSettings::filter: the points smoothed (track/questfilter.h), and their palm's
+        // velocity (m/s)
+        bool smoothed = false;
+        V3 smooth[21]{};
+        V3 palm_vel{};
     };
+    // A run whose points were used, as the model gave them (for ft-handreplay --quest-runs and ft-questtune)
+    struct Run {
+        int id = 0;
+        bool right = false;
+        int64_t t_ns = 0;
+        quest::Angles angles{};
+        quest::Mat4 wrist;
+        float sigma[21]{};
+        double scale = 1;
+    };
+    std::function<void(const Run &)> on_run;
     // One step for every hand (see the top). False for the hands it isn't sure of: their pts stay as they were.
     void run(std::vector<Hand> &hands, const std::map<std::string, Image> &images,
              const std::map<std::string, const Camera *> &cams, int64_t t_ns);
@@ -85,6 +107,7 @@ private:
         quest::Mat4 prev_cam0;
         bool has_mem = false, right = false, sure = false;
         int doubted = 0;   // keep_points' count
+        QuestFilter filter;
         int64_t t_ns = 0;
     };
     // A hand's step: its crops and the model's inputs but the views (images, or the backbone's features)

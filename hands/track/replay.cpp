@@ -28,7 +28,11 @@
 // --pair-sides: two hands seen at once get one left and one right (Tracker::set_pair_sides).
 // --misread-guard: the tracker's guards for fine-tuned landmark models (Tracker::set_misread_guard).
 // --quest DIR: research only, Meta's Quest hand model sets each hand's points (track/questhands.h, as ft-hands'
-//             HANDS_QUEST); --quest-float uses its float files, --quest-threads N (2).
+//             HANDS_QUEST); --quest-float uses its float files, --quest-threads N (2). --quest-lead: it also leads the
+//             hands it holds, as ft-hands' HANDS_ENGINE=quest (with --npu, its backbone through ft-npud when it serves
+//             it, as live). --quest-filter 0|1: its own filter on the hands it leads (1, track/questfilter.h; as
+//             HANDS_QUEST_FILTER). --quest-runs FILE: each run whose points were used, as the model gave them, for
+//             ft-questtune (track/questtune.cpp has the format).
 // --npu DIR: landmarks from the NPU student through ft-npud in DIR (/run/ft-npud; track/npulandmarks.h), the
 //             --models hand model where it refuses a call. --npu-det: the side cameras' palm search on the NPU
 //             detector too (track/npudetector.h), the CPU tiles where it refuses a round. --npu-cpu-landmarks:
@@ -118,7 +122,9 @@
 #include "npudetector.h"
 #include "npulandmarks.h"
 #include "pinch.h"
+#include "questfeatures.h"
 #include "questhands.h"
+#include "questruns.h"
 #include "record.h"
 #include "sides.h"
 #include "skeval.h"
@@ -178,6 +184,8 @@ int main(int argc, char **argv) {
     std::string quest_dir;   // --quest
     bool quest_int8 = true;
     int quest_threads = 2;
+    bool quest_lead = false, quest_filter = true;
+    std::string quest_runs;
     double reacquire = 0;
     int reacquire_tiles = 2;
     bool reacquire_fast = false, pair_sides = false;
@@ -236,6 +244,9 @@ int main(int argc, char **argv) {
         else if (a == "--quest" && more) quest_dir = argv[++i];
         else if (a == "--quest-float") quest_int8 = false;
         else if (a == "--quest-threads" && more) quest_threads = std::atoi(argv[++i]);
+        else if (a == "--quest-lead") quest_lead = true;
+        else if (a == "--quest-filter" && more) quest_filter = std::string(argv[++i]) != "0";
+        else if (a == "--quest-runs" && more) quest_runs = argv[++i];
         else if (a == "--reacquire" && more) reacquire = std::atof(argv[++i]);
         else if (a == "--reacquire-tiles" && more) reacquire_tiles = std::atoi(argv[++i]);
         else if (a == "--reacquire-fast") reacquire_fast = true;
@@ -359,14 +370,27 @@ int main(int argc, char **argv) {
     std::unique_ptr<NpuSession> npu_session;
     std::unique_ptr<NpuLandmarks> npu;
     std::unique_ptr<NpuDetector> npu_detector;
+    std::unique_ptr<QuestFeatures> quest_features;
     std::unique_ptr<QuestHands> quest;
     if (!quest_dir.empty() && !(quest = make_quest_hands(quest_dir, "", quest_int8, quest_threads))) return 1;
+    std::unique_ptr<FILE, int (*)(FILE *)> runs_out(nullptr, fclose);
+    if (quest) {
+        quest->set_filter(quest_filter);
+        if (!quest_runs.empty()) {
+            runs_out.reset(std::fopen(quest_runs.c_str(), "wb"));
+            if (!runs_out) return std::perror(quest_runs.c_str()), 1;
+            questruns::write_header(runs_out.get());
+            quest->on_run = [f = runs_out.get()](const QuestHands::Run &r) { questruns::write(f, r); };
+        }
+    }
     // after the NPU backends and the Quest model it points at, so it goes first on the way out
     Tracker tracker(used, nets, pool, max_views);
-    tracker.set_quest(quest.get());
+    tracker.set_quest(quest.get(), quest_lead);
     tracker.set_hand_budget(hand_budget);
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);
+        if (quest && quest_lead && quest->has_heads())
+            quest->set_features((quest_features = std::make_unique<QuestFeatures>(*npu_session, quest->backbone_id())).get());
         if (!npu_cpu_landmarks)
             tracker.set_landmark_batch((npu = std::make_unique<NpuLandmarks>(nets, *npu_session)).get());
         if (npu_det) tracker.set_palm_detector((npu_detector = std::make_unique<NpuDetector>(nets, *npu_session)).get());

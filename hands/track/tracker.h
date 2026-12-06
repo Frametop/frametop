@@ -42,6 +42,7 @@ struct Hand {
     int id = 0;
     V3 pts[21]{};               // as measured this frame; the tracker steers crops by these
     V3 smooth[21]{};            // filtered (One Euro, see Tracker::smooth): publish these
+    bool quest_smoothed = false;   // this step's smooth and dpalm are Meta's model's filter's (track/questfilter.h)
     bool has_pts = false;
     double residual = -1;       // rms ray distance of the triangulation (m), the landmarks' median; -1: one view
     double res_pt[21]{};        // each landmark's (-1: one view)
@@ -241,6 +242,8 @@ private:
     void lead_with_quest(const std::map<std::string, Image> &images, int64_t t_ns, std::vector<View> &live,
                          std::set<int> &led, std::set<int> &ran);
     bool follow_quest(Hand &hand, const V3 pts[21], const std::map<std::string, Image> &images, std::vector<View> &live);
+    // a led hand's points and palm velocity from the model's own filter (QuestHands::Hand::smooth), this step
+    static void take_quest_smooth(Hand &hand, const V3 smooth[21], V3 palm_vel);
     bool hand_3d(Hand &hand, std::vector<View *> views, int64_t t_ns);
     double pair_cost(const View &a, const View &b) const;
     double size_misfit(const std::vector<const View *> &views, const V3 *pts) const;

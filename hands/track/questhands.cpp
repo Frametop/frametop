@@ -108,7 +108,7 @@ void QuestHands::run(std::vector<Hand> &hands, const std::map<std::string, Image
         it = t_ns - it->second.t_ns > kForgetNs ? state_.erase(it) : std::next(it);
     std::vector<Job> jobs;
     for (Hand &h : hands) {
-        h.sure = false;
+        h.sure = h.smoothed = false;
         ++stats.calls;
         Job job;
         if (prepare(h, images, cams, t_ns, job)) jobs.push_back(std::move(job));
@@ -266,6 +266,21 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
     stats.apart_mm += apart;
     std::copy(mp.begin(), mp.end(), hand.pts);
     hand.sure = st.sure = true;
+    const bool sigmas = sg.data.size() >= 21;
+    if (s_.filter) {
+        if (!job.held) st.filter = QuestFilter(s_.filter_params);   // led afresh: start over
+        const QuestFilter::Pose &f = st.filter.step(t_ns / 1e9, {angles, wrist}, sigmas ? sg.data.data() : nullptr);
+        const quest::Points fp = quest::to_mediapipe(skel_.skin(f.angles, f.wrist), skel_.thumb_base(f.wrist));
+        std::copy(fp.begin(), fp.end(), hand.smooth);
+        hand.palm_vel = st.filter.velocity_at((fp[0] + fp[5] + fp[9] + fp[13] + fp[17]) * 0.2);
+        hand.smoothed = true;
+    }
+    if (on_run) {
+        Run r;
+        r.id = hand.id, r.right = hand.right, r.t_ns = t_ns, r.angles = angles, r.wrist = wrist, r.scale = scale_;
+        if (sigmas) std::copy(sg.data.begin(), sg.data.begin() + 21, r.sigma);
+        on_run(r);
+    }
     ++stats.used;
     stats.two_view += V == 2;
 }

@@ -33,11 +33,19 @@ void Tracker::lead_with_quest(const std::map<std::string, Image> &images, int64_
         Hand &h = hands_[q.id];
         if (q.sure && follow_quest(h, q.pts, images, live)) {
             led.insert(q.id);
+            if (q.smoothed) take_quest_smooth(h, q.smooth, q.palm_vel);
             note("quest-lead %d", q.id);
         } else {
             note("quest-unsure %d", q.id);
         }
     }
+}
+
+// The model's own filter's points and palm velocity (track/questfilter.h) in place of Tracker::smooth's, this step.
+void Tracker::take_quest_smooth(Hand &hand, const V3 smooth[21], V3 palm_vel) {
+    std::copy(smooth, smooth + 21, hand.smooth);
+    hand.dpalm = palm_vel;
+    hand.quest_smoothed = true;
 }
 
 void Tracker::world_from_points(const V3 pts[21], double scale, Landmarks &lm) {

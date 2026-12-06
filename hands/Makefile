@@ -1,6 +1,6 @@
 # Hand tracking, built into build/ (hands/build.sh runs this in the dev container):
 #   make          ft-camd (camd/: runs on the host, so linked statically) and ft-hands (track/)
-#   make tools    ft-handreplay, ft-fitreplay and ft-ringplay, for recordings
+#   make tools    ft-handreplay, ft-fitreplay, ft-ringplay and ft-questtune, for recordings
 #   make check    builds and runs the C++ unit tests (tests/sides_test.cpp, tests/skeleton_test.cpp,
 #                 tests/pinch_test.cpp, tests/flagbuf_test.cpp)
 # The first build fetches ncnn's source (release NCNN_TAG, commit e54f7b1f88434e1d844ea0551b880a1cfb079ce1)
@@ -27,12 +27,12 @@ LDFLAGS  ?=
 CAMD  = camd/camd.c camd/camstart.c camd/tp.c camd/xrcams.c
 TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/record.cpp track/pinch.cpp track/sides.cpp track/skeleton.cpp track/trust.cpp track/separate.cpp track/flagbuf.cpp track/calibfile.cpp track/profile.cpp \
         track/npuheads.cpp track/npuclient.cpp track/npuserver.cpp track/npusession.cpp track/npulandmarks.cpp track/npurequests.cpp track/npudetector.cpp track/detrounds.cpp track/park.cpp track/pidfile.cpp \
-        track/ortrun.cpp track/questgeom.cpp track/questhands.cpp track/questfeatures.cpp track/trackerquest.cpp
+        track/ortrun.cpp track/questgeom.cpp track/questhands.cpp track/questfeatures.cpp track/questfilter.cpp track/trackerquest.cpp
 HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestures.h include/fh_calib.h include/fh_verdicts.h include/fh_shm.hpp ../conf/ft_conf.h \
         $(ORT_INC)/onnxruntime_c_api.h
 
 all: build/ft-camd build/ft-hands
-tools: build/ft-handreplay build/ft-fitreplay build/ft-ringplay
+tools: build/ft-handreplay build/ft-fitreplay build/ft-ringplay build/ft-questtune
 
 build/ft-camd: $(CAMD) camd/camstart.h camd/tp.h camd/xrcams.h camd/fhring.h ../conf/ft_conf.h
 	@mkdir -p build
@@ -45,6 +45,10 @@ build/ft-hands: track/main.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 build/ft-handreplay: track/replay.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ track/replay.cpp $(TRACK) $(LDLIBS)
+
+build/ft-questtune: track/questtune.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ track/questtune.cpp $(TRACK) $(LDLIBS)
 
 # the skeleton fit alone, from a fit dump: no ncnn
 SKEL = track/skeleton.cpp track/trust.cpp track/separate.cpp
@@ -81,6 +85,10 @@ build/questgeom-test: tests/questgeom_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libnc
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/questgeom_test.cpp $(TRACK) $(LDLIBS)
 
+build/questfilter-test: tests/questfilter_test.cpp track/questfilter.cpp track/questfilter.h track/questgeom.cpp track/questgeom.h track/calib.cpp track/calib.h track/geom.h
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/questfilter_test.cpp track/questfilter.cpp track/questgeom.cpp track/calib.cpp -ljsoncpp
+
 build/questhands-test: tests/questhands_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/questhands_test.cpp $(TRACK) $(LDLIBS)
@@ -89,7 +97,7 @@ build/flagbuf-test: tests/flagbuf_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ tests/flagbuf_test.cpp $(TRACK) $(LDLIBS)
 
-check: build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/questgeom-test build/questhands-test build/flagbuf-test build/calibfile-test build/npuheads-test \
+check: build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/questgeom-test build/questfilter-test build/questhands-test build/flagbuf-test build/calibfile-test build/npuheads-test \
        build/npudetector-test build/npuclient-test build/npuserver-test build/npurequests-test build/trackerdet-test \
        build/cpus-test build/park-test
 	build/cpus-test
@@ -107,6 +115,7 @@ check: build/sides-test build/skeleton-test build/trust-test build/predict-test 
 	build/profile-test
 	build/pinch-test
 	build/questgeom-test
+	build/questfilter-test
 	build/questhands-test
 	build/flagbuf-test
 	build/calibfile-test
@@ -171,6 +180,6 @@ build/ncnn/install/lib/libncnn.a:
 	cmake --build build/ncnn/build --target install > build/ncnn/build.log
 
 clean:
-	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/questgeom-test build/questhands-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
+	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/ft-questtune build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/questgeom-test build/questfilter-test build/questhands-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
 
 .PHONY: all tools check clean

@@ -39,6 +39,7 @@ The settings, in `~/.config/frametop.conf`:
 - `HANDS_QUEST`: the model folder (`~/.local/share/frametop-research/quest3` unless set). Set alone, without `HANDS_ENGINE=quest`, the model only replaces the points of hands Frametop's models tracked.
 - `HANDS_QUEST_INT8` (`1`): `0` runs the float files when the whole model runs on the CPU.
 - `HANDS_QUEST_THREADS` (`2`): the CPU threads for the whole model. The heads always run on one.
+- `HANDS_QUEST_FILTER` (`1`): the hands the model leads are smoothed in its own terms (below). `0` smooths them as Frametop's own hands.
 - `HANDS_QUEST_ORT`: a `libonnxruntime.so` to use instead of the one the release image already has (Frametop's voice brings it).
 
 ## How it tracks
@@ -51,6 +52,20 @@ Each step, a hand the model was sure of at its last run is the model's alone:
 4. When the model's hand-existence score and its own uncertainty say it's sure, the hand takes its points, and its views in this step's cameras are set from them. Neither the landmark model nor the triangulation runs on it. Frametop's skeleton fit leaves its points as they are (fitting Meta's points to Frametop's skeleton shrank the hand and bent the thumb), and the pinch, grip and curl tests read Meta's points as its views' world landmarks.
 
 A hand the model leads keeps its points through two doubtful runs in a row (the hand-existence score passed, only the uncertainty didn't): handing it back costs a landmark-model step on the CPU, about 6 ms, and the model often takes it again a step later. After that, or when the model says the hand is gone, Frametop's palm finder and landmark model take it back, and the model is tried on it again from their points. The 10-second log line says how many unsure runs were used. Hands are found by Frametop's models either way.
+
+### Smoothing
+
+A hand the model leads is smoothed in the model's own terms ([track/questfilter.h](../track/questfilter.h)): its wrist's position, its wrist's turn, and each digit's four joint angles, each a One Euro filter opened by its own speed. Frametop's own hands are smoothed point by point with one cutoff for the whole hand, opened by the palm's speed ([track/handsmooth.h](../track/handsmooth.h)), so a finger that moved while the palm rested trailed it. Posing the hand from the filtered angles keeps its bones their length.
+
+`ft-handreplay --quest DIR --quest-lead --quest-runs FILE` writes each run the model gave, and `ft-questtune DIR FILE...` ([track/questtune.cpp](../track/questtune.cpp)) scores both filters on them, against the unfiltered points smoothed both ways in time. On the three recordings that ran the model on every set (`lit-head`, `pr41-closeup`, `pr41-handsize`: 30 sets a second, 1241 hand frames, 2026-12-06), at the fingertips:
+
+| | Moving: distance, lag | A finger moving on a resting palm: distance, lag | Still: distance, shake | Palm 30 ms ahead |
+| --- | --- | --- | --- | --- |
+| unfiltered | 2.3 mm, -1.0 ms | 2.8 mm, 4.8 ms | 0.51 mm, 1.43 mm | |
+| Frametop's filter | 5.2 mm, 12.0 ms | 6.7 mm, 36.7 ms | 0.86 mm, 0.61 mm | 8.0 mm |
+| this one | 3.7 mm, 6.6 ms | 3.8 mm, 18.0 ms | 0.95 mm, 0.60 mm | 4.8 mm |
+
+Shake is the rms of a resting fingertip's second difference from frame to frame. The settings were picked from a grid of 2,600 on these recordings: lag and shake trade against each other almost in a line, and these halve the lag at a little less shake. Scaling each digit's cutoffs by the model's uncertainty for its landmarks (`QuestFilterParams::sigma_ref`) moved that line by 0.2 ms, so it's off. No recording yet runs at the live 60 sets a second.
 
 When ft-npud doesn't serve this conversion's backbone (not installed with `--quest`, another conversion's, or down), the whole model runs on the CPU instead, and ft-hands says so once in its log. Its status line counts the views whose backbone ran on the NPU and on the CPU.
 

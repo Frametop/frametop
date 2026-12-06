@@ -1,4 +1,5 @@
 #include "tracker.h"
+#include "handsmooth.h"
 #include "questhands.h"
 
 #include <pthread.h>
@@ -18,11 +19,6 @@ const V3 kShoulders[2] = {{0.17, -0.25, 0.08}, {-0.17, -0.25, 0.08}};
 const int kPalmPairs[][2] = {{0, 5}, {0, 9}, {0, 13}, {0, 17}, {5, 17}, {5, 13}, {9, 17}, {1, 17}, {1, 5}};
 constexpr double kFastSpeed = 0.25;    // m/s
 constexpr double kSearchInterval = 0.2;
-// One Euro filter on the published landmarks: still hands are smoothed hard (tracking
-// noise is a few mm per frame), fast ones barely, so they don't lag.
-constexpr double kMinCutoff = 2.0;     // Hz, a still hand
-constexpr double kBeta = 30.0;         // Hz more per m/s of palm speed
-constexpr double kSpeedCutoff = 1.5;   // Hz, for the palm speed itself
 // With one view, the hand's distance from the camera comes from how big it looks, which
 // is off by 10-30% and wanders ~10% between frames. Its direction is exact. So a hand that
 // was just located keeps its distance, drifting toward the one-view guess by this much a frame.
@@ -872,7 +868,10 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
             }
         if (!batch.empty()) quest_->run(batch, images, cams_, t_ns);
         for (const QuestHands::Hand &q : batch)
-            if (q.sure) std::copy(q.pts, q.pts + 21, hands_[q.id].pts), led.insert(q.id);
+            if (q.sure) {
+                std::copy(q.pts, q.pts + 21, hands_[q.id].pts), led.insert(q.id);
+                if (q.smoothed) take_quest_smooth(hands_[q.id], q.smooth, q.palm_vel);
+            }
     }
     std::vector<const Hand *> out;
     for (Hand *hp : seen) {
@@ -995,16 +994,14 @@ std::vector<Seen> Tracker::exhaustive(const std::map<std::string, Image> &images
 void Tracker::smooth(Hand &h, int64_t t_ns) {
     const double dt = (t_ns - h.smooth_ns) / 1e9;
     h.smooth_ns = t_ns;
+    if (h.quest_smoothed) {   // Meta's model led it, and its own filter smoothed it (track/questfilter.h)
+        h.quest_smoothed = false;
+        return;
+    }
     if (h.frames <= 1 || dt <= 0 || dt > 0.3) {   // new, or back after a gap: start over
         std::copy(h.pts, h.pts + 21, h.smooth);
         h.dpalm = {0, 0, 0};
         return;
     }
-    auto alpha = [dt](double cutoff) { return 1 / (1 + 1 / (2 * M_PI * cutoff * dt)); };
-    auto palm = [](const V3 *p) { return (p[0] + p[5] + p[9] + p[13] + p[17]) * 0.2; };
-    const V3 d = (palm(h.pts) - palm(h.smooth)) * (1 / dt);
-    h.dpalm = h.dpalm + (d - h.dpalm) * alpha(kSpeedCutoff);
-    // one cutoff for the whole hand, from its palm speed, so its shape stays together
-    const double a = alpha(kMinCutoff + kBeta * norm(h.dpalm));
-    for (int i = 0; i < 21; ++i) h.smooth[i] = h.smooth[i] + (h.pts[i] - h.smooth[i]) * a;
+    handsmooth::step(h.smooth, h.dpalm, h.pts, dt);
 }

@@ -103,6 +103,8 @@ struct Seen {
     int tile = -1;          // exhaustive(): the search tile whose palm gave this crop
 };
 
+class QuestHands;
+
 class Tracker {
 public:
     // max_views: the cameras a hand's landmarks run in a step at most
@@ -114,6 +116,8 @@ public:
     // Slow hands get max_hz too, so every set with a hand in view is tracked (HANDS_FULL_RATE). No hand: still 5 Hz.
     void set_full_rate(bool on) { full_rate_ = on; }
     // The fastest rate interval() asks for (30 by default; XRService's 60 and 120 Hz SLAM modes allow more).
+    // Research only (track/questhands.h): Meta's Quest hand model sets each hand's points after triangulation.
+    void set_quest(QuestHands *q) { quest_ = q; }
     void set_max_hz(double hz) { max_hz_ = std::clamp(hz, 10.0, 120.0); }
     double max_hz() const { return max_hz_; }
     Stats stats;
@@ -263,6 +267,7 @@ private:
     std::vector<std::string> *trace_ = nullptr;
     void note(const char *fmt, ...) const __attribute__((format(printf, 2, 3)));
     bool skeleton_on_ = true;
+    QuestHands *quest_ = nullptr;
     skel::Skeleton skel_;
     bool user_scale_on_ = false;
     profile::Running prior_scale_[2];  // left, right (loaded prior; read-only during a run)

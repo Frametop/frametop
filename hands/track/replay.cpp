@@ -27,6 +27,8 @@
 //             the time to find a hand that never left the view.
 // --pair-sides: two hands seen at once get one left and one right (Tracker::set_pair_sides).
 // --misread-guard: the tracker's guards for fine-tuned landmark models (Tracker::set_misread_guard).
+// --quest DIR: research only, Meta's Quest hand model sets each hand's points (track/questhands.h, as ft-hands'
+//             HANDS_QUEST); --quest-float uses its float files, --quest-threads N (2).
 // --npu DIR: landmarks from the NPU student through ft-npud in DIR (/run/ft-npud; track/npulandmarks.h), the
 //             --models hand model where it refuses a call. --npu-det: the side cameras' palm search on the NPU
 //             detector too (track/npudetector.h), the CPU tiles where it refuses a round. --npu-cpu-landmarks:
@@ -116,6 +118,7 @@
 #include "npudetector.h"
 #include "npulandmarks.h"
 #include "pinch.h"
+#include "questhands.h"
 #include "record.h"
 #include "sides.h"
 #include "skeval.h"
@@ -172,6 +175,9 @@ int main(int argc, char **argv) {
     Contrast palm_contrast, hand_contrast{Contrast::None};   // as ft-hands's
     double keep_presence = 0.5;   // landmark presence a tracked view needs to stay
     bool misread_guard = false;
+    std::string quest_dir;   // --quest
+    bool quest_int8 = true;
+    int quest_threads = 2;
     double reacquire = 0;
     int reacquire_tiles = 2;
     bool reacquire_fast = false, pair_sides = false;
@@ -227,6 +233,9 @@ int main(int argc, char **argv) {
         else if (a == "--cost-palm" && more) cost_palm = std::atof(argv[++i]);
         else if (a == "--keep-presence" && more) keep_presence = std::atof(argv[++i]);
         else if (a == "--misread-guard") misread_guard = true;
+        else if (a == "--quest" && more) quest_dir = argv[++i];
+        else if (a == "--quest-float") quest_int8 = false;
+        else if (a == "--quest-threads" && more) quest_threads = std::atoi(argv[++i]);
         else if (a == "--reacquire" && more) reacquire = std::atof(argv[++i]);
         else if (a == "--reacquire-tiles" && more) reacquire_tiles = std::atoi(argv[++i]);
         else if (a == "--reacquire-fast") reacquire_fast = true;
@@ -350,8 +359,11 @@ int main(int argc, char **argv) {
     std::unique_ptr<NpuSession> npu_session;
     std::unique_ptr<NpuLandmarks> npu;
     std::unique_ptr<NpuDetector> npu_detector;
-    // after the NPU backends it points at, so it goes first on the way out
+    std::unique_ptr<QuestHands> quest;
+    if (!quest_dir.empty() && !(quest = make_quest_hands(quest_dir, "", quest_int8, quest_threads))) return 1;
+    // after the NPU backends and the Quest model it points at, so it goes first on the way out
     Tracker tracker(used, nets, pool, max_views);
+    tracker.set_quest(quest.get());
     tracker.set_hand_budget(hand_budget);
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);

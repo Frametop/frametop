@@ -68,6 +68,9 @@
 // begin on a sharp dip of the thumb-index distance, PinchParams::dip), HANDS_PINCH_FIST_CURL (1.2; 0 off:
 // no pinch begins while the index and middle are curled under this, PinchParams::fist_curl),
 // HANDS_PINCH_EARLY (seconds, 0 off: a pinch begins that long before closing fingers meet, PinchParams::early).
+// Research only: HANDS_QUEST (a folder with Meta's Quest hand model, track/questhands.h) sets each hand's points
+// with that model, on the CPU, after Frametop's own models find the hand; HANDS_QUEST_INT8 (1, or 0 for the float
+// files), HANDS_QUEST_THREADS (2), HANDS_QUEST_ORT (libonnxruntime.so; the image's own unless set).
 //
 // Flags (track/flagbuf.h; HANDS_FLAG_BUFFER, default 1): ft-hands keeps the last HANDS_FLAG_SECONDS
 // (12) of hand crops and its output in RAM (at most HANDS_FLAG_MB, 80, of crops HANDS_FLAG_CROP, 224
@@ -87,6 +90,7 @@
 #include "park.h"
 #include "pidfile.h"
 #include "pinch.h"
+#include "questhands.h"
 #include "record.h"
 #include "sides.h"
 
@@ -679,8 +683,15 @@ int main(int argc, char **argv) {
     std::unique_ptr<NpuSession> npu_session;
     std::unique_ptr<NpuLandmarks> npu;
     std::unique_ptr<NpuDetector> npu_detector;
-    // after the NPU backends it points at, so it goes first on the way out
+    std::unique_ptr<QuestHands> quest;
+    if (const std::string q = setting("HANDS_QUEST"); !q.empty()) {
+        const std::string th = setting("HANDS_QUEST_THREADS");
+        quest = make_quest_hands(q, setting("HANDS_QUEST_ORT"), setting("HANDS_QUEST_INT8") != "0",
+                                 th.empty() ? 2 : std::atoi(th.c_str()));
+    }
+    // after the NPU backends and the Quest model it points at, so it goes first on the way out
     Tracker tracker(used, nets, pool);
+    tracker.set_quest(quest.get());
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);
         tracker.set_landmark_batch((npu = std::make_unique<NpuLandmarks>(nets, *npu_session)).get());

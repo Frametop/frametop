@@ -1,0 +1,80 @@
+// Research only: Meta's Quest hand pose model (DPE, from the wearer's own Quest's firmware, rebuilt as ONNX files
+// by UmeFrame's model tools) sets a tracked hand's 21 points, in place of the landmark model's triangulated ones.
+// ft-hands still finds and follows the hand with its own models (on the NPU or the CPU, as HANDS_NPU says); this
+// runs on the CPU after them, through ONNX Runtime. Nothing of Meta's is in this repo: HANDS_QUEST names a
+// private folder with fwdpe_1view, fwdpe_2view and fwdpe_scale (.onnx, or _int8.onnx) and hand_model.json.
+//
+// Each frame, for each hand: the two cameras that see the hand's points best each get a 96x96 crop around them
+// (head up, mirrored for a right hand), and the model returns joint angles and a wrist pose, carrying its memory
+// to the next frame. The points it gives replace the hand's when its hand-existence score and its own uncertainty
+// say it is sure. A sizing model sets the wearer's hand size from two-view frames.
+#pragma once
+
+#include "calib.h"
+#include "geom.h"
+#include "nets.h"
+#include "ortrun.h"
+#include "questgeom.h"
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+struct QuestSettings {
+    std::string dir;       // the model folder
+    std::string ort_lib;   // libonnxruntime.so
+    bool int8 = true;
+    int threads = 2;
+    double existence_min = 0.5;   // Meta's gate
+    double doubt_sigma = 0.017;   // UmeFrame's: mean landmark uncertainty above this is unsure
+    double focal = 0.95;          // crop zoom (UmeFrame's, for a hand at rest)
+};
+
+class QuestHands {
+public:
+    // The ONNX Runtime the release's image already has (Frametop's voice, through sherpa-onnx), or "".
+    static std::string image_runtime();
+    bool load(const QuestSettings &s, std::string &err);
+    // Hand ID's points this frame (head frame, MediaPipe order) -> Meta's model's, when it's sure. False: PTS
+    // left as they were.
+    bool refine(int id, bool right, V3 pts[21], const std::map<std::string, Image> &images,
+                const std::map<std::string, const Camera *> &cams, int64_t t_ns);
+
+    struct Stats {
+        int calls = 0, used = 0, unsure = 0, no_crop = 0, errors = 0, two_view = 0;
+        double ms = 0;
+        double apart_mm = 0;   // summed over used frames: the mean distance from the points it replaced
+    };
+    Stats stats;
+    double hand_scale() const { return scale_; }
+    int size_samples() const { return int(sizes_.size()); }
+
+private:
+    struct State {
+        std::vector<float> mem;
+        quest::Mat4 prev_cam0;
+        bool has_mem = false, right = false;
+        int64_t t_ns = 0;
+    };
+    void measure_size(const Tensor &images, const Tensor &xf_view, const Tensor &xf_canon);
+    void log_stats(int64_t t_ns);
+
+    QuestSettings s_;
+    OrtModel net_[2], scale_net_;
+    bool existence_ = false;
+    size_t mem_size_ = 0;
+    std::vector<int64_t> mem_shape_;
+    quest::Skeleton generic_, skel_;
+    double scale_ = 1.0;
+    std::vector<double> sizes_;
+    int size_calls_ = 0;
+    std::map<int, State> state_;
+    std::string last_err_;
+    int64_t log_ns_ = 0;
+    Stats logged_;   // stats at the last log line
+};
+
+// ft-hands' and ft-handreplay's setup: the model folder DIR, ONNX Runtime at ORT ("": the image's), int8 or float
+// files, THREADS. Null, with the reason on stderr, when it can't be loaded: hands are then tracked without it.
+std::unique_ptr<QuestHands> make_quest_hands(const std::string &dir, const std::string &ort, bool int8, int threads);

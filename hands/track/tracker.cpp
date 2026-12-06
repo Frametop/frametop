@@ -1,4 +1,5 @@
 #include "tracker.h"
+#include "questhands.h"
 
 #include <pthread.h>
 #include <sched.h>
@@ -841,6 +842,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         for (View &v : views_)
             if (v.hand == h.id) vs.push_back(&v);
         if (!vs.empty() && hand_3d(h, vs, t_ns)) {
+            if (quest_) quest_->refine(h.id, h.right(), h.pts, images, cams_, t_ns);
             const V3 palm = (h.pts[0] + h.pts[5] + h.pts[9] + h.pts[13] + h.pts[17]) * 0.2;
             if (h.last_ns && t_ns > h.last_ns)
                 h.speed += 0.5 * (std::min(norm(palm - h.last_palm) / ((t_ns - h.last_ns) / 1e9), 5.0) - h.speed);

@@ -10,17 +10,26 @@
 NCNN_TAG  = 20260526
 NCNN_SHA256 = 754659d6fe65545cf2ef4483ffb84526fea631f8764c44b150f1601d0fb4004b
 NCNN     ?= build/ncnn/install
+# Research only (track/questhands.h): ONNX Runtime's C API headers, for Meta's Quest hand model. Only the headers:
+# ft-hands opens the image's own libonnxruntime.so when HANDS_QUEST asks for the model. ORT 1.28.2 as sherpa-onnx
+# builds it (the image's voice uses that build), checked by the digest GitHub lists for the asset.
+ORT_ZIP    = onnxruntime-linux-aarch64-glibc2_28-Release-1.28.2
+ORT_URL    = https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/$(ORT_ZIP).zip
+ORT_SHA256 = cb6ac7e6a2b0e4233da1bc71a407d650136a3c21463bca82dc402ce2a4c083d5
+ORT_INC    = build/ort/include
 CFLAGS   ?= -O2 -g -Wall -Wextra -Wno-unused-parameter
 CXXFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-psabi
-CXXFLAGS += -std=c++17 -fopenmp -I$(NCNN)/include/ncnn
-LDLIBS    = $(NCNN)/lib/libncnn.a -ljsoncpp -fopenmp -lpthread
+CXXFLAGS += -std=c++17 -fopenmp -I$(NCNN)/include/ncnn -I$(ORT_INC)
+LDLIBS    = $(NCNN)/lib/libncnn.a -ljsoncpp -fopenmp -lpthread -ldl
 # The standalone Hand Recorder's release build passes LDFLAGS=-static (it runs on the host).
 LDFLAGS  ?=
 
 CAMD  = camd/camd.c camd/camstart.c camd/tp.c camd/xrcams.c
 TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/record.cpp track/pinch.cpp track/sides.cpp track/skeleton.cpp track/trust.cpp track/separate.cpp track/flagbuf.cpp track/calibfile.cpp track/profile.cpp \
-        track/npuheads.cpp track/npuclient.cpp track/npuserver.cpp track/npusession.cpp track/npulandmarks.cpp track/npurequests.cpp track/npudetector.cpp track/detrounds.cpp track/park.cpp track/pidfile.cpp
-HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestures.h include/fh_calib.h include/fh_verdicts.h include/fh_shm.hpp ../conf/ft_conf.h
+        track/npuheads.cpp track/npuclient.cpp track/npuserver.cpp track/npusession.cpp track/npulandmarks.cpp track/npurequests.cpp track/npudetector.cpp track/detrounds.cpp track/park.cpp track/pidfile.cpp \
+        track/ortrun.cpp track/questgeom.cpp track/questhands.cpp
+HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestures.h include/fh_calib.h include/fh_verdicts.h include/fh_shm.hpp ../conf/ft_conf.h \
+        $(ORT_INC)/onnxruntime_c_api.h
 
 all: build/ft-camd build/ft-hands
 tools: build/ft-handreplay build/ft-fitreplay build/ft-ringplay
@@ -131,6 +140,13 @@ build/calibfile-test: tests/calibfile_test.cpp track/calibfile.cpp track/calibfi
 build/ft-ringplay: track/ringplay.cpp track/record.h camd/fhring.h
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -o $@ track/ringplay.cpp
+
+$(ORT_INC)/onnxruntime_c_api.h:
+	rm -rf build/ort && mkdir -p $(ORT_INC)
+	curl -fsSL -o build/ort/ort.zip $(ORT_URL)
+	echo "$(ORT_SHA256)  build/ort/ort.zip" | sha256sum -c --quiet
+	unzip -q -j build/ort/ort.zip '$(ORT_ZIP)/include/onnxruntime_c_api.h' '$(ORT_ZIP)/include/onnxruntime_ep_c_api.h' \
+	  '$(ORT_ZIP)/include/onnxruntime_error_code.h' -d $(ORT_INC) && rm build/ort/ort.zip
 
 # ncnn as frame-hands built it (the models were converted and quantized for it), minus its tools
 build/ncnn/install/lib/libncnn.a:

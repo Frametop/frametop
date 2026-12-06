@@ -112,4 +112,6 @@ Only one program writes at a time. To take over from ft-hands:
 
 The gestures file (`include/fh_gestures.md`) goes with it: a producer that writes hands but not gestures leaves the gestures file as ft-hands left it, with nothing down. While ft-hands is parked for `held`, ft-camd keeps filling the ring (`camd/fhring.md`), so the other producer can track from it.
 
+One producer that tracks elsewhere is in the tree: `ft-umehands` ([umeframe/README.md](../umeframe/README.md)) writes UmeFrame's hands and pinches into these two files. UmeFrame reads the cameras through its own tap, not the ring.
+
 `park` (in the same folder) is the other way to park ft-hands; it is the input relay's, for VR games, and also stops the ring's mono frames. `needed` there, touched every second by a reader that needs live hands and the ring's frames (the hand recorder), holds `park` off while it is under 3 s old; `held` and the testbench still park ft-hands then. The testbench (`../testbench/`) parks it through its own marker.

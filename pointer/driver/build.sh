@@ -13,7 +13,7 @@ mkdir -p build
 g++ -std=c++17 -O2 -ffunction-sections -fdata-sections -fPIC -shared -fvisibility=hidden -fno-math-errno -Wall -Wno-unused-parameter \
   -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL,--gc-sections \
   $OPENVR_CFLAGS \
-  -o build/driver_ft_pointer.so driver_ft_pointer.cpp -lpthread
+  -o build/driver_ft_pointer.so driver_ft_pointer.cpp hands/handdevice.cpp hands/handcontrollers.cpp -lpthread
 strip --strip-unneeded build/driver_ft_pointer.so
 max=$(objdump -T build/driver_ft_pointer.so | grep -oE "GLIBC_[0-9.]+" | sort -uV | tail -1)
 echo "built build/driver_ft_pointer.so, newest glibc symbol: $max"

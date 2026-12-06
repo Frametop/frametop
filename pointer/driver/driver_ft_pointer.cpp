@@ -33,7 +33,12 @@
 // default, 5 = stylus). A treadmill is hinted from Activate on, shown or not: SteamVR gives it
 // /user/treadmill only when the device is added. Only a hand role switches to OptOut while hidden.
 // A treadmill moves SteamVR's windows by their grab bars only with pointer/dashpatch in.
+//
+// The same driver adds two more controllers: the tracked hands as Frame controllers, with their
+// skeletons and finger taps as buttons, while Frametop is paused for a VR game (hands/README.md
+// beside this file: pointer/driver/hands/README.md).
 #include "../../conf/ftsock.h"
+#include "hands/handcontrollers.h"
 #include "worn.h"
 
 #include <openvr_driver.h>
@@ -249,6 +254,7 @@ public:
         VR_INIT_SERVER_DRIVER_CONTEXT(context);
         device_ = new PointerDevice(&state_);
         VRServerDriverHost()->TrackedDeviceAdded("ft_pointer_0", TrackedDeviceClass_Controller, device_);
+        hands_.Add();
         running_ = true;
         listener_ = std::thread([this] { Listen(); });
         return VRInitError_None;
@@ -265,6 +271,7 @@ public:
     const char *const *GetInterfaceVersions() override { return k_InterfaceVersions; }
     void RunFrame() override {
         if (device_) device_->RunFrame();
+        hands_.RunFrame();
         worn_.RunFrame();
     }
     bool ShouldBlockStandbyMode() override { return false; }
@@ -363,6 +370,7 @@ private:
     State state_;
     PointerDevice *device_ = nullptr;
     ft_pointer::HeadsetWorn worn_;
+    fthand::HandControllers hands_;
     std::thread listener_;
     std::atomic<bool> running_{false};
     int sock_ = -1;

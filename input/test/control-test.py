@@ -76,6 +76,7 @@ OUT = tempfile.mkdtemp(prefix="ft-control-test-")
 gp.STATE_PATH = os.path.join(OUT, "pause.json")
 gp.SCREENS, gp.HELPER = relay.SCREENS, relay.HELPER
 gp.PARK_PATH = os.path.join(OUT, "frametop-hands", "park")
+gp.CONTROLLERS_PATH = os.path.join(OUT, "frametop-hands", "controllers")
 gp.SOUNDS = {True: os.path.join(OUT, "no-pause.oga"), False: os.path.join(OUT, "no-resume.oga")}
 gp.Worker, gp.ControllerWatch = Stub, Stub
 LOG = []

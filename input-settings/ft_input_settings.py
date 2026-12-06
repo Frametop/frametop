@@ -114,6 +114,7 @@ import ft_commands  # noqa: E402  (your commands: standard library only)
 import input_commands  # noqa: E402  (the Commands page's logic)
 import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
 import remote_keys  # noqa: E402  (the Remote display keys page)
+import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
 import desktop_layout  # noqa: E402  (the desktop's keyboard layout, in its kxkbrc)
 import catalog as model_catalog  # noqa: E402
 # How the pickers tag each entry: by status, and builtins by what they are.
@@ -590,6 +591,9 @@ class Backend(QObject):
         self.rewatch = QTimer(interval=50000, timeout=lambda: self._send("watch 60"))
         self.rewatch.start()
         self.reload_timer = QTimer(singleShot=True, interval=400, timeout=lambda: self._send("reload"))
+        self._hand_buttons = hand_buttons.HandButtons(
+            read_conf=read_conf, write_conf=write_conf_value, reload=self.reload_timer.start,
+            say=self.message.emit, parent=self)
         # The driver only changes with a SteamVR restart, so a rare check is enough. The first one
         # waits a moment for the helper's vrstatus answer, which tells us SteamVR is up.
         self.driver_timer = QTimer(interval=30 * 60 * 1000, timeout=self._check_driver)
@@ -1631,6 +1635,11 @@ class Backend(QObject):
     def remoteKeys(self):
         """The Remote display keys page's object (remote_keys.py)."""
         return self._remote_keys
+
+    @Property(QObject, constant=True)
+    def handButtons(self):
+        """The Hands page's Hand buttons (hand_buttons.py)."""
+        return self._hand_buttons
 
     def capture_combo(self, then, dropped=None):
         """Take the next key combination pressed on any keyboard, as the relay would read it

@@ -152,6 +152,7 @@ gp.SCREENS = f"\0ft_pause_test_{os.getpid()}_screens"
 gp.HELPER = f"\0ft_pause_test_{os.getpid()}_helper"  # "paused 1|0" mustn't reach the live pointer helper
 os.makedirs(os.path.join(tmp, "frametop-hands"))
 gp.PARK_PATH = os.path.join(tmp, "frametop-hands", "park")
+gp.CONTROLLERS_PATH = os.path.join(tmp, "frametop-hands", "controllers")
 RealWorker = gp.Worker
 gp.Worker, gp.ControllerWatch = StubWorker, StubWatch
 changes = []
@@ -300,6 +301,50 @@ p.toggle("gesture", 1)
 check("...and the resume unparks", parked(), False)
 gp.PARK_PATH = os.path.join(tmp, "frametop-hands", "park")
 p.set_hands(False)
+
+# ---------------------------------------------------------------- hand controllers in games
+controllers = lambda: os.path.exists(gp.CONTROLLERS_PATH)  # noqa: E731
+p = new()
+p.set_hands(False, controllers=True)
+check("hand controllers on: the worker leaves hand tracking running", p.worker.keep, gp.HAND_UNITS)
+check("not paused: no hand controllers", controllers(), False)
+p.game_state(True, 0)
+check("a game pauses Frametop: hand controllers on, hand tracking unparked", (controllers(), parked()), (True, False))
+p.dashboard_state(True)
+check("the dashboard opens: still on (the driver's hands are in the game)", controllers(), True)
+p.dashboard_state(False)
+p.set_hands(True, controllers=True)
+check("with hand interaction too: still unparked", (controllers(), parked()), (True, False))
+p.worker.jobs.clear()
+p.set_hands(True, controllers=False)
+check("switched off mid-pause: gone, and hand tracking parked", (controllers(), parked(), p.worker.jobs), (False, True, []))
+p.worker.jobs.clear()
+p.set_hands(False, controllers=False)
+check("...and with nothing else keeping it, the worker stops it", (p.worker.keep, p.worker.jobs), ((), ["enforce"]))
+p.set_hands(False, controllers=True)
+check("on again mid-pause: back", (controllers(), parked()), (True, False))
+p.toggle("gesture", 1)
+check("a resume takes them away", controllers(), False)
+p.toggle("gesture", 2)
+check("a pause by hand brings them back", controllers(), True)
+with open(gp.STATE_PATH) as f:
+    saved = f.read()
+r = gp.GamePause(lambda *a: None, changes.append, VR)
+os.remove(gp.CONTROLLERS_PATH)
+r.set_hands(False, controllers=True)
+check("a relay restarted mid-pause puts them back with its settings", (r.paused, controllers()), (True, True))
+p.toggle("gesture", 3)
+r = gp.GamePause(lambda *a: None, changes.append, VR)
+with open(gp.CONTROLLERS_PATH, "w") as f:
+    f.write("left over\n")
+r.set_hands(False, controllers=True)
+check("a relay started unpaused clears one left over", (r.paused, controllers()), (False, False))
+gp.CONTROLLERS_PATH = os.path.join(tmp, "not-yet-c", "frametop-hands", "controllers")
+r.toggle("gesture", 4)
+check("a pause makes the folder, owner only",
+      (controllers(), oct(os.stat(os.path.dirname(gp.CONTROLLERS_PATH)).st_mode & 0o777)), (True, "0o700"))
+r.toggle("gesture", 5)
+gp.CONTROLLERS_PATH = os.path.join(tmp, "frametop-hands", "controllers")
 q.toggle("gesture", 1)
 r = gp.GamePause(lambda *a: None, changes.append, VR)
 check("resumed: the next relay starts running", r.paused, False)

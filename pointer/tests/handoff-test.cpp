@@ -244,6 +244,30 @@ void TestOff() {
     CHECK(w.h.State(1) == Owner::Controller, "a controller in use still reads controller");
 }
 
+// A hand-tracking driver's hand (UmeFrame's fht_hand) is a SteamVR controller with no touch sensors
+// and no web socket entry. Held perfectly still while aiming, it must keep its side, with Frametop's
+// own hand tracking off, and give it up once it isn't tracked any more.
+void TestHandTrackerDevice() {
+    for (bool socket : {true, false}) {
+        World w;
+        w.h.Socket(socket, 0);
+        w.handsLive = false;
+        w.have[0] = false;
+        w.ctl[1].handTracker = true;
+        w.ctl[1].pos = {0.2, 1.1, -0.4};  // raised, aiming, no motion at all
+        w.Step();
+        CHECK(w.h.State(1) == Owner::Controller, "socket %d: tracked hand device: controller at once", socket);
+        w.Run(10);
+        CHECK(w.h.State(1) == Owner::Controller, "socket %d: held still 10 s: still controller, got %s", socket,
+              Name(w.h.State(1)));
+        w.ctl[1].tracked = false, w.ctl[1].lost = true;  // the hand dropped out of view
+        const double from = w.t;
+        const double at = w.Until(1, Owner::Off, 5);
+        CHECK(at > 0 && std::fabs(at - from - 3.0) < 0.03, "socket %d: hand no longer tracked: off after %.2f s, want 3.0",
+              socket, at - from);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -253,6 +277,7 @@ int main() {
     TestPress();
     TestHeldByTheRing();
     TestNearControllerBlocks();
+    TestHandTrackerDevice();
     TestChargingAndGone();
     TestLostTracking();
     TestNoSocketHeldStill();

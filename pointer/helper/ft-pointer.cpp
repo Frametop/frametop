@@ -1121,7 +1121,7 @@ struct KeyPress {
 
 // Controllers, looked at once a second: type (ours is left out), side from the role hint, charging.
 struct DeviceInfo {
-    bool controller = false, ours = false, charging = false;
+    bool controller = false, ours = false, charging = false, handTracker = false;
     int hint = 0;
 };
 
@@ -1452,6 +1452,7 @@ struct Pointer {
     Clock::time_point steamListAt{};
     DeviceInfo devices[vr::k_unMaxTrackedDeviceCount];
     Clock::time_point devicesAt{};
+    bool handsHeld = false;  // another producer publishes the hands file (run_dir/held is fresh)
     // ft-screens' near reports ("near <capture_ns> <L> <R>"): the last one, and when it came.
     uint64_t nearNs = 0;
     bool nearSide[2] = {false, false};  // near (1 or 2): the hand's ray hides
@@ -3288,8 +3289,10 @@ void Pointer::LastUsedWins() {
     // doesn't take it.
     if (active && hold.src == Src::None && raySide < 0 && fr.tnow - lastMouse > std::chrono::milliseconds(500)) {
         for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+            // UmeFrame's hands while ft-umehands publishes them (see Controllers): a moving
+            // bare hand isn't a controller being picked up
             if (i == ours || !fr.all[i].bPoseIsValid || fr.all[i].eTrackingResult != vr::TrackingResult_Running_OK ||
-                sys->GetTrackedDeviceClass(i) != vr::TrackedDeviceClass_Controller) {
+                sys->GetTrackedDeviceClass(i) != vr::TrackedDeviceClass_Controller || (devices[i].handTracker && handsHeld)) {
                 movingSince[i] = {};
                 continue;
             }
@@ -3405,6 +3408,12 @@ void Pointer::Handoff() {
 std::vector<handoff::Controller> Pointer::Controllers() {
     if (fr.tnow - devicesAt > std::chrono::seconds(1)) {
         devicesAt = fr.tnow;
+        // UmeFrame's hands while ft-umehands publishes them as the hands file: another producer
+        // holds it (hands/include/fh_hands.md, "Producers": run_dir/held touched every second). Then
+        // they're bare hands, and their SteamVR devices are left out of the handoff.
+        static const std::string held = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/held";
+        struct stat st;
+        handsHeld = stat(held.c_str(), &st) == 0 && std::abs(time(nullptr) - st.st_mtime) < 3;
         for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
             DeviceInfo &d = devices[i];
             d.controller = sys->GetTrackedDeviceClass(i) == vr::TrackedDeviceClass_Controller;
@@ -3412,6 +3421,7 @@ std::vector<handoff::Controller> Pointer::Controllers() {
             char type[64] = "";
             sys->GetStringTrackedDeviceProperty(i, vr::Prop_ControllerType_String, type, sizeof type);
             d.ours = std::strcmp(type, "ft_pointer") == 0;
+            d.handTracker = std::strcmp(type, "fht_hand") == 0;  // UmeFrame's hands
             d.hint = sys->GetInt32TrackedDeviceProperty(i, vr::Prop_ControllerRoleHint_Int32);
             d.charging = sys->GetBoolTrackedDeviceProperty(i, vr::Prop_DeviceIsCharging_Bool);
         }
@@ -3419,7 +3429,7 @@ std::vector<handoff::Controller> Pointer::Controllers() {
     std::vector<handoff::Controller> ctls;
     for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
         const DeviceInfo &d = devices[i];
-        if (!d.controller || d.ours || i == ours) continue;
+        if (!d.controller || d.ours || i == ours || (d.handTracker && handsHeld)) continue;
         const auto role = sys->GetControllerRoleForTrackedDeviceIndex(i);
         // its hand role; one our device holds (POINTER_ROLE=left|right) leaves it with its hint
         const int r = role == vr::TrackedControllerRole_LeftHand || role == vr::TrackedControllerRole_RightHand
@@ -3429,6 +3439,7 @@ std::vector<handoff::Controller> Pointer::Controllers() {
         c.side = r == vr::TrackedControllerRole_LeftHand ? 0 : r == vr::TrackedControllerRole_RightHand ? 1 : -1;
         c.connected = fr.all[i].bDeviceIsConnected;
         c.charging = d.charging;
+        c.handTracker = d.handTracker;
         c.tracked = fr.all[i].bPoseIsValid && fr.all[i].eTrackingResult == vr::TrackingResult_Running_OK;
         c.lost = !fr.all[i].bPoseIsValid || fr.all[i].eTrackingResult == vr::TrackingResult_Running_OutOfRange;
         const Vec3 p = Position(fr.all[i].mDeviceToAbsoluteTracking);

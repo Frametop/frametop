@@ -1,0 +1,18 @@
+# Template: the installer replaces @REPO@ with the repo path on the Frame.
+[Unit]
+Description=Frametop: UmeFrame's hands as the hands and gestures files (ft-umehands)
+Documentation=file://@REPO@/hands/umeframe/README.md
+# UmeFrame's tracker, a user service of UmeFrame's, sends the hands to this program's port.
+After=fht-trackerd.service
+
+[Service]
+# On the host, linked statically (hands/Makefile, `make umeframe`). It binds loopback UDP ports and,
+# while the Frametop desktop runs, writes /run/user/UID/frametop-hands/hands and gestures. UmeFrame's
+# SteamVR driver gets its hands through it (driver.txt's ports, hands/umeframe/install.sh), so while
+# this is stopped SteamVR has none. It exits with code 3 when driver.txt's ports are UmeFrame's own.
+ExecStart=@REPO@/hands/build/ft-umehands
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

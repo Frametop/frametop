@@ -1,6 +1,8 @@
 # Hand tracking, built into build/ (hands/build.sh runs this in the dev container):
 #   make          ft-camd (camd/: runs on the host, so linked statically) and ft-hands (track/)
 #   make tools    ft-handreplay, ft-fitreplay and ft-ringplay, for recordings
+#   make umeframe ft-umehands (umeframe/): UmeFrame's hands as a producer of the hands and gestures
+#                 files; not part of `make`
 #   make check    builds and runs the C++ unit tests (tests/sides_test.cpp, tests/skeleton_test.cpp,
 #                 tests/pinch_test.cpp, tests/flagbuf_test.cpp)
 # The first build fetches ncnn's source (release NCNN_TAG, commit e54f7b1f88434e1d844ea0551b880a1cfb079ce1)
@@ -43,6 +45,15 @@ SKEL_HDR = track/skeleton.h track/trust.h track/separate.h track/monodepth.h tra
 build/ft-fitreplay: track/fitreplay.cpp $(SKEL) $(SKEL_HDR) track/fitdump.h track/moteval.h track/glitch.h track/handgeom.h track/fitpub.h include/fh_predict.h include/fh_hands.h
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ track/fitreplay.cpp $(SKEL) -ljsoncpp
+
+# UmeFrame's hands as a producer of the hands and gestures files (umeframe/README.md). It runs on the
+# host, so it's linked statically, as ft-camd is. track/io.h reaches ncnn's headers but the program
+# never calls ncnn: it needs them, and not the library, which the first build builds as for ft-hands.
+UMEFRAME = umeframe/ft-umehands.cpp $(SKEL) track/pinch.cpp track/io.cpp track/park.cpp
+umeframe: build/ft-umehands
+build/ft-umehands: $(UMEFRAME) $(HDR) $(NCNN)/lib/libncnn.a
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-psabi -I$(NCNN)/include/ncnn -o $@ $(UMEFRAME) -static -lpthread
 
 build/sides-test: tests/sides_test.cpp $(TRACK) $(HDR) $(NCNN)/lib/libncnn.a
 	@mkdir -p build
@@ -145,6 +156,6 @@ build/ncnn/install/lib/libncnn.a:
 	cmake --build build/ncnn/build --target install > build/ncnn/build.log
 
 clean:
-	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
+	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/ft-umehands build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
 
-.PHONY: all tools check clean
+.PHONY: all tools umeframe check clean

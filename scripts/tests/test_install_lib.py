@@ -18,7 +18,8 @@ UNITS = [("power/frametop-power.service", None), ("pointer/helper/frametop-point
          ("keyboard/frametop-keyboard.service", None), ("pointer/dashpatch/frametop-dashpatch.service", None),
          ("gaze/frametop-gaze.service", None), ("voice/frametop-voice.service", None),
          ("voice/frametop-voice-whisper.service", None), ("hands/frametop-camd.service", None),
-         ("hands/frametop-hands.service", None), ("screens/frametop-handview.service", None),
+         ("hands/frametop-hands.service", None), ("hands/umeframe/frametop-umehands.service", None),
+         ("screens/frametop-handview.service", None),
          ("session/frametop-autostart.service", None), ("input/frametop-input-relay.service", None),
          ("together/frametop-together.service", None), ("together/frametop-room-people.service", None),
          ("together/frametop-room-panels.service", None), ("together/frametop-room-voice.service", None),
@@ -36,8 +37,8 @@ ENTRIES = [("gaze/bench/ft-gazebench.desktop", "frametop-gazebench.desktop"),
 # The installers that use it, and the ones whose copies it replaced.
 USERS = ["power/run.sh", "pointer/helper/run.sh", "keyboard/run.sh", "pointer/dashpatch/run.sh", "gaze/run.sh",
          "voice/run.sh", "hands/run.sh", "desktops.sh", "gaze/bench/install.sh", "gaze/rec/install.sh",
-         "hands/rec/install.sh", "gaze/probe/install.sh", "display-settings/install.sh", "tour/install.sh",
-         "settings/install.sh", "menu/install.sh", "together/run.sh", "camrec/install.sh"]
+         "hands/rec/install.sh", "hands/umeframe/install.sh", "gaze/probe/install.sh", "display-settings/install.sh",
+         "tour/install.sh", "settings/install.sh", "menu/install.sh", "together/run.sh", "camrec/install.sh"]
 
 STUB = '#!/bin/sh\nprintf "%s %s\\n" "$(basename "$0")" "$*" >>"$STUB_LOG"\n'
 REFUSE = '#!/bin/sh\necho "$(basename "$0") is not for tests" >&2\nexit 99\n'

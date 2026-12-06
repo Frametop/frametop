@@ -272,6 +272,16 @@ def items(root, env=os.environ):
     else:
         out.append(Skip("hands/tests/{sides,pinch,flagbuf}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
                         "(hands/build.sh)"))
+    # ft-umehands (UmeFrame's hands as a producer, hands/umeframe/) has no test: it needs UmeFrame's tracker
+    # to run. It is only compiled, so a change to hands/track that breaks it fails here; hands/track/io.h
+    # reaches ncnn's headers (not its library), which hands/build.sh builds
+    ncnn = "hands/build/ncnn/install/include/ncnn"
+    if has(f"{ncnn}/net.h"):
+        out.append(P("ft-umehands", "hands/umeframe/ft-umehands.cpp", flags=f"{CXX2_NUP} -Wno-psabi", cflags=f"-I{ncnn}",
+                     test="hands/umeframe/ft-umehands.cpp (compiles)", syntax=True))
+    else:
+        out.append(Skip("hands/umeframe/ft-umehands.cpp (compiles): SKIPPED: no ncnn headers in hands/build/ncnn "
+                        "(hands/build.sh)"))
     # ft-gaze's eye-server.mmap layout detection: the pinned OpenVR header gaze/build.sh fetches (no download
     # in a test), and an OpenVR API library to link (OPENVR_LIB in the image)
     if not has("gaze/build/include/openvr.h"):

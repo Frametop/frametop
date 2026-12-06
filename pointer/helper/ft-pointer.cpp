@@ -396,7 +396,13 @@
 // how far the ray turns toward the hand's own direction (StereoKit's aim blend; POINTER_RAY_HAND_PITCH
 // -30 and POINTER_RAY_HAND_YAW 8 deg from the palm's axes), and POINTER_RAY_ANCHOR (0): the knuckle
 // point pinned to the palm during a pinch (StereoKit's pinch anchor). Both measured worse on
-// replays, so they're off (fh_ray.h has the numbers). A pinch's first POINTER_RAY_TAP (0.3 s) needs
+// replays, so they're off (fh_ray.h has the numbers). POINTER_RAY_HEAD_PIVOT (1): the neck the
+// shoulders hang from is a pivot fixed in the head's frame, so a nod or a tilt turns the head about it
+// instead of carrying the shoulders (the old neck rode the headset: looking 45 deg down lifted the ray
+// about 7 deg). POINTER_RAY_NECK_SMOOTH (0 s): that neck low-passed. POINTER_RAY_AIM_BELOW_VIEW
+// (35 deg): looking down, the aim and forearm checks let the ray go this far under the view (never
+// under -80), so a keyboard low in front is in reach; looking level they hide past -45 as before.
+// A pinch's first POINTER_RAY_TAP (0.3 s) needs
 // POINTER_RAY_TAP_DEADZONE (6 deg) of turn to drag, so a quick tap whose hand swung is still a click;
 // then POINTER_RAY_DEADZONE. A held ray pinch ends on the pinch's end, the pointer going, or the
 // gestures file unreadable for 0.5 s (one failed read under its sequence lock ended drags), and the
@@ -576,7 +582,8 @@
 // POINTER_RAY_SMOOTH_BETA (0.06), POINTER_RAY_SMOOTH_HOLD (0.5 Hz), POINTER_RAY_STEADY (1),
 // POINTER_RAY_TAP (0.3 s), POINTER_RAY_TAP_DEADZONE (6 deg), POINTER_RAY_TORSO_WRISTS (1),
 // POINTER_RAY_HAND_WEIGHT (0), POINTER_RAY_HAND_PITCH (-30 deg), POINTER_RAY_HAND_YAW (8 deg),
-// POINTER_RAY_ANCHOR (0): the hand ray, above.
+// POINTER_RAY_ANCHOR (0), POINTER_RAY_HEAD_PIVOT (1), POINTER_RAY_NECK_SMOOTH (0 s),
+// POINTER_RAY_AIM_BELOW_VIEW (35 deg): the hand ray, above.
 // POINTER_GAZE_PINCH (1), POINTER_GAZE_HAND_RAY (0), POINTER_GAZE_PINCH_DEADZONE (4 deg),
 // POINTER_GAZE_PINCH_GAIN (0.3): gaze pinches, above. HANDS_NEAR (1; on: without POINTER_HANDS): the
 // handoff for ft-screens' direct touch, above.
@@ -1251,7 +1258,8 @@ struct Pointer {
     // ...its smoothing and a tap's dead zone (see "Hand ray" at the top): POINTER_RAY_SMOOTH_MINCUTOFF,
     // POINTER_RAY_SMOOTH_BETA, POINTER_RAY_SMOOTH_HOLD, POINTER_RAY_STEADY, POINTER_RAY_TAP,
     // POINTER_RAY_TAP_DEADZONE; the body and hand models' POINTER_RAY_TORSO_WRISTS, POINTER_RAY_HAND_WEIGHT,
-    // POINTER_RAY_HAND_PITCH, POINTER_RAY_HAND_YAW, POINTER_RAY_ANCHOR. rayParamsNew: read again, for the rays.
+    // POINTER_RAY_HAND_PITCH, POINTER_RAY_HAND_YAW, POINTER_RAY_ANCHOR, POINTER_RAY_HEAD_PIVOT,
+    // POINTER_RAY_NECK_SMOOTH, POINTER_RAY_AIM_BELOW_VIEW. rayParamsNew: read again, for the rays.
     fhray::Params rayParams;
     bool rayParamsNew = true;
     double rayTap = 0.3, rayTapDeadzone = 6.0;
@@ -1470,6 +1478,10 @@ struct Pointer {
     bool rayInactive = false;  // a controller took the laser: our dot hides until a pinch claims
     bool rayWoke = false;  // the ray woke the pointer (it goes again when the ray has gone a while)
     Clock::time_point rayGoneAt{};  // when the last ray went
+    // The ray went and left the pointer where it aimed last (no gaze, no controller): its dot hides
+    // until something moves the pointer again (the mouse, a pinch, a touch, a ray), so no dot stays
+    // frozen where the hand stopped being seen (user, 2026-12-06).
+    bool rayParked = false;
     Touch touch;
     double pushOffset = 0;  // push and pull: the origin moved this far along the ray (m)
     Vec3 rayOrigin, rayDir{0, 0, -1};  // the driving ray this frame (standing universe)
@@ -1588,6 +1600,13 @@ struct Pointer {
         rayParams.handPitch = std::clamp(ConfDouble(conf, "POINTER_RAY_HAND_PITCH", -30), -90.0, 90.0);
         rayParams.handYaw = std::clamp(ConfDouble(conf, "POINTER_RAY_HAND_YAW", 8), -90.0, 90.0);
         rayParams.pinchAnchor = ConfDouble(conf, "POINTER_RAY_ANCHOR", 0) != 0;
+        // the body model's neck turns with the whole head (fh_ray.h; 0: yaw only, as before 2026-12-06),
+        // its position low-passed this long (s; 0: off)
+        rayParams.headPivot = ConfDouble(conf, "POINTER_RAY_HEAD_PIVOT", 1) != 0;
+        rayParams.neckTau = std::clamp(ConfDouble(conf, "POINTER_RAY_NECK_SMOOTH", 0), 0.0, 1.0);
+        // looking down, the laser may aim this far under the view (deg; 0: no lower than -45 shows),
+        // never past -80, for a keyboard low in front of you (user, 2026-12-06)
+        rayParams.aimBelowView = std::clamp(ConfDouble(conf, "POINTER_RAY_AIM_BELOW_VIEW", 35), 0.0, 60.0);
         // the laser for pinching: up only with the thumb and index this close (cm; 0: any), and not in a fist
         rayParams.readyShow = std::clamp(ConfDouble(conf, "POINTER_RAY_READY", 6), 0.0, 30.0) / 100;
         rayParams.readyHide = rayParams.readyShow > 0 ? std::max(rayParams.readyShow, std::clamp(ConfDouble(conf, "POINTER_RAY_READY_HIDE", 10), 0.0, 40.0) / 100) : 0;
@@ -1644,7 +1663,7 @@ struct Pointer {
         markerDot.Show(false);
         SendTo(out, FT_SOCK_POINTER, "btn a 0");
         SendTo(out, FT_SOCK_POINTER, "hide");
-        rayWoke = false;
+        rayWoke = rayParked = false;
         std::printf("%s: pointer released\n", why);
     }
     // The laser's owner is a real controller whose side pressed a button within 2 s: a ray that just
@@ -1661,7 +1680,7 @@ struct Pointer {
     auto rayEnter(int s) {
         const auto t = Clock::now();
         raySide = s;
-        rayInactive = false;
+        rayInactive = rayParked = false;
         handUsed = t;
         if (gazeOn) gazeOwns = false, nudging = false;
         if (!active) {
@@ -1677,6 +1696,7 @@ struct Pointer {
         rayGoneAt = Clock::now();
         rayHoldCancel = true;
         if (gazeOn) gazeOwns = true, nudging = false;
+        else if (!controller) rayParked = true;
         // that side's controller is in use, or hands aren't allowed now (a VR game): the laser goes back,
         // as when a controller moves (last used wins), unless the mouse is in use
         if (controller && active && Clock::now() - lastMouse > std::chrono::seconds(1)) releasePointer("hand ray off (a controller, a game, or no hand tracking)");
@@ -2097,6 +2117,7 @@ struct Pointer {
             return;
         }
         lastMove = Clock::now();  // the dot shows while the mouse moves it (gaze mode)
+        rayParked = false;
         if (gazeOn && gazeOwns) {
             // The mouse takes the pointer from the gaze, from where the gaze left it.
             gazeOwns = false;
@@ -2218,6 +2239,7 @@ struct Pointer {
             nudgeMoved += std::hypot(std::remainder(yaw - hold.lastYaw, 360.0), pitch - hold.lastPitch);
         hold.lastYaw = yaw, hold.lastPitch = pitch;
         lastMove = fr.tnow;  // the dot shows while it moves (gaze mode)
+        rayParked = false;
     }
     // One line per pinch (index or middle) in the log: what it did (clicked where), or why not.
     auto pinchLog(int side, int kind, const std::string &what) {
@@ -2915,6 +2937,7 @@ bool Pointer::TouchCommand(const char *buf) {
             markerDot.Show(false);
             std::printf("touch %s: on SteamVR's panels\n", hand);
         }
+        rayParked = false;
         handUsed = t;
         if (!active) {
             wake(t);   // role, show, and the claim 300 ms on
@@ -3568,12 +3591,13 @@ void Pointer::HandRays(bool newHands, bool live, const bool typingSide[2]) {
     vr::HmdMatrix34_t capHead;
     if (newHands && live && rayOn && handsOn && poses.At(handsRoom.capture_ns, capHead)) {
         const double tc = double(handsRoom.capture_ns) / 1e9;
-        const Vec3 hp = Position(capHead), hf = Rotate(capHead, Vec3{0, 0, -1});
+        const Vec3 hp = Position(capHead), hf = Rotate(capHead, Vec3{0, 0, -1}), hu = Rotate(capHead, Vec3{0, 1, 0});
         fhray::V3 wrists[FH_HANDS_MAX_HANDS];  // the torso faces between the head and the hands
         int nw = 0;
         for (const hin::RoomHand &c : handsRoom.hands)
             if (nw < FH_HANDS_MAX_HANDS) wrists[nw++] = {c.pts[0].x, c.pts[0].y, c.pts[0].z};
-        body.Update(tc, {hp.x, hp.y, hp.z}, {hf.x, hf.y, hf.z}, wrists, nw);
+        const fhray::V3 up{hu.x, hu.y, hu.z};  // the neck turns with the whole head (fh_ray.h)
+        body.Update(tc, {hp.x, hp.y, hp.z}, {hf.x, hf.y, hf.z}, wrists, nw, &up);
         // the hand each side's ray follows: ft-hands' side call, held through a brief flip (rayowner.h)
         std::vector<rayown::SeenHand> seenHands;
         for (const hin::RoomHand &c : handsRoom.hands) seenHands.push_back({c.id, c.side});
@@ -4041,7 +4065,7 @@ void Pointer::SteerHolds() {
                 chordPinch.Track(hy, hp), chordSteers = false;
             } else {
                 if (!chordSteers) chordPinch.Take(yaw, pitch), chordSteers = true;
-                if (chordPinch.Hand(hy, hp)) yaw = chordPinch.Yaw(), pitch = chordPinch.Pitch(), lastMove = fr.tnow;
+                if (chordPinch.Hand(hy, hp)) yaw = chordPinch.Yaw(), pitch = chordPinch.Pitch(), lastMove = fr.tnow, rayParked = false;
             }
         }
     }
@@ -4648,7 +4672,7 @@ void Pointer::PlaceDots(const Vec3 &dir, const Vec3 &point, const Vec3 &sight, b
         if (gazeOn && !gazeDotAlways) {
             alpha = std::clamp(1 - std::min(secs(lastMove) - gazeShow, secs(lastHeld)) / 0.25, 0.0, 1.0);
         }
-        if (fr.tnow < calPanelUntil || typingQuiet) alpha = 0;
+        if (fr.tnow < calPanelUntil || typingQuiet || (rayParked && !gazeOn)) alpha = 0;
         markerDot.Alpha(float(alpha));
         markerDot.Place(near, fr.eye, float(2 * SETTINGS_DOT * std::tan(cursorDeg * M_PI / 360)));
         cursorDot.Alpha(0);
@@ -4675,6 +4699,7 @@ void Pointer::PlaceDots(const Vec3 &dir, const Vec3 &point, const Vec3 &sight, b
         }
         if (fr.tnow < calPanelUntil) alpha = 0;  // the calibration panel is up (see the top)
         if (typingQuiet) alpha = 0;           // typing (see lastKeyAt)
+        if (rayParked && !gazeOn) alpha = 0;  // the ray went and left it (see rayParked)
         show.Alpha(float(alpha));
         show.Place(at, fr.eye, float(2 * dist * std::tan(scale * cursorDeg * M_PI / 360)));
         show.Show(true);

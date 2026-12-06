@@ -481,6 +481,31 @@ void TestPointAndEnter() {
     CHECK(k.ty.Parked(1) && k.Blocked(1), "a typing hand with its ray up: on the keyboard");
 }
 
+// Pointing down at a keyboard low in front (Full Keyboard sends no keys): both hands come into the
+// zone, one with its ray up. The posture doesn't take that ray; the idle pair does as before, and a
+// real key still puts the pointing hand on the keyboard (user, 2026-12-06).
+void TestPointAtLowKeyboard() {
+    World w;
+    w.ty.Key(w.t);
+    w.Run(30);
+    w.hands[0] = Keys(0), w.hands[1] = Keys(1);
+    w.hands[1].busy = true;
+    w.Run(2);
+    CHECK(!w.ty.Posture() && !w.ty.Parked(1) && !w.Blocked(1), "the pointing hand in the zone: free (%s)", w.ty.Why(1, w.t));
+    CHECK(!w.ty.Parked(0), "the other hand: not parked by the posture either");
+    w.hands[1].busy = false;
+    w.Run(0.4);
+    CHECK(w.ty.Posture() && w.Blocked(1), "its ray down, the posture: held back");
+    World k;
+    k.hands[0] = Keys(0), k.hands[1] = Keys(1);
+    k.hands[1].busy = true;
+    k.Run(1);
+    CHECK(!k.Blocked(1), "no key: free");
+    k.ty.Key(k.t);
+    k.Run(0.1);
+    CHECK(k.ty.Parked(1) && k.Blocked(1), "a real key: on the keyboard");
+}
+
 // A hand holding a gesture (busy: a three-finger scroll, live 2026-10-18 16:4x) out of the zone is
 // free; brought down onto the keys while the other hand types, it's on the keyboard, so the helper
 // ends what it held (Parked).
@@ -607,6 +632,7 @@ int main() {
     TestMouseLeavesPointingAlone();
     TestDeskModelParks();
     TestPointAndEnter();
+    TestPointAtLowKeyboard();
     TestHoldOntoTheKeys();
     TestTurned();
     TestOff();

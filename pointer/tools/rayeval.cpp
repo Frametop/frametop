@@ -20,7 +20,8 @@
 // --csv: per hand frame: t, side, shown, the tests' values, ray yaw and pitch (raw, filtered).
 // --set: an fh_ray Params value (predict, minCutoff, beta, dCutoff, holdMinCutoff, reachMinCutoff,
 // reachBeta, palmShow, palmHide, raisedShow, raisedHide, forwardShow, forwardHide, showFor, hideFor,
-// handWeight, handPitch, handYaw, torsoWrists, pinchAnchor, holdShoulder; 0 or 1 for the switches),
+// handWeight, handPitch, handYaw, neckTau, aimBelowView, aimFloor, aimFloorHide, pitchMin, pitchMinHide,
+// torsoWrists, pinchAnchor, holdShoulder, headPivot; 0 or 1 for the switches),
 // to try settings.
 //
 // Pinches (a dump: the gestures file's pinch, its distance and its ends): per side, the ray pinches'
@@ -254,9 +255,12 @@ int main(int argc, char **argv) {
                   : k == "showFor" ? &params.showFor : k == "hideFor" ? &params.hideFor
                   : k == "holdMinCutoff" ? &params.holdMinCutoff : k == "reachMinCutoff" ? &params.reachMinCutoff
                   : k == "reachBeta" ? &params.reachBeta : k == "handWeight" ? &params.handWeight
-                  : k == "handPitch" ? &params.handPitch : k == "handYaw" ? &params.handYaw : nullptr;
+                  : k == "handPitch" ? &params.handPitch : k == "handYaw" ? &params.handYaw
+                  : k == "neckTau" ? &params.neckTau : k == "aimBelowView" ? &params.aimBelowView
+                  : k == "aimFloor" ? &params.aimFloor : k == "aimFloorHide" ? &params.aimFloorHide
+                  : k == "pitchMin" ? &params.pitchMin : k == "pitchMinHide" ? &params.pitchMinHide : nullptr;
         bool *b = k == "torsoWrists" ? &params.torsoWrists : k == "pinchAnchor" ? &params.pinchAnchor
-                : k == "holdShoulder" ? &params.holdShoulder : nullptr;
+                : k == "holdShoulder" ? &params.holdShoulder : k == "headPivot" ? &params.headPivot : nullptr;
         if (b) {
             *b = v != 0;
             continue;
@@ -499,7 +503,8 @@ int main(int argc, char **argv) {
         {
             std::vector<V3> w;
             for (V3 p : setWrists[f.t]) w.push_back(room(p));
-            body.Update(t, Pos(h), Rot(h, V3{0, 0, -1}), w.data(), int(w.size()));
+            const V3 up = Rot(h, V3{0, 1, 0});
+            body.Update(t, Pos(h), Rot(h, V3{0, 0, -1}), w.data(), int(w.size()), &up);
         }
         HandFrame hf;
         hf.t = t, hf.stereo = f.stereo;

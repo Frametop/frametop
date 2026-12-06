@@ -1,9 +1,10 @@
 // ft-handview: your hands, drawn. In a VR game, SteamVR Home, the dashboard, Frametop's panels
 // over the void, and (HANDS_VIEW_ROOMVIEW=1, the default) with Room View on too, it draws each
 // tracked hand over everything: a 3D hand model posed by the tracked skeleton (handskin.h; which
-// model, HANDS_VIEW_MODEL: handmodels.h's), in one of two looks (HANDS_VIEW_STYLE): ghost, light and
-// see-through, glowing toward its edges like the Quest's, or solid, a matte light hand lit from
-// above with a soft rim light. With Room View on, ft-screens also cuts a hole for each hand in the
+// model, HANDS_VIEW_MODEL: handmodels.h's), in one of three looks (HANDS_VIEW_STYLE, handstyle.h):
+// ghost, light and see-through, glowing toward its edges, solid, a matte light hand lit from
+// above with a soft rim light, or quest, the Quest's own look: dark grey, outlined, its thumb and
+// index finger turning light blue as they pinch. With Room View on, ft-screens also cuts a hole for each hand in the
 // panels (handcut.h), and the drawn hand floats over the real one. HANDS_VIEW_MODEL=robot draws a
 // robot hand built in code from the skeleton (handrobot.h), capsules the older hand of tubes from
 // the matte's pieces (handmesh.h).
@@ -43,18 +44,18 @@
 // (with depth, so only the surface nearest the eye: how squarely it faces the eye, the fade, the
 // light from above, the fingertips), the model's wrist end capped there (kCapFs), then the colour
 // from it into the overlay's buffer: a soft fresnel rim where the surface turns away, the
-// fingertips' glow, and the outline smoothed.
+// fingertips' glow, the outline smoothed, and (quest) an outline drawn round it.
 //
 // Room View: roomview.h. HANDS_ROOMVIEW=auto|on|off in ~/.config/frametop.conf forces it.
 // Settings (~/.config/frametop.conf): HANDS_VIEW_MODEL asset|babylon|mrtk3|godot|mrtk2|robot|capsules
 // (screens/assets/hands/README.md) or one of your own (handmodels.h: a model ft-model-import put in
-// your avatars folder, by its file's name), HANDS_VIEW_STYLE ghost|solid,
+// your avatars folder, by its file's name), HANDS_VIEW_STYLE ghost|solid|quest,
 // HANDS_VIEW_ROOMVIEW 1|0 (draw with Room View on too), HANDS_VIEW_SMOOTH 1|0 and HANDS_VIEW_HOLD S
 // (handhold.h: each frame blended in, a lost hand held still S seconds (3), a misread jump held off).
 // Commands (datagrams on @ft_handview, replies to the sender):
 //   hands <L> <R> <allowed>   the pointer helper's word: each side hand|controller|off
 //   roomview auto|on|off      force Room View's state (auto: detect it) -> "ok <on|off> (<why>)"
-//   model <name>|robot|capsules  the hand model, style ghost|solid its look, inroom 1|0 drawing with
+//   model <name>|robot|capsules  the hand model, style ghost|solid|quest its look, inroom 1|0 drawing with
 //                             Room View on (live, until a restart) -> "ok". model reads your
 //                             avatars folder again first, so a model just imported is there
 //   models                    reads the folder again -> "ok <every model's name, | between>"
@@ -71,6 +72,7 @@
 #include "handhold.h"
 #include "handmesh.h"
 #include "handskin.h"
+#include "handstyle.h"
 #include "handtiming.h"
 #include "handmodels.h"
 #include "handrobot.h"
@@ -135,14 +137,16 @@ attribute float back;
 uniform mat4 mvp;
 uniform vec3 eye;
 uniform vec3 tips[5];
+uniform float tipw[5];   // how much each glows (handstyle::Tips)
+uniform float reach;
 varying vec3 vn;
 varying vec3 vv;
 varying float vback;
 varying float vtip;
 float tipness(vec3 p) {
-    float d = 1.0;
-    for (int i = 0; i < 5; ++i) d = min(d, distance(p, tips[i]));
-    return 1.0 - smoothstep(0.003, 0.016, d);
+    float t = 0.0;
+    for (int i = 0; i < 5; ++i) t = max(t, tipw[i] * (1.0 - smoothstep(0.003, reach, distance(p, tips[i]))));
+    return t;
 }
 void main() {
     gl_Position = mvp * vec4(pos, 1.0);
@@ -166,6 +170,8 @@ uniform vec3 eye;
 uniform vec3 wrist;
 uniform vec3 fwd;
 uniform vec3 tips[5];
+uniform float tipw[5];   // how much each glows (handstyle::Tips)
+uniform float reach;
 varying vec3 vn;
 varying vec3 vv;
 varying float vback;
@@ -175,9 +181,9 @@ vec3 apply(float j, vec4 p) {
     return vec3(dot(bones[k], p), dot(bones[k + 1], p), dot(bones[k + 2], p));
 }
 float tipness(vec3 p) {
-    float d = 1.0;
-    for (int i = 0; i < 5; ++i) d = min(d, distance(p, tips[i]));
-    return 1.0 - smoothstep(0.003, 0.016, d);
+    float t = 0.0;
+    for (int i = 0; i < 5; ++i) t = max(t, tipw[i] * (1.0 - smoothstep(0.003, reach, distance(p, tips[i]))));
+    return t;
 }
 void main() {
     vec4 p = vec4(pos * posStep, 1.0), n = vec4(nrm, 0.0);
@@ -302,6 +308,9 @@ uniform float fres;       // how strong the rim (fresnel)
 uniform float rimPow;     // and how tight to the edges
 uniform vec3 glow;        // the rim's colour
 uniform float tip;        // how much the fingertips glow
+uniform vec3 tint;        // and in what colour
+uniform vec4 line;        // the drawn outline's colour and opacity (0: none)
+uniform float lineW;      // and its width, in texels
 varying vec2 uv;
 float hand(vec2 d) { return step(0.25, texture2D(tex, clamp(uv + d * texel, box.xy, box.zw)).a); }
 void main() {
@@ -315,8 +324,18 @@ void main() {
     float rim = fres * pow(1.0 - c.r, rimPow);
     float t = tip * clamp(c.a * 2.0 - 1.0, 0.0, 1.0);
     float edge = clamp(rim + t, 0.0, 1.0);
-    vec3 rgb = mix(base * (1.0 - shade + shade * c.b), glow, edge);
+    vec3 rgb = mix(base * (1.0 - shade + shade * c.b), mix(glow, tint, t / max(rim + t, 1e-4)), edge);
     float alpha = (cov / 10.0) * c.g * mix(body, 0.95, edge);
+    if (line.a > 0.0) {   // how much of a ring lineW out is hand: less than all of it near the outline
+        float inside = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            float a = float(i) * 0.7853982;
+            inside += hand(vec2(cos(a), sin(a)) * lineW);
+        }
+        float o = smoothstep(0.0, 0.25, 1.0 - inside / 8.0);
+        rgb = mix(rgb, mix(line.rgb, tint, t), o);
+        alpha = mix(alpha, (cov / 10.0) * c.g * line.a, o);
+    }
     gl_FragColor = vec4(rgb, alpha);
 })";
 
@@ -395,27 +414,8 @@ struct Output : vroutput::Buffer {
     handmesh::Quad quad;   // what it was drawn for
 };
 
-// A look (HANDS_VIEW_STYLE): the second pass's colours and opacities, and the robot's.
-struct Style {
-    const char *name;
-    float base[3], shade, body, fres, rimPow, glow[3], tip;
-    // the robot (kRobotRimFs): its shells', joints' and accents' colours, each material's opacity
-    // (shell, joint, accent, line), and how much the shells and the joints shine
-    float shell[3], dark[3], accent[3], opacity[4], shine[2];
-};
-// ghost: Quest-like, light and see-through, glowing white toward its edges and at the fingertips;
-// solid: a matte light hand lit from above, with a soft cool rim light, over anything. The robot:
-// ghost, pale see-through shells over darker joints, the accents glowing nearly solid; solid,
-// matte ceramic white shells and dark grey metal joints with cyan accents.
-const Style kStyles[] = {{"ghost", {0.84f, 0.88f, 0.95f}, 0.30f, 0.30f, 0.90f, 2.2f, {1, 1, 1}, 0.30f,
-                          {0.86f, 0.92f, 1}, {0.30f, 0.36f, 0.44f}, {0.35f, 0.90f, 1}, {0.30f, 0.50f, 0.95f, 0.50f}, {0.25f, 0.35f}},
-                         {"solid", {0.82f, 0.83f, 0.86f}, 0.45f, 0.96f, 0.55f, 2.6f, {0.85f, 0.93f, 1}, 0.12f,
-                          {0.93f, 0.94f, 0.95f}, {0.15f, 0.16f, 0.18f}, {0.30f, 0.88f, 1}, {0.97f, 0.98f, 1, 0.97f}, {0.22f, 0.50f}}};
-const Style *FindStyle(const char *name) {
-    for (const Style &s : kStyles)
-        if (!std::strcmp(s.name, name)) return &s;
-    return nullptr;
-}
+// A look (HANDS_VIEW_STYLE): handstyle.h.
+using handstyle::Style;
 
 // The model's wrist end where the fade cuts it (the cap): the cut's middle, its normal (along
 // the hand, toward the fingers), and an ellipse in it: its axes over their radii (1/m). !ok: no cap.
@@ -457,12 +457,12 @@ public:
     bool MakeOutput(Output &o, bool vr = true);
     void FreeOutput(Output &o);
     // Draws the mesh (the capsules' hand) for both eyes into o and fences it; returns at once.
-    // `tips`: the fingertips (they glow). `cut`: the model's wrist end (CutOf), capped.
-    void Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const float tips[15],
-              const Style &st);
+    // `tips`: the fingertips and their glow. `cut`: the model's wrist end (CutOf), capped.
+    void Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3],
+              const handstyle::Tips &tips, const Style &st);
     // ...or the model of that side, posed by `bones`.
     void DrawModel(Output &o, bool right, const handskin::Bones &bones, const handmesh::Quad &q, const double eyes[2][3],
-                   const float tips[15], const struct Cut &cut, const Style &st);
+                   const handstyle::Tips &tips, const struct Cut &cut, const Style &st);
     // ...or the robot, posed by `bones`.
     void DrawRobot(Output &o, const handrobot::Bones &bones, const handmesh::Quad &q, const double eyes[2][3], const Style &st);
     bool Passed(Output &o);
@@ -471,7 +471,7 @@ public:
     void Done();
 
 private:
-    void Body(GLuint prog, const float tips[15]);
+    void Body(GLuint prog, const handstyle::Tips &tips);
     void Eyes(const handmesh::Quad &q, const double eyes[2][3], GLuint prog, GLsizei count);
     void Cap(const handmesh::Quad &q, const double eyes[2][3], const Cut &cut);
     void Rim(Output &o, const handmesh::Quad &q, const Style &st, bool robot = false);
@@ -558,7 +558,7 @@ void Gpu::FreeOutput(Output &o) {
 }
 
 // The body pass's start: the scratch buffer cleared, depth on, `prog` in use.
-void Gpu::Body(GLuint prog, const float tips[15]) {
+void Gpu::Body(GLuint prog, const handstyle::Tips &tips) {
     glBindFramebuffer(GL_FRAMEBUFFER, scratch_);
     glViewport(0, 0, 2 * eye_, eye_);
     glClearColor(0, 0, 0, 0);
@@ -571,7 +571,9 @@ void Gpu::Body(GLuint prog, const float tips[15]) {
     glDisable(GL_CULL_FACE);
     glFrontFace(GL_CW);   // the eye matrices put the top in the first row: counterclockwise turns clockwise
     glUseProgram(prog);
-    glUniform3fv(glGetUniformLocation(prog, "tips"), 5, tips);
+    glUniform3fv(glGetUniformLocation(prog, "tips"), 5, tips.at);
+    glUniform1fv(glGetUniformLocation(prog, "tipw"), 5, tips.weight);
+    glUniform1f(glGetUniformLocation(prog, "reach"), tips.reach);
 }
 
 // Both eyes' halves of the body: `count` indices of what's bound.
@@ -586,8 +588,8 @@ void Gpu::Eyes(const handmesh::Quad &q, const double eyes[2][3], GLuint prog, GL
     }
 }
 
-void Gpu::Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const float tips[15],
-               const Style &st) {
+void Gpu::Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3],
+               const handstyle::Tips &tips, const Style &st) {
     Body(body_, tips);
     glUniform2f(glGetUniformLocation(body_, "fade"), -0.01f, 0.10f);   // gone by handmesh.cpp kFaded
     glUniform1f(glGetUniformLocation(body_, "open"), 0);
@@ -627,7 +629,7 @@ const Gpu::ModelBuf &Gpu::Uploaded(int model) {
 }
 
 void Gpu::DrawModel(Output &o, bool right, const handskin::Bones &bones, const handmesh::Quad &q, const double eyes[2][3],
-                    const float tips[15], const Cut &cut, const Style &st) {
+                    const handstyle::Tips &tips, const Cut &cut, const Style &st) {
     Body(skin_, tips);
     // the model's wrist: its heel fades out toward the tracked wrist, and the short cuff past it
     // isn't drawn (seen end on, with the hand pointing away, it would hide the hand)
@@ -671,8 +673,7 @@ void Gpu::DrawModel(Output &o, bool right, const handskin::Bones &bones, const h
 }
 
 void Gpu::DrawRobot(Output &o, const handrobot::Bones &bones, const handmesh::Quad &q, const double eyes[2][3], const Style &st) {
-    const float none[15] = {};
-    Body(robot_, none);
+    Body(robot_, handstyle::Tips{});   // its shader has no fingertips
     glUniform4fv(glGetUniformLocation(robot_, "segs"), 4 * handrobot::kSegs, &bones.seg[0][0]);
     glBindBuffer(GL_ARRAY_BUFFER, robotVbo_);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, robotIbo_);
@@ -740,6 +741,9 @@ void Gpu::Rim(Output &o, const handmesh::Quad &q, const Style &st, bool robot) {
         glUniform1f(glGetUniformLocation(prog, "body"), st.body);
         glUniform3fv(glGetUniformLocation(prog, "base"), 1, st.base);
         glUniform1f(glGetUniformLocation(prog, "tip"), st.tip);
+        glUniform3fv(glGetUniformLocation(prog, "tint"), 1, st.tint);
+        glUniform4fv(glGetUniformLocation(prog, "line"), 1, st.line);
+        glUniform1f(glGetUniformLocation(prog, "lineW"), st.lineW * eye_ / 320.0f);
     }
     glBindBuffer(GL_ARRAY_BUFFER, quad_);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
@@ -849,7 +853,7 @@ constexpr int kCapsules = -1, kRobot = -2;   // Look::model's that aren't handmo
 
 struct Look {
     int model = 0;              // the 3D model (handmodels'), or kCapsules, kRobot
-    const Style *style = &kStyles[0];
+    const Style *style = &handstyle::kStyles[0];
     bool inRoom = true;         // draw with Room View on too
 };
 
@@ -882,8 +886,8 @@ Look ReadLook(std::string &log) {
     const std::string m = handcut::Setting("HANDS_VIEW_MODEL", "asset"), st = handcut::Setting("HANDS_VIEW_STYLE", "ghost"),
                       r = handcut::Setting("HANDS_VIEW_ROOMVIEW", "1");
     if (!ParseModel(m.c_str(), k.model)) log += "HANDS_VIEW_MODEL=" + m + " (ignored: " + ModelNames() + ") ";
-    if (const Style *f = FindStyle(st.c_str())) k.style = f;
-    else log += "HANDS_VIEW_STYLE=" + st + " (ignored: ghost|solid) ";
+    if (const Style *f = handstyle::Find(st.c_str())) k.style = f;
+    else log += "HANDS_VIEW_STYLE=" + st + " (ignored: " + handstyle::Names() + ") ";
     if (r == "0" || r == "1") k.inRoom = r == "1";
     else log += "HANDS_VIEW_ROOMVIEW=" + r + " (ignored: 1|0) ";
     return k;
@@ -972,6 +976,8 @@ Style Flashed(const Style &st, float f) {
         o.glow[i] += (cyan[i] - o.glow[i]) * f;
         o.shell[i] += (cyan[i] - o.shell[i]) * 0.5f * f;
         o.accent[i] += (1.0f - o.accent[i]) * 0.6f * f;
+        o.tint[i] += (cyan[i] - o.tint[i]) * f;
+        o.line[i] += (cyan[i] - o.line[i]) * f;
     }
     o.body += (1.0f - o.body) * 0.5f * f, o.fres += (1.0f - o.fres) * 0.5f * f, o.tip += (1.0f - o.tip) * f;
     for (float &op : o.opacity) op += (1.0f - op) * 0.5f * f;
@@ -981,9 +987,7 @@ Style Flashed(const Style &st, float f) {
 void Render(Gpu &gpu, Output &o, const Look &look, const handcut::Hand &h, const handmesh::Mesh &mesh,
             const handskin::Bones &bones, const handrobot::Bones &robot, const handmesh::Quad &q, const double eyes[2][3]) {
     if (look.model == kRobot) return gpu.DrawRobot(o, robot, q, eyes, *look.style);
-    float tips[15];
-    for (int f = 0; f < 5; ++f)
-        for (int i = 0; i < 3; ++i) tips[3 * f + i] = h.p[4 + 4 * f][i];
+    const handstyle::Tips tips = handstyle::TipsFor(*look.style, h.p);
     if (look.model >= 0) gpu.DrawModel(o, h.right, bones, q, eyes, tips, CutOf(mesh, bones), *look.style);
     else gpu.Draw(o, mesh, q, eyes, tips, *look.style);
 }
@@ -1277,7 +1281,7 @@ int main(int argc, char **argv) {
             } else if (!std::strcmp(buf, "models")) {
                 ScanModels();
                 reply = "ok " + ModelNames();
-            } else if (const Style *st = std::sscanf(buf, "style %15s", word) == 1 ? FindStyle(word) : nullptr) {
+            } else if (const Style *st = std::sscanf(buf, "style %15s", word) == 1 ? handstyle::Find(word) : nullptr) {
                 look.style = st, reply = "ok";
             } else if (std::sscanf(buf, "inroom %15s", word) == 1 && (!std::strcmp(word, "1") || !std::strcmp(word, "0"))) {
                 look.inRoom = word[0] == '1', reply = "ok";
@@ -1298,7 +1302,7 @@ int main(int argc, char **argv) {
                         for (int c = 0; c < 4; ++c) len += std::snprintf(line + len, sizeof line - len, " %.5f", p.m.m[r][c]);
                     reply += line;
                 }
-            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style ghost|solid|inroom 1|0|state|flash|poses <S>";
+            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style " + handstyle::Names() + "|inroom 1|0|state|flash|poses <S>";
             if (reply == "ok")
                 for (Side &s : sides) s.lastFrame = ~uint64_t(0);   // a new look shows at once
             if (!reply.empty() && fromLen > offsetof(sockaddr_un, sun_path))

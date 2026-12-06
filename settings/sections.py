@@ -53,7 +53,7 @@ SECTIONS = [
     ("voice", "input", "Hands, eyes & voice", "Voice dictation", "audio-input-microphone",
      "voice dictation speech talk type wake word microphone"),
     ("appearance", "avatar", "Hands, eyes & voice", "Hands & avatar", "preferences-desktop-theme-global",
-     "appearance hand model look skin glove robot ghost solid avatar body wear mirror import vrm gltf glb fbx room view"),
+     "appearance hand model look skin glove robot ghost solid quest outline avatar body wear mirror import vrm gltf glb fbx room view"),
 
     ("remote-displays", "remote", "PCs & sharing", "Remote displays", "network-workgroup",
      "pc mac computer windows monitor stream moonlight vibepollo sunshine dongle"),

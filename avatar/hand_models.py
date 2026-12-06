@@ -24,7 +24,7 @@ TITLES = {
 }
 # Shown while ft-handview isn't built (a checkout without screens/build): the models every build has.
 FALLBACK = [(name, "built" if name in ("robot", "capsules") else "bundled") for name in TITLES]
-STYLES = [("ghost", "Ghost (see-through)"), ("solid", "Solid")]
+STYLES = [("ghost", "Ghost (see-through)"), ("solid", "Solid"), ("quest", "Quest (dark, outlined)")]
 SOURCES = "Models (*.vrm *.glb *.gltf *.fbx)"
 
 

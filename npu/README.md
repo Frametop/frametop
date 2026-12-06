@@ -43,6 +43,10 @@ Everything ft-npud runs is root's and writable by root only, from `/` down: the 
 - A new tree is built beside the live one, chowned to root, checked by the same preflight, then swapped in; the one before stays at `ft-npud.prev`. `MANIFEST` lists every file's hash, so `status` sees a change.
 - The unit's sandbox: `ProtectHome`, `ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`, and only `/run/ft-npud` writable.
 
+## The Quest hand model (research)
+
+`npu/install.sh install --quest` makes ft-npud serve the image backbone of Meta's Quest 3 hand model instead, made from the wearer's own Quest's model files, for ft-hands' `HANDS_ENGINE=quest`; a plain `install` puts the landmark model back. Nothing of Meta's ships. See [quest/README.md](quest/README.md).
+
 ## After a SteamOS update
 
 ft-npud depends on `dsp_service`'s socket and the DSP firmware SteamVR brings (`/opt/steamvr/drivers/cv/bin/linuxarm64/cdsp_sm8650.mbn`), neither documented. `scripts/update-check.py` says when that firmware differs from the one it was tested with, or the service isn't running; its self-test line in `journalctl -u ft-npud` says whether it still works.

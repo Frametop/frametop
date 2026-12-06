@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -117,7 +118,10 @@ public:
     void set_full_rate(bool on) { full_rate_ = on; }
     // The fastest rate interval() asks for (30 by default; XRService's 60 and 120 Hz SLAM modes allow more).
     // Research only (track/questhands.h): Meta's Quest hand model sets each hand's points after triangulation.
-    void set_quest(QuestHands *q) { quest_ = q; }
+    // With lead (HANDS_ENGINE=quest), a hand it was sure of keeps being tracked by it alone (track/trackerquest.cpp):
+    // its next crops come from its own points, the landmark model doesn't run on the hand, and its views follow
+    // Meta's points, until the model is unsure and the landmark model takes the hand back.
+    void set_quest(QuestHands *q, bool lead = false) { quest_ = q, quest_lead_ = q && lead; }
     void set_max_hz(double hz) { max_hz_ = std::clamp(hz, 10.0, 120.0); }
     double max_hz() const { return max_hz_; }
     Stats stats;
@@ -229,6 +233,11 @@ private:
         double size, rotation, weight, credit = 0;
     };
     void run_landmarks(const std::map<std::string, Image> &images, std::vector<View *> &views);
+    // set_quest's lead: the held hands through Meta's model; LED gets those it was sure of (their pts and views set
+    // from its points), RAN every hand it ran on
+    void lead_with_quest(const std::map<std::string, Image> &images, int64_t t_ns, std::vector<View> &live,
+                         std::set<int> &led, std::set<int> &ran);
+    bool follow_quest(Hand &hand, const V3 pts[21], const std::map<std::string, Image> &images, std::vector<View> &live);
     bool hand_3d(Hand &hand, std::vector<View *> views, int64_t t_ns);
     double pair_cost(const View &a, const View &b) const;
     double size_misfit(const std::vector<const View *> &views, const V3 *pts) const;
@@ -268,6 +277,7 @@ private:
     void note(const char *fmt, ...) const __attribute__((format(printf, 2, 3)));
     bool skeleton_on_ = true;
     QuestHands *quest_ = nullptr;
+    bool quest_lead_ = false;
     skel::Skeleton skel_;
     bool user_scale_on_ = false;
     profile::Running prior_scale_[2];  // left, right (loaded prior; read-only during a run)

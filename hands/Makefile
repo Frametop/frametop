@@ -27,7 +27,7 @@ LDFLAGS  ?=
 CAMD  = camd/camd.c camd/camstart.c camd/tp.c camd/xrcams.c
 TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/record.cpp track/pinch.cpp track/sides.cpp track/skeleton.cpp track/trust.cpp track/separate.cpp track/flagbuf.cpp track/calibfile.cpp track/profile.cpp \
         track/npuheads.cpp track/npuclient.cpp track/npuserver.cpp track/npusession.cpp track/npulandmarks.cpp track/npurequests.cpp track/npudetector.cpp track/detrounds.cpp track/park.cpp track/pidfile.cpp \
-        track/ortrun.cpp track/questgeom.cpp track/questhands.cpp
+        track/ortrun.cpp track/questgeom.cpp track/questhands.cpp track/questfeatures.cpp track/trackerquest.cpp
 HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestures.h include/fh_calib.h include/fh_verdicts.h include/fh_shm.hpp ../conf/ft_conf.h \
         $(ORT_INC)/onnxruntime_c_api.h
 

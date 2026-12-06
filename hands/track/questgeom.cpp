@@ -304,8 +304,11 @@ bool make_crop(const Camera &cam, const V3 *pts, int n, bool mirror, V3 up, doub
     return true;
 }
 
-void warp_crop(const Camera &cam, const CropCamera &crop, const uint8_t *image, int width, int height, int stride,
-               float *out) {
+namespace {
+
+// each crop pixel's bilinear sample of IMAGE, 0-255 (0 outside it), to PUT(index, value)
+template <class Put>
+void warp(const Camera &cam, const CropCamera &crop, const uint8_t *image, int width, int height, int stride, Put put) {
     const Mat4 cam_from_eye = head_from_camera(cam).inverse() * crop.world_to_eye.inverse();
     for (int y = 0; y < kCrop; ++y)
         for (int x = 0; x < kCrop; ++x) {
@@ -317,11 +320,23 @@ void warp_crop(const Camera &cam, const CropCamera &crop, const uint8_t *image, 
                     const int x0 = int(uv[0]), y0 = int(uv[1]);
                     const float fx = float(uv[0] - x0), fy = float(uv[1] - y0);
                     const uint8_t *r0 = image + size_t(y0) * stride + x0, *r1 = r0 + stride;
-                    value = ((r0[0] * (1 - fx) + r0[1] * fx) * (1 - fy) + (r1[0] * (1 - fx) + r1[1] * fx) * fy) / 255.0f;
+                    value = (r0[0] * (1 - fx) + r0[1] * fx) * (1 - fy) + (r1[0] * (1 - fx) + r1[1] * fx) * fy;
                 }
             }
-            out[y * kCrop + x] = value;
+            put(y * kCrop + x, value);
         }
+}
+
+}  // namespace
+
+void warp_crop(const Camera &cam, const CropCamera &crop, const uint8_t *image, int width, int height, int stride,
+               float *out) {
+    warp(cam, crop, image, width, height, stride, [out](int i, float v) { out[i] = v / 255.0f; });
+}
+
+void warp_crop(const Camera &cam, const CropCamera &crop, const uint8_t *image, int width, int height, int stride,
+               uint8_t *out) {
+    warp(cam, crop, image, width, height, stride, [out](int i, float v) { out[i] = uint8_t(std::min(v + 0.5f, 255.f)); });
 }
 
 }  // namespace quest

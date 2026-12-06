@@ -1,13 +1,16 @@
 // Research only: Meta's Quest hand pose model (DPE, from the wearer's own Quest's firmware, rebuilt as ONNX files
 // by UmeFrame's model tools) sets a tracked hand's 21 points, in place of the landmark model's triangulated ones.
-// ft-hands still finds and follows the hand with its own models (on the NPU or the CPU, as HANDS_NPU says); this
-// runs on the CPU after them, through ONNX Runtime. Nothing of Meta's is in this repo: HANDS_QUEST names a
-// private folder with fwdpe_1view, fwdpe_2view and fwdpe_scale (.onnx, or _int8.onnx) and hand_model.json.
+// Nothing of Meta's is in this repo: HANDS_QUEST names a private folder with fwdpe_1view, fwdpe_2view and
+// fwdpe_scale (.onnx, or _int8.onnx) and hand_model.json, and, from hands/quest/convert.py, the backbone split off
+// (quest_backbone.npz, which ft-npud serves, and quest_backbone.id) and the heads without it (fwdpe_*_head.onnx).
 //
-// Each frame, for each hand: the two cameras that see the hand's points best each get a 96x96 crop around them
-// (head up, mirrored for a right hand), and the model returns joint angles and a wrist pose, carrying its memory
-// to the next frame. The points it gives replace the hand's when its hand-existence score and its own uncertainty
-// say it is sure. A sizing model sets the wearer's hand size from two-view frames.
+// Each step, for every hand: the two cameras that see the hand's points best each get a 96x96 crop around them
+// (head up, mirrored for a right hand). The views' image backbone runs on the NPU, all hands' views in one
+// ft-npud request, when ft-npud serves this conversion's backbone (track/questfeatures.h), and the model's heads
+// on the CPU; otherwise the whole model runs on the CPU, through ONNX Runtime. The model returns joint angles and
+// a wrist pose, carrying its memory to the next step. The points it gives replace the hand's when its
+// hand-existence score and its own uncertainty say it is sure. A sizing model sets the wearer's hand size from
+// two-view frames.
 #pragma once
 
 #include "calib.h"
@@ -20,6 +23,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+class QuestFeatures;
 
 struct QuestSettings {
     std::string dir;       // the model folder
@@ -36,14 +41,29 @@ public:
     // The ONNX Runtime the release's image already has (Frametop's voice, through sherpa-onnx), or "".
     static std::string image_runtime();
     bool load(const QuestSettings &s, std::string &err);
-    // Hand ID's points this frame (head frame, MediaPipe order) -> Meta's model's, when it's sure. False: PTS
-    // left as they were.
-    bool refine(int id, bool right, V3 pts[21], const std::map<std::string, Image> &images,
-                const std::map<std::string, const Camera *> &cams, int64_t t_ns);
+    // The backbone on the NPU (null: the whole model on the CPU). Used only when the folder has the heads and the
+    // backbone's id (has_heads).
+    void set_features(QuestFeatures *f) { features_ = f; }
+    bool has_heads() const { return heads_; }
+    uint64_t backbone_id() const { return backbone_id_; }
+
+    struct Hand {
+        int id = 0;
+        bool right = false;
+        V3 pts[21]{};       // in: where the hand is (head frame, MediaPipe order); out: Meta's points when sure
+        bool sure = false;  // out
+    };
+    // One step for every hand (see the top). False for the hands it isn't sure of: their pts stay as they were.
+    void run(std::vector<Hand> &hands, const std::map<std::string, Image> &images,
+             const std::map<std::string, const Camera *> &cams, int64_t t_ns);
+    // The model was sure of hand ID at its last run, and that run is recent enough to carry its memory to T_NS:
+    // it holds the hand, so the hand's next crops can come from its own points.
+    bool holds(int id, int64_t t_ns) const;
 
     struct Stats {
         int calls = 0, used = 0, unsure = 0, no_crop = 0, errors = 0, two_view = 0;
-        double ms = 0;
+        int npu_views = 0, cpu_views = 0;   // views whose backbone ran on the NPU, and on the CPU
+        double ms = 0;                      // run()'s time, summed
         double apart_mm = 0;   // summed over used frames: the mean distance from the points it replaced
     };
     Stats stats;
@@ -54,14 +74,33 @@ private:
     struct State {
         std::vector<float> mem;
         quest::Mat4 prev_cam0;
-        bool has_mem = false, right = false;
+        bool has_mem = false, right = false, sure = false;
         int64_t t_ns = 0;
     };
-    void measure_size(const Tensor &images, const Tensor &xf_view, const Tensor &xf_canon);
+    // A hand's step: its crops and the model's inputs but the views (images, or the backbone's features)
+    struct Job {
+        Hand *hand = nullptr;
+        State *st = nullptr;
+        std::vector<quest::CropCamera> crops;
+        std::vector<const Camera *> cams;
+        std::vector<quest::Mat4> E;
+        Tensor views, xf_view, xf_canon, mem_in, xf_mem;
+        bool features = false;   // views holds the backbone's features (the heads run), else images (the whole model)
+        int V() const { return int(crops.size()); }
+    };
+    bool prepare(Hand &hand, const std::map<std::string, Image> &images,
+                 const std::map<std::string, const Camera *> &cams, int64_t t_ns, Job &job);
+    void backbone_on_npu(std::vector<Job> &jobs, const std::map<std::string, Image> &images);
+    void finish(Job &job, int64_t t_ns);
+    void measure_size(const Job &job);
     void log_stats(int64_t t_ns);
 
     QuestSettings s_;
-    OrtModel net_[2], scale_net_;
+    OrtModel net_[2], scale_net_;     // the whole model (images in)
+    OrtModel head_[2], scale_head_;   // the heads (the backbone's features in), with heads_
+    bool heads_ = false;
+    uint64_t backbone_id_ = 0;
+    QuestFeatures *features_ = nullptr;
     bool existence_ = false;
     size_t mem_size_ = 0;
     std::vector<int64_t> mem_shape_;

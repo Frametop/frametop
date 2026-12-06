@@ -69,8 +69,11 @@
 // no pinch begins while the index and middle are curled under this, PinchParams::fist_curl),
 // HANDS_PINCH_EARLY (seconds, 0 off: a pinch begins that long before closing fingers meet, PinchParams::early).
 // Research only: HANDS_QUEST (a folder with Meta's Quest hand model, track/questhands.h) sets each hand's points
-// with that model, on the CPU, after Frametop's own models find the hand; HANDS_QUEST_INT8 (1, or 0 for the float
-// files), HANDS_QUEST_THREADS (2), HANDS_QUEST_ORT (libonnxruntime.so; the image's own unless set).
+// with that model after Frametop's own models find the hand; HANDS_QUEST_INT8 (1, or 0 for the float files),
+// HANDS_QUEST_THREADS (2), HANDS_QUEST_ORT (libonnxruntime.so; the image's own unless set). HANDS_ENGINE=quest:
+// that model also leads the hands it's sure of (Tracker::set_quest), its folder ~/.local/share/frametop-research/
+// quest3 unless HANDS_QUEST names one. Its backbone runs on the NPU when ft-npud serves it (npu/install.sh install
+// --quest, track/questfeatures.h), else the whole model on the CPU.
 //
 // Flags (track/flagbuf.h; HANDS_FLAG_BUFFER, default 1): ft-hands keeps the last HANDS_FLAG_SECONDS
 // (12) of hand crops and its output in RAM (at most HANDS_FLAG_MB, 80, of crops HANDS_FLAG_CROP, 224
@@ -90,6 +93,7 @@
 #include "park.h"
 #include "pidfile.h"
 #include "pinch.h"
+#include "questfeatures.h"
 #include "questhands.h"
 #include "record.h"
 #include "sides.h"
@@ -683,17 +687,28 @@ int main(int argc, char **argv) {
     std::unique_ptr<NpuSession> npu_session;
     std::unique_ptr<NpuLandmarks> npu;
     std::unique_ptr<NpuDetector> npu_detector;
+    std::unique_ptr<QuestFeatures> quest_features;
     std::unique_ptr<QuestHands> quest;
-    if (const std::string q = setting("HANDS_QUEST"); !q.empty()) {
+    const std::string engine = setting("HANDS_ENGINE");
+    const bool quest_engine = engine == "quest";
+    if (!engine.empty() && !quest_engine && engine != "frametop")
+        std::fprintf(stderr, "ft-hands: HANDS_ENGINE=%s: not quest or frametop, so frametop\n", engine.c_str());
+    std::string quest_dir = setting("HANDS_QUEST");
+    if (quest_dir.empty() && quest_engine && std::getenv("HOME"))
+        quest_dir = std::string(std::getenv("HOME")) + "/.local/share/frametop-research/quest3";
+    if (!quest_dir.empty()) {
         const std::string th = setting("HANDS_QUEST_THREADS");
-        quest = make_quest_hands(q, setting("HANDS_QUEST_ORT"), setting("HANDS_QUEST_INT8") != "0",
+        quest = make_quest_hands(quest_dir, setting("HANDS_QUEST_ORT"), setting("HANDS_QUEST_INT8") != "0",
                                  th.empty() ? 2 : std::atoi(th.c_str()));
     }
     // after the NPU backends and the Quest model it points at, so it goes first on the way out
     Tracker tracker(used, nets, pool);
-    tracker.set_quest(quest.get());
+    tracker.set_quest(quest.get(), quest_engine);
+    if (quest_engine) std::printf("engine: quest%s\n", quest ? " (Meta's model leads the hands it holds)" : " (no model: frametop's)");
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);
+        if (quest && quest->has_heads())
+            quest->set_features((quest_features = std::make_unique<QuestFeatures>(*npu_session, quest->backbone_id())).get());
         tracker.set_landmark_batch((npu = std::make_unique<NpuLandmarks>(nets, *npu_session)).get());
         if (npu_det) tracker.set_palm_detector((npu_detector = std::make_unique<NpuDetector>(nets, *npu_session)).get());
     }
@@ -1443,6 +1458,10 @@ int main(int argc, char **argv) {
                             npu_session->connected() ? "connected" : "not connected", s.npu_calls, s.npu_fallbacks,
                             npu->times.requests, npu->times.summary().c_str(), npu_session->failures,
                             npu_session->last_error().empty() ? "" : "; last: ", npu_session->last_error().c_str());
+            if (quest_features)
+                std::printf("        npu quest backbone: %d requests (%s), %d views on the NPU, %d on the CPU\n",
+                            quest_features->times.requests, quest_features->times.summary().c_str(),
+                            quest->stats.npu_views, quest->stats.cpu_views);
             if (npu_detector)
                 std::printf("        npu detector: %d cameras searched (%.2f ms of the steps each), %d searches on the CPU tiles, %d requests (%s)\n",
                             s.det_rounds, s.det_rounds ? s.det_ms / s.det_rounds : 0.0, s.det_fallbacks,

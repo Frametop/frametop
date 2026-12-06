@@ -1,6 +1,9 @@
 #include "questhands.h"
+#include "npuclient.h"
+#include "questfeatures.h"
 
 #include <glob.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <chrono>
@@ -16,11 +19,22 @@ constexpr int64_t kMemGapNs = 200'000'000;     // a hand not run for longer star
 constexpr int64_t kForgetNs = 2'000'000'000;   // a hand's state is dropped after this long unseen
 constexpr int kMinVisible = 11;                // a camera must see this many of the hand's points (UmeFrame's)
 constexpr size_t kSizeQuick = 40, kSizeFinal = 500;   // sizing samples: every two-view frame, then every 8th
+// the heads' input: the backbone's output in Meta's graph (hands/quest/convert.py's FEATURES), one row a view
+const char *const kFeatures = "/d/qe/Conv_28_output_0";
 
 void put(Tensor &t, const Mat4 &m) {
     float f[16];
     m.to_floats(f);
     t.data.insert(t.data.end(), f, f + 16);
+}
+
+bool exists(const std::string &path) {
+    struct stat st;
+    return stat(path.c_str(), &st) == 0;
+}
+
+double ms_since(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
 }  // namespace
@@ -65,21 +79,92 @@ bool QuestHands::load(const QuestSettings &s, std::string &err) {
         err = s.dir + ": fwdpe_scale has no output";
         return false;
     }
+    // The heads, for the backbone on the NPU: hands/quest/convert.py's, with the id of the backbone they were cut
+    // from. One thread each: a head is a few small layers, and a thread pool's wake-ups cost more than they save.
+    const std::string id = s.dir + "/quest_backbone.id";
+    if (exists(id) || exists(s.dir + "/fwdpe_2view_head.onnx")) {
+        std::string e;
+        heads_ = read_backbone_id(id, backbone_id_) && head_[0].load(s.dir + "/fwdpe_1view_head.onnx", 1, e) &&
+                 head_[1].load(s.dir + "/fwdpe_2view_head.onnx", 1, e) &&
+                 scale_head_.load(s.dir + "/fwdpe_scale_head.onnx", 1, e) &&
+                 head_[0].input_shape(kFeatures).size() == 4 && head_[1].input_shape(kFeatures).size() == 4;
+        if (!heads_)
+            std::fprintf(stderr, "ft-hands: quest model: its backbone runs on the CPU only: %s\n",
+                         e.empty() ? "the heads or quest_backbone.id don't match (run hands/quest/convert.py again)"
+                                   : e.c_str());
+    }
     return true;
 }
 
-bool QuestHands::refine(int id, bool right, V3 pts[21], const std::map<std::string, Image> &images,
-                        const std::map<std::string, const Camera *> &cams, int64_t t_ns) {
-    const auto t0 = std::chrono::steady_clock::now();
-    ++stats.calls;
-    for (auto it = state_.begin(); it != state_.end();)
-        it = it->first != id && t_ns - it->second.t_ns > kForgetNs ? state_.erase(it) : std::next(it);
-    State &st = state_[id];
-    if (!st.t_ns || t_ns - st.t_ns > kMemGapNs || st.right != right) st.has_mem = false;
-    st.right = right, st.t_ns = t_ns;
+bool QuestHands::holds(int id, int64_t t_ns) const {
+    const auto it = state_.find(id);
+    return it != state_.end() && it->second.sure && it->second.has_mem && t_ns - it->second.t_ns <= kMemGapNs;
+}
 
-    // what the crops must hold: this frame's points, and the skeleton's neutral and open hands at their wrist
-    const Mat4 wrist0 = quest::wrist_from_mediapipe(skel_, pts, right);
+void QuestHands::run(std::vector<Hand> &hands, const std::map<std::string, Image> &images,
+                     const std::map<std::string, const Camera *> &cams, int64_t t_ns) {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (auto it = state_.begin(); it != state_.end();)
+        it = t_ns - it->second.t_ns > kForgetNs ? state_.erase(it) : std::next(it);
+    std::vector<Job> jobs;
+    for (Hand &h : hands) {
+        h.sure = false;
+        ++stats.calls;
+        Job job;
+        if (prepare(h, images, cams, t_ns, job)) jobs.push_back(std::move(job));
+    }
+    if (features_ && heads_ && !jobs.empty() && features_->ready()) backbone_on_npu(jobs, images);
+    for (Job &job : jobs) {
+        if (job.features) continue;
+        stats.cpu_views += job.V();
+        job.views = {"images", {1, job.V(), kCrop, kCrop}, std::vector<float>(size_t(job.V()) * kCrop * kCrop)};
+        for (int v = 0; v < job.V(); ++v) {
+            const Image &im = images.at(job.cams[size_t(v)]->name);
+            quest::warp_crop(*job.cams[size_t(v)], job.crops[size_t(v)], im.data, im.width, im.height, im.stride,
+                             job.views.data.data() + size_t(v) * kCrop * kCrop);
+        }
+    }
+    for (Job &job : jobs) finish(job, t_ns);
+    stats.ms += ms_since(t0);
+    log_stats(t_ns);
+}
+
+// Every job's views through ft-npud, a request at a time of up to NpuClient::kMaxCrops views (a hand's views in
+// one request); after a failed request the jobs left run on the CPU.
+void QuestHands::backbone_on_npu(std::vector<Job> &jobs, const std::map<std::string, Image> &images) {
+    for (size_t j = 0; j < jobs.size();) {
+        size_t k = j;
+        int n = 0;
+        while (k < jobs.size() && n + jobs[k].V() <= NpuClient::kMaxCrops) {
+            for (int v = 0; v < jobs[k].V(); ++v) {
+                const Image &im = images.at(jobs[k].cams[size_t(v)]->name);
+                quest::warp_crop(*jobs[k].cams[size_t(v)], jobs[k].crops[size_t(v)], im.data, im.width, im.height,
+                                 im.stride, features_->crop(n + v));
+            }
+            n += jobs[k].V(), ++k;
+        }
+        if (k == j || !features_->run(n)) return;
+        for (int at = 0; j < k; ++j) {
+            Job &job = jobs[j];
+            job.views = {kFeatures, {job.V(), QuestFeatures::kC, QuestFeatures::kH, QuestFeatures::kW}, {}};
+            for (int v = 0; v < job.V(); ++v, ++at)
+                job.views.data.insert(job.views.data.end(), features_->features(at),
+                                      features_->features(at) + QuestFeatures::kFloats);
+            job.features = true;
+            stats.npu_views += job.V();
+        }
+    }
+}
+
+bool QuestHands::prepare(Hand &hand, const std::map<std::string, Image> &images,
+                         const std::map<std::string, const Camera *> &cams, int64_t t_ns, Job &job) {
+    State &st = state_[hand.id];
+    if (!st.t_ns || t_ns - st.t_ns > kMemGapNs || st.right != hand.right) st.has_mem = false;
+    st.right = hand.right, st.t_ns = t_ns, st.sure = false;
+    const V3 *pts = hand.pts;
+
+    // what the crops must hold: the points, and the skeleton's neutral and open hands at their wrist
+    const Mat4 wrist0 = quest::wrist_from_mediapipe(skel_, pts, hand.right);
     std::vector<V3> hold(pts, pts + 21);
     for (const auto &q : {skel_.skin(skel_.neutral(), wrist0), skel_.skin(quest::Angles{}, wrist0)})
         hold.insert(hold.end(), q.begin(), q.end());
@@ -92,105 +177,106 @@ bool QuestHands::refine(int id, bool right, V3 pts[21], const std::map<std::stri
     }
     std::stable_sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
     if (ranked.size() > 2) ranked.resize(2);
-    std::vector<const Camera *> used;
     for (const auto &[name, cam] : cams)
-        for (const auto &r : ranked)
-            if (r.second == cam) used.push_back(cam);
-    std::vector<CropCamera> crops;
-    std::vector<const Camera *> crop_cams;
-    for (const Camera *cam : used) {
-        CropCamera c;
-        if (!quest::make_crop(*cam, hold.data(), int(hold.size()), right, {0, 1, 0}, s_.focal, c)) continue;
-        crops.push_back(c), crop_cams.push_back(cam);
-    }
-    if (crops.empty()) {
+        for (const auto &r : ranked) {
+            CropCamera c;
+            if (r.second != cam || !quest::make_crop(*cam, hold.data(), int(hold.size()), hand.right, {0, 1, 0},
+                                                     s_.focal, c))
+                continue;
+            job.crops.push_back(c), job.cams.push_back(cam);
+        }
+    if (job.crops.empty()) {
         ++stats.no_crop;
+        st.has_mem = false;
         return false;
     }
-    const int V = int(crops.size());
-
-    Tensor img{"images", {1, V, kCrop, kCrop}, std::vector<float>(size_t(V) * kCrop * kCrop)};
-    for (int v = 0; v < V; ++v) {
-        const Image &im = images.at(crop_cams[size_t(v)]->name);
-        quest::warp_crop(*crop_cams[size_t(v)], crops[size_t(v)], im.data, im.width, im.height, im.stride,
-                         img.data.data() + size_t(v) * kCrop * kCrop);
-    }
-    Tensor xf_view{"xf_view", {1, V, 4, 4}, {}}, xf_canon{"xf_canon", {1, 4, 4}, {}},
-        mem_in{"mem_in", mem_shape_, {}}, xf_mem{"xf_mem", {1, 4, 4}, {}}, axes{"skel_axes", {1, 22, 3}, {}},
-        rest{"skel_rest", {1, 22, 3}, {}};
-    std::vector<Mat4> S(crops.size()), E(crops.size());
+    job.hand = &hand, job.st = &st;
+    const int V = job.V();
+    job.xf_view = {"xf_view", {1, V, 4, 4}, {}}, job.xf_canon = {"xf_canon", {1, 4, 4}, {}};
+    job.mem_in = {"mem_in", mem_shape_, {}}, job.xf_mem = {"xf_mem", {1, 4, 4}, {}};
+    std::vector<Mat4> S(size_t(V), Mat4{});
+    job.E.resize(size_t(V));
     for (int v = 0; v < V; ++v)
-        S[size_t(v)] = Mat4::scale(1, 1, crops[size_t(v)].f / 200.0), E[size_t(v)] = crops[size_t(v)].world_to_eye;
+        S[size_t(v)] = Mat4::scale(1, 1, job.crops[size_t(v)].f / 200.0), job.E[size_t(v)] = job.crops[size_t(v)].world_to_eye;
     if (V == 1) {
-        put(xf_view, S[0]);
+        put(job.xf_view, S[0]);
     } else {
-        const Mat4 s0e0 = S[0].inverse() * E[0];
-        for (int v = 0; v < V; ++v) put(xf_view, s0e0 * (E[size_t(v)].inverse() * S[size_t(v)]));
-        put(xf_canon, S[0]);
+        const Mat4 s0e0 = S[0].inverse() * job.E[0];
+        for (int v = 0; v < V; ++v) put(job.xf_view, s0e0 * (job.E[size_t(v)].inverse() * S[size_t(v)]));
+        put(job.xf_canon, S[0]);
     }
     if (st.has_mem && st.mem.size() == mem_size_) {
-        mem_in.data = st.mem;
-        put(xf_mem, E[0] * st.prev_cam0.inverse());
+        job.mem_in.data = st.mem;
+        put(job.xf_mem, job.E[0] * st.prev_cam0.inverse());
     } else {
-        mem_in.data.assign(mem_size_, 0.0f);
-        put(xf_mem, Mat4{});
+        job.mem_in.data.assign(mem_size_, 0.0f);
+        put(job.xf_mem, Mat4{});
     }
+    return true;
+}
+
+void QuestHands::finish(Job &job, int64_t t_ns) {
+    State &st = *job.st;
+    Hand &hand = *job.hand;
+    const int V = job.V();
+    Tensor axes{"skel_axes", {1, 22, 3}, {}}, rest{"skel_rest", {1, 22, 3}, {}};
     for (int j = 0; j < quest::kJoints; ++j) {
         axes.data.insert(axes.data.end(), {float(skel_.axes[j][0]), float(skel_.axes[j][1]), float(skel_.axes[j][2])});
         rest.data.insert(rest.data.end(), {float(skel_.rest[j][0]), float(skel_.rest[j][1]), float(skel_.rest[j][2])});
     }
     if (V == 2 && sizes_.size() < kSizeFinal && (sizes_.size() < kSizeQuick || ++size_calls_ % 8 == 0))
-        measure_size(img, xf_view, xf_canon);
+        measure_size(job);
 
     Tensor ja{"joint_angles", {}, {}}, wp{"wrist_pts", {}, {}}, sg{"sigmas", {}, {}}, mo{"mem_out", {}, {}},
         he{"hand_existence", {}, {}};
-    std::vector<Tensor *> ins = {&img, &xf_view, &mem_in, &xf_mem, &axes, &rest};
-    if (V == 2) ins.push_back(&xf_canon);
+    std::vector<Tensor *> ins = {&job.views, &job.xf_view, &job.mem_in, &job.xf_mem, &axes, &rest};
+    if (V == 2) ins.push_back(&job.xf_canon);
     std::vector<Tensor *> outs = {&ja, &wp, &sg, &mo};
     if (existence_) outs.push_back(&he);
     std::string err;
-    const bool ran = net_[V - 1].run(ins, outs, err) && ja.data.size() >= 20 && wp.data.size() >= 21 &&
+    OrtModel &net = job.features ? head_[V - 1] : net_[V - 1];
+    const bool ran = net.run(ins, outs, err) && ja.data.size() >= 20 && wp.data.size() >= 21 &&
                      mo.data.size() == mem_size_;
-    stats.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (!ran) {
         if (err != last_err_) std::fprintf(stderr, "ft-hands: quest model: %s\n", err.empty() ? "short output" : err.c_str());
         last_err_ = err;
         ++stats.errors;
         st.has_mem = false;
-        return false;
+        return;
     }
     quest::Angles angles{};
     for (int j = 0; j < 20; ++j) angles[size_t(j)] = ja.data[size_t(j)];
     V3 wpts[7];
     for (int i = 0; i < 7; ++i) wpts[i] = {wp.data[size_t(i * 3)], wp.data[size_t(i * 3 + 1)], wp.data[size_t(i * 3 + 2)]};
-    const Mat4 wrist = E[0].inverse() * quest::procrustes(skel_.wrist_rigid.data(), wpts, 7);
-    st.mem = mo.data, st.prev_cam0 = E[0], st.has_mem = true;
+    const Mat4 wrist = job.E[0].inverse() * quest::procrustes(skel_.wrist_rigid.data(), wpts, 7);
+    st.mem = mo.data, st.prev_cam0 = job.E[0], st.has_mem = true;
 
     double sigma = 0;
     for (size_t i = 0; i < 21 && i < sg.data.size(); ++i) sigma += sg.data[i] / 21;
     const double existence = existence_ && !he.data.empty() ? he.data[0] : 1.0;
-    log_stats(t_ns);
     if (sigma > s_.doubt_sigma || existence < s_.existence_min) {
         ++stats.unsure;
-        return false;
+        return;
     }
     const quest::Points mp = quest::to_mediapipe(skel_.skin(angles, wrist), skel_.thumb_base(wrist));
     double apart = 0;
-    for (int i = 0; i < 21; ++i) apart += norm(mp[size_t(i)] - pts[i]) * 1000 / 21;
+    for (int i = 0; i < 21; ++i) apart += norm(mp[size_t(i)] - hand.pts[i]) * 1000 / 21;
     stats.apart_mm += apart;
-    std::copy(mp.begin(), mp.end(), pts);
+    std::copy(mp.begin(), mp.end(), hand.pts);
+    hand.sure = st.sure = true;
     ++stats.used;
     stats.two_view += V == 2;
-    return true;
 }
 
-// Meta's sizing head on this frame's two-view crops: one sample; the skeleton follows their median.
-void QuestHands::measure_size(const Tensor &images, const Tensor &xf_view, const Tensor &xf_canon) {
-    Tensor img = images, xv = xf_view, xc = xf_canon, mem{"mem_in", mem_shape_, std::vector<float>(mem_size_, 0.0f)},
-           xm{"xf_mem", {1, 4, 4}, {}}, out{scale_net_.output_names()[0], {}, {}};
+// Meta's sizing head on a two-view job's views: one sample; the skeleton follows their median.
+void QuestHands::measure_size(const Job &job) {
+    OrtModel &net = job.features ? scale_head_ : scale_net_;
+    Tensor views = job.views, xv = job.xf_view, xc = job.xf_canon,
+           mem{"mem_in", mem_shape_, std::vector<float>(mem_size_, 0.0f)}, xm{"xf_mem", {1, 4, 4}, {}},
+           out{net.output_names().empty() ? "" : net.output_names()[0], {}, {}};
     put(xm, Mat4{});
     std::string err;
-    if (!scale_net_.run({&img, &xv, &xc, &mem, &xm}, {&out}, err) || out.data.empty()) {
+    if (out.name.empty() || !net.run({&views, &xv, &xc, &mem, &xm}, {&out}, err) || out.data.empty()) {
         if (err != last_err_) std::fprintf(stderr, "ft-hands: quest sizing model: %s\n", err.c_str());
         last_err_ = err;
         return;
@@ -211,10 +297,12 @@ void QuestHands::log_stats(int64_t t_ns) {
         const int calls = stats.calls - last.calls;
         std::fprintf(stderr,
                      "ft-hands: quest model: %d hand frames, %d used (%d two-view), %d unsure, %d without a crop, "
-                     "%d errors, %.1f ms each, %.1f mm from the landmark model's points; hand size x%.3f from %zu samples\n",
+                     "%d errors, %.1f ms a hand, views' backbone %d on the NPU and %d on the CPU, %.1f mm from the "
+                     "points it was given; hand size x%.3f from %zu samples\n",
                      calls, stats.used - last.used, stats.two_view - last.two_view, stats.unsure - last.unsure,
                      stats.no_crop - last.no_crop, stats.errors - last.errors,
-                     calls ? (stats.ms - last.ms) / calls : 0.0,
+                     calls ? (stats.ms - last.ms) / calls : 0.0, stats.npu_views - last.npu_views,
+                     stats.cpu_views - last.cpu_views,
                      stats.used > last.used ? (stats.apart_mm - last.apart_mm) / (stats.used - last.used) : 0.0, scale_,
                      sizes_.size());
     }
@@ -232,7 +320,7 @@ std::unique_ptr<QuestHands> make_quest_hands(const std::string &dir, const std::
         std::fprintf(stderr, "ft-hands: Quest hand model not used: %s\n", err.c_str());
         return nullptr;
     }
-    std::printf("Quest hand model: %s (%s, %d threads), ONNX Runtime %s\n", dir.c_str(), int8 ? "int8" : "float",
-                s.threads, s.ort_lib.c_str());
+    std::printf("Quest hand model: %s (%s, %d threads%s), ONNX Runtime %s\n", dir.c_str(), int8 ? "int8" : "float",
+                s.threads, q->has_heads() ? "; its heads, for the backbone on the NPU" : "", s.ort_lib.c_str());
     return q;
 }

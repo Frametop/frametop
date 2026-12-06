@@ -502,10 +502,13 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         (images.count(v.cam->name) ? live : waiting).push_back(v);
         (images.count(v.cam->name) ? live : waiting).back().fresh = false;
     }
+    // 0. Meta's model leads the hands it holds (set_quest): their crops come from its own points of the step before
+    std::set<int> led, quest_ran;
+    if (quest_ && quest_lead_) lead_with_quest(images, t_ns, live, led, quest_ran);
 
     // 1. hand-over: give hands with too few views a crop in other cameras
     for (auto &[id, hand] : hands_) {
-        if (!hand.has_pts) continue;
+        if (!hand.has_pts || led.count(id)) continue;
         std::set<std::string> have;
         for (View &v : live)
             if (v.hand == id) have.insert(v.cam->name);
@@ -534,7 +537,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
 
     // 2. the landmark model on each hand's best views, within budget
     std::map<int, std::vector<View *>> by_hand;
-    for (View &v : live) by_hand[v.hand].push_back(&v);
+    for (View &v : live)
+        if (!led.count(v.hand)) by_hand[v.hand].push_back(&v);
     std::vector<View *> chosen;
     for (auto &[id, vs] : by_hand) {
         std::sort(vs.begin(), vs.end(), [](View *a, View *b) {
@@ -579,6 +583,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
             note("%s %d %s presence %.2f", v->frames > 0 ? "lost" : "miss", v->hand, v->cam->name.c_str(), v->lm.presence);
         }
     }
+    for (View &v : live)   // the led hands' views, set from Meta's points (presence 1)
+        if (led.count(v.hand) && v.fresh) kept.push_back(&v);
     // the same hand twice in one camera: keep the more confident
     std::sort(kept.begin(), kept.end(), [](View *a, View *b) { return a->lm.presence > b->lm.presence; });
     std::vector<View> next;
@@ -834,22 +840,15 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     // 5. which views in different cameras are the same hand
     associate();
 
-    // 6. 3D for every hand seen now; forget hands not seen for a while
-    std::vector<const Hand *> out;
+    // 6. 3D for every hand seen now (the led ones have Meta's); forget hands not seen for a while
+    std::vector<Hand *> seen;
     for (auto it = hands_.begin(); it != hands_.end();) {
         Hand &h = it->second;
         std::vector<View *> vs;
         for (View &v : views_)
             if (v.hand == h.id) vs.push_back(&v);
-        if (!vs.empty() && hand_3d(h, vs, t_ns)) {
-            if (quest_) quest_->refine(h.id, h.right(), h.pts, images, cams_, t_ns);
-            const V3 palm = (h.pts[0] + h.pts[5] + h.pts[9] + h.pts[13] + h.pts[17]) * 0.2;
-            if (h.last_ns && t_ns > h.last_ns)
-                h.speed += 0.5 * (std::min(norm(palm - h.last_palm) / ((t_ns - h.last_ns) / 1e9), 5.0) - h.speed);
-            h.last_ns = t_ns, h.last_palm = palm, h.seen_ns = t_ns;
-            ++h.frames;
-            smooth(h, t_ns);
-            out.push_back(&h);
+        if (led.count(h.id) || (!vs.empty() && hand_3d(h, vs, t_ns))) {
+            seen.push_back(&h);
             ++it;
         } else if (t_ns - h.seen_ns > (h.frames >= 30 ? int64_t(hold_s_ * 1e9) : 300'000'000)) {
             note("forget %d after %d frames", h.id, h.frames);
@@ -860,6 +859,30 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         } else {
             ++it;
         }
+    }
+    // Meta's model on the hands it didn't lead this step, all in one run (one NPU request): where it's sure, its
+    // points replace the triangulated ones, and it leads the hand from the next step
+    if (quest_) {
+        std::vector<QuestHands::Hand> batch;
+        for (Hand *h : seen)
+            if (!led.count(h->id) && !quest_ran.count(h->id)) {
+                batch.push_back({h->id, h->right(), {}, false});
+                std::copy(h->pts, h->pts + 21, batch.back().pts);
+            }
+        if (!batch.empty()) quest_->run(batch, images, cams_, t_ns);
+        for (const QuestHands::Hand &q : batch)
+            if (q.sure) std::copy(q.pts, q.pts + 21, hands_[q.id].pts);
+    }
+    std::vector<const Hand *> out;
+    for (Hand *hp : seen) {
+        Hand &h = *hp;
+        const V3 palm = (h.pts[0] + h.pts[5] + h.pts[9] + h.pts[13] + h.pts[17]) * 0.2;
+        if (h.last_ns && t_ns > h.last_ns)
+            h.speed += 0.5 * (std::min(norm(palm - h.last_palm) / ((t_ns - h.last_ns) / 1e9), 5.0) - h.speed);
+        h.last_ns = t_ns, h.last_palm = palm, h.seen_ns = t_ns;
+        ++h.frames;
+        smooth(h, t_ns);
+        out.push_back(&h);
     }
     for (auto &[id, h] : hands_) h.side = -1;
     if (pair_sides_ && out.size() == 2) {

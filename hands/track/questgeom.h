@@ -85,5 +85,8 @@ bool make_crop(const Camera &cam, const V3 *pts, int n, bool mirror, V3 up, doub
 // The crop's pixels from CAM's image: bilinear, 0-1, 0 outside the image. OUT: kCrop x kCrop floats.
 void warp_crop(const Camera &cam, const CropCamera &crop, const uint8_t *image, int width, int height, int stride,
                float *out);
+// The same as bytes, 0-255 rounded (the NPU backbone's input: track/questfeatures.h).
+void warp_crop(const Camera &cam, const CropCamera &crop, const uint8_t *image, int width, int height, int stride,
+               uint8_t *out);
 
 }  // namespace quest

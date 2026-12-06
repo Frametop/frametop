@@ -6,6 +6,7 @@
 bool NpuLandmarks::run(const std::vector<const Image *> &images, const std::vector<Roi> &rois,
                        const std::vector<int> &hands, std::vector<Landmarks> &out) {
     if (images.size() != rois.size() || images.size() != hands.size() || images.empty() || !s_.ensure()) return false;
+    if (s_.heads().backbone) return false;   // ft-npud serves the Quest model's backbone (track/questfeatures.h)
     std::vector<Landmarks> res(images.size());
     NpuClient &cl = s_.client();
     const NpuHeads &heads = s_.heads();

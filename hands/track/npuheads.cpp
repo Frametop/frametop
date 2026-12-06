@@ -8,8 +8,8 @@
 
 namespace {
 
-constexpr uint32_t kMagic = 0x484E5446, kVersion = 1, kVersion2V = 2, kVersionFloat = 3;   // 'FTNH'; 2: a two-view
-                                                                                            // student; 3: float outputs
+// 'FTNH'; 2: a two-view student; 3: float outputs; 4: a backbone's features
+constexpr uint32_t kMagic = 0x484E5446, kVersion = 1, kVersion2V = 2, kVersionFloat = 3, kVersionFeatures = 4;
 
 float sigmoid(float v) { return 1.f / (1.f + std::exp(-v)); }
 
@@ -65,7 +65,7 @@ bool NpuHeads::load(const std::string &path, std::string &err) {
 }
 
 size_t NpuHeads::file_bytes(const uint32_t *h) {
-    if (h[0] == kMagic && h[1] == kVersionFloat) return 48;
+    if (h[0] == kMagic && (h[1] == kVersionFloat || h[1] == kVersionFeatures)) return 48;
     if (h[0] != kMagic || (h[1] != kVersion && h[1] != kVersion2V)) return 0;
     const bool two = h[1] == kVersion2V;
     const size_t K = h[3], W = h[5], kpd = h[6], g = h[7], hidden = h[8], in0 = g + K * kpd;
@@ -79,11 +79,12 @@ bool NpuHeads::parse(const uint8_t *data, size_t size, std::string &err) {
     if (size >= sizeof h) {
         std::memcpy(h, data, sizeof h);
         if (h[0] == kMagic && h[1] == kVersionFloat) return parse_float(h, size, err);
+        if (h[0] == kMagic && h[1] == kVersionFeatures) return parse_backbone(h, size, err);
     }
     if (size < sizeof h + 12) return err = "heads file too short", false;
     std::memcpy(h, data, sizeof h);
     if (h[0] != kMagic || (h[1] != kVersion && h[1] != kVersion2V))
-        return err = "not a version 1, 2 or 3 heads file", false;
+        return err = "not a version 1 to 4 heads file", false;
     two_view = h[1] == kVersion2V;
     float_outs = false;
     graph_id = h[2], K = int(h[3]), H = int(h[4]), W = int(h[5]), kpd = int(h[6]), g = int(h[7]);
@@ -131,6 +132,20 @@ bool NpuHeads::parse_float(const uint32_t *h, size_t size, std::string &err) {
         return err = "version 3 heads file: bad header", false;
     *this = NpuHeads{};
     graph_id = h[2], K = 21, crop = 224, float_outs = true;
+    return true;
+}
+
+bool NpuHeads::parse_backbone(const uint32_t *h, size_t size, std::string &err) {
+    // the header alone: words 3..5 the feature shape, 6..7 the backbone id, 8..10 zero, 11 the crop (a crop slot
+    // holds 224 x 224; NpuClient::open checks the features fit an output slot)
+    const uint32_t c = h[3], fh = h[4], fw = h[5];
+    if (size != 48 || c < 1 || fh < 1 || fw < 1 || c > 1024 || fh > 64 || fw > 64 || h[8] || h[9] || h[10] ||
+        h[11] < 32 || h[11] > 224)
+        return err = "version 4 heads file: bad header", false;
+    *this = NpuHeads{};
+    graph_id = h[2], crop = int(h[11]), backbone = true;
+    feat_c = int(c), feat_h = int(fh), feat_w = int(fw);
+    backbone_id = uint64_t(h[6]) | uint64_t(h[7]) << 32;
     return true;
 }
 

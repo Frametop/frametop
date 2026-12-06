@@ -1,0 +1,70 @@
+# Meta's Quest hand model in ft-hands (research)
+
+Research only, and off unless you set it up. ft-hands can track your hands with the hand pose model from your own Quest 3, in place of Frametop's landmark model, for the hands that model is sure of. Nothing of Meta's is in this repo or in a release: you bring the model files from your own headset, and they stay on your Frame.
+
+## The model files
+
+UmeFrame's model tools ([Minty245/UmeFrame](https://github.com/Minty245/UmeFrame), `docs/meta_runtime/tools`) rebuild the model as ONNX files from your own Quest 3's firmware. Put them in a private folder, by default `~/.local/share/frametop-research/quest3`:
+
+- `fwdpe_1view.onnx`, `fwdpe_2view.onnx`, `fwdpe_scale.onnx`, and their `_int8.onnx` versions;
+- `hand_model.json`, the hand skeleton.
+
+Then split them for the NPU, with the release image's Python (numpy only), from the Frametop folder:
+
+```
+scripts/in-box /opt/frametop/venv/bin/python hands/quest/convert.py ~/.local/share/frametop-research/quest3
+```
+
+[convert.py](convert.py) writes, beside them and readable by you alone:
+
+- `quest_backbone.npz`: the image backbone the three models share, as plain ops and float32 weights, which ft-npud runs on the DSP;
+- `quest_backbone.id`: its id, which ft-npud names, so ft-hands only reads features from the backbone its heads were cut from;
+- `fwdpe_<name>_head.onnx`: each model without the backbone, taking its features as input, which ft-hands runs on the CPU.
+
+It checks every op of the backbone and stops with what differs when a model isn't the one it was written for. Run it again after replacing the model files.
+
+## Switching it on
+
+```
+npu/install.sh install --quest            # ft-npud serves the backbone (sudo)
+echo HANDS_ENGINE=quest >> ~/.config/frametop.conf
+systemctl --user restart frametop-hands.service
+```
+
+Back to Frametop's own tracking: take the `HANDS_ENGINE` line out (or set it to `frametop`), run `npu/install.sh install` so ft-npud serves the landmark model again, and restart `frametop-hands.service`. [npu/quest/README.md](../../npu/quest/README.md) covers the NPU side.
+
+The settings, in `~/.config/frametop.conf`:
+
+- `HANDS_ENGINE=quest`: the Quest model leads the hands it's sure of (below). `frametop`, or unset, is Frametop's own tracking.
+- `HANDS_QUEST`: the model folder (`~/.local/share/frametop-research/quest3` unless set). Set alone, without `HANDS_ENGINE=quest`, the model only replaces the points of hands Frametop's models tracked.
+- `HANDS_QUEST_INT8` (`1`): `0` runs the float files when the whole model runs on the CPU.
+- `HANDS_QUEST_THREADS` (`2`): the CPU threads for the whole model. The heads always run on one.
+- `HANDS_QUEST_ORT`: a `libonnxruntime.so` to use instead of the one the release image already has (Frametop's voice brings it).
+
+## How it tracks
+
+Each step, a hand the model was sure of at its last run is the model's alone:
+
+1. Its crops come from its own points of the step before, moved on by its palm's speed (for at most 50 ms). The two cameras that see the most of its points each get a 96 x 96 crop, head up, mirrored for a right hand.
+2. All hands' views go to ft-npud in one request (four views at most), and the backbone's features come back.
+3. The 2-view head (the 1-view head with one camera) runs on the CPU, one hand at a time, with the hand's memory from its last step. It gives joint angles and a wrist pose, which the hand's skeleton turns into the 21 points.
+4. When the model's hand-existence score and its own uncertainty say it's sure, the hand takes its points, and its views in this step's cameras are set from them. Neither the landmark model nor the triangulation runs on it.
+
+When the model isn't sure, or loses the hand, Frametop's palm finder and landmark model take it back, and the model is tried on it again from their points. Hands are found by Frametop's models either way.
+
+When ft-npud doesn't serve this conversion's backbone (not installed with `--quest`, another conversion's, or down), the whole model runs on the CPU instead, and ft-hands says so once in its log. Its status line counts the views whose backbone ran on the NPU and on the CPU.
+
+## What it costs
+
+Measured on the Frame (2026-12-06) with ft-hands' own NPU client and heads, real crops, 60 frames a second for 20 s:
+
+| A frame | Latency, p50 / p99 | CPU, one core's | With the whole model on the CPU instead |
+| --- | --- | --- | --- |
+| one hand, two views | 7.5 / 9.6 ms (5.1 ms on the DSP) | 14%: ft-hands 5.3, ft-npud 8.9 | 14.7 / 24.1 ms, 139% |
+| two hands, two views each | 13.5 / 16.3 ms (10.1 ms on the DSP) | 19%: ft-hands 9.2, ft-npud 10.2 | 27.9 / 44.0 ms, 156%, 35 frames a second at most |
+
+Latency here is from the views' bytes going in to both heads' outputs; the crops before it and the rest of ft-hands' step come on top. The NPU's results agree with the whole float model on the CPU to 0.024 rad in the joint angles and 0.007 in the hand-existence score.
+
+- While ft-npud serves the Quest backbone, Frametop's landmark model and palm finder run on the CPU. With the Quest engine they run only until the model holds a hand.
+- The sizing model runs on two-view frames while it learns your hand's size: every one until it has 40 samples, then every 8th until it has 500.
+- Requests are not overlapped with the next frame's cropping: at 60 Hz a request and the heads fit in the 16.7 ms between frames, and a frame waiting behind another would only add latency.

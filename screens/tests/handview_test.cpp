@@ -792,15 +792,20 @@ void TestTiming() {
     NEAR(handtiming::Wake(v, 0.004, w + 0.001), w + period, 1e-9);
     // a draw that takes longer than a frame starts in time for a later vsync, never in the past
     CHECK(handtiming::Wake(v, 0.030, 0.002) >= 0.002);
+    // woken kWakeEarlyS sooner, a tick that starts up to that much late still draws for that vsync
+    const double w2 = handtiming::Wake(v, 0.004 + handtiming::kWakeEarlyS, 0.002);
+    const handtiming::Vsync then{v.sinceS + w2 + 0.001, 90, 0.010};
+    NEAR(w2 + 0.001 + handtiming::NextVsync(then, 0.004), w2 + 0.004 + handtiming::kWakeEarlyS + handtiming::kComposeS, 1e-9);
 
     handtiming::Stages st;
     const int64_t ms = 1'000'000;
     st.Read(100 * ms, 112 * ms, 113 * ms);
-    st.Up(100 * ms, 114 * ms, 118 * ms, 130 * ms, false);
-    st.Up(100 * ms, 125 * ms, 129 * ms, 141 * ms, true);
+    st.Up(100 * ms, 114 * ms, 118 * ms, 130 * ms, 130 * ms);
+    st.Up(100 * ms, 125 * ms, 129 * ms, 130 * ms, 141 * ms);   // up too late for the vsync it was drawn for
+    st.Up(100 * ms, 125 * ms, 129 * ms, 152 * ms, 141 * ms);   // drawn for the vsync after the one it made
     const std::string line = st.Line();
     CHECK(line.find("tracking 12.0/12.0, read 1.0/1.0, drawn 4.0/4.0, photons 12.0/12.0, glass to glass 41.0/41.0") == 0);
-    CHECK(line.find("1 late") != std::string::npos);
+    CHECK(line.find("1 late, 1 early") != std::string::npos);
     CHECK(st.Line().find("tracking -, read -") == 0);   // it started over
 }
 

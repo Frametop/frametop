@@ -1234,12 +1234,10 @@ int main(int argc, char **argv) {
         const int64_t up = MonoNs();
         s.gpuMs += (up - s.drawnAt) / 1e6;
         if (!s.visible && s.show) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
-        // later than its tick planned for: a frame missed. How long the draws take is followed (up fast,
-        // down slowly) so they start in time
+        // how long the draws take is followed (up fast, down slowly) so they start in time; and when it's seen
         const double took = (up - s.tickNs) / 1e9;
         readyS += (took - readyS) * (took > readyS ? 0.3 : 0.02);
-        const bool late = haveVsync && readVsync(up) && up + int64_t(handtiming::Photons(vsync, 0) * 1e9) > s.photonNs + 2'000'000;
-        stages.Up(s.captureNs, s.tickNs, up, late ? up + int64_t(handtiming::Photons(vsync, 0) * 1e9) : s.photonNs, late);
+        stages.Up(s.captureNs, s.tickNs, up, s.photonNs, readVsync(up) ? up + int64_t(handtiming::Photons(vsync, 0) * 1e9) : s.photonNs);
     };
 
     while (!g_stop && (seconds <= 0 || (MonoNs() - start) / 1e9 < seconds)) {
@@ -1442,7 +1440,8 @@ int main(int argc, char **argv) {
         const auto at = std::chrono::steady_clock::now();
         auto next = tick + std::chrono::microseconds(busy ? 11111 : idle ? 100000 : 50000);
         if (busy && readVsync(MonoNs()))
-            next = at + std::chrono::microseconds(int64_t(handtiming::Wake(vsync, readyS + kReadySlackS, 0.002) * 1e6));
+            next = at + std::chrono::microseconds(
+                            int64_t(handtiming::Wake(vsync, readyS + kReadySlackS + handtiming::kWakeEarlyS, 0.002) * 1e6));
         while (!g_stop && (sides[0].drawing >= 0 || sides[1].drawing >= 0) &&
                std::chrono::steady_clock::now() + std::chrono::microseconds(500) < next) {
             std::this_thread::sleep_for(std::chrono::microseconds(500));

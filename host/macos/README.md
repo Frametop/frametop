@@ -11,6 +11,8 @@ A Mac with Apple silicon can stream to Frametop in two ways:
 2. On the Steam Frame, open **Remote displays** in **Frametop Settings**, choose **Add computer**, pick the Mac, and sign in with your Mac user name and password.
 3. Choose **Main display** (mirrors the Mac's main display and keeps the Mac's own keyboard, mouse and trackpad working) or **A virtual display** (mounts an isolated virtual monitor on the Mac; Apple's `screensharingd` blocks the Mac's local keyboard and trackpad while its virtual display is open).
 
+**Main display** is sent at the Mac's own pixel size, and the Mac's H.264 encoder puts out no video above 4096x2304 pixels. A 16-inch MacBook Pro set to "More Space" (2056x1329 points at 2x, so 4112x2658 pixels) is over it: the panel shows that the Mac's screen is too big and keeps trying. Pick a smaller scaling in the Mac's Displays settings (Default is 3456x2234 on that Mac), or use **A virtual display**, which Frametop sizes within the limit.
+
 ### Custom resolution while keeping the Mac's trackpad and keyboard
 
 If you want an arbitrary ultrawide or custom resolution in `apple:physical` mode while still using the Mac's attached keyboard and Magic Trackpad, run `host/macos/ft-apple-vdisplay.swift` on the Mac:

@@ -33,8 +33,16 @@ struct QuestSettings {
     int threads = 2;
     double existence_min = 0.5;   // Meta's gate
     double doubt_sigma = 0.017;   // UmeFrame's: mean landmark uncertainty above this is unsure
+    int grace = 2;                // doubtful runs in a row a led hand keeps the model's points through (keep_points)
     double focal = 0.95;          // crop zoom (UmeFrame's, for a hand at rest)
 };
+
+// Whether a run's points are used. SURE: they passed both gates. EXISTS: the hand-existence gate passed (only the
+// uncertainty didn't). HELD: the model led the hand at its last run. DOUBTED: the doubtful runs in a row kept so
+// far, updated. A led hand keeps the model's points through GRACE doubtful runs in a row: handing it back to the
+// landmark model costs a landmark step (about 6 ms on the CPU while ft-npud serves the backbone) and often only
+// for the model to take it again a step later. A hand the model says is gone is handed back at once.
+bool keep_points(bool sure, bool exists, bool held, int grace, int &doubted);
 
 class QuestHands {
 public:
@@ -62,6 +70,7 @@ public:
 
     struct Stats {
         int calls = 0, used = 0, unsure = 0, no_crop = 0, errors = 0, two_view = 0;
+        int kept = 0;                       // unsure, but used (keep_points' grace)
         int npu_views = 0, cpu_views = 0;   // views whose backbone ran on the NPU, and on the CPU
         double ms = 0;                      // run()'s time, summed
         double apart_mm = 0;   // summed over used frames: the mean distance from the points it replaced
@@ -75,6 +84,7 @@ private:
         std::vector<float> mem;
         quest::Mat4 prev_cam0;
         bool has_mem = false, right = false, sure = false;
+        int doubted = 0;   // keep_points' count
         int64_t t_ns = 0;
     };
     // A hand's step: its crops and the model's inputs but the views (images, or the backbone's features)
@@ -86,6 +96,7 @@ private:
         std::vector<quest::Mat4> E;
         Tensor views, xf_view, xf_canon, mem_in, xf_mem;
         bool features = false;   // views holds the backbone's features (the heads run), else images (the whole model)
+        bool held = false;       // the model led the hand at its last run
         int V() const { return int(crops.size()); }
     };
     bool prepare(Hand &hand, const std::map<std::string, Image> &images,

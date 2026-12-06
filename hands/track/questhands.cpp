@@ -161,6 +161,7 @@ bool QuestHands::prepare(Hand &hand, const std::map<std::string, Image> &images,
                          const std::map<std::string, const Camera *> &cams, int64_t t_ns, Job &job) {
     State &st = state_[hand.id];
     if (!st.t_ns || t_ns - st.t_ns > kMemGapNs || st.right != hand.right) st.has_mem = false;
+    job.held = st.has_mem && st.sure;
     st.right = hand.right, st.t_ns = t_ns, st.sure = false;
     const V3 *pts = hand.pts;
 
@@ -255,10 +256,10 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
     double sigma = 0;
     for (size_t i = 0; i < 21 && i < sg.data.size(); ++i) sigma += sg.data[i] / 21;
     const double existence = existence_ && !he.data.empty() ? he.data[0] : 1.0;
-    if (sigma > s_.doubt_sigma || existence < s_.existence_min) {
-        ++stats.unsure;
-        return;
-    }
+    const bool exists = existence >= s_.existence_min, sure = exists && sigma <= s_.doubt_sigma;
+    stats.unsure += !sure;
+    if (!keep_points(sure, exists, job.held, s_.grace, st.doubted)) return;
+    stats.kept += !sure;
     const quest::Points mp = quest::to_mediapipe(skel_.skin(angles, wrist), skel_.thumb_base(wrist));
     double apart = 0;
     for (int i = 0; i < 21; ++i) apart += norm(mp[size_t(i)] - hand.pts[i]) * 1000 / 21;
@@ -267,6 +268,19 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
     hand.sure = st.sure = true;
     ++stats.used;
     stats.two_view += V == 2;
+}
+
+bool keep_points(bool sure, bool exists, bool held, int grace, int &doubted) {
+    if (sure) {
+        doubted = 0;
+        return true;
+    }
+    if (exists && held && doubted < grace) {
+        ++doubted;
+        return true;
+    }
+    doubted = 0;
+    return false;
 }
 
 // Meta's sizing head on a two-view job's views: one sample; the skeleton follows their median.
@@ -297,11 +311,12 @@ void QuestHands::log_stats(int64_t t_ns) {
     if (log_ns_) {
         const int calls = stats.calls - last.calls;
         std::fprintf(stderr,
-                     "ft-hands: quest model: %d hand frames, %d used (%d two-view), %d unsure, %d without a crop, "
+                     "ft-hands: quest model: %d hand frames, %d used (%d two-view), %d unsure (%d of them used), "
+                     "%d without a crop, "
                      "%d errors, %.1f ms a hand, views' backbone %d on the NPU and %d on the CPU, %.1f mm from the "
                      "points it was given; hand size x%.3f from %zu samples\n",
                      calls, stats.used - last.used, stats.two_view - last.two_view, stats.unsure - last.unsure,
-                     stats.no_crop - last.no_crop, stats.errors - last.errors,
+                     stats.kept - last.kept,                      stats.no_crop - last.no_crop, stats.errors - last.errors,
                      calls ? (stats.ms - last.ms) / calls : 0.0, stats.npu_views - last.npu_views,
                      stats.cpu_views - last.cpu_views,
                      stats.used > last.used ? (stats.apart_mm - last.apart_mm) / (stats.used - last.used) : 0.0, scale_,

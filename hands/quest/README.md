@@ -50,7 +50,7 @@ Each step, a hand the model was sure of at its last run is the model's alone:
 3. The 2-view head (the 1-view head with one camera) runs on the CPU, one hand at a time, with the hand's memory from its last step. It gives joint angles and a wrist pose, which the hand's skeleton turns into the 21 points.
 4. When the model's hand-existence score and its own uncertainty say it's sure, the hand takes its points, and its views in this step's cameras are set from them. Neither the landmark model nor the triangulation runs on it. Frametop's skeleton fit leaves its points as they are (fitting Meta's points to Frametop's skeleton shrank the hand and bent the thumb), and the pinch, grip and curl tests read Meta's points as its views' world landmarks.
 
-When the model isn't sure, or loses the hand, Frametop's palm finder and landmark model take it back, and the model is tried on it again from their points. Hands are found by Frametop's models either way.
+A hand the model leads keeps its points through two doubtful runs in a row (the hand-existence score passed, only the uncertainty didn't): handing it back costs a landmark-model step on the CPU, about 6 ms, and the model often takes it again a step later. After that, or when the model says the hand is gone, Frametop's palm finder and landmark model take it back, and the model is tried on it again from their points. The 10-second log line says how many unsure runs were used. Hands are found by Frametop's models either way.
 
 When ft-npud doesn't serve this conversion's backbone (not installed with `--quest`, another conversion's, or down), the whole model runs on the CPU instead, and ft-hands says so once in its log. Its status line counts the views whose backbone ran on the NPU and on the CPU.
 

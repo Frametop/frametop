@@ -36,7 +36,7 @@ class Scales(unittest.TestCase):
         o["modes"] = []
         self.assertEqual(self.m.mode_size(o), (2160, 3840))
 
-    def apply(self, backend="screens", updates=True):
+    def apply(self, backend="screens", updates=True, disabled=False):
         """apply_scales with kscreen-doctor showing the new scale once it's asked for (updates,
         KWin up to 6.5) or 1 throughout (KWin 6.6: a nested output's stored setting)."""
         self.layout["screens"][1]["scale"] = 1
@@ -44,8 +44,10 @@ class Scales(unittest.TestCase):
                 "size": {"width": 3840, "height": 2160}, "pos": {"x": 0, "y": 0}},
                {"id": 2, "name": "WL-1", "enabled": True, "scale": 1,
                 "size": {"width": 1920, "height": 1080}, "pos": {"x": 3840, "y": 0}}]
+        old[1]["enabled"] = not disabled
         new = copy.deepcopy(old)
         new[0]["scale"] = 2
+        new[1]["enabled"] = True
         events = []
         calls = []
 
@@ -79,6 +81,16 @@ class Scales(unittest.TestCase):
         self.assertIn("output.2.position.1920,0", result)
         self.assertEqual(len(calls), 2)  # before kscreen-doctor's changes, and after
         sleep.assert_not_called()
+
+    def test_a_screen_kwin_left_disabled_is_enabled(self):
+        # Issue 97: a screen added to the layout came up disabled in KWin, an empty panel
+        # until kscreen-doctor output.WL-1.enable. Arranging enables it (and only it).
+        _, events, _, _ = self.apply(disabled=True)
+        doctor = next(e for e in events if isinstance(e, list))
+        self.assertIn("output.2.enable", doctor)
+        self.assertNotIn("output.1.enable", doctor)
+        _, events, _, _ = self.apply()
+        self.assertFalse(any("enable" in a for e in events if isinstance(e, list) for a in e))
 
     def test_host_keeps_layout_scale_whatever_kscreen_shows(self):
         # "scale 1 1" from the 1 that KWin 6.6 shows would put a 200% screen back at 100%.

@@ -37,6 +37,9 @@ class FakeRelay:
     def steam(self, wants):
         self.steams.append(wants)
 
+    def steam_button(self):
+        self.steams.append("button")
+
     def text(self, now, text):
         self.texts.append(text)
         return True
@@ -161,6 +164,19 @@ class HostTest(unittest.TestCase):
         self.host.tick(1.0)
         self.host.on_steam(1.1, "ask")
         self.assertEqual(self.relay.steams, [True, False])
+
+    def test_the_keyboard_button_opens_it_and_a_second_press_closes_it(self):
+        self.host.on_steam(0.0, "button")          # Steam's keyboard isn't held shut: Steam's own button
+        self.assertEqual(self.relay.steams, [])
+        self.host.on_relay(0.0, ["0", "1", "1"])
+        self.host.on_steam(0.1, "button")          # opens through the relay (kbsteam button)
+        self.assertEqual(self.relay.steams, ["button"])
+        self.host.on_relay(0.2, ["show"])
+        self.shown()
+        self.ops()
+        self.host.on_steam(0.3, "button")          # showing: the press puts it away
+        self.assertEqual(self.relay.steams, ["button"])
+        self.assertIn("hide", self.ops())
 
     def test_the_pin_lock_hides_it_and_leaves_steams_keyboard(self):
         self.host.on_relay(0.0, ["1", "1", "1"])

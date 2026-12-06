@@ -353,6 +353,14 @@ void TestDisplayConfig0x1dAnd0x451() {
     CHECK(opt.virtual_display && opt.hidpi_scale == 2.0 && opt.logical_w == 2048 && opt.logical_h == 900);
     ResolveAppleDisplayMode("apple:physical", 4096, 1152, &opt);
     CHECK(!opt.virtual_display);
+    // Issue 126: a Main display over H.264's 4096x2304 says so; within it, or virtual, says nothing.
+    const std::string too_big = AppleMainDisplayTooBig(false, 4112, 2658);
+    CHECK(too_big == "Mac screen 4112x2658 is over 4096x2304: pick a smaller scaling or a virtual display");
+    CHECK(too_big.size() <= 90);
+    CHECK(AppleMainDisplayTooBig(false, 3456, 2234).empty());
+    CHECK(AppleMainDisplayTooBig(false, 4096, 2304).empty());
+    CHECK(!AppleMainDisplayTooBig(false, 5120, 1440).empty());
+    CHECK(AppleMainDisplayTooBig(true, 4112, 2658).empty());
 
     std::vector<uint8_t> l451(20 + 56, 0);
     WriteBe16(&l451[0], 5);

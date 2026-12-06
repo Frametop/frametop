@@ -681,9 +681,19 @@ int RunStream(const std::string &host, const std::string &route, int port, const
 
     g_stop = 1;
     alarm(kExitWatchdogS);
+    // A Main display that never showed a frame: say when its size is why (issue 126).
+    if (ended_by_host && !live && !g_rerouted) {
+        const std::string too_big = ft_apple_hp::AppleMainDisplayTooBig(
+            opt.virtual_display, client.backing_pointer_w(), client.backing_pointer_h());
+        if (!too_big.empty()) {
+            std::fprintf(stderr, "apple-hp: %s\n", too_big.c_str());
+            end_reason = too_big;
+        }
+    }
+    // ft-screens keeps 95 characters of a state, "lost " and 90 of why (screens/remote.c).
     viewer.Send(g_rerouted     ? "state lost moving to a direct address"
                 : ended_by_host ? ("state lost " + (end_reason.empty() ? std::string("the host ended the stream")
-                                                                       : end_reason.substr(0, 64)))
+                                                                       : end_reason.substr(0, 90)))
                                 : "state lost");
     if (!ended_by_host) client.SendInputBlur();
     audio.Stop();

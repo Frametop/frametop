@@ -89,6 +89,17 @@ inline void ResolveAppleDisplayMode(const std::string &app, int req_w, int req_h
     }
 }
 
+// Main display ("apple:physical") is sent at the Mac's own backing size, which no message we
+// know of shrinks. Above 4096x2304 the Mac's H.264 encoder takes frames and puts none out, so
+// the session times out with nothing shown (issue 126: a 16" MacBook Pro on "More Space" is
+// 4112x2658). Returns why such a session showed nothing, for the panel, or "" when the size
+// isn't the reason. Kept within ft-screens' state (95 characters, "lost " included).
+inline std::string AppleMainDisplayTooBig(bool virtual_display, uint32_t backing_w, uint32_t backing_h) {
+    if (virtual_display || (backing_w <= 4096 && backing_h <= 2304)) return {};
+    return "Mac screen " + std::to_string(backing_w) + "x" + std::to_string(backing_h) +
+           " is over 4096x2304: pick a smaller scaling or a virtual display";
+}
+
 struct ProbeInfo {
     std::string banner;
     std::vector<uint8_t> security_types;

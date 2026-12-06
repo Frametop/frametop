@@ -55,7 +55,10 @@
 // the first keystroke's pinch is held back too. Typing hands were 0.15-0.22 m apart and level within
 // 1-5 cm; a hand on the mouse 0.41 m from the other. Only within recent (600 s, POINTER_TYPING_RECENT;
 // 0: always) of a key: a keyboard in use. Deliberate gaze pinches with the elbows resting can sit as
-// low as typing, and both hands resting on a desk would otherwise hold them back.
+// low as typing, and both hands resting on a desk would otherwise hold them back. Not while either hand
+// is in use (busy): a ray aimed down at a keyboard low in front (Full Keyboard, which sends no keys)
+// brings the hand into the zone, and the posture took its ray away (user, 2026-12-06). Only a real key
+// puts a pointing hand on the keyboard.
 //
 // Times are seconds on one steady clock (CLOCK_MONOTONIC). Positions are the standing universe's
 // (+y up), metres.
@@ -143,7 +146,8 @@ public:
             in[k] = below >= p_.below && ahead >= p_.aheadMin && ahead <= p_.aheadMax && h.down >= p_.palmDown;
         }
         // the posture
-        bool pose = in[0] && in[1] && std::fabs(hands[0].palm.y - hands[1].palm.y) <= p_.level &&
+        bool pose = in[0] && in[1] && !hands[0].busy && !hands[1].busy &&
+                    std::fabs(hands[0].palm.y - hands[1].palm.y) <= p_.level &&
                     Dist(hands[0].palm, hands[1].palm) <= p_.gap;
         pose = pose && p_.posture > 0 && (p_.recent <= 0 || (Ever(lastKey_) && t - lastKey_ < p_.recent));
         if (!pose) postureSince_ = kNever, posture_ = false;

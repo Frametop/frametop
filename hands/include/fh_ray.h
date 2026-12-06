@@ -15,9 +15,18 @@
 // hands ahead, a third as far). On the probe-moves replay (pointer/tools/rayeval) the share of a
 // still hand's ray motion that came from the shoulder went from 20 to 18% (p90 1.7-3.6 deg/s from
 // 2.0-3.7); on the guided tap capture, where the head mostly faced the panel, nothing got worse.
-// The neck is the head moved by neck (10 cm down, 8 cm back), turned by the head's yaw only; a
-// shoulder is the neck moved by (+-shoulderX, shoulderY, 0) (17 cm out, 13 cm down), turned by the
-// torso's yaw. Head pitch and roll are ignored, so nodding doesn't swing the ray.
+// The neck is a pivot fixed in the head's frame (headPivot): neck (10 cm down, 8 cm back) turned
+// with the whole head, as ft-hands' arm model has it (hands/track/skeleton.cpp). A nod swings the
+// headset round the neck and leaves the neck where it is. Until 2026-12-06 the neck was the
+// headset's position moved by neck turned by the head's yaw alone, so it rode the headset: looking
+// 45 deg down at a keyboard dropped the shoulders 9 cm and pushed them 5 cm forward, and the ray
+// aimed 7 deg higher than the hand did (12 deg at 60 down), more the further the head left the
+// level, straight-ahead pose it has right after a recenter (headPivot false brings that back, for
+// replays). neckTau low-passes the neck's position (0, off). The head's heading is its forward's,
+// and near straight down or up (forward's level part under 0.35) more and more its up's, which
+// leans the way the head faces there, so a head looking straight down keeps a heading. A
+// shoulder is the neck moved by (+-shoulderX, shoulderY, 0) (17 cm out, 13 cm down), turned by
+// the torso's yaw.
 //
 // Ray: from the shoulder S through the knuckle point K (the index and middle knuckles: the pinch
 // point, which holds still as the fingers close, so pinching barely turns the ray). The direction
@@ -75,8 +84,13 @@
 //   forearm     elbow-to-wrist pitch >= forearmShow     forearmHide (-50 deg); only with an elbow
 //               (-35 deg)                               of elbowConfMin (0.5) confidence
 //   aim         D's pitch in [pitchMin, pitchMax]       [pitchMinHide, pitchMaxHide] (-60, 75),
-//               (-45, 60), yaw within yawShow (70)      yawHide (80)
-//               of the head's
+//               (-45, 60), yaw within yawShow (70)      yawHide (80). Looking down, both lower
+//               of the head's. Looking down, the lower  limits and the forearm's go down by
+//               limit is aimBelowView (35 deg) under    as much as pitchMin did, the hide no
+//               the head's pitch when that's lower,     lower than aimFloorHide (-85): a hand
+//               no lower than aimFloor (-80)            pointing at a keyboard low in front
+//                                                       of you (user, 2026-12-06: the pointer
+//                                                       "won't point further down")
 //   not near    not near a panel (ft-screens' near      near: at once (near wins)
 //               claim, or the fingertip at an overlay)
 //   not a fist  no grip down                            a grip down
@@ -144,7 +158,9 @@ struct Params {
     // body
     double torsoTau = 0.6, torsoMaxLag = 30;
     bool torsoWrists = true;
-    V3 neck{0, -0.10, 0.08};
+    V3 neck{0, -0.10, 0.08};     // the neck from the eyes, in the head's frame (+x right, +y up, +z back)
+    bool headPivot = true;       // the neck turns with the whole head (false: yaw only; see the top)
+    double neckTau = 0;          // the neck's position low-passed this long, s (0: off)
     double shoulderX = 0.17, shoulderY = -0.13;
     // ray
     double originAhead = 0.03, predict = 0.020;
@@ -158,6 +174,8 @@ struct Params {
     double palmShow = 0.3, palmHide = 0.0;
     double forearmShow = -35, forearmHide = -50, elbowConfMin = 0.5;
     double pitchMin = -45, pitchMax = 60, pitchMinHide = -60, pitchMaxHide = 75;
+    double aimBelowView = 35;                    // looking down: the ray may aim this far under the view (0: off)
+    double aimFloor = -80, aimFloorHide = -85;   // ...never lower than this
     double yawShow = 70, yawHide = 80;
     double readyShow = 0.06, readyHide = 0.10;   // the thumb to the nearer of the index and middle tips (0: no "ready" test)
     double fistCurl = 1.1;                       // HandFrame::curl under this: a fist (0: no "open" test)
@@ -174,11 +192,29 @@ class Body {
 public:
     explicit Body(const Params &p = {}) : p_(p) {}
     void SetParams(const Params &p) { p_ = p; }
-    // The head's position and forward direction (-z of its pose) at time t, and the wrists seen in
-    // the same frame (none: nullptr, n 0).
-    void Update(double t, V3 head, V3 forward, const V3 *wrists = nullptr, int n = 0) {
+    // The head's position and forward direction (-z of its pose) at time t, the wrists seen in the
+    // same frame (none: nullptr, n 0), and the head's up (+y of its pose; nullptr: no roll).
+    void Update(double t, V3 head, V3 forward, const V3 *wrists = nullptr, int n = 0, const V3 *up = nullptr) {
         head_ = head;
-        headYaw_ = YawOf(forward);
+        const V3 f = Norm(forward);
+        // the head's up, square to forward: as given, or with no roll (straight down or up, the way
+        // it faced last)
+        V3 u = up ? *up : V3{0, 1, 0};
+        u = u - f * Dot(u, f);
+        if (Len(u) < 1e-6) u = Dir(headYaw_, 0) * (f.y < 0 ? 1.0 : -1.0);
+        u = Norm(u);
+        // the heading (see the top): forward's, and near straight down or up, the up's
+        const V3 fh{f.x, 0, f.z}, uh = V3{u.x, 0, u.z} * (f.y < 0 ? 1.0 : -1.0);
+        const double w = std::clamp((0.35 - Len(fh)) / 0.35, 0.0, 1.0);
+        const V3 h = (Len(fh) > 1e-9 ? Norm(fh) : fh) * (1 - w) + (Len(uh) > 1e-9 ? Norm(uh) : uh) * w;
+        if (Len(h) > 1e-6) headYaw_ = YawOf(h);
+        headPitch_ = PitchOf(f);
+        const double dt = init_ ? std::clamp(t - t_, 0.0, 0.5) : 0;
+        // the neck (see the top): a pivot fixed in the head's frame, or under the eyes turned by yaw
+        const V3 neck = p_.headPivot ? head + Cross(u, f * -1.0) * p_.neck.x + u * p_.neck.y - f * p_.neck.z
+                                     : head + TurnYaw(p_.neck, headYaw_);
+        if (init_ && p_.neckTau > 0) neck_ = neck_ + (neck - neck_) * (1 - std::exp(-dt / p_.neckTau));
+        else neck_ = neck;
         // what the torso turns toward: the head's yaw, or with the wrists (see the top)
         double target = headYaw_;
         if (p_.torsoWrists && n > 0) {
@@ -190,7 +226,6 @@ public:
         if (!init_) {
             torso_ = target, t_ = t, init_ = true;
         } else {
-            const double dt = std::clamp(t - t_, 0.0, 0.5);
             t_ = t;
             const double lag = WrapPi(target - torso_) * std::exp(-dt / std::max(1e-3, p_.torsoTau));
             torso_ = WrapPi(target - lag);
@@ -201,17 +236,18 @@ public:
     bool Ready() const { return init_; }
     V3 Head() const { return head_; }
     double HeadYaw() const { return headYaw_; }
+    double HeadPitch() const { return headPitch_; }  // radians, up positive
     double TorsoYaw() const { return torso_; }
     V3 TorsoForward() const { return Dir(torso_, 0); }
-    V3 Neck() const { return head_ + TurnYaw(p_.neck, headYaw_); }
+    V3 Neck() const { return neck_; }
     V3 Shoulder(int side) const {
         return Neck() + TurnYaw(V3{side ? p_.shoulderX : -p_.shoulderX, p_.shoulderY, 0}, torso_);
     }
 
 private:
     Params p_;
-    V3 head_;
-    double headYaw_ = 0, torso_ = 0, t_ = 0;
+    V3 head_, neck_;
+    double headYaw_ = 0, headPitch_ = 0, torso_ = 0, t_ = 0;
     bool init_ = false;
 };
 
@@ -313,6 +349,7 @@ template <class P, class L> double FistCurl(const P *pts, L len) {
 // What each test said for one frame (degrees and metres, for logs and the offline evaluation).
 struct Tests {
     double below = 0, ahead = 0, palm = 0, forearm = 0, pitch = 0, yawOff = 0;
+    double aimLow = 0;                // the aim's lower limit to show, after looking down moved it
     bool forearmUsed = false;
     bool show = false, keep = false;  // every show test, every keep test (not counting side, tracking)
     std::string fails;                // the show tests that failed
@@ -337,8 +374,14 @@ inline Tests Evaluate(const Params &p, const Body &body, const HandFrame &f, con
     if (p.raisedShow > 0) test(r.below <= p.raisedShow, r.below <= std::max(p.raisedShow, p.raisedHide), "raised");
     if (p.forwardShow > 0) test(r.ahead >= p.forwardShow, r.ahead >= std::min(p.forwardShow, p.forwardHide), "forward");
     test(r.palm >= p.palmShow, r.palm >= p.palmHide, "palm");
-    if (r.forearmUsed) test(r.forearm >= p.forearmShow, r.forearm >= p.forearmHide, "forearm");
-    test(r.pitch >= p.pitchMin && r.pitch <= p.pitchMax, r.pitch >= p.pitchMinHide && r.pitch <= p.pitchMaxHide, "aim");
+    // looking down (see "aim" at the top): the lower limits go down with the view, the forearm's too
+    double lower = p.pitchMin;
+    if (p.aimBelowView > 0) lower = std::max(std::min(p.aimFloor, p.pitchMin), std::min(p.pitchMin, body.HeadPitch() / kDeg - p.aimBelowView));
+    const double ext = p.pitchMin - lower;
+    r.aimLow = lower;
+    const double lowerHide = std::max(std::min(p.aimFloorHide, p.pitchMinHide), p.pitchMinHide - ext);
+    if (r.forearmUsed) test(r.forearm >= std::max(-90.0, p.forearmShow - ext), r.forearm >= std::max(-90.0, p.forearmHide - ext), "forearm");
+    test(r.pitch >= lower && r.pitch <= p.pitchMax, r.pitch >= lowerHide && r.pitch <= p.pitchMaxHide, "aim");
     test(r.yawOff <= p.yawShow, r.yawOff <= p.yawHide, "yaw");
     test(!f.grip, !f.grip, "grip");
     const double gap = f.gap < 0 ? f.gap2 : f.gap2 < 0 ? f.gap : std::min(f.gap, f.gap2);

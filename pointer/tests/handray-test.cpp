@@ -56,12 +56,146 @@ void TestBody() {
     CHECK(Near(b.TorsoYaw() / kDeg, 60, 0.5), "torso lags at most 30 deg: %.1f", b.TorsoYaw() / kDeg);
     for (int i = 1; i <= 300; ++i) b.Update(0.01 + i * 0.01, kEye, Dir(90 * kDeg, 0));
     CHECK(Near(b.TorsoYaw() / kDeg, 90, 0.5), "and catches up: %.2f", b.TorsoYaw() / kDeg);
-    // nodding doesn't move the shoulders
-    Body c;
-    c.Update(0, kEye, kForward);
-    const V3 s0 = c.Shoulder(1);
-    c.Update(0.01, kEye, Dir(0, -40 * kDeg));
-    CHECK(Len(c.Shoulder(1) - s0) < 1e-9, "a nod leaves the shoulders");
+}
+
+// A head pitched by `pitch` (deg) and rolled by `roll` (deg) about the neck pivot under kEye (10 cm
+// down, 8 cm back), facing -z: where the headset is, and its forward and up.
+struct HeadPose {
+    V3 eye, fwd, up;
+};
+HeadPose Nodded(double pitch, double roll = 0) {
+    const double p = pitch * kDeg, r = roll * kDeg;
+    const V3 fwd = Dir(0, p), up0{0, std::cos(p), std::sin(p)}, right{1, 0, 0};
+    const V3 up = up0 * std::cos(r) + right * -std::sin(r);  // rolled about forward (sign doesn't matter here)
+    const V3 pivot = kEye + V3{0, -0.10, 0.08};
+    return {pivot + up * 0.10 + fwd * 0.08, fwd, up};
+}
+
+// A nod swings the headset round the neck, and the neck stays put, so the shoulders and a still hand's
+// ray do too. The neck used to ride the headset (headPivot false): looking 45 deg down dropped the
+// shoulders 8.6 cm, and the ray aimed 7 deg high.
+void TestNeckPivot() {
+    Body level;
+    level.Update(0, kEye, kForward);
+    const V3 s0 = level.Shoulder(1), n0 = level.Neck();
+    CHECK(Len(n0 - (kEye + V3{0, -0.10, 0.08})) < 1e-9, "level: the neck under the eyes as before");
+    for (double pitch : {-80.0, -60.0, -45.0, -20.0, 25.0}) {
+        for (double roll : {0.0, 15.0}) {
+            const HeadPose h = Nodded(pitch, roll);
+            Body b;
+            b.Update(0, h.eye, h.fwd, nullptr, 0, &h.up);
+            CHECK(Len(b.Neck() - n0) < 1e-9, "pitch %.0f roll %.0f: the neck stays (moved %.4f m)", pitch, roll, Len(b.Neck() - n0));
+            if (roll == 0) {
+                Body nu;  // no up given: no roll assumed
+                nu.Update(0, h.eye, h.fwd);
+                CHECK(Len(nu.Neck() - n0) < 1e-9, "pitch %.0f, up not given: the neck stays", pitch);
+                CHECK(Len(nu.Shoulder(1) - s0) < 1e-9, "pitch %.0f: the shoulders stay", pitch);
+            }
+        }
+    }
+    // turned: the same pivot as the old yaw-only neck
+    Body turned;
+    turned.Update(0, kEye, Dir(90 * kDeg, 0));
+    Params old;
+    old.headPivot = false;
+    Body turnedOld(old);
+    turnedOld.Update(0, kEye, Dir(90 * kDeg, 0));
+    CHECK(Len(turned.Neck() - turnedOld.Neck()) < 1e-9, "a level head turned: the neck as before");
+    // the old neck rode the headset: the ray from it to a still hand aimed high
+    const HeadPose down = Nodded(-45);
+    Body ob(old), nb;
+    ob.Update(0, down.eye, down.fwd), nb.Update(0, down.eye, down.fwd);
+    const V3 k = s0 + Dir(0, -35 * kDeg) * 0.45;
+    const double oldPitch = PitchOf(k - ob.Shoulder(1)) / kDeg, newPitch = PitchOf(k - nb.Shoulder(1)) / kDeg;
+    CHECK(Near(newPitch, -35, 1e-6), "45 deg down: the ray where the hand points (%.2f)", newPitch);
+    CHECK(oldPitch - newPitch > 5, "the old neck: the ray %.1f deg high", oldPitch - newPitch);
+    CHECK(Len(ob.Shoulder(1) - s0) > 0.08, "the old neck: the shoulder moved %.3f m", Len(ob.Shoulder(1) - s0));
+}
+
+// The heading: forward's, and looking straight down, the up's (where the top of the head points).
+void TestHeading() {
+    Body b;
+    const V3 upFacingX{1, 0, 0};
+    b.Update(0, kEye, {0, -1, 0}, nullptr, 0, &upFacingX);
+    CHECK(Near(b.HeadYaw() / kDeg, -90, 1e-6), "straight down, the top of the head to +x: heading -90 (%.2f)", b.HeadYaw() / kDeg);
+    const V3 upFacingZ{0, 0, -1};
+    b.Update(0.01, kEye, {0, -1, 0}, nullptr, 0, &upFacingZ);
+    CHECK(Near(b.HeadYaw() / kDeg, 0, 1e-6), "straight down, the top of the head to -z: heading 0 (%.2f)", b.HeadYaw() / kDeg);
+    // a rolled head 60 deg down still heads where it faces (forward's level part is 0.5)
+    const HeadPose h = Nodded(-60, 20);
+    b.Update(0.02, h.eye, h.fwd, nullptr, 0, &h.up);
+    CHECK(Near(b.HeadYaw() / kDeg, 0, 1e-6), "60 down, rolled 20: heading 0 (%.3f)", b.HeadYaw() / kDeg);
+    CHECK(Near(b.HeadPitch() / kDeg, -60, 1e-6), "its pitch: %.2f", b.HeadPitch() / kDeg);
+    // 85 deg down, rolled: within a few degrees, not thrown about
+    const HeadPose s = Nodded(-85, 10);
+    b.Update(0.03, s.eye, s.fwd, nullptr, 0, &s.up);
+    CHECK(std::fabs(b.HeadYaw() / kDeg) < 10, "85 down, rolled 10: heading %.2f", b.HeadYaw() / kDeg);
+}
+
+// Pointing at a keyboard low in front (user, 2026-12-06): with the head level, a ray 55 deg down
+// doesn't show (the aim test); looking down at it, it does, and a steep forearm with it. Looking
+// level, nothing changes.
+void TestLowKeyboard() {
+    Params p;
+    p.raisedShow = p.raisedHide = p.forwardShow = p.forwardHide = 0;  // as the pointer helper has them
+    const V3 s = [] {
+        Body b;
+        b.Update(0, kEye, kForward);
+        return b.Shoulder(1);
+    }();
+    auto low = [&](double aim, double forearm) {
+        return [=](double tt) {
+            HandFrame f;
+            f.t = tt, f.stereo = true;
+            const V3 d = Dir(0, aim * kDeg);
+            f.knuckle = s + d * 0.45;
+            f.wrist = f.knuckle - d * 0.09;
+            f.palmNormal = Norm(d + V3{0, -0.3, 0});
+            f.elbow = f.wrist - Dir(0, forearm * kDeg) * 0.26;
+            f.elbowConf = 1;
+            return f;
+        };
+    };
+    auto run = [&](double headPitch, const std::function<HandFrame(double)> &make, HandRay &r) {
+        Body b(p);
+        const HeadPose h = Nodded(headPitch);
+        for (double t = 0; t < 1; t += kFrame) {
+            b.Update(t, h.eye, h.fwd, nullptr, 0, &h.up);
+            r.Frame(b, make(t), true);
+            if (r.Shown()) return true;
+        }
+        return false;
+    };
+    {
+        HandRay r(1, p);
+        CHECK(!run(0, low(-55, -30), r), "head level, aiming 55 deg down: no ray");
+        CHECK(r.Why().find("aim") != std::string::npos, "why: %s", r.Why().c_str());
+        CHECK(Near(r.LastTests().aimLow, -45, 1e-9), "level: the limit as before (%.1f)", r.LastTests().aimLow);
+    }
+    {
+        HandRay r(1, p);
+        CHECK(run(-40, low(-55, -30), r), "looking 40 deg down at it: the ray shows (why: %s)", r.Why().c_str());
+        CHECK(Near(r.LastTests().aimLow, -75, 1e-6), "the limit 35 under the view: %.1f", r.LastTests().aimLow);
+    }
+    {
+        HandRay r(1, p);
+        CHECK(!run(0, low(-40, -60), r), "head level, a forearm 60 deg down: no ray");
+        CHECK(r.Why().find("forearm") != std::string::npos, "why: %s", r.Why().c_str());
+        HandRay d(1, p);
+        CHECK(run(-40, low(-55, -60), d), "looking down: the forearm too (why: %s)", d.Why().c_str());
+    }
+    {
+        HandRay r(1, p);
+        CHECK(run(-70, low(-78, -40), r), "looking 70 down: 78 down shows (the floor is -80)");
+        HandRay f(1, p);
+        CHECK(!run(-70, low(-84, -40), f), "84 down: under the floor");
+    }
+    {
+        Params off = p;
+        off.aimBelowView = 0;
+        HandRay r(1, off);
+        CHECK(!run(-40, low(-55, -30), r), "aimBelowView 0: looking down changes nothing");
+    }
 }
 
 // Runs frames from `make` (frame time -> frame) for `secs`; returns the time it first showed (or
@@ -539,6 +673,9 @@ int main() {
     TestHandWeight();
     TestPinchAnchor();
     TestBody();
+    TestNeckPivot();
+    TestHeading();
+    TestLowKeyboard();
     TestGateShowHide();
     TestLapPinch();
     TestLowHand();

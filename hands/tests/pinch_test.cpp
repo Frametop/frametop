@@ -60,12 +60,21 @@ struct Run {
     V3 shift{0, 0, 0}, velocity{0, 0, 0};   // the hand's offset and its motion, m/s
     double middle_gap = 0;
     int curled = 0;
+    enum { kNoViews, kQuestViews, kZeroViews } views = kNoViews;   // the hand's views and their world landmarks
     void Step(double d, bool fist = false) {
         Hand h = MakeHand(d, fist, shift, middle_gap, curled);
+        h.scale = 0.9;
         shift = shift + velocity * (kFrame / 1e9);
         const std::vector<const Hand *> hands{&h};
-        grip.update(hands, {}, t, pinch.holding(t));
-        pinch.update(hands, {}, t, grip.gripping());
+        std::vector<Seen> seen;
+        if (views != kNoViews) {
+            Seen v;
+            v.hand = h.id;
+            if (views == kQuestViews) Tracker::world_from_points(h.pts, h.scale, v.lm);
+            seen.assign(2, v);
+        }
+        grip.update(hands, seen, t, pinch.holding(t));
+        pinch.update(hands, seen, t, grip.gripping());
         for (const Pinch::Event &e : pinch.events) {
             begins += std::string(e.what) == "begin";
             ends += std::string(e.what) != "begin";
@@ -149,6 +158,27 @@ void TestTapUnchanged() {
     CHECK(r.down(), "a tap's first frame open");
     r.Step(0.038);
     CHECK(!r.down(), "a tap ends on the second frame past 3.5 cm");
+}
+
+void TestQuestViews() {
+    // a hand the Quest model leads: its views' world landmarks are its points (Tracker::world_from_points), so a
+    // tap reads at its real distance
+    Run r{Pinch(Params()), Grip()};
+    r.views = Run::kQuestViews;
+    for (int k = 0; k < 5; ++k) r.Step(0.06);
+    CHECK(!r.down(), "Quest views: an open hand isn't a pinch");
+    for (int k = 0; k < 3; ++k) r.Step(0.01);
+    CHECK(r.down() && r.begins == 1, "Quest views: a tap begins a pinch");
+    r.Step(0.05), r.Step(0.05);
+    CHECK(!r.down(), "Quest views: and ends when the fingers open");
+    CHECK(std::fabs(r.pinch.world_d[1] - 0.05) < 1e-9, "Quest views: thumb to index read %.4f m, not 0.05",
+          r.pinch.world_d[1]);
+    // before 2026-12-06 they were all zero: every fingertip at the thumb, so no pinch began
+    Run z{Pinch(Params()), Grip()};
+    z.views = Run::kZeroViews;
+    for (int k = 0; k < 5; ++k) z.Step(0.06);
+    for (int k = 0; k < 3; ++k) z.Step(0.01);
+    CHECK(z.begins == 0, "zero world landmarks: no pinch (the bug this guards)");
 }
 
 void TestGripTakeover() {
@@ -390,6 +420,7 @@ void TestHandoverLeftDown() {
 int main() {
     TestDragSpike();
     TestTapUnchanged();
+    TestQuestViews();
     TestGripTakeover();
     TestDip();
     TestEarly();

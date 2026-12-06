@@ -502,7 +502,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         (images.count(v.cam->name) ? live : waiting).push_back(v);
         (images.count(v.cam->name) ? live : waiting).back().fresh = false;
     }
-    // 0. Meta's model leads the hands it holds (set_quest): their crops come from its own points of the step before
+    // 0. Meta's model leads the hands it holds (set_quest): their crops come from its own points of the step before.
+    // LED: the hands with Meta's points this step (step 6 adds the ones it takes over)
     std::set<int> led, quest_ran;
     if (quest_ && quest_lead_) lead_with_quest(images, t_ns, live, led, quest_ran);
 
@@ -871,7 +872,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
             }
         if (!batch.empty()) quest_->run(batch, images, cams_, t_ns);
         for (const QuestHands::Hand &q : batch)
-            if (q.sure) std::copy(q.pts, q.pts + 21, hands_[q.id].pts);
+            if (q.sure) std::copy(q.pts, q.pts + 21, hands_[q.id].pts), led.insert(q.id);
     }
     std::vector<const Hand *> out;
     for (Hand *hp : seen) {
@@ -892,10 +893,12 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         if (a.right() == b.right()) note("pair-sides %d %d both %s -> %d is right", a.id, b.id, a.right() ? "R" : "L", e > 0 ? a.id : b.id);
         a.side = e > 0, b.side = e <= 0;
     }
-    // the skeleton fit, after the pairing so it fits the side that's published
+    // the skeleton fit, after the pairing so it fits the side that's published. Not on Meta's points (LED): they
+    // are its own skeleton's already, and Frametop's bone lengths and thumb limits shrank the hand and bent the
+    // thumb (headset test, 2026-12-06)
     for (const Hand *p : out) {
         Hand &h = hands_[p->id];
-        if (skeleton_on_)
+        if (skeleton_on_ && !led.count(h.id))
             skel_.update(h.fit, observation(h, t_ns));
         else
             h.fit.valid = false;

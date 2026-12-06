@@ -212,6 +212,9 @@ public:
     // One view's 3D hand: each landmark along its ray, as far as how big the palm looks says
     // for a hand `scale` times the model's (Hand::scale). False if the palm is degenerate.
     static bool single_view(const Camera &cam, const Landmarks &lm, double scale, V3 out[21]);
+    // LM's world landmarks from 3D points PTS (Meta's, for a hand the Quest model leads): about their centre, at a
+    // hand `scale` times the model's. The pinch, grip and curl tests read only distances between them.
+    static void world_from_points(const V3 pts[21], double scale, Landmarks &lm);
     // Cameras a and b's images were under each other's names (the side cameras, track/sides.h):
     // each view moves to the other camera (its crop is in the image's pixels, so it keeps
     // following its hand), and every hand's 3D starts over from its views at the next step.

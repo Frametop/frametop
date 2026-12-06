@@ -16,6 +16,8 @@
 // to the tracked bone's (within 0.6-1.6 times), and its width and thickness (palm and fingers) to
 // the tracked knuckles' span, so a model drawn slimmer or wider than the hand it shows takes that
 // hand's build (0.9-1.35 times the palm's scale: a cupped palm's narrower span doesn't thin it).
+// GIRTH then thickens every bone round its axis (0.5-2.5), joints left where they are: ft-handview
+// passes Fullness (the model's fingers made a real hand's) times HANDS_VIEW_GIRTH (taste, and cover).
 // A joint's matrix takes a model point to the
 // room: p_tracked + R_tracked S R_bind^T (v - p_bind). The GPU blends up to four per vertex.
 //
@@ -41,8 +43,17 @@ struct Bones {
     float width = 1;        // ...and across, the knuckles' span against the model's
 };
 
-// The skinning matrices for the model's hand of h's side posed as h. False if the hand is degenerate.
-bool Pose(int model, const handcut::Hand &h, Bones &out);
+// The skinning matrices for the model's hand of h's side posed as h, each bone GIRTH times as thick.
+// False if the hand is degenerate.
+bool Pose(int model, const handcut::Hand &h, Bones &out, double girth = 1);
+
+// How much thicker the model's fingers must be to be a real hand's for their knuckles' spacing: a
+// finger's first bone is about 0.85 of the spacing wide mid-bone and 0.95 at its joints (adjacent
+// fingers touch at the knuckles; hand anthropometry), and a model's, measured on its mesh (each
+// vertex taken by the bone it's nearest, so blended weights don't matter; the joints' rings when
+// a low-poly mesh has nothing mid-bone), may be thinner or fuller. 0.85-1.4; 1 if the mesh can't
+// tell. Worked out once per model, side and generation.
+double Fullness(int model, bool right);
 
 // Vertex i of the model (b's) of that side, skinned on the CPU (the bounds, tests). Room, metres.
 void Skin(bool right, const Bones &b, int i, float out[3]);

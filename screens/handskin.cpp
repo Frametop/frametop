@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <utility>
+#include <vector>
 
 namespace handskin {
 namespace {
@@ -82,7 +85,7 @@ const handasset::Hand &Model(int model, bool right) { return handmodels::Hand(mo
 
 }  // namespace
 
-bool Pose(int model, const handcut::Hand &h, Bones &out) {
+bool Pose(int model, const handcut::Hand &h, Bones &out, double girth) {
     V B[kJoints], J[kJoints];
     const handasset::Hand &a = Model(model, h.right);
     for (int j = 0; j < kJoints; ++j) B[j] = V(a.bind[j]);
@@ -96,6 +99,8 @@ bool Pose(int model, const handcut::Hand &h, Bones &out) {
     const double s = std::clamp(ts / bs, 0.6, 1.6);
     // across: the knuckles' span (the hand's build), within a cupped palm's narrowing and a wide hand's
     const double w = std::clamp((J[21] - J[6]).norm() / (B[21] - B[6]).norm(), 0.9 * s, 1.35 * s);
+    // round each bone: the build, thickened to taste (the joints stay put)
+    const double g = w * std::clamp(std::isfinite(girth) ? girth : 1.0, 0.5, 2.5);
     // the metacarpals: where the model has them, moved with the palm
     for (int j : {5, 10, 15, 20}) {
         const V l = B[j] - B[0];
@@ -120,7 +125,7 @@ bool Pose(int model, const handcut::Hand &h, Bones &out) {
             const double tx[3] = {t.x.x, t.x.y, t.x.z}, ty[3] = {t.y.x, t.y.y, t.y.z}, td[3] = {t.d.x, t.d.y, t.d.z};
             for (int c = 0; c < 3; ++c) {
                 const double bx[3] = {b.x.x, b.x.y, b.x.z}, by[3] = {b.y.x, b.y.y, b.y.z}, bd[3] = {b.d.x, b.d.y, b.d.z};
-                M[r][c] = w * tx[r] * bx[c] + w * ty[r] * by[c] + k * td[r] * bd[c];
+                M[r][c] = g * tx[r] * bx[c] + g * ty[r] * by[c] + k * td[r] * bd[c];
             }
         }
         const double bj[3] = {B[j].x, B[j].y, B[j].z}, tj[3] = {J[j].x, J[j].y, J[j].z};
@@ -135,6 +140,73 @@ bool Pose(int model, const handcut::Hand &h, Bones &out) {
     out.scale = float(s), out.width = float(w);
     out.model = model >= 0 && model < handmodels::Count() ? model : 0;
     return true;
+}
+
+double Fullness(int model, bool right) {
+    static std::map<std::pair<int, bool>, std::pair<unsigned, double>> known;
+    const unsigned gen = handmodels::Generation(model);
+    const auto at = known.find({model, right});
+    if (at != known.end() && at->second.first == gen) return at->second.second;
+    const handasset::Hand &a = Model(model, right);
+    V B[kJoints];
+    for (int j = 0; j < kJoints; ++j) B[j] = V(a.bind[j]);
+    const V across = B[21] - B[6];
+    const double spacing = across.norm() / 3;
+    // the bones: each chain from the wrist, joint to joint
+    std::pair<int, int> bones[kJoints];
+    int nb = 0;
+    for (int c = 0; c < 5; ++c) {
+        bones[nb++] = {0, kBase[c]};
+        for (int j = kBase[c]; j < kEnd[c]; ++j) bones[nb++] = {j, j + 1};
+    }
+    // each vertex: the bone it's nearest, and how far along it
+    std::vector<std::pair<int, double>> near(size_t(a.verts), {-1, 0.0});
+    for (int i = 0; i < a.verts; ++i) {
+        float pf[3];
+        BindVertex(model, right, i, pf);
+        const V p(pf);
+        double bestD = 1e9;
+        for (int b = 0; b < nb; ++b) {
+            const V s = B[bones[b].first], e = B[bones[b].second] - s;
+            const double ee = e.dot(e);
+            if (ee < 1e-10) continue;
+            const double t = std::clamp((p - s).dot(e) / ee, 0.0, 1.0);
+            const double d = (p - (s + e * t)).norm();
+            if (d < bestD) bestD = d, near[size_t(i)] = {bones[b].first, t};
+        }
+    }
+    // the fingers' first bones (proximal phalanges) across the palm: mid-bone, where a real hand's
+    // are 0.85 of the spacing; or, for a mesh with rings only at its joints (Babylon's), the whole
+    // bone, the knuckles' and middle joints' rings, about 0.95 of it
+    constexpr int kFirst[4] = {7, 12, 17, 22};
+    struct Span { double from, to, human; };
+    double full = 1;
+    for (const Span &w : {Span{0.3, 0.7, 0.85}, Span{0, 1, 0.95}}) {
+        double lo[4], hi[4];
+        int n[4] = {};
+        std::fill(lo, lo + 4, 1e9), std::fill(hi, hi + 4, -1e9);
+        for (int i = 0; i < a.verts; ++i) {
+            const auto [bone, t] = near[size_t(i)];
+            if (t < w.from || t > w.to) continue;
+            for (int f = 0; f < 4; ++f) {
+                if (bone != kFirst[f]) continue;
+                float pf[3];
+                BindVertex(model, right, i, pf);
+                const V d = (B[bone + 1] - B[bone]).unit(), x = (across - d * across.dot(d)).unit();
+                const double u = (V(pf) - B[bone]).dot(x);
+                lo[f] = std::min(lo[f], u), hi[f] = std::max(hi[f], u), ++n[f];
+            }
+        }
+        double width = 0;
+        int fingers = 0;
+        for (int f = 0; f < 4; ++f)
+            if (n[f] >= 4) width += hi[f] - lo[f], ++fingers;
+        if (fingers < 3 || width <= 0 || spacing < 1e-3) continue;
+        full = std::clamp(w.human * spacing / (width / fingers), 0.85, 1.4);
+        break;
+    }
+    known[{model, right}] = {gen, full};
+    return full;
 }
 
 int Vertices(int model, bool right) { return Model(model, right).verts; }

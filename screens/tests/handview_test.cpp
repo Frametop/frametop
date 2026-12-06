@@ -276,6 +276,10 @@ void TestModels() {
 
 void TestSkin(int model) {
     for (bool right : {false, true}) {
+        // how much the model's fingers want thickening: measured on the mesh, within bounds, once
+        const double full = handskin::Fullness(model, right);
+        CHECK(full >= 0.85 && full <= 1.4);
+        CHECK(handskin::Fullness(model, right) == full);
         // the model's own pose: every matrix the identity, every vertex where it was
         handskin::Bones b;
         const handcut::Hand bind = handskin::BindHand(model, right);
@@ -348,6 +352,38 @@ void TestSkin(int model) {
                 const double grew = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
                 CHECK(grew > 1.12 && grew < 1.25);
             }
+            // thickened to taste: every bone 1.3 times as thick round its axis, along it the same,
+            // and every joint where it was
+            const handasset::Hand &mh = handmodels::Hand(model, right);
+            handskin::Bones t;
+            CHECK(handskin::Pose(model, broad, t, 1.3));
+            for (int j = 0; j < handskin::kJoints; ++j) {
+                // across the model's bone: square to it (toward its next joint) in the bind pose
+                const float *b0 = mh.bind[j], *b1 = mh.bind[j < 24 ? j + 1 : j];
+                double d[3] = {b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]}, x[3];
+                const double dn = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-12;
+                const double along = (ac[0] * d[0] + ac[1] * d[1] + ac[2] * d[2]) / (dn * dn);
+                for (int i = 0; i < 3; ++i) x[i] = ac[i] - along * d[i];
+                double a[3], c[3];
+                for (int r = 0; r < 3; ++r) {
+                    a[r] = b.m[j][r * 4] * x[0] + b.m[j][r * 4 + 1] * x[1] + b.m[j][r * 4 + 2] * x[2];
+                    c[r] = t.m[j][r * 4] * x[0] + t.m[j][r * 4 + 1] * x[1] + t.m[j][r * 4 + 2] * x[2];
+                }
+                const double before = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+                const double after = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+                if (j == 7 || j == 12 || j == 17 || j == 22) NEAR(after / before, 1.3, 1e-3);   // across the finger
+                float p[3], q[3], o[3];
+                for (int i = 0; i < 3; ++i) p[i] = mh.bind[j][i];
+                for (int r = 0; r < 3; ++r) {
+                    q[r] = b.m[j][r * 4 + 3], o[r] = t.m[j][r * 4 + 3];
+                    for (int i = 0; i < 3; ++i) q[r] += b.m[j][r * 4 + i] * p[i], o[r] += t.m[j][r * 4 + i] * p[i];
+                }
+                CHECK(std::hypot(q[0] - o[0], q[1] - o[1], q[2] - o[2]) < 1e-5);   // the joint stays put
+            }
+            // out of range: held to 2.5, not refused
+            handskin::Bones most;
+            CHECK(handskin::Pose(model, broad, t, 9) && handskin::Pose(model, broad, most, 2.5));
+            CHECK(!std::memcmp(t.m, most.m, sizeof t.m));
         }
 
         // the index finger bent 60 degrees at its middle joint (MediaPipe 6): its last two bones
@@ -950,6 +986,11 @@ int main() {
         TestSkin(model);
         if (g_fail > before) std::printf("  (model %s)\n", handasset::kModel[model].name);
     }
+    // the slimmer-fingered models are thickened more than Godot's, the fullest (finger widths over
+    // their knuckles' spacing, measured 2026-12-06: godot 0.87, asset 0.78, mrtk2 0.71)
+    for (const char *slim : {"asset", "mrtk2", "babylon"})
+        for (bool right : {false, true})
+            CHECK(handskin::Fullness(handmodels::Find(slim), right) > handskin::Fullness(handmodels::Find("godot"), right) + 0.05);
     TestOwnModels();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

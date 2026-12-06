@@ -56,7 +56,8 @@
 //   hands <L> <R> <allowed>   the pointer helper's word: each side hand|controller|off
 //   roomview auto|on|off      force Room View's state (auto: detect it) -> "ok <on|off> (<why>)"
 //   model <name>|robot|capsules  the hand model, style ghost|solid|quest its look, inroom 1|0 drawing with
-//                             Room View on (live, until a restart) -> "ok". model reads your
+//                             Room View on, girth 0.7-1.6 how thick a model's fingers and palm are
+//                             (live, until a restart) -> "ok". model reads your
 //                             avatars folder again first, so a model just imported is there
 //   models                    reads the folder again -> "ok <every model's name, | between>"
 //   state                     -> "ok <the status line>"
@@ -855,7 +856,17 @@ struct Look {
     int model = 0;              // the 3D model (handmodels'), or kCapsules, kRobot
     const Style *style = &handstyle::kStyles[0];
     bool inRoom = true;         // draw with Room View on too
+    double girth = 1.25;        // the models' bones this much thicker than a real hand of the tracked one's build
 };
+
+// HANDS_VIEW_GIRTH, the girth command: 0.7-1.6
+bool ParseGirth(const char *s, double &girth) {
+    char *end = nullptr;
+    const double g = std::strtod(s, &end);
+    if (end == s || *end || !(g >= 0.7 && g <= 1.6)) return false;
+    girth = g;
+    return true;
+}
 
 // The person's own models, read again (handmodels::Scan): what it refused goes to the log.
 void ScanModels() {
@@ -887,12 +898,13 @@ Look ReadLook(std::string &log) {
     constexpr const char *kDefaultModel = "godot";
     ParseModel(kDefaultModel, k.model);
     const std::string m = handcut::Setting("HANDS_VIEW_MODEL", kDefaultModel), st = handcut::Setting("HANDS_VIEW_STYLE", "quest"),
-                      r = handcut::Setting("HANDS_VIEW_ROOMVIEW", "1");
+                      r = handcut::Setting("HANDS_VIEW_ROOMVIEW", "1"), g = handcut::Setting("HANDS_VIEW_GIRTH", "");
     if (!ParseModel(m.c_str(), k.model)) log += "HANDS_VIEW_MODEL=" + m + " (ignored: " + ModelNames() + ") ";
     if (const Style *f = handstyle::Find(st.c_str())) k.style = f;
     else log += "HANDS_VIEW_STYLE=" + st + " (ignored: " + handstyle::Names() + ") ";
     if (r == "0" || r == "1") k.inRoom = r == "1";
     else log += "HANDS_VIEW_ROOMVIEW=" + r + " (ignored: 1|0) ";
+    if (!g.empty() && !ParseGirth(g.c_str(), k.girth)) log += "HANDS_VIEW_GIRTH=" + g + " (ignored: 0.7-1.6) ";
     return k;
 }
 
@@ -907,7 +919,7 @@ bool Prepare(const Look &look, const handcut::Hand &h, const double headPos[3], 
         return handmesh::Place(mesh, eyes, 0.05, q);
     }
     if (look.model >= 0) {
-        if (!handskin::Pose(look.model, h, bones)) return false;
+        if (!handskin::Pose(look.model, h, bones, handskin::Fullness(look.model, h.right) * look.girth)) return false;
         handskin::Points(h.right, bones, 3, mesh);   // a third of the vertices: the square has a margin
         return handmesh::Place(mesh, eyes, 0.05, q);
     }
@@ -1287,6 +1299,8 @@ int main(int argc, char **argv) {
                 look.style = st, reply = "ok";
             } else if (std::sscanf(buf, "inroom %15s", word) == 1 && (!std::strcmp(word, "1") || !std::strcmp(word, "0"))) {
                 look.inRoom = word[0] == '1', reply = "ok";
+            } else if (std::sscanf(buf, "girth %15s", word) == 1) {
+                reply = ParseGirth(word, look.girth) ? "ok" : "error girth 0.7-1.6";
             } else if (!std::strcmp(buf, "state")) {
                 reply = "ok " + statusLine;
             } else if (!std::strcmp(buf, "flash")) {
@@ -1304,7 +1318,7 @@ int main(int argc, char **argv) {
                         for (int c = 0; c < 4; ++c) len += std::snprintf(line + len, sizeof line - len, " %.5f", p.m.m[r][c]);
                     reply += line;
                 }
-            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style " + handstyle::Names() + "|inroom 1|0|state|flash|poses <S>";
+            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style " + handstyle::Names() + "|inroom 1|0|girth 0.7-1.6|state|flash|poses <S>";
             if (reply == "ok")
                 for (Side &s : sides) s.lastFrame = ~uint64_t(0);   // a new look shows at once
             if (!reply.empty() && fromLen > offsetof(sockaddr_un, sun_path))

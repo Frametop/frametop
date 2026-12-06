@@ -41,7 +41,8 @@ void Tracker::lead_with_quest(const std::map<std::string, Image> &images, int64_
 }
 
 // HAND's points and its views in this set's cameras (the max_views_ that see it most squarely) from Meta's PTS:
-// each view's landmarks are the points projected, at presence 1. False when no camera here sees it.
+// each view's landmarks are the points projected, at presence 1, and its world landmarks Meta's points. False when
+// no camera here sees it.
 bool Tracker::follow_quest(Hand &hand, const V3 pts[21], const std::map<std::string, Image> &images,
                            std::vector<View> &live) {
     struct Option {
@@ -66,6 +67,14 @@ bool Tracker::follow_quest(Hand &hand, const V3 pts[21], const std::map<std::str
         options.push_back(o);
     }
     if (options.empty()) return false;
+    // the landmark model's world landmarks, which the pinch, grip and curl tests measure (at the hand's scale):
+    // Meta's points about their centre. Only distances between them are read, so the axes don't matter.
+    V3 centre{0, 0, 0};
+    for (int k = 0; k < 21; ++k) centre = centre + pts[k] * (1.0 / 21);
+    const double unscale = hand.scale > 0 ? 1 / hand.scale : 1;
+    for (Option &o : options)
+        for (int k = 0; k < 21; ++k)
+            for (int c = 0; c < 3; ++c) o.lm.world[k][c] = (pts[k][c] - centre[c]) * unscale;
     std::sort(options.begin(), options.end(), [](const Option &a, const Option &b) { return a.off < b.off; });
     if (int(options.size()) > max_views_) options.resize(size_t(max_views_));
 

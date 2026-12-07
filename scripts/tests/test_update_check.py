@@ -447,5 +447,27 @@ class RemotePlay(unittest.TestCase):
         self.assertIn('kRemotePlayKey = "system.generated.streaming_client"', text)
 
 
+class PointerRole(unittest.TestCase):
+    """A pointer on a hand path while hand controllers are on loses the role to the tracked hand."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def test_treadmill_is_ok(self):
+        self.assertEqual(self.m.pointer_role_finding("/user/treadmill", True, False)[0], "ok")
+
+    def test_hand_with_hand_controllers_fails(self):
+        state, _, detail = self.m.pointer_role_finding("/user/hand/right", True, False)
+        self.assertEqual(state, "FAIL")
+        self.assertIn("POINTER_ROLE=treadmill", detail)
+
+    def test_hand_in_a_game_is_ok(self):
+        self.assertEqual(self.m.pointer_role_finding("/user/hand/right", True, True)[0], "ok")
+
+    def test_hand_without_hand_controllers_warns(self):
+        self.assertEqual(self.m.pointer_role_finding("/user/hand/left", False, False)[0], "warn")
+
+
 if __name__ == "__main__":
     unittest.main()

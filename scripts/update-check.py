@@ -51,6 +51,7 @@ STEAMVR_SETTINGS = (os.path.join(HOME, ".config/openvr/config/steamvr.vrsettings
                     os.path.join(HOME, ".steam/steam/config/steamvr.vrsettings"))
 VRSERVER = "http://127.0.0.1:27062"  # its web socket: input/vrws.py
 PAUSE_STATE = f"/run/user/{os.getuid()}/frametop-pause.json"  # input/game_pause.py
+HANDS_RUN = f"/run/user/{os.getuid()}/frametop-hands"  # input/game_pause.py: controllers, in-game
 HOST_GLIBC = (2, 39)  # the newest the pointer driver may need (pointer/driver/build.sh)
 
 # Packages in the OS image that Frametop depends on, and what to try by hand when one changes.
@@ -1028,6 +1029,27 @@ def check_native_focus():
     report("ok", label)
 
 
+def pointer_role_finding(path, hand_controllers, in_game):
+    """(state, label, detail) for where SteamVR put the 3D mouse's virtual controller. Outside a game it
+    should be a treadmill. On a hand path while hand controllers are on (the hands hold both hand
+    roles), the two fight for the role and the pointer loses it: it lets go a second after each wake,
+    no click lands and the dashboard key does nothing (a 2026-12-07 report, POINTER_ROLE=right). In a
+    game the helper hands it the right hand on purpose."""
+    label = "pointer device role"
+    if path == "/user/treadmill":
+        return "ok", label, "the virtual controller is at /user/treadmill"
+    if path.startswith("/user/hand/") and hand_controllers and not in_game:
+        return ("FAIL", label, f"the virtual controller is at {path} while hand controllers are on: the tracked "
+                "hand takes that role, the pointer lets go a second after each wake, and no click lands. "
+                "Set POINTER_ROLE=treadmill in ~/.config/frametop.conf (or HANDS_CONTROLLERS=0); a hand role "
+                "the driver was started with (driver_ft_pointer/role) needs a SteamVR restart")
+    if path.startswith("/user/hand/") and in_game:
+        return "ok", label, f"the virtual controller is at {path}: a game runs, which gets it as a hand"
+    return ("warn", label, f"the virtual controller is at {path}, not /user/treadmill: an older driver (role 2), "
+            "or SteamVR moved the treadmill path. Retest the laser with pointer/probe/build/lasertest "
+            "(frame-hands/notes/hand-interaction.md, probe P1)")
+
+
 def check_vr_socket():
     """vrserver's web socket, which the pause gesture reads the controllers from (input/vrws.py,
     input/game_pause.py). It's undocumented: SteamVR's controller binding page uses it."""
@@ -1044,13 +1066,9 @@ def check_vr_socket():
     # /user/treadmill, where its compositor binding has its laser entries (docs/design-input.md, "Treadmill role").
     for d in devices:
         if d.get("controller_type") == "ft_pointer":
-            path = d.get("root_path") or "?"
-            if path == "/user/treadmill":
-                report("ok", "pointer device role", "the virtual controller is at /user/treadmill")
-            else:
-                report("warn", "pointer device role", f"the virtual controller is at {path}, not /user/treadmill: "
-                       "an older driver (role 2), or SteamVR moved the treadmill path. Retest the laser with "
-                       "pointer/probe/build/lasertest (frame-hands/notes/hand-interaction.md, probe P1)")
+            report(*pointer_role_finding(d.get("root_path") or "?",
+                                         os.path.exists(f"{HANDS_RUN}/controllers"),
+                                         os.path.exists(f"{HANDS_RUN}/in-game")))
     found = [d for d in devices if d.get("controller_type") == "frame_controller" and d.get("root_path")
              and d.get("side") in ("left", "right")
              and not str(d.get("device_path", "")).startswith("/devices/frametop/")]   # (Frametop's hand controllers: input/vrws.py)

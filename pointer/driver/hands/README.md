@@ -7,10 +7,10 @@ The design follows UmeFrame's (github.com/Minty245/UmeFrame, MIT): hands that st
 ## When the hands are controllers
 
 - `HANDS_CONTROLLERS` in `~/.config/frametop.conf` isn't `0`. It's on by default. Frametop Settings' Hands page has the switch. The input relay writes `$XDG_RUNTIME_DIR/frametop-hands/controllers` while it's on (`input/game_pause.py`, `update_controllers`), and the driver checks for it twice a second.
-- Hand tracking runs: ft-hands published a frame in the last 2 s. It publishes about once a second with no hand in view, so a hand out of view keeps its controller, shown out of range. Parked or stopped, there are no hands, and both controllers go.
+- Hand tracking runs (`tracking.h`). ft-hands publishes about once a second with no hand in view, so a hand out of view keeps its controller, shown out of range. Parked or stopped, there are no hands, and both controllers go, but slowly: tracking counts as running once ft-hands' frames have come for 5 s with no 2 s gap, and as stopped after 60 s with none. ft-hands restarts with SteamVR and parks when the headset comes off, so its frames come in bursts; the first try followed each gap and moved the hand roles six times in the 20 s after a SteamVR restart.
 - No real controller is in that hand (`held.h`, below).
 
-A side connects or goes at most once in 2 s, and the driver logs each change with a count (`ft_pointer: left hand controller connected (role change N)`). Every hand role change makes SteamVR reload every app's input bindings, and near 185 reloads SteamVR refuses its compositor's: the dashboard and the lasers stop working until SteamVR restarts (UmeFrame's finding). The log warns at 100.
+A side connects or goes at most once in 2 s, and the driver logs each change with a count (`ft_pointer: left hand controller connected (role change N)`). Every hand role change makes SteamVR reload every app's input bindings, and near 185 reloads SteamVR refuses its compositor's: the dashboard and the lasers stop working until SteamVR restarts (UmeFrame's finding). The log warns at 100, and after 150 the hand controllers stay as they are (connected or not) until SteamVR restarts.
 
 ### In VR games
 
@@ -85,6 +85,7 @@ The stick (`StickTracker`) measures how far the hand has moved since the chord c
 | `buttonmap.h` | The chord-to-button map and its file |
 | `handdevice.h`, `handdevice.cpp` | One hand as a SteamVR device |
 | `held.h` | Whether a real controller is in a hand (UmeFrame's rules) |
+| `tracking.h` | Whether hand tracking runs, slow to change so its bursts of frames don't move the hand roles |
 | `handcontrollers.h`, `handcontrollers.cpp` | Both hands: the relay's file, the map file, ft-hands' frames, and real controllers in the hand |
 
 `pointer/tests/handskeleton-test.cpp`, `handchords-test.cpp`, `handbuttons-test.cpp` and `handheld-test.cpp` test them offline, and `vrdevices-test.cpp` which controllers count as held.

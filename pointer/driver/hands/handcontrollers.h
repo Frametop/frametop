@@ -4,18 +4,20 @@
 // A hand controller is in SteamVR while (user, 2026-12-06: "Always on works"):
 //   - hand controllers are on: $XDG_RUNTIME_DIR/frametop-hands/controllers exists (the input
 //     relay writes it while HANDS_CONTROLLERS is on, input/game_pause.py, update_controllers);
-//   - hand tracking runs: ft-hands published a frame in the last kTrackerGone seconds (parked or
-//     stopped, there are no hands to be controllers);
+//   - hand tracking runs (tracking.h: parked or stopped, there are no hands to be controllers;
+//     slow to change, since ft-hands' frames come in bursts while it starts);
 //   - no real controller is in that hand (held.h: picked up takes the side, put down gives it
 //     back).
 // A hand lost from view keeps its controller, out of range, with nothing pressed after
 // ChordParams::lost_s. A side connects or goes at most once in kMinFlipS: each moves a hand role.
+// After kFlipsStop role changes they stay as they are until SteamVR restarts.
 #pragma once
 
 #include "../../../hands/include/fh_hands.h"
 #include "../../../hands/include/fh_shm.hpp"
 #include "handdevice.h"
 #include "held.h"
+#include "tracking.h"
 
 #include <string>
 #include <sys/types.h>
@@ -59,7 +61,8 @@ private:
 
     fh::ShmFile hands_;
     uint64_t seq_ = 0;
-    double framesAt_ = -1e9;   // ft-hands' last new frame
+    TrackerWatch tracker_;
+    bool tracking_ = false, frozen_ = false;
     Other others_[vr::k_unMaxTrackedDeviceCount];
     double othersLookedAt_ = -1e9;
     int opens_ = -1;

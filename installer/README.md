@@ -57,7 +57,7 @@ With an experimental Frametop installed whose release has `hands/quest/extract.s
 2. It asks for the password (a udev rule, and ft-npud if it's installed, need sudo), then runs the installed release's `hands/quest/extract.sh` in `frametop-installer.service`, as an install runs, with `state.json`'s `kind` `quest`.
 3. The progress page reads extract.sh's `quest: {json}` lines: each step, what the user has to do now (plug the Quest in, allow USB debugging on it), and why it stopped. A run that ended with the window closed is shown once when it opens again.
 
-[hands/quest/README.md](../hands/quest/README.md#the-model-files) says what extract.sh does and what it cleans up. `--dry-run` runs `host/fake-quest.sh` instead.
+[hands/quest/README.md](../hands/quest/README.md#the-model-files) says what extract.sh does and what it cleans up. `--dry-run` runs `host/fake-quest.sh` instead. To try it with a stable Frametop: `flatpak run --env=FRAMETOP_INSTALLER_QUEST=1 io.github.frametop.Installer`.
 
 ## Debug report
 

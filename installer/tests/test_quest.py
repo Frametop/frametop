@@ -20,8 +20,10 @@ class Offered(unittest.TestCase):
     def test_experimental_with_extract_only(self):
         self.assertTrue(quest.available("experimental", True))
         self.assertFalse(quest.available("experimental", False))
-        self.assertFalse(quest.available("stable", True))
-        self.assertFalse(quest.available("", True))
+        self.assertFalse(quest.available("stable", True, env={}))
+        self.assertFalse(quest.available("", True, env={}))
+        self.assertTrue(quest.available("stable", True, env={quest.FORCE: "1"}))   # for testing
+        self.assertFalse(quest.available("stable", False, env={quest.FORCE: "1"}))
 
     def test_the_release_script_it_runs_exists(self):
         self.assertTrue((REPO / host.QUEST_EXTRACT.relative_to(host.CURRENT)).is_file())

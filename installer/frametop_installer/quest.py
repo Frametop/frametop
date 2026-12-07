@@ -10,6 +10,7 @@ It's offered only with an experimental Frametop installed whose release has extr
 allow that, so the page asks the user to say they understand first.
 """
 import json
+import os
 
 from . import job
 
@@ -20,9 +21,12 @@ STEPS = ("access", "usb", "host", "pull", "fetch", "build", "split", "install", 
 PREFIX = "quest: "
 
 
-def available(channel, has_extract):
-    """Offer it: an experimental Frametop is installed, and its release has extract.sh."""
-    return channel == "experimental" and bool(has_extract)
+FORCE = "FRAMETOP_INSTALLER_QUEST"   # 1: offer it with a stable Frametop too, for testing (still needs extract.sh)
+
+
+def available(channel, has_extract, env=os.environ):
+    """Offer it: an experimental Frametop is installed (or FORCE is 1), and its release has extract.sh."""
+    return (channel == "experimental" or env.get(FORCE) == "1") and bool(has_extract)
 
 
 def parse(line):

@@ -116,7 +116,9 @@ class Adb:
         code, out = self.run('devices', timeout=30)
         found = []
         for line in out.splitlines():
-            if not line.strip() or line.startswith(('List of devices', '*')):
+            # a device's line is SERIAL<tab>STATE; anything else (the header, the server starting, a warning
+            # on stderr, which run's output carries too) isn't a device
+            if '\t' not in line or line.startswith(('List of devices', '*')):
                 continue
             serial, _, rest = line.partition('\t')
             state = 'no permissions' if 'no permissions' in rest else rest.split(' ')[0].strip()

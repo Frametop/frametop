@@ -116,6 +116,28 @@ class Watch(unittest.TestCase):
         self.assertFalse(self.w.running)
         self.assertIsNone(self.w.gesture())
 
+    def test_a_reader_still_stopping_doesnt_count_twice(self):
+        # stop() doesn't wait for its reader's thread: a press it sees after a start() goes to its own Taps
+        made = []
+
+        class Reader:
+            def __init__(self, path, on_gesture, log=None, on_down=None):
+                self.on_down = on_down
+                made.append(self)
+
+            def start(self):
+                return self
+
+            def stop(self, wait=True):
+                pass
+        w = tripletap.Watcher(self.logs.append, find=lambda: "button", reader=Reader, clock=lambda: 10.0)
+        w.start()
+        w.stop()
+        w.start()
+        for r in made:
+            r.on_down(9.0)   # one press, seen by both readers
+        self.assertEqual(w.gesture(), "click")
+
     def test_no_button_said_once(self):
         w = tripletap.Watcher(self.logs.append, find=lambda: None)
         w.start()

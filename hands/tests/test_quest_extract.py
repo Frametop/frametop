@@ -186,6 +186,13 @@ class WaitTest(unittest.TestCase):
         _, said = self.wait([[('a', 'device'), ('b', 'device')], [('a', 'device')]])
         self.assertEqual(said[0]['wait'], 'several')
 
+    def test_adbs_own_lines_arent_devices(self):
+        # (run's output is stdout and stderr: the server starting and a warning aren't devices)
+        out = ('* daemon not running; starting now at tcp:5041\n* daemon started successfully\n'
+               'adb: warning: cannot open /dev/bus/usb\nList of devices attached\n2G0Y\tdevice\n\n')
+        adb = extract.Adb('/nonexistent', lambda argv, timeout: (0, out))
+        self.assertEqual(adb.devices(), [('2G0Y', 'device')])
+
     def test_frame_as_the_device_asks_for_host(self):
         with self.assertRaises(extract.Stop) as e:
             self.wait([[]], device_role=lambda: True)

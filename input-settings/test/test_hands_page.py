@@ -238,13 +238,15 @@ class Page(unittest.TestCase):
         lines = (ROOT / "input-settings" / "InputPages.qml").read_text().split("\n")
         first = next(i for i, t in enumerate(lines) if "id: handsPage" in t) + 1
         last = next(i for i in range(first, len(lines)) if "// ------" in lines[i]) + 1
-        mine = [e for e in errors if any(f"InputPages.qml:{n}:" in e for n in range(first - 1, last + 1))
+        mine = [e for e in errors if (any(f"InputPages.qml:{n}:" in e for n in range(first - 1, last + 1)) or "HandCutouts.qml" in e)
                 and "not placed in the graphics scene" not in e]
         self.assertEqual(mine, [])
         # The 60 fps switch turns on only where hand tracking is installed and on (the host said
         # nothing here, so it isn't), and turns off wherever the cameras' mode is on.
 
         window = engine.rootObjects()[0]   # held: PySide drops a found child's wrapper with its parent's
+        for name in ("handsCutoutsSwitch", "handsMatteChoices", "handsOpacitySlider", "fingerWidthSlider"):
+            self.assertIsNotNone(window.findChild(QObject, name), name)   # (HandCutouts.qml, in its form row)
 
         def enabled(installed, mode, cameras):
             self.b._hands_refreshing = True   # the page's timer doesn't ask the host again meanwhile

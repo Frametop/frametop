@@ -74,12 +74,13 @@ class Watcher:
                 self.log("headset button: not found, so its presses can't click or close the panel")
             self._missing_said = True
             return
+        taps = Taps()
         with self._lock:
-            self._taps = Taps()
+            self._taps = taps
 
-        def down(t):
+        def down(t):   # (into this start's Taps: a reader stop()ped without waiting may still see a press)
             with self._lock:
-                self._taps.press(t)
+                taps.press(t)
         self._reader = self._make(path, lambda gesture: None, log=self.log, on_down=down).start()
 
     def stop(self):

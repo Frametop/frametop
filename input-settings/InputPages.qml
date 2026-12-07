@@ -1929,7 +1929,6 @@ Item {
             property var npu: backend.handsNpu
             // The 60 fps switch turns on only where hand tracking runs; on, it can always be turned off.
             readonly property bool rateUsable: !!st.installed && backend.handsMode !== "off"
-            readonly property var range: backend.handsMarginRange
             // What runs, and why it can't: asked on the host, while this page is open.
             Timer {
                 running: true
@@ -1968,89 +1967,11 @@ Item {
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                     }
-                    Controls.Switch {
+                    // The switch, the hole's shape, its opacity and how far past the hand it reaches: HandCutouts.qml.
+                    HandCutouts {
                         Kirigami.FormData.label: "Real-hand passthrough:"
-                        text: "Show your real fingers in front of screens"
-                        checked: backend.handsCutouts
-                        onToggled: backend.setHandsCutouts(checked)
-                    }
-                    Ft.RadioChoices {
-                        Kirigami.FormData.label: "Shape:"
                         Kirigami.FormData.labelAlignment: Qt.AlignTop
-                        objectName: "handsMatteChoices"
-                        enabled: backend.handsCutouts
-                        value: backend.handsMatte
-                        choices: [
-                            { value: "mesh", text: "Fingers",
-                              help: "A hole the shape of each finger, your palm and wrist: the screen stays between your fingers." },
-                            { value: "circle", text: "Whole hand (bubble)",
-                              help: "A round bubble around each whole hand: steadier, but it hides more of the screen." }
-                        ]
-                        onChose: backend.setHandsMatte(picked)
-                    }
-                    RowLayout {
-                        Kirigami.FormData.label: "Passthrough opacity:"
-                        enabled: backend.handsCutouts
-                        Controls.Label { text: "faint"; opacity: 0.7 }
-                        Controls.Slider {
-                            id: opacitySlider
-                            objectName: "handsOpacitySlider"
-                            from: 0.1
-                            to: 1
-                            stepSize: 0.05
-                            snapMode: Controls.Slider.SnapAlways
-                            value: backend.handsOpacity
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 12
-                            onMoved: backend.setHandsOpacity(value)
-                        }
-                        Controls.Label { text: "solid"; opacity: 0.7 }
-                        Controls.Label {
-                            text: Math.round(opacitySlider.value * 100) + "%"
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 3.5
-                        }
-                    }
-                    Ft.Hint {
-                        enabled: backend.handsCutouts
-                        text: "How much of your real hand shows through. Below 100% the screen stays partly visible over your hand."
-                    }
-                    // HANDS_MATTE_MARGIN, degrees seen from the eyes, shown as millimetres either side of
-                    // each finger at arm's length (45 cm). Below 0 the holes are narrower than the fingers.
-                    RowLayout {
-                        Kirigami.FormData.label: backend.handsMatte === "circle" ? "Bubble margin:" : "Finger width:"
-                        enabled: backend.handsCutouts
-                        Controls.Label { text: "thinner"; opacity: 0.7 }
-                        Controls.Slider {
-                            id: marginSlider
-                            objectName: "fingerWidthSlider"
-                            from: hpage.range.min
-                            to: hpage.range.max
-                            stepSize: hpage.range.step
-                            snapMode: Controls.Slider.SnapAlways
-                            value: backend.handsMargin
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 12
-                            onMoved: backend.setHandsMargin(value)
-                        }
-                        Controls.Label { text: "wider"; opacity: 0.7 }
-                        Controls.Label {
-                            readonly property int mm: Math.round(450 * Math.tan(marginSlider.value * Math.PI / 180))
-                            text: mm === 0 ? "as is" : (mm > 0 ? "+" : "\u2212") + Math.abs(mm) + " mm"
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 3.5
-                        }
-                        Controls.ToolButton {
-                            icon.name: "edit-undo"
-                            display: Controls.AbstractButton.IconOnly
-                            text: "Default"
-                            Controls.ToolTip.text: text
-                            Controls.ToolTip.visible: hovered
-                            onClicked: { marginSlider.value = hpage.range.default; backend.setHandsMargin(hpage.range.default) }
-                        }
-                    }
-                    Ft.Hint {
-                        enabled: backend.handsCutouts
-                        text: marginSlider.value < 0
-                              ? (backend.handsMatte === "circle" ? "Smaller than your hand: the bubble cuts off its edges."
-                                 : "Narrower than your fingers: only the middle of each finger shows through, and the screen covers its edges.")
-                              : "How far past your hand's edge the hole reaches, either side, at arm's length. Wider hides tracking error; a moving hand gets a little more."
+                        backend: root.backend
                     }
 
                     // Where the landmark model runs (hands/handsnpu.py, HANDS_NPU): the NPU through its

@@ -301,9 +301,6 @@ Control socket (abstract datagram @frametop_relay, JSON replies to the sender):
                     nudges (TILE_NUDGE_ACTIONS) are ft-screens' (renewed and lapsing as 1)
   vrbtn, vrhello, gazeawake, gazewoke, mousehas   from the pointer helper (above)
   vrgame 1|0        from the pointer helper: a VR game runs (on a change and every 5 s), for pausing
-  vrsetup 1|0       from the pointer helper: SteamVR is starting a game or setting up the room (on
-                    a change and every 5 s), so the hands are its controllers for room setup
-                    (game_pause.py, update_controllers)
   vrlink 1|0        from the pointer helper: Steam Link's client is the scene app (on a change and
                     every 5 s), so pc_game.py asks the PC whether it runs a game
   kwinscroll DX DY  from ft-screens, while the relay tells it "kwinei 1" (each second): a KWin
@@ -1580,10 +1577,10 @@ class Relay:
         # Hand interaction: the pointer helper's handoff arbiter needs to know who holds a controller.
         # HANDS_MODE=always keeps hand tracking running through games.
         # Direct touch alone (HANDS_NEAR=on) needs the same: the helper's handoff runs for it.
-        # HANDS_CONTROLLERS=1: the hands are Frame controllers in VR games (off by default).
+        # HANDS_CONTROLLERS (on by default): the hands are SteamVR's controllers whenever hand tracking runs.
         self.pause.set_hands(conf.get("POINTER_HANDS", "0") == "1" or conf.get("HANDS_NEAR") == "on",
                         conf.get("HANDS_MODE") == "always", conf.get("HANDS_MODE") == "frametop",
-                        conf.get("HANDS_CONTROLLERS", "0") == "1")
+                        conf.get("HANDS_CONTROLLERS", "1") != "0")
 
     def vr_bind(self, now):
         """Tell the pointer helper which controller buttons to take from games."""
@@ -2640,9 +2637,6 @@ class Relay:
             if words[1] == "1":
                 self.gamepad.stop("a VR game started")
             self.pause.game_state(words[1] == "1", now)
-            return
-        if cmd == "vrsetup" and len(words) == 2:
-            self.pause.setup_state(words[1] == "1", now)
             return
         if cmd == "vrlink" and len(words) == 2:
             self.pc_game.link_state(words[1] == "1", now)

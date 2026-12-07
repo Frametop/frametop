@@ -805,9 +805,10 @@ bool ControllerAt(int side, const double palm[3], const vr::TrackedDevicePose_t 
             if (vr::VRSystem()->GetTrackedDeviceClass(i) != vr::TrackedDeviceClass_Controller) continue;
             const auto role = vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(i);
             if (role != vr::TrackedControllerRole_LeftHand && role != vr::TrackedControllerRole_RightHand) continue;
-            char type[64] = "";
+            char type[64] = "", model[64] = "";
             vr::VRSystem()->GetStringTrackedDeviceProperty(i, vr::Prop_ControllerType_String, type, sizeof type);
-            if (!ftdev::IsHeld(type)) continue;   // our 3D mouse, or UmeFrame's bare hand (conf/vrdevices.h)
+            vr::VRSystem()->GetStringTrackedDeviceProperty(i, vr::Prop_ModelNumber_String, model, sizeof model);
+            if (!ftdev::IsHeld(type, model)) continue;   // our 3D mouse, or a bare hand's (conf/vrdevices.h)
             g_controllers[role == vr::TrackedControllerRole_RightHand].push_back(i);
         }
     }

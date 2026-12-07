@@ -5,7 +5,8 @@
 //   The press's laser may drift off the bar while it waits (the panel doesn't follow yet), and the carry
 // starts from wherever the hand is then, so its release and its wheel come on whatever the laser is on:
 // another of our panels, a control, the menu, or the catcher (vr.cpp's UpdateCatcher). Every one of our
-// overlays reads its events through PollOverlay, which hands those to the bar first.
+// overlays reads its events through PollOverlay, which hands those to the bar first. (It drops the hand
+// controllers' laser on them: Frametop's hand ray works our panels, DropHandLaser in vr.cpp.)
 #include "vrpanel.h"
 #include "panelmenu.h"
 
@@ -140,7 +141,7 @@ vr::TrackedDeviceIndex_t BarHolder() {
 
 bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev) {
     while (overlay != vr::k_ulOverlayHandleInvalid && vr::VROverlay()->PollNextOverlayEvent(overlay, ev, sizeof *ev))
-        if (!CarryScroll(*ev) && !BarClaims(*ev)) return true;
+        if (!DropHandLaser(ev->trackedDeviceIndex) && !CarryScroll(*ev) && !BarClaims(*ev)) return true;
     return false;
 }
 

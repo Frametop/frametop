@@ -3,6 +3,11 @@
 // with an invisible render model that has the Frame model's pose components (tip, grip, ...), and
 // a skeleton input with the hand's bones. HandControllers decides what it shows; this only says
 // it to SteamVR.
+//
+// Its hand role is fixed (the role hint is its hand from the start, never OptOut: UmeFrame found a
+// hand device hinted OptOut stuck with no clicks at all). Which device of a side SteamVR gives the
+// role to is its hand selection priority: kClaim while connected, kYield while a real controller
+// is in that hand, which also reports it disconnected (UmeFrame's way, github.com/Minty245/UmeFrame).
 #pragma once
 
 #include "buttonmap.h"
@@ -17,7 +22,7 @@ constexpr int kBtnCount = int(Btn::Stick);
 
 // What the device shows this frame.
 struct HandState {
-    bool connected = false;   // a hand controller in the game (else gone, and its hand role given back)
+    bool connected = false;   // the hand's controller in SteamVR (else gone, its hand role given back)
     bool tracked = false;     // the pose is the hand's now (else held, as out of range)
     Pose raw;                 // the raw pose in SteamVR's driver space
     bool haveBones = false;
@@ -46,6 +51,11 @@ public:
     // Once per server frame.
     void Update(const HandState &s);
 
+    // Hand selection priorities: above any controller's (SteamVR picks the highest), and below.
+    static constexpr int32_t kClaim = 1000, kYield = -1000;
+    // How many times it connected or went: each moves a hand role (held.h on why that's counted).
+    int Flips() const { return flips_; }
+
 private:
     struct Button {
         vr::VRInputComponentHandle_t click = 0, touch = 0, value = 0;
@@ -55,7 +65,8 @@ private:
     uint32_t id_ = vr::k_unTrackedDeviceIndexInvalid;
     vr::PropertyContainerHandle_t container_ = vr::k_ulInvalidPropertyContainer;
     vr::DriverPose_t pose_{};
-    bool hinted_ = false, reportedOff_ = false, inputsSent_ = false;
+    bool connected_ = false, reportedOff_ = false, inputsSent_ = false;
+    int flips_ = 0;
     Button buttons_[kBtnCount];
     vr::VRInputComponentHandle_t stickX_ = 0, stickY_ = 0, skeleton_ = 0, haptic_ = 0;
     double sentX_ = 0, sentY_ = 0;

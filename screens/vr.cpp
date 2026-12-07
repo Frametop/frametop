@@ -159,6 +159,7 @@
 #include "steampanels.h"
 #include "../frunner/reserve.h"
 #include "../conf/ft_conf.h"
+#include "../conf/vrdevices.h"
 
 #include <drm_fourcc.h>
 #include <openvr.h>
@@ -4850,6 +4851,23 @@ int OurPointer(uint32_t d) {
         ours[d] = std::strcmp(type, "ft_pointer") ? -1 : 1, lookedMs[d] = NowMs();
     }
     return int(ours[d]);
+}
+// One of Frametop's hand controllers (pointer/driver/hands, conf/vrdevices.h), while Frametop's own
+// hand input runs (the pointer helper's "hands" word, allowed). Their SteamVR laser works SteamVR's
+// panels and Frametop's hand ray works ours then (user, 2026-12-06: "Split by panel"), so PollOverlay
+// drops their events on ours: one pinch would click twice. Without Frametop's hand input (no
+// POINTER_HANDS, or paused for a game) their laser works ours too. Looked up every 10 s.
+bool DropHandLaser(uint32_t d) {
+    if (NowMs() - g_handsWord.atMs >= 3000 || !g_handsWord.allowed) return false;
+    if (d >= vr::k_unMaxTrackedDeviceCount || vr::VRSystem()->GetTrackedDeviceClass(d) != vr::TrackedDeviceClass_Controller) return false;
+    static int8_t hand[vr::k_unMaxTrackedDeviceCount] = {};
+    static int64_t lookedMs[vr::k_unMaxTrackedDeviceCount] = {};
+    if (!hand[d] || NowMs() - lookedMs[d] > 10000) {
+        char model[64] = "";
+        vr::VRSystem()->GetStringTrackedDeviceProperty(d, vr::Prop_ModelNumber_String, model, sizeof model);
+        hand[d] = ftdev::IsFrametopHand(model) ? 1 : -1, lookedMs[d] = NowMs();
+    }
+    return hand[d] > 0;
 }
 // ft_pointer while a hand ray is up (the pointer helper's "ray", every second).
 bool HandRay(uint32_t d) {

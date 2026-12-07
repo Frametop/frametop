@@ -1,6 +1,8 @@
 // pointer/driver/hands/handdevice.h
 #include "handdevice.h"
 
+#include <cstdio>
+
 using namespace vr;
 
 namespace fthand {
@@ -56,8 +58,9 @@ EVRInitError HandDevice::Activate(uint32_t objectId) {
     props->SetStringProperty(c, Prop_RenderModelName_String,
                              right_ ? "{ft_pointer}/rendermodels/ft_hand_right" : "{ft_pointer}/rendermodels/ft_hand_left");
     props->SetInt32Property(c, Prop_DeviceClass_Int32, TrackedDeviceClass_Controller);
-    // No hand role until it connects (as ft_pointer: a hand role kept by a gone device stays reserved).
-    props->SetInt32Property(c, Prop_ControllerRoleHint_Int32, TrackedControllerRole_OptOut);
+    // Its hand, always; the priority says whether it wants that role (handdevice.h).
+    props->SetInt32Property(c, Prop_ControllerRoleHint_Int32, right_ ? TrackedControllerRole_RightHand : TrackedControllerRole_LeftHand);
+    props->SetInt32Property(c, Prop_ControllerHandSelectionPriority_Int32, kYield);
     props->SetBoolProperty(c, Prop_NeverTracked_Bool, false);
     props->SetBoolProperty(c, Prop_DeviceProvidesBatteryStatus_Bool, false);
     props->SetBoolProperty(c, Prop_Identifiable_Bool, false);
@@ -83,14 +86,15 @@ EVRInitError HandDevice::Activate(uint32_t objectId) {
 
 void HandDevice::Update(const HandState &s) {
     if (id_ == k_unTrackedDeviceIndexInvalid) return;
-    if (s.connected != hinted_) {
-        VRDriverLog()->Log(s.connected ? (right_ ? "ft_pointer: right hand controller connected" : "ft_pointer: left hand controller connected")
-                                       : (right_ ? "ft_pointer: right hand controller gone" : "ft_pointer: left hand controller gone"));
+    if (s.connected != connected_) {
+        ++flips_;
+        char line[128];
+        std::snprintf(line, sizeof line, "ft_pointer: %s hand controller %s (role change %d)", right_ ? "right" : "left",
+                      s.connected ? "connected" : "gone", flips_);
+        VRDriverLog()->Log(line);
         // Claim the hand before connecting; give it back when going.
-        VRProperties()->SetInt32Property(container_, Prop_ControllerRoleHint_Int32,
-                                         s.connected ? (right_ ? TrackedControllerRole_RightHand : TrackedControllerRole_LeftHand)
-                                                     : TrackedControllerRole_OptOut);
-        hinted_ = s.connected;
+        VRProperties()->SetInt32Property(container_, Prop_ControllerHandSelectionPriority_Int32, s.connected ? kClaim : kYield);
+        connected_ = s.connected;
     }
     DriverPose_t pose{};
     pose.qWorldFromDriverRotation.w = 1;

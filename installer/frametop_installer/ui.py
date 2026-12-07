@@ -13,6 +13,9 @@ be taken out; uninstall.sh --plan says when nothing is left.
 Opening it also looks for updates: a newer Frametop Installer is offered first (update_page.py),
 and the version page says when a newer Frametop than the installed one is out.
 
+With an experimental Frametop installed, the version page also offers the Quest 3 hand model (research,
+quest_page.py): Meta's hand tracking model, taken from the user's own Quest 3 over USB.
+
 The Debug button in the title bar, on every page, opens a window that saves a debug report to
 send (debug_page.py).
 """
@@ -30,10 +33,11 @@ try:
 except (ValueError, ImportError):  # SteamOS's host has GTK 4 but no libadwaita
     Adw = None
 
-from . import host, job, options, releases  # noqa: E402
+from . import host, job, options, quest, releases  # noqa: E402
 from .debug_page import DebugPage  # noqa: E402
 from .password_pages import PasswordPages  # noqa: E402
 from .progress_page import ProgressPage  # noqa: E402
+from .quest_page import QuestPages  # noqa: E402
 from .uninstall import outcome as uninstall_outcome  # noqa: E402
 from .uninstall_page import UninstallPages  # noqa: E402
 from .update_page import UpdatePage  # noqa: E402
@@ -45,7 +49,7 @@ CHANNEL_DETAIL = {"stable": "Tested releases (recommended).",
                   "experimental": "Newest features, less tested."}
 
 
-class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage, Gtk.ApplicationWindow):
+class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage, DebugPage, Gtk.ApplicationWindow):
     def __init__(self, app, dry_run=False):
         super().__init__(application=app, title="Frametop Installer")
         self.set_default_size(980, 820)
@@ -63,6 +67,7 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
         self.plan, self.un_picks, self.un_finishing, self.un_dry, self.un_syncing = None, {}, False, False, False
         self.get = releases.memo()      # GitHub's answers, each asked for once per look
         self.osr = releases.os_release()
+        self.has_quest_extract = False
 
         header = Gtk.HeaderBar()
         debug = button("Debug", self.show_debug)
@@ -124,6 +129,10 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
                 return self.show_progress(reattach=True)   # (an install isn't interrupted for an update)
 
             def go_on():
+                if (state or {}).get("kind") == "quest":
+                    if where != "new" and not state.get("seen"):
+                        return self.show_quest_state(where, state, rc)
+                    return self.show_versions()
                 if (state or {}).get("kind") == "uninstall" and (where != "new" or uninstall_outcome(rc) == "restart"):
                     return self.show_uninstall_state(where, state, rc)
                 if where in ("unfinished", "failed", "done"):
@@ -148,9 +157,10 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
                   label("Looking up the newest Frametop releases on GitHub...", css=("title-3",), xalign=0.5))
         # This look shares the answers the look for a newer installer got; the next asks afresh.
         build, get, self.get = self.osr.get("BUILD_ID", ""), self.get, releases.memo()
-        in_thread(lambda: (releases.lookup_both(build, get), host.installed(), host.has_camera_module(),
-                           host.has_hand_recorder()),
-                  self.versions_found, self.went_wrong)
+        def work():
+            self.has_quest_extract = host.has_quest_extract()
+            return releases.lookup_both(build, get), host.installed(), host.has_camera_module(), host.has_hand_recorder()
+        in_thread(work, self.versions_found, self.went_wrong)
 
     def versions_found(self, found):
         if len(found) == 4:   # a fresh look
@@ -201,6 +211,8 @@ class Window(PasswordPages, ProgressPage, UninstallPages, UpdatePage, DebugPage,
         else:
             buttons = [button("Next", self.version_picked, css=("suggested-action",))]
         buttons.insert(0, button("Uninstall Frametop", self.show_uninstall))
+        if quest.available(inst_channel, self.has_quest_extract):
+            buttons.insert(1, button("Quest 3 hand model", self.show_quest))
         self.page("version", *widgets, buttons=buttons)
 
     def version_picked(self):

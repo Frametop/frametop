@@ -30,13 +30,14 @@ class Window(unittest.TestCase):
         self.ui = ui
 
     def test_pages_dont_shadow_gtk(self):
-        for mixin in (self.ui.PasswordPages, self.ui.ProgressPage, self.ui.UninstallPages, self.ui.UpdatePage,
-                      self.ui.DebugPage):
+        for mixin in (self.ui.PasswordPages, self.ui.ProgressPage, self.ui.QuestPages, self.ui.UninstallPages,
+                      self.ui.UpdatePage, self.ui.DebugPage):
             clash = [n for n in vars(mixin) if not n.startswith("__") and hasattr(Gtk.ApplicationWindow, n)]
             self.assertEqual(clash, [], f"{mixin.__name__} shadows {clash}")
 
     def test_every_self_call_resolves(self):
-        for name in ("ui.py", "password_pages.py", "progress_page.py", "uninstall_page.py", "update_page.py"):
+        for name in ("ui.py", "password_pages.py", "progress_page.py", "quest_page.py", "uninstall_page.py",
+                     "update_page.py"):
             tree = ast.parse((PKG / name).read_text())
             called = {n.func.attr for n in ast.walk(tree)
                       if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
@@ -300,7 +301,7 @@ class Updates(unittest.TestCase):
         win = types.SimpleNamespace(page=lambda *a, **k: None, went_wrong=says("went_wrong"),
                                     show_message=says("message"), show_progress=says("progress"),
                                     show_resume=says("resume"), show_versions=says("versions"),
-                                    show_uninstall_state=says("uninstall"),
+                                    show_uninstall_state=says("uninstall"), show_quest_state=says("quest"),
                                     look_for_installer_update=lambda then: seen.append("update?") or then())
         ui.Window.open_where_things_are(win)
         return seen
@@ -319,6 +320,14 @@ class Updates(unittest.TestCase):
         self.assertEqual(self.opening("new", un, rc=5), ["update?", "versions"])   # (seen)
         self.assertEqual(self.opening("running", un, rc=None), ["progress"])
 
+    def test_after_taking_the_quest_model(self):
+        """How a Quest 3 run ended is shown once, an unfinished one too; then the versions."""
+        for where, rc in (("done", 0), ("failed", 3), ("unfinished", None)):
+            q = {"kind": "quest", "version": "", "flags": []}
+            self.assertEqual(self.opening(where, q, rc=rc), ["update?", "quest"], where)
+            self.assertEqual(self.opening(where, dict(q, seen=True), rc=rc), ["update?", "versions"], where)
+        self.assertEqual(self.opening("running", {"kind": "quest", "version": ""}, rc=None), ["progress"])
+
     def test_an_install_under_way_isnt_interrupted_for_it(self):
         self.assertEqual(self.opening("running"), ["progress"])
 
@@ -328,7 +337,7 @@ class Updates(unittest.TestCase):
                    label=lambda text="", **k: text)
         self.patch(ui.releases, lookup_both=lambda build, get: gets.append(get) or {})
         self.patch(ui.host, installed=lambda: ("", ""), has_camera_module=lambda: True,
-                   has_hand_recorder=lambda: False)
+                   has_hand_recorder=lambda: False, has_quest_extract=lambda: False)
         win = types.SimpleNamespace(osr={}, dry_run=True, page=lambda *a, **k: None, get="the opening look's",
                                     versions_found=None, went_wrong=None)
         ui.Window.show_versions(win)

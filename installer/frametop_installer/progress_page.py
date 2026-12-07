@@ -6,12 +6,14 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from . import host, job  # noqa: E402
+from . import host, job, quest  # noqa: E402
 from .askpass import Helper  # noqa: E402
 from .widgets import button, in_thread, label, password_field, vbox  # noqa: E402
 
 CRASH_NOTE = ("If your Steam Frame restarts or crashes while Frametop installs, just open Frametop "
               "Installer again and choose Install again: it picks up where it stopped.")
+QUEST_CRASH_NOTE = ("If your Steam Frame restarts or crashes meanwhile, open Frametop Installer again and start "
+                    "it again: the model only goes in place at the end, so nothing is left half done.")
 UNINSTALL_CRASH_NOTE = ("If your Steam Frame restarts or crashes while Frametop uninstalls, open Frametop "
                         "Installer again and choose Try again: it removes what's left.")
 
@@ -65,16 +67,17 @@ class ProgressPage:
         in_thread(work, staged, failed)
 
     def show_progress(self, reattach=False):
-        self.progress = job.Progress()
         self.offset = 0
         self.finished = False
         state = job.load_state() or {}
         self.state = state
         version = state.get("version", "")
-        uninstalling = state.get("kind") == "uninstall"
-        what = "uninstall" if uninstalling else "install"
-        self.status = label("Uninstalling Frametop" if uninstalling else f"Installing Frametop {version}",
-                            css=("title-1",))
+        kind = state.get("kind")
+        uninstalling = kind == "uninstall"
+        self.progress = quest.Progress() if kind == "quest" else job.Progress()
+        what = {"uninstall": "uninstall", "quest": "copy"}.get(kind, "install")
+        title = {"uninstall": "Uninstalling Frametop", "quest": "Taking the hand model off your Quest 3"}
+        self.status = label(title.get(kind, f"Installing Frametop {version}"), css=("title-1",))
         self.step = label("Starting...", css=("heading",))
         self.bar = Gtk.ProgressBar(show_text=False)
         self.download = label("", css=("dim-label",))
@@ -82,7 +85,8 @@ class ProgressPage:
         note.add_css_class("card")
         for w in (label("If it restarts or crashes", css=("heading",), margin_top=10, margin_start=14,
                         margin_end=14),
-                  label(UNINSTALL_CRASH_NOTE if uninstalling else CRASH_NOTE, margin_start=14, margin_end=14),
+                  label({"uninstall": UNINSTALL_CRASH_NOTE, "quest": QUEST_CRASH_NOTE}.get(kind, CRASH_NOTE),
+                        margin_start=14, margin_end=14),
                   label(f"You can close this window and take the headset off: the {what} keeps going. "
                         "Open Frametop Installer again to see how it's doing."
                         + (f" Keep this window open if the {what} asks for your password."
@@ -236,6 +240,8 @@ class ProgressPage:
             self.done_buttons.remove(child)
         if state.get("kind") == "uninstall":
             return self.uninstall_finished(rc)
+        if state.get("kind") == "quest":
+            return self.quest_finished(where, rc)
         if where == "done":
             self.bar.set_fraction(1)
             self.status.set_label(f"Frametop {state.get('version', '')} is installed")

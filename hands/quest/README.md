@@ -4,7 +4,18 @@ Research only, and off unless you set it up. ft-hands can track your hands with 
 
 ## The model files
 
-UmeFrame's model tools ([Minty245/UmeFrame](https://github.com/Minty245/UmeFrame), `docs/meta_runtime/tools`) rebuild the model as ONNX files from your own Quest 3's firmware. Put them in a private folder, by default `~/.local/share/frametop-research/quest3`:
+The easy way is the Frametop Installer's Quest 3 hand model page, offered with an experimental Frametop installed. You turn on Developer mode on your Quest 3 (a Meta developer account, then the Meta Horizon app: your Quest 3, Headset settings, Developer mode), plug it into the Frame with a USB-C data cable, tick that you understand Meta's terms may not allow this, and allow USB debugging on the Quest when the page asks. The page runs [extract.sh](extract.sh), which:
+
+1. lets your user's adb reach a Quest while it's plugged in, with a udev rule for Meta's USB vendor (`2833`), [usb-access.sh](usb-access.sh) `on` (sudo);
+2. runs [extract.py](extract.py) in the release's container. It waits for the Quest and says what to do (plug it in, allow USB debugging), copies two files off it with adb (the hand pose model `DPEV32MG.ptez` and the generic hand `defaultProfile.msgpack`), and stops unless both match, by sha256, the Quest 3 firmware Frametop was checked with. When the Frame came up as the USB device on the cable, `usb-access.sh host` makes it the host and it tries once more;
+3. builds the model files (below), checks them by sha256 too, splits them with convert.py, and moves them into the model folder;
+4. sets `HANDS_ENGINE=quest`, moves ft-npud to the Quest backbone if it's installed (`npu/install.sh install --quest`), restarts hand tracking and waits for ft-hands to say `Quest hand model:`.
+
+However it ends, the udev rule comes out again (`usb-access.sh off`; `uninstall.sh` takes it out too if a run was cut short), and so does everything in between: the copied firmware files, the decoders and adb's key all live in one private folder beside the model folder, deleted at the end, and adb's server, on a port of its own, is stopped. adb's key is new each time, so the Quest asks to allow USB debugging on every run. Nothing goes anywhere but the model folder.
+
+The build needs no PyTorch and no onnx package, only the release image's numpy, and takes seconds on the Frame. [umeframe.py](umeframe.py) downloads the numpy-only decoders of UmeFrame ([Minty245/UmeFrame](https://github.com/Minty245/UmeFrame), `docs/meta_runtime/tools`, MIT) at a pinned commit, each file checked by sha256. [decode.py](decode.py) runs them with a stand-in for the few torch calls their loaders make, and [msgpackmini.py](msgpackmini.py) stands in for msgpack. [build.py](build.py) then writes the same network UmeFrame's PyTorch export does, op for op, with [onnxwrite.py](onnxwrite.py): its output matched UmeFrame's to 2.6e-6 in ONNX Runtime, `hand_model.json` byte for byte, and convert.py found the same backbone in it. It's the same bytes on x86 and on the Frame, which is why extract.py can pin them. A new Quest firmware with another model stops at the first check until Frametop is checked against it.
+
+By hand, UmeFrame's own tools rebuild the model as ONNX files from your Quest 3's firmware. Put them in a private folder, by default `~/.local/share/frametop-research/quest3`:
 
 - `fwdpe_1view.onnx`, `fwdpe_2view.onnx`, `fwdpe_scale.onnx`, and their `_int8.onnx` versions;
 - `hand_model.json`, the hand skeleton.

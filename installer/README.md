@@ -49,6 +49,16 @@ bash "$(flatpak info --show-location io.github.frametop.Installer)/files/share/f
 
 The installer app itself stays installed for future reinstalls; remove it with `flatpak uninstall --delete-data io.github.frametop.Installer`. For worst-case SSH recovery without the GUI, run `curl -fsSL https://frametop.github.io/frametop/uninstall.sh | bash` (see [Uninstall](../README.md#uninstall)).
 
+## Quest 3 hand model (research)
+
+With an experimental Frametop installed whose release has `hands/quest/extract.sh`, the version screen also shows **Quest 3 hand model** (`quest_page.py`, `quest.py`). It takes Meta's hand tracking model off the user's own Quest 3, plugged into the Frame by USB with Developer mode on, for ft-hands' Quest engine:
+
+1. The page says how to turn on Developer mode and asks the user to tick that they understand: "This reads Meta's hand tracking files from my own Quest 3 for use on my own Frame. Meta's terms may not allow this."
+2. It asks for the password (a udev rule, and ft-npud if it's installed, need sudo), then runs the installed release's `hands/quest/extract.sh` in `frametop-installer.service`, as an install runs, with `state.json`'s `kind` `quest`.
+3. The progress page reads extract.sh's `quest: {json}` lines: each step, what the user has to do now (plug the Quest in, allow USB debugging on it), and why it stopped. A run that ended with the window closed is shown once when it opens again.
+
+[hands/quest/README.md](../hands/quest/README.md#the-model-files) says what extract.sh does and what it cleans up. `--dry-run` runs `host/fake-quest.sh` instead.
+
 ## Debug report
 
 The **Debug** button in the title bar opens a separate window that runs `host/debug-report.sh` and saves a scrubbed report to `~/Downloads/frametop-debug-<date>.txt` (works with or without Frametop installed).
@@ -73,8 +83,8 @@ Flatpak permissions (`installer/flatpak/build.sh`):
 
 ## Files
 
-- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
-- `host/`: Host-side scripts (`helper.py`, `askpass`, `run-install.sh`, `debug-report.sh`, `debug-features.sh`, `debug-lib.sh`, `debug-mask.py`, `fake-install.sh`); `get.sh` and `uninstall.sh` are bundled from the repo root.
+- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `quest.py`, `quest_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
+- `host/`: Host-side scripts (`helper.py`, `askpass`, `run-install.sh`, `debug-report.sh`, `debug-features.sh`, `debug-lib.sh`, `debug-mask.py`, `fake-install.sh`, `fake-quest.sh`); `get.sh` and `uninstall.sh` are bundled from the repo root.
 - `flatpak/`: Launcher, desktop file, AppStream metainfo, SVG icon, and `build.sh`.
 - `tests/`: Offline test suite (included in `just test`).
 

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Takes Meta's hand model off the user's own Quest 3 and turns on the Quest engine (research, README.md): the
+# Frametop Installer's "Quest 3 hand model" page runs it in its service, with its password helper answering sudo.
+#   hands/quest/extract.sh
+# 1. usb-access.sh on: the user's adb can reach a Quest while it's plugged in (sudo)
+# 2. extract.py, in the release's container: waits for the Quest, pulls the two files, builds and checks the model;
+#    when the Frame is the device on its USB-C port, usb-access.sh host makes it the host, and it tries once more
+# 3. HANDS_ENGINE=quest; ft-npud serves the Quest backbone if it's installed (npu/install.sh install --quest, sudo)
+# 4. restarts hand tracking and waits for ft-hands to say it loaded the model
+# usb-access.sh off takes the udev rule out at the end, however it ends. Each step prints a `quest: {json}` line
+# (extract.py's): the installer's progress page reads them.
+set -uo pipefail
+root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
+. "$root/scripts/_env.sh"
+q() { printf %q "$1"; }
+usb=$root/hands/quest/usb-access.sh
+py=/opt/frametop/venv/bin/python3
+npu_unit=/etc/systemd/system/ft-npud.service   # hands/handsnpu.py's UNIT
+check_s=${QUEST_CHECK_S:-90}
+say() { python3 -c 'import json, sys; print("quest: " + json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))), flush=True)' "$@"; }
+fail() { say error "$1"; exit "${2:-1}"; }
+as_root() { frame_sudo "/usr/bin/bash $(q "$usb") $*"; }
+
+say step access say "Letting Frametop reach the Quest 3 over USB"
+as_root on "$(id -u)" || fail "sudo didn't run usb-access.sh, so Frametop can't reach the Quest"
+trap 'as_root off >/dev/null 2>&1 || echo "warning: the udev rule $(q /etc/udev/rules.d/70-frametop-quest.rules) is still there: uninstall.sh takes it out" >&2' EXIT
+
+for try in 1 2; do
+  "$root/scripts/in-box" "$py" "$root/hands/quest/extract.py"
+  rc=$?
+  [ "$rc" = 4 ] && [ "$try" = 1 ] || break
+  say step host say "Making the Frame the USB host"
+  as_root host || fail "the Frame stayed the USB device. Plug the cable into the Quest the other way round, or try another cable"
+done
+[ "$rc" = 0 ] || exit "$rc"   # (extract.py said why)
+
+say step engine say "Turning on the Quest engine"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import ft_conf; ft_conf.set_value("HANDS_ENGINE", "quest")' \
+  "$root/conf" || fail "couldn't set HANDS_ENGINE=quest in ~/.config/frametop.conf"
+if [ -e "$npu_unit" ]; then
+  folder=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import ft_conf; print(ft_conf.read().get("HANDS_QUEST", ""))' "$root/conf")
+  "$root/npu/install.sh" install --quest ${folder:+"$folder"} ||
+    echo "warning: ft-npud still serves Frametop's landmark model: the Quest model runs on the CPU" >&2
+fi
+
+say step check say "Checking that hand tracking loads it"
+if ! systemctl --user is-active -q frametop-hands.service; then
+  echo "Hand tracking isn't running: it uses the Quest model when it starts."
+  exit 0
+fi
+since=$(date +%s)
+systemctl --user restart frametop-hands.service || fail "couldn't restart hand tracking (frametop-hands)"
+for _ in $(seq "$check_s"); do
+  log=$(journalctl --user -u frametop-hands.service --since "@$since" -o cat --no-pager 2>/dev/null)
+  if line=$(grep -m1 '^Quest hand model:' <<<"$log"); then echo "$line"; exit 0; fi
+  if line=$(grep -m1 'Quest hand model not used' <<<"$log"); then fail "${line#ft-hands: }"; fi
+  sleep 1
+done
+fail "hand tracking didn't say it loaded the Quest model within $check_s s (journalctl --user -u frametop-hands)"

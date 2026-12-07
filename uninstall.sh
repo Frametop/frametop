@@ -70,6 +70,7 @@ eyegrab_files=(/etc/systemd/system/frametop-eyegrab.service /etc/frametop/ft-eye
 # tree on the home partition, which the unit binds at /var/lib/ft-npud
 npu_unit=/etc/systemd/system/ft-npud.service
 npu_tree=/home/.steamos/offload/var/lib/ft-npud
+quest_rule=/etc/udev/rules.d/70-frametop-quest.rules   # hands/quest/usb-access.sh's; it takes it out itself, unless cut short
 bt_files=(/etc/systemd/system/steamframe-bt-fixups.service /etc/systemd/system/bluetooth.service.d/steamframe.conf
           /etc/steamframe/bt-fixups.sh /etc/atomic-update.conf.d/frametop-bluetooth.conf)
 
@@ -327,7 +328,7 @@ main() {
     hands_rate=
     hands_rate_standalone=1
   fi
-  exists "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit" "$npu_tree" && sys=1
+  exists "${eyegrab_files[@]}" "${bt_files[@]}" "$quest_rule" "$npu_unit" "$npu_tree" && sys=1
   said sudo "$([ "$sys" = 1 ] || [ -n "$camd_caps$camgrab_caps" ] || [ ${#extra_caps[@]} -gt 0 ] && echo yes || echo no)"
 
   if [ -n "$override" ] || [ -n "$native_copy" ] || [ ${#units[@]} -gt 0 ] || [ ${#entries[@]} -gt 0 ] ||
@@ -353,6 +354,7 @@ main() {
     [ ${#extra_caps[@]} -gt 0 ] && echo "  - file capabilities on ${#extra_caps[@]} older release binary(ies) (needs your password)"
     exists "${eyegrab_files[@]}" && echo "  - our eye tracker's frame grabber (a system service: needs your password)"
     exists "${bt_files[@]}" && echo "  - the Bluetooth fixes (system files: needs your password)"
+    exists "$quest_rule" && echo "  - the udev rule that let Frametop reach a Quest 3 over USB (needs your password)"
     exists "$npu_unit" "$npu_tree" && echo "  - NPU hand tracking (ft-npud, a system service: it stops now, and hand tracking goes on with the CPU; needs your password)"
     echo "What runs now keeps running until you restart the headset, so your keyboard, mouse, and"
     echo "this terminal keep working. Your settings and the code stay for now."
@@ -427,7 +429,7 @@ main() {
         [ -n "$camd" ] && [ -x "$camd" ] && setcap -r "$camd" 2>/dev/null
         [ -n "$camgrab" ] && [ -x "$camgrab" ] && setcap -r "$camgrab" 2>/dev/null
         systemctl daemon-reload
-        systemctl reset-failed ft-npud.service 2>/dev/null; true' sys "${camd_caps:+$camd}" "$npu_tree" "${camgrab_caps:+$camgrab}" "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit" "${extra_caps[@]/#/cap:}"; then
+        systemctl reset-failed ft-npud.service 2>/dev/null; true' sys "${camd_caps:+$camd}" "$npu_tree" "${camgrab_caps:+$camgrab}" "${eyegrab_files[@]}" "${bt_files[@]}" "$npu_unit" "$quest_rule" "${extra_caps[@]/#/cap:}"; then
         echo "warning: the system files weren't removed (no password?). Run this again to retry." >&2
         left=1
       fi

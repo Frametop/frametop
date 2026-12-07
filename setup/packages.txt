@@ -53,3 +53,6 @@ dev: iproute-tc
 # The model file reader's test (avatar/tests) runs under the address and undefined-behaviour
 # sanitizers: it is the one place a stranger's model is parsed
 dev: libasan libubsan
+# Quest 3 hand model (hands/quest/extract.py, research): adb takes the model's two files off the
+# user's own Quest 3 over USB (the Frametop Installer's Quest 3 hand model page)
+both: android-tools

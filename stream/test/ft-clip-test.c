@@ -1,8 +1,8 @@
 // ft-clip (stream/ft-clip.c) against a compositor of its own, in this process: a wlroots seat with
 // ext-data-control alone, as KWin 6.6 gives it, then one with wlr-data-control alone, as KWin 6.2
-// does. The same cases on each, then a seat with both, where ft-clip takes ext. Runs build/tests/ft-clip (built with
-// FT_CLIP_MAX and FT_CLIP_MAX_IMAGE 262144, above a pipe's 64 KiB) for each case while
-// dispatching the compositor's clients.
+// does. The same cases on each, then a seat with both, where ft-clip takes ext. Runs
+// build/tests/ft-clip (built with FT_CLIP_MAX and FT_CLIP_MAX_IMAGE 262144, above a pipe's 64 KiB)
+// for each case while dispatching the compositor's clients.
 //   ft-clip-test PATH-TO-FT-CLIP
 #define _GNU_SOURCE
 #define WLR_USE_UNSTABLE
@@ -207,7 +207,8 @@ static int cases(bool ext) {
     CHECK(clients() == 1, "the first child ended when its text was replaced, %d clients", clients());
     expect_get(second, sizeof second - 1, 0, "after the second set");
 
-    // Selected text is the primary selection (ext-data-control sends it too): not the clipboard.
+    // Selected text is the primary selection, not the clipboard. Only ext-data-control sends it:
+    // ft-clip binds wlr-data-control at version 1, which has no primary selection.
     struct wlr_primary_selection_source selected;
     wlr_primary_selection_source_init(&selected, &selected_impl);
     type = wl_array_add(&selected.mime_types, sizeof *type);
@@ -215,7 +216,7 @@ static int cases(bool ext) {
     wlr_seat_set_primary_selection(g_seat, &selected, wl_display_next_serial(g_display));
     pump(20);
     expect_get(second, sizeof second - 1, 0, "with text selected");
-    expect_get(second, sizeof second - 1, 0, "with text selected, again");
+    expect_get(second, sizeof second - 1, 0, "with text selected, again");  // the set's child dropped its offer
     wlr_seat_set_primary_selection(g_seat, NULL, wl_display_next_serial(g_display));
 
     CHECK(run("set", "", 0, NULL, NULL) == 1, "nothing to copy");
@@ -312,6 +313,7 @@ static int both(void) {
     CHECK(run("set", both_text, sizeof both_text - 1, NULL, NULL) == 0, "set");
     pump(50);
     expect_get(both_text, sizeof both_text - 1, 0, "after set");
+    // one device for the set's child, one for the get
     CHECK(g_ext_devices >= 2 && g_wlr_devices == 0, "ext-data-control's devices %d, wlr-data-control's %d",
           g_ext_devices, g_wlr_devices);
     wl_list_remove(&on_ext.link);

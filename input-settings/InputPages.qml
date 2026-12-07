@@ -2097,6 +2097,16 @@ Item {
                         Component.onCompleted: backend.reloadModels()
                     }
 
+                    // Frametop's models or the wearer's own Quest 3 model (HANDS_ENGINE): QuestEngine.qml.
+                    Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand tracking engine" }
+                    QuestEngine {
+                        Kirigami.FormData.label: "Engine:"
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
+                        engine: backend.questEngine
+                        frametopModel: backend.handModels.running || ""
+                        Component.onCompleted: backend.questEngine.refresh()
+                    }
+
                     // Three ways the hands work the desktop, each on its own (handsmode.METHODS).
                     Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "How hands control the desktop" }
                     Controls.Switch {

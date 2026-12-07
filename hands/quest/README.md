@@ -25,6 +25,8 @@ It checks every op of the backbone and stops with what differs when a model isn'
 
 ## Switching it on
 
+Frametop Settings' Hands page does it under Hand tracking engine ([input-settings/quest_engine.py](../../input-settings/quest_engine.py)): it lists the files still missing from the folder, picking "Meta's Quest 3 model" runs convert.py when the files are new and sets `HANDS_ENGINE=quest`, and picking "Frametop's model" sets `HANDS_ENGINE=frametop`. Moving the backbone to the NPU needs the password, so the page shows the `npu/install.sh` command for a terminal. By hand:
+
 ```
 npu/install.sh install --quest            # ft-npud serves the backbone (sudo)
 echo HANDS_ENGINE=quest >> ~/.config/frametop.conf

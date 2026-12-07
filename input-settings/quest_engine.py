@@ -1,0 +1,176 @@
+"""Frametop Settings' Hand tracking engine (QuestEngine.qml, on the Hands page): Frametop's own hand
+model, or Meta's Quest 3 hand model from the wearer's own Quest (user, 2026-12-06: "add a simple set of
+instructions on where users need to put the quest 3 model into their headset so that we can turn on the
+quest hand tracking engine for them as well as make an option for them to use it instead of v30a").
+
+Nothing of Meta's ships with Frametop (hands/quest/README.md): the wearer copies the model files into a
+private folder on the headset, ~/.local/share/frametop-research/quest3 unless HANDS_QUEST names another.
+Picking the Quest model splits them once with hands/quest/convert.py (the backbone for the NPU, the heads
+for the CPU), sets HANDS_ENGINE=quest in frametop.conf and restarts hand tracking; picking Frametop's sets
+HANDS_ENGINE=frametop. ft-hands reads both as it starts (hands/track/main.cpp).
+
+The NPU runs either Frametop's landmark model or the Quest model's backbone (npu/install.sh install
+[--quest]), which needs the password, so the page shows the command rather than running it, and says which
+one ft-npud serves: its unit names quest_serve.py when it serves the Quest backbone (npu/quest/tree.sh).
+
+Plain functions for the folder, and QuestEngine, the page's object ("backend.questEngine"), which gets
+frametop.conf, the restart and the converter from ft_input_settings' Backend, so
+input-settings/test/test_quest_engine.py runs it without a headset.
+"""
+import os
+import subprocess
+import sys
+import threading
+
+from PySide6.QtCore import Property, QObject, Signal, Slot
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "hands"))
+import handsnpu  # noqa: E402  (where ft-npud's unit is, from the host and from the container)
+
+ENGINE_KEY = "HANDS_ENGINE"
+FOLDER_KEY = "HANDS_QUEST"
+DEFAULT_FOLDER = os.path.join("~", ".local", "share", "frametop-research", "quest3")   # main.cpp's
+CONVERT = os.path.join(REPO, "hands", "quest", "convert.py")
+CONVERT_TIMEOUT = 300   # s; it takes seconds on the Frame
+# What the wearer brings (questhands.h, convert.py) and what convert.py writes from it.
+MODELS = ("1view", "2view", "scale")
+NEEDED = tuple(f"fwdpe_{m}{v}.onnx" for m in MODELS for v in ("", "_int8")) + ("hand_model.json",)
+SPLIT = ("quest_backbone.npz", "quest_backbone.id") + tuple(f"fwdpe_{m}_head.onnx" for m in MODELS)
+
+
+def folder(conf):
+    """The model folder: HANDS_QUEST, else the default, with ~ expanded."""
+    return os.path.expanduser(conf.get(FOLDER_KEY) or DEFAULT_FOLDER)
+
+
+def missing(path):
+    """The model files the wearer still has to copy into PATH, in NEEDED's order."""
+    return [name for name in NEEDED if not os.path.isfile(os.path.join(path, name))]
+
+
+def split_current(path):
+    """Whether convert.py's files are in PATH and newer than every model file they come from."""
+    try:
+        newest_source = max(os.path.getmtime(os.path.join(path, n)) for n in NEEDED if n.endswith(".onnx"))
+        return all(os.path.getmtime(os.path.join(path, n)) >= newest_source for n in SPLIT)
+    except (OSError, ValueError):
+        return False
+
+
+def npu_serves(roots=None):
+    """What ft-npud serves, from its installed unit: "quest" (the Quest backbone), "frametop" (Frametop's
+    landmark model) or "" (not installed)."""
+    for root in handsnpu.ROOTS if roots is None else roots:
+        try:
+            with open(root + handsnpu.UNIT) as f:
+                return "quest" if "quest_serve.py" in f.read() else "frametop"
+        except OSError:
+            continue
+    return ""
+
+
+def convert(path, timeout=CONVERT_TIMEOUT):
+    """Run convert.py on PATH with this Python (the release image's: numpy). None when it worked, else
+    its last line of output, for the page."""
+    try:
+        r = subprocess.run([sys.executable, "-I", CONVERT, path], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    if r.returncode == 0:
+        return None
+    lines = (r.stderr or r.stdout).strip().splitlines()
+    return lines[-1] if lines else f"convert.py stopped ({r.returncode})"
+
+
+class QuestEngine(QObject):
+    """The page's state. read_conf() reads frametop.conf, write_conf(key, value) sets one of its keys,
+    restart() restarts hand tracking if it runs (True when it does), say(text, problem) speaks in the
+    window, run_convert(path) splits the model (convert's contract), npu() says what ft-npud serves."""
+    changed = Signal()
+    _done = Signal(str, bool)   # from the worker thread: what to say, and whether it's a problem
+
+    def __init__(self, read_conf, write_conf, restart, say, run_convert=convert, npu=npu_serves,
+                 command_root=REPO, spawn=None, parent=None):
+        super().__init__(parent)
+        self._read_conf, self._write_conf, self._restart, self._say = read_conf, write_conf, restart, say
+        self._run_convert, self._npu, self._root = run_convert, npu, command_root
+        self._spawn = spawn or (lambda work: threading.Thread(target=work, daemon=True).start())
+        self._busy = ""
+        self._done.connect(self._finish)
+
+    @Property("QVariant", notify=changed)
+    def view(self):
+        """{engine: "frametop" or "quest", folder, missing: [names], ready (nothing missing), split
+        (convert.py's files current), npu ("quest", "frametop" or ""), npuCommand, frametopCommand,
+        extraPoints (HANDS_QUEST set while Frametop's engine runs), busy (what's happening, or "")}."""
+        conf = self._read_conf()
+        path = folder(conf)
+        gone = missing(path)
+        engine = "quest" if conf.get(ENGINE_KEY) == "quest" else "frametop"
+        install = os.path.join(self._root, "npu", "install.sh")
+        return {"engine": engine, "folder": path, "missing": gone, "ready": not gone,
+                "split": not gone and split_current(path), "npu": self._npu(),
+                "npuCommand": f"{install} install --quest" + ("" if path == os.path.expanduser(DEFAULT_FOLDER)
+                                                              else f" {path}"),
+                "frametopCommand": f"{install} install",
+                "extraPoints": engine == "frametop" and bool(conf.get(FOLDER_KEY)),
+                "busy": self._busy}
+
+    @Slot()
+    def refresh(self):
+        self.changed.emit()
+
+    @Slot()
+    def makeFolder(self):
+        """Make the model folder (yours alone) so there's somewhere to copy the files to."""
+        path = folder(self._read_conf())
+        try:
+            os.makedirs(path, mode=0o700, exist_ok=True)
+        except OSError as e:
+            self._say(f"Couldn't make {path}: {e.strerror}", True)
+            return
+        self._say(f"Copy the Quest 3 model files into {path}", False)
+        self.changed.emit()
+
+    @Slot(str)
+    def use(self, engine):
+        """Run hand tracking on ENGINE ("quest" or "frametop"). The Quest model's files are split first
+        when they aren't yet (off the UI thread)."""
+        if self._busy or engine not in ("quest", "frametop"):
+            return
+        conf = self._read_conf()
+        path = folder(conf)
+        if engine == "quest":
+            gone = missing(path)
+            if gone:
+                self._say(f"The Quest 3 model isn't all there yet: {', '.join(gone)} missing from {path}", True)
+                self.changed.emit()
+                return
+            if not split_current(path):
+                self._busy = "Preparing the Quest 3 model (a few seconds)…"
+                self.changed.emit()
+
+                def work():
+                    problem = self._run_convert(path)
+                    if problem:
+                        self._done.emit(f"Couldn't prepare the Quest 3 model: {problem}", True)
+                    else:
+                        self._done.emit(self._switch("quest"), False)
+                self._spawn(work)
+                return
+        self._say(self._switch(engine), False)
+        self.changed.emit()
+
+    def _switch(self, engine):
+        """Write the engine and restart hand tracking; what to say."""
+        self._write_conf(ENGINE_KEY, engine)
+        name = "Meta's Quest 3 model" if engine == "quest" else "Frametop's model"
+        return f"Hand tracking engine: {name}" + (", hand tracking restarted" if self._restart()
+                                                  else " (used when hand tracking starts)")
+
+    def _finish(self, text, problem):
+        self._busy = ""
+        self._say(text, problem)
+        self.changed.emit()

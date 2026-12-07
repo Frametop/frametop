@@ -864,10 +864,11 @@ class GamePause:
         tracking for games instead of stopping it. always (HANDS_MODE=always): neither.
         with_desktop (HANDS_MODE=frametop): a resume starts hand tracking only with the desktop.
         controllers (HANDS_CONTROLLERS, on by default): the hands are SteamVR's controllers
-        whenever hand tracking runs; in a game too only as HANDS_MODE has it run there."""
+        whenever hand tracking runs, and it runs through games as with always: a game's play
+        space setup comes after the game starts, and the hands are its controllers there."""
         self.hands, self.hands_always, self.hand_controllers = on, always, controllers
         kept = self.worker.keep
-        self.worker.keep = HAND_UNITS if on or always else ()
+        self.worker.keep = HAND_UNITS if on or always or controllers else ()
         self.worker.hands_with_desktop = with_desktop
         self.watch.set_touch_feed(on)
         self.update_park()
@@ -884,11 +885,11 @@ class GamePause:
 
     def update_park(self):
         """Hand tracking is parked while Frametop is paused, unless the dashboard is open (hands
-        work there during a game) or HANDS_MODE=always. With hand interaction that's what keeps
+        work there during a game), HANDS_MODE=always or hand controllers are on. With hand interaction that's what keeps
         the hand units from the game; without it the pause stops them, and the park holds
         ft-cutouts' tracker, which the pause doesn't stop and whose cutouts show through the
         screens a pause hides."""
-        want = self.paused and not self.hands_always and not self.dashboard
+        want = self.paused and not self.hands_always and not self.hand_controllers and not self.dashboard
         if want == self.parked:
             return
         try:

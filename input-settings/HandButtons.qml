@@ -29,8 +29,8 @@ ColumnLayout {
             text: "While hand tracking runs, each tracked hand is a controller to SteamVR, with its fingers: "
                 + "touching fingers to your thumb presses buttons, and its laser works SteamVR's menus and room "
                 + "setup (pinch index to thumb). Frametop's own hand ray keeps Frametop's windows. Picking up a "
-                + "real controller takes that hand back. In VR games they work when Hand tracking above is set to "
-                + "\"Always in SteamVR\"."
+                + "real controller takes that hand back. With this on, hand tracking keeps running in VR games, "
+                + "so the hands work there and in a game's play space setup."
         }
         Repeater {
             objectName: "handButtonsRows"

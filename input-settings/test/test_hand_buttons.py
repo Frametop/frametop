@@ -95,10 +95,10 @@ class Object(unittest.TestCase):
         QGuiApplication.instance() or QGuiApplication([])   # (the guide's timer needs one)
         self.assertEqual([p["value"] for p in self.v.pose], [0, 0, 0])
         self.v.setPose("HANDS_GAME_TILT", 25)
-        self.v.setPose("HANDS_GAME_ROLL", -200)   # held to the range
+        self.v.setPose("HANDS_GAME_ROLL", -400)   # held to the range
         self.v.setPose("HOME", 3)                 # not one of the page's
-        self.assertEqual(self.conf, {"HANDS_GAME_TILT": "25", "HANDS_GAME_ROLL": "-60"})
-        self.assertEqual([p["value"] for p in self.v.pose], [25, 0, -60])
+        self.assertEqual(self.conf, {"HANDS_GAME_TILT": "25", "HANDS_GAME_ROLL": "-180"})
+        self.assertEqual([p["value"] for p in self.v.pose], [25, 0, -180])
         self.v.resetPose()
         self.assertEqual([p["value"] for p in self.v.pose], [0, 0, 0])
         self.assertFalse(self.v.guide)

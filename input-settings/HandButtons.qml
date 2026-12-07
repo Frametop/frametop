@@ -89,30 +89,58 @@ ColumnLayout {
         Repeater {
             objectName: "handPoseRows"
             model: box.view.pose
+            // A slider for big turns, a number box for exact ones: either takes the arrow keys once
+            // clicked (a degree a press, Page Up and Down ten), and the box takes typed degrees.
             delegate: RowLayout {
                 id: row
                 required property var modelData
+                property int v: modelData.value
                 Kirigami.FormData.label: modelData.label + ":"
                 enabled: box.view.on
+                function put(x) {
+                    x = Math.max(-box.view.poseRange, Math.min(box.view.poseRange, Math.round(x)))
+                    if (x === v) return
+                    v = x
+                    send.restart()
+                }
+                onVChanged: {
+                    if (slider.value !== v) slider.value = v
+                    if (spin.value !== v) spin.value = v
+                }
                 Controls.Slider {
                     id: slider
                     objectName: "handPose_" + row.modelData.key
                     from: -box.view.poseRange
                     to: box.view.poseRange
                     stepSize: 1
-                    value: row.modelData.value
+                    value: row.v
+                    focusPolicy: Qt.StrongFocus
                     Layout.preferredWidth: Kirigami.Units.gridUnit * 12
-                    onMoved: send.restart()
-                    onPressedChanged: if (!pressed) send.restart()
+                    onMoved: row.put(value)
+                    Keys.onPressed: event => {
+                        if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+                            row.put(row.v + (event.key === Qt.Key_PageUp ? 10 : -10))
+                            event.accepted = true
+                        }
+                    }
+                }
+                Controls.SpinBox {
+                    id: spin
+                    objectName: "handPoseBox_" + row.modelData.key
+                    from: -box.view.poseRange
+                    to: box.view.poseRange
+                    value: row.v
+                    editable: true
+                    onValueModified: row.put(value)
                 }
                 Timer {
                     id: send
                     interval: 150
-                    onTriggered: box.view.setPose(row.modelData.key, Math.round(slider.value))
+                    onTriggered: box.view.setPose(row.modelData.key, row.v)
                 }
                 Controls.Label {
-                    text: Math.round(slider.value) + "° " + (slider.value < 0 ? "(" + row.modelData.plus + " −)" : "(+ " + row.modelData.plus + ")")
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 7
+                    text: "° (+ " + row.modelData.plus + ")"
+                    opacity: 0.7
                 }
             }
         }

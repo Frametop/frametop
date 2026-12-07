@@ -34,7 +34,7 @@ POSE = (
     ("HANDS_GAME_TURN", "Turn", "inward"),
     ("HANDS_GAME_ROLL", "Roll", "top outward"),
 )
-POSE_RANGE = 60
+POSE_RANGE = 180
 FINGERS = ("index", "middle", "ring", "little")
 FIST = "fist"
 STICK = "stick"
@@ -249,8 +249,9 @@ class HandButtons(QObject):
     def setPose(self, key, value):
         if key not in {k for k, _, _ in POSE}:
             return
+        # (no changed: the page already shows it, and a new pose list would rebuild its rows mid-drag,
+        # taking the keyboard focus from the slider)
         self._write_conf(key, str(max(-POSE_RANGE, min(POSE_RANGE, int(value)))))
-        self.changed.emit()
 
     @Slot()
     def resetPose(self):

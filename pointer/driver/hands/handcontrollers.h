@@ -40,6 +40,7 @@ private:
         Side(bool right) : device(right) {}
         HandDevice device;
         ChordTracker chords;
+        Lowered lowered;   // outside a VR game a lowered hand's chords are quiet (chords.h)
         StickTracker stick;
         HandState state;
         HandController ctl;

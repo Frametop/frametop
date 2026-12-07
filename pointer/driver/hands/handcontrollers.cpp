@@ -237,7 +237,16 @@ void HandControllers::ReadHands(double now) {
         std::memcpy(s.state.bones, s.ctl.bones, sizeof s.state.bones);
         s.palmUp = PalmUp(h, s.palmUp);
         s.chords.SetGunGrip(gameAim_);
+        // a hand resting low starts no chord, but in a game (a holster at the hip): chords.h, "Quiet"
+        const double below = head.p.y - knuckles.y;
+        s.chords.SetQuiet(s.lowered.Update(below) && !gameAim_);
         const int held = s.chords.Update(SampleOf(h.joint, capture));
+        if (s.chords.HeldBack() && gate_) {
+            char line[120];
+            std::snprintf(line, sizeof line, "ft_pointer: %s hand: lowered (%.2f m below the eyes): no chord", h.right ? "right" : "left",
+                          below);
+            VRDriverLog()->Log(line);
+        }
         Press(s, held, s.chords.Tapped(), head, capture);
     }
 }

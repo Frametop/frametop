@@ -21,6 +21,14 @@
 // adds the index chord (the trigger) to it: Held() is kFist | kIndex then. The index counts only
 // straightened (its curl past fist_begin: in a full fist it's curled and the thumb lies on it), and
 // only once it has been off the thumb since the fist closed.
+//
+// Quiet (SetQuiet, a hand lowered outside a VR game: Lowered below): no chord starts. A hand hanging
+// relaxed at the waist curls its thumb onto its index and closes toward a fist, and each was a
+// trigger or grip press: SteamVR moves its laser to the controller that pulls a trigger, so the
+// resting hand took the laser from the pointing one (user, 2026-12-07: "when I have my hands relaxed
+// down at my waist, one of them will take the laser pointer from the other"). A chord held already
+// goes on until it lets go, and a contact or fist that began while quiet must open before it counts,
+// so raising a curled hand presses nothing.
 #pragma once
 
 #include "pose.h"
@@ -66,6 +74,7 @@ public:
     // The chords that are mapped (masks): a contact waits only while it could grow into one.
     void SetMapped(std::vector<int> mapped) { mapped_ = std::move(mapped); }
     void SetGunGrip(bool on) { gun_ = on; }
+    void SetQuiet(bool on) { quiet_ = on; }
 
     // Feed a frame; returns the chord held now (0 for none).
     int Update(const HandSample &s) {
@@ -75,6 +84,7 @@ public:
         }
         lastSeen_ = s.t;
         if (state_ == kTap) state_ = kIdle;   // the tap's one update is over
+        heldBack_ = false;
 
         // Contacts and the fist, each with its gap so they don't flicker.
         int touching = 0;
@@ -97,6 +107,12 @@ public:
 
         switch (state_) {
         case kIdle:
+            if (quiet_ || waitOpen_) {   // quiet, or what touched while quiet hasn't opened yet
+                heldBack_ = now && !waitOpen_ && quiet_;
+                waitOpen_ = now != 0;
+                if (!now) armed_ = true;
+                break;
+            }
             if (now == kFist) Hold(kFist);
             else if (now && !armed_) break;   // still touching from before a fist: wait for it to open
             else if (now) Start(now, s.t);
@@ -130,7 +146,12 @@ public:
         return held == kFist && trigger_ ? held | kIndex : held;
     }
     bool Tapped() const { return state_ == kTap; }   // the chord held now is a tap's one update
-    void Reset() { state_ = kIdle, mask_ = 0, contacts_ = 0, fist_ = false, armed_ = true, trigger_ = triggerArmed_ = false; }
+    // This update a contact or a fist began that quiet held back (for the log).
+    bool HeldBack() const { return heldBack_; }
+    void Reset() {
+        state_ = kIdle, mask_ = 0, contacts_ = 0, fist_ = false, armed_ = true, trigger_ = triggerArmed_ = false;
+        waitOpen_ = heldBack_ = false;
+    }
 
 private:
     enum State { kIdle, kSettling, kHeld, kTap };
@@ -151,7 +172,30 @@ private:
     int mask_ = 0, contacts_ = 0;
     bool fist_ = false, armed_ = true;
     bool gun_ = false, trigger_ = false, triggerArmed_ = false;
+    bool quiet_ = false, waitOpen_ = false, heldBack_ = false;
     double since_ = 0, lastSeen_ = -1e9;
+};
+
+// A hand lowered: its knuckles more than begin_m below the eyes (along the room's up), until they
+// come back within end_m. Deliberate taps sat 0.15-0.30 m below the eyes and the resting hand's
+// 0.55-0.75 (ft-hands' pinch log, 2026-12-07).
+struct LowParams {
+    double begin_m = 0.50, end_m = 0.45;
+};
+
+class Lowered {
+public:
+    explicit Lowered(const LowParams &p = {}) : p_(p) {}
+    // below: how far the knuckles are under the eyes, m. True while lowered.
+    bool Update(double below) {
+        low_ = low_ ? below > p_.end_m : below > p_.begin_m;
+        return low_;
+    }
+    bool Low() const { return low_; }
+
+private:
+    LowParams p_;
+    bool low_ = false;
 };
 
 // The pinch-and-drag thumbstick: while its chord is held, the hand's offset from where the chord

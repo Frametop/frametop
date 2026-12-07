@@ -142,6 +142,52 @@ void StickDragsAndTaps() {
     CHECK(!s.Click(), "for one update");
 }
 
+
+void QuietStartsNothing() {
+    Run r(kMapped);
+    r.Step(0);
+    r.c.SetQuiet(true);
+    CHECK(r.Step(kIndex) == 0, "lowered: the thumb on the index presses nothing");
+    CHECK(r.c.HeldBack(), "and says it held one back");
+    CHECK(r.Step(kIndex) == 0 && !r.c.HeldBack(), "said once");
+    CHECK(r.Step(kFist) == 0, "nor a fist");
+    r.Step(0);
+    CHECK(r.Step(kMiddle) == 0, "nor another finger");
+}
+
+void RaisedStillTouchingWaitsToOpen() {
+    Run r(kMapped);
+    r.Step(0);
+    r.c.SetQuiet(true);
+    r.Step(kFist);
+    r.c.SetQuiet(false);
+    CHECK(r.Step(kFist) == 0, "a curled hand raised presses nothing");
+    CHECK(r.Step(kIndex) == 0, "nor its thumb still on the index");
+    r.Step(0);
+    CHECK(r.Step(kLittle) == kLittle, "opened, then a tap presses");
+    r.Step(0);
+    CHECK(r.Step(kFist) == kFist, "and a fist grips");
+}
+
+void QuietKeepsAHeldChord() {
+    Run r(kMapped);
+    r.Step(0);
+    CHECK(r.Step(kLittle) == kLittle, "pressed while up");
+    r.c.SetQuiet(true);
+    CHECK(r.Step(kLittle) == kLittle, "lowered while held: still held");
+    CHECK(r.Step(0) == 0, "released");
+    CHECK(r.Step(kLittle) == 0, "lowered: a new one doesn't start");
+}
+
+void LoweredHasAMargin() {
+    Lowered l;
+    CHECK(!l.Update(0.20), "a hand at the chest");
+    CHECK(!l.Update(0.48), "under begin_m: not yet");
+    CHECK(l.Update(0.65), "at the waist: lowered");
+    CHECK(l.Update(0.47), "within the margin: still lowered");
+    CHECK(!l.Update(0.40), "back up past end_m");
+}
+
 }  // namespace
 
 int main() {
@@ -153,6 +199,10 @@ int main() {
     HysteresisKeepsAHeldContact();
     LostHandLetsGo();
     StickDragsAndTaps();
+    QuietStartsNothing();
+    RaisedStillTouchingWaitsToOpen();
+    QuietKeepsAHeldChord();
+    LoweredHasAMargin();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

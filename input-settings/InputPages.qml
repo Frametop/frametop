@@ -1619,10 +1619,10 @@ Item {
                     Layout.maximumWidth: Kirigami.Units.gridUnit * 30
                     visible: true
                     type: Kirigami.MessageType.Warning
-                    // (gaze/tripletap.py: the gaze service closes its panel on three quick presses)
+                    // (gaze/tripletap.py: on the gaze service's panel one press clicks, three quick presses close it)
                     text: "Eye tracking and its calibration use hand tracking or a keyboard and mouse. If you only have "
-                          + "controllers, you may get stuck on the calibration screen: to close it, triple-tap the aux "
-                          + "button on the right side of the headset."
+                          + "controllers, press the aux button on the right side of the headset once to click. If you "
+                          + "get stuck on the calibration screen, triple-tap the aux button to close it."
                 }
                 Controls.Switch {
                     Kirigami.FormData.label: "Eye-tracking pointer:"

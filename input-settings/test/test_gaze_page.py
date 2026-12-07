@@ -45,7 +45,8 @@ class Page(unittest.TestCase):
         texts = [n.property("text") for n in notes]
         self.assertTrue(texts)
         for text in texts:
-            self.assertIn("triple-tap the aux button on the right side of the headset", text)
+            self.assertIn("press the aux button on the right side of the headset once to click", text)
+            self.assertIn("triple-tap the aux button to close it", text)
 
 
 if __name__ == "__main__":

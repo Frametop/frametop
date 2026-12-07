@@ -354,6 +354,10 @@ workspace.windowList().forEach(w => {
     watch(w);
     settle(w);
 });
+if (workspace.activeWindow) {   // (ft-floatd just started: which window is active, before any is activated again)
+    activeAt[String(workspace.activeWindow.internalId)] = Date.now();
+    report("activated", workspace.activeWindow);
+}
 
 // Keep-below means "floating" in the Frametop desktop. The title bar's float button (Frametop's
 // window decoration, decoration/) is the Keep Below button, so setting the flag on a window on

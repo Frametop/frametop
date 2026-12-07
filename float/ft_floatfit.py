@@ -38,13 +38,17 @@ def may_restore(times, now):
     return sum(1 for t in times if now - t < RESTORE_SECONDS) < MAX_RESTORES
 
 
-def resized_early(placed, got, until, now, slack):
-    """Whether a window just put on its spare isn't at the size it was put at (placed, pixels) but at
-    another (got): KWin fits a window to its output, and a spare not yet at its size made Konsole
-    720x480 (2026-12-07). Only until `until`: after that a size is the user's or the app's. slack: a
+def size_off(placed, got, slack):
+    """Whether a window isn't at the size it was put at (placed, pixels) but at another (got). slack: a
     size asked in pixels comes out rounded to whole logical pixels."""
-    return bool(placed and got and now < until and
-                (abs(placed[0] - got[0]) > slack or abs(placed[1] - got[1]) > slack))
+    return bool(placed and got and (abs(placed[0] - got[0]) > slack or abs(placed[1] - got[1]) > slack))
+
+
+def resized_early(placed, got, until, now, slack):
+    """Whether a window just put on its spare isn't at the size it was put at (size_off): KWin fits a
+    window to its output, and a spare not yet at its size made Konsole 720x480 (2026-12-07). Only until
+    `until`: after that a size is the user's or the app's."""
+    return now < until and size_off(placed, got, slack)
 
 
 class Fitter:
@@ -72,9 +76,10 @@ class Fitter:
     def early(self, f, got=None):
         """Whether KWin fitted the window to its spare before the spare had its size (resized_early). got: its
         size in pixels, else its frame's."""
-        if got is None and f.frame:
-            got = (round(f.frame["w"] * f.scale), round(f.frame["h"] * f.scale))
-        return resized_early(f.placed, got, f.placed_until, time.monotonic(), math.ceil(f.scale))
+        return resized_early(f.placed, got or self.frame_size(f), f.placed_until, time.monotonic(), math.ceil(f.scale))
+
+    def frame_size(self, f):
+        return (round(f.frame["w"] * f.scale), round(f.frame["h"] * f.scale)) if f.frame else None
 
     def toplevel_size(self, slot):
         """The spare's size in pixels as ft-screens has it from KWin, or None."""
@@ -92,8 +97,11 @@ class Fitter:
         d, slot = self.d, f.slot
         if f.full or f.resizing or slot.window is not f:
             return
-        if f.placed and time.monotonic() >= f.placed_until:
-            self.accept(f)   # (following it checks it again)
+        if (f.placed and time.monotonic() >= f.placed_until
+                and size_off(f.placed, self.frame_size(f), math.ceil(f.scale))):
+            # (still at it: placed stays, for restore. KWin shrinks a window as it turns its spare off)
+            self.accept(f)
+            self.soon(f)
             return
         off = misfit(slot.size, self.toplevel_size(slot), f.scale, f.kwin_scale)
         if self.early(f):
@@ -132,9 +140,11 @@ class Fitter:
 
     def accept(self, f):
         """The size it came out at is the app's from now on (PLACED_SECONDS passed, or it wouldn't fit): no
-        longer put back at the size it was put on at, and its spare follows it."""
+        longer put back at the size it was put on at, and its spare follows it. Its last report may be KWin's
+        early fit filling the spare: that isn't going full screen."""
         f.placed = None
         if f.last:
+            f.unfull_until = time.monotonic() + 1.0
             self.d.follow(f, f.last)
 
     def put_on(self, f, pixels):

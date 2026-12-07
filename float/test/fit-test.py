@@ -85,7 +85,7 @@ d.command = lambda **cmd: commands.append(cmd)
 floatd.kscreen = lambda *a: kscreens.append(a) or ""
 floatd.output_scales = lambda: {"WL-0": 1.0}
 floatd.save_places = lambda places: None
-d.slots = [floatd.Slot(k, 1) for k in range(5)]
+d.slots = [floatd.Slot(k, 1) for k in range(8)]
 d.floats = {}
 
 
@@ -230,5 +230,46 @@ f7.last = window("k7", slot7.output, slot7.pos[0] + 300 / 1.55, slot7.pos[1] + 3
 d.fit.check(f7)
 check("placed long ago: its size is the app's", f7.placed, None)
 check("...and the spare follows it", slot7.want, (1116 + 600, 744 + 600))
+
+# Its last report KWin's early fit filling the spare, PLACED_SECONDS passed: the app's size, not full screen (Neon, pass 3).
+toplevel.clear()
+slot8 = d.free_slot()
+d.float_window(window("k8", "WL-0", 100, 100, 1099, 625, ev="float-request", scale=1.55), scale=1.55,
+               place=([0, 1, -2], [1, 0, 0], [0, 1, 0], [0, 0, 1]))
+f8 = d.floats["k8"]
+ev8 = window("k8", slot8.output, slot8.pos[0], slot8.pos[1], 720, 480, scale=1.55)
+ev8["outputRect"] = dict(ev8["frame"])
+d.follow(f8, ev8)
+f8.placed_until = 0
+d.fit.check(f8)
+check("a stale early fill, accepted: not full screen", (f8.placed, f8.full), (None, False))
+
+# At the size it was put at, PLACED_SECONDS passed: that size stays the one to restore (Fable, pass 3).
+toplevel.clear()
+slot9 = d.free_slot()
+d.float_window(window("k9", "WL-0", 100, 100, 1099, 625, ev="float-request", scale=1.55), scale=1.55,
+               place=([0, 1, -2], [1, 0, 0], [0, 1, 0], [0, 0, 1]))
+f9 = d.floats["k9"]
+toplevel[slot9.index] = slot9.size
+x9, y9 = slot9.pos[0] + 300 / 1.55, slot9.pos[1] + 300 / 1.55
+d.follow(f9, window("k9", slot9.output, x9, y9, 1099, 625, scale=1.55))
+f9.placed_until = 0
+d.fit.check(f9)
+check("as put, long ago: still the size to restore", f9.placed, (1703, 969))
+d.follow(f9, window("k9", slot9.output, x9, y9, 720, 480, scale=1.55))
+d.seen(window("k9", "WL-0", 100, 100, 720, 480, ev="output", scale=1.0))
+check("...KWin shrinks it and moves it off: back at that size", (round(commands[-1]["w"] * 1.55), round(commands[-1]["h"] * 1.55)), (1703, 969))
+
+# PLACED_SECONDS passed with no report from it yet: its spare is still checked (Neon, pass 3).
+toplevel.clear()
+slot10 = d.free_slot()
+d.float_window(window("k10", "WL-0", 100, 100, 1099, 625, ev="float-request", scale=1.55), scale=1.55,
+               place=([0, 1, -2], [1, 0, 0], [0, 1, 0], [0, 0, 1]))
+f10 = d.floats["k10"]
+toplevel[slot10.index] = (100, 100)
+f10.placed_until, f10.fixes = 0, 0
+asks.clear()
+d.fit.check(f10)
+check("no report yet: the spare's size asked again", any(a.startswith(f"size {slot10.index} ") for a in asks), True)
 
 sys.exit(1 if failed else 0)

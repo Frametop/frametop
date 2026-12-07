@@ -101,7 +101,7 @@ POLL_SECONDS = 20        # NextCommand answers empty after this (KWin's D-Bus ti
 SPARE_Y, SPARE_CELL = 4000, 4000
 PULL_OUT = 0.3           # a floated window starts this far in front of its screen (metres), clear of it
 DEFAULT_MPP = 1.6 / 1920  # metres per pixel when ft-screens can't say (no SteamVR)
-NEW_APP_SCALE = 1.5      # a new app's scale (KWin's output scale) until it has one of its own: readable in the headset
+NEW_APP_SCALE = 1.5      # a new app's least scale (KWin's output scale) until it has one of its own: readable in the headset
 PLACES_PATH = os.path.expanduser("~/.config/frametop-float.json")  # each app's last floating place
 KEEP_MS = 1000              # a changed size is kept once it stood this long (keep_soon)
 LAUNCH_SECONDS = 30      # a launched app's window must show up within this
@@ -1198,15 +1198,16 @@ class Daemon:
     def float_launched(self, ev, launch):
         """Float a launched app's window (or one that opened on a hidden screen) where that app
         last floated (its size and scale too), or in front of you, at the primary screen's density
-        and NEW_APP_SCALE."""
+        NEW_APP_SCALE (or its screen's own scale when that is larger)."""
         app = (launch.app if launch and launch.app else "") or desktop_name(ev.get("app", ""), ev.get("cls", "")) or ev.get("app", "")
         known = self.places.get(app) if app else None
         ref = self.reference()
         place = to_world(ref, known["rel"]) if known and ref and len(known.get("rel", [])) == 12 else self.in_front()
         mpp = (known or {}).get("mpp") or self.screen_mpp(f"WL-{self.primary()}")
-        scale = NEW_APP_SCALE
+        # Never smaller than its screen: a user who set the screens to 200% to read them gets 200%.
+        scale = max(NEW_APP_SCALE, output_scales().get(ev["output"], 1.0))
         if known and known.get("pixels"):
-            scale = known.get("scale") or output_scales().get(ev["output"], 1.0)
+            scale = known.get("scale") or scale
             ev = dict(ev, frame=dict(ev["frame"], w=known["pixels"][0] / scale, h=known["pixels"][1] / scale))
         return self.float_window(dict(ev, app=app), place=place, mpp=mpp, scale=scale)
 

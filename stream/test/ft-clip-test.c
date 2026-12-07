@@ -1,6 +1,6 @@
 // ft-clip (stream/ft-clip.c) against a compositor of its own, in this process: a wlroots seat with
 // ext-data-control alone, as KWin 6.6 gives it, then one with wlr-data-control alone, as KWin 6.2
-// does. The same cases on each. Runs build/tests/ft-clip (built with
+// does. The same cases on each, then a seat with both, where ft-clip takes ext. Runs build/tests/ft-clip (built with
 // FT_CLIP_MAX and FT_CLIP_MAX_IMAGE 262144, above a pipe's 64 KiB) for each case while
 // dispatching the compositor's clients.
 //   ft-clip-test PATH-TO-FT-CLIP
@@ -20,6 +20,7 @@
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
+#include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_seat.h>
 
 static struct wl_display *g_display;
@@ -149,25 +150,47 @@ static void secret_send(struct wlr_data_source *s, const char *type, int32_t fd)
     close(fd);
 }
 static const struct wlr_data_source_impl secret_impl = {.send = secret_send, .destroy = image_destroy};
+// Text someone selected (the primary selection), which ft-clip leaves alone.
+static void selected_send(struct wlr_primary_selection_source *s, const char *type, int fd) {
+    (void)s, (void)type;
+    if (write(fd, "selected", 8) != 8) perror("selected_send");
+    close(fd);
+}
+static void selected_destroy(struct wlr_primary_selection_source *s) { (void)s; }  // on the stack, not freed
+static const struct wlr_primary_selection_source_impl selected_impl = {.send = selected_send, .destroy = selected_destroy};
 
-// Every case, on a seat whose data control is ext-data-control (ext) or wlr-data-control. 2 when it
-// can't start a compositor.
-static int cases(bool ext) {
-    g_kind = ext ? "ext-data-control" : "wlr-data-control";
-    char dir[] = "/tmp/ft-clip-test-XXXXXX";
-    if (!mkdtemp(dir)) return perror("mkdtemp"), 2;
-    setenv("XDG_RUNTIME_DIR", dir, 1);
+// A compositor with a seat, on a socket in a directory of its own; 2 when it can't start one.
+static char g_dir[32];
+static int open_display(const char *kind) {
+    g_kind = kind;
+    snprintf(g_dir, sizeof g_dir, "/tmp/ft-clip-test-XXXXXX");
+    if (!mkdtemp(g_dir)) return perror("mkdtemp"), 2;
+    setenv("XDG_RUNTIME_DIR", g_dir, 1);
     g_display = wl_display_create();
     g_loop = wl_display_get_event_loop(g_display);
     const char *socket = wl_display_add_socket_auto(g_display);
     if (!socket) return fprintf(stderr, "no socket\n"), 2;
     setenv("WAYLAND_DISPLAY", socket, 1);
     g_seat = wlr_seat_create(g_display, "seat0");
+    wl_signal_add(&g_seat->events.request_set_selection, &g_set_selection);
+    return 0;
+}
+static void close_display(void) {
+    wl_display_destroy_clients(g_display);
+    wl_list_remove(&g_set_selection.link);
+    wl_display_destroy(g_display);  // removes the socket and its lock
+    rmdir(g_dir);
+}
+
+// Every case, on a seat whose data control is ext-data-control (ext) or wlr-data-control. 2 when it
+// can't start a compositor.
+static int cases(bool ext) {
+    if (open_display(ext ? "ext-data-control" : "wlr-data-control")) return 2;
+    char **type;
     if (ext)
         wlr_ext_data_control_manager_v1_create(g_display, 1);
     else
         wlr_data_control_manager_v1_create(g_display);
-    wl_signal_add(&g_seat->events.request_set_selection, &g_set_selection);
 
     expect_get(NULL, 0, 1, "nothing copied yet");
 
@@ -183,6 +206,17 @@ static int cases(bool ext) {
     for (int i = 0; i < 100 && clients() > 1; ++i) pump(20);
     CHECK(clients() == 1, "the first child ended when its text was replaced, %d clients", clients());
     expect_get(second, sizeof second - 1, 0, "after the second set");
+
+    // Selected text is the primary selection (ext-data-control sends it too): not the clipboard.
+    struct wlr_primary_selection_source selected;
+    wlr_primary_selection_source_init(&selected, &selected_impl);
+    type = wl_array_add(&selected.mime_types, sizeof *type);
+    *type = strdup("text/plain;charset=utf-8");
+    wlr_seat_set_primary_selection(g_seat, &selected, wl_display_next_serial(g_display));
+    pump(20);
+    expect_get(second, sizeof second - 1, 0, "with text selected");
+    expect_get(second, sizeof second - 1, 0, "with text selected, again");
+    wlr_seat_set_primary_selection(g_seat, NULL, wl_display_next_serial(g_display));
 
     CHECK(run("set", "", 0, NULL, NULL) == 1, "nothing to copy");
     expect_get(second, sizeof second - 1, 0, "an empty set changes nothing");
@@ -208,7 +242,7 @@ static int cases(bool ext) {
 
     struct wlr_data_source image;
     wlr_data_source_init(&image, &image_impl);
-    char **type = wl_array_add(&image.mime_types, sizeof *type);
+    type = wl_array_add(&image.mime_types, sizeof *type);
     *type = strdup("image/png");
     wlr_seat_set_selection(g_seat, &image, wl_display_next_serial(g_display));
     for (int i = 0; i < 100 && clients() > 0; ++i) pump(20);
@@ -260,13 +294,29 @@ static int cases(bool ext) {
     expect_get(NULL, 0, 2, "no desktop");
 
     free(text);
-    wl_display_destroy_clients(g_display);
-    wl_list_remove(&g_set_selection.link);
-    wl_display_destroy(g_display);
-    char path[256];
-    snprintf(path, sizeof path, "%s/%s.lock", dir, socket);
-    unlink(path);
-    rmdir(dir);
+    close_display();
+    return 0;
+}
+
+// A seat with both, as a KWin that kept wlr-data-control next to ext would have: ft-clip uses
+// ext, and every device it makes is ext's.
+static int g_ext_devices, g_wlr_devices;
+static void ext_device(struct wl_listener *l, void *data) { (void)l, (void)data, ++g_ext_devices; }
+static void wlr_device(struct wl_listener *l, void *data) { (void)l, (void)data, ++g_wlr_devices; }
+static int both(void) {
+    if (open_display("both")) return 2;
+    struct wl_listener on_ext = {.notify = ext_device}, on_wlr = {.notify = wlr_device};
+    wl_signal_add(&wlr_ext_data_control_manager_v1_create(g_display, 1)->events.new_device, &on_ext);
+    wl_signal_add(&wlr_data_control_manager_v1_create(g_display)->events.new_device, &on_wlr);
+    const char both_text[] = "both";
+    CHECK(run("set", both_text, sizeof both_text - 1, NULL, NULL) == 0, "set");
+    pump(50);
+    expect_get(both_text, sizeof both_text - 1, 0, "after set");
+    CHECK(g_ext_devices >= 2 && g_wlr_devices == 0, "ext-data-control's devices %d, wlr-data-control's %d",
+          g_ext_devices, g_wlr_devices);
+    wl_list_remove(&on_ext.link);
+    wl_list_remove(&on_wlr.link);
+    close_display();
     return 0;
 }
 
@@ -278,7 +328,9 @@ int main(int argc, char **argv) {
         const int r = cases(ext);
         if (r) return r;
     }
+    const int r = both();
+    if (r) return r;
     if (g_failed) return fprintf(stderr, "%d failed\n", g_failed), 1;
-    printf("ft-clip: all cases passed, with ext-data-control and with wlr-data-control\n");
+    printf("ft-clip: all cases passed, with ext-data-control, with wlr-data-control, and with both\n");
     return 0;
 }

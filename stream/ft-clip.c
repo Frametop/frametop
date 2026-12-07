@@ -157,7 +157,7 @@ static void wlr_device_selection(void *data, struct zwlr_data_control_device_v1 
 static void wlr_device_finished(void *data, struct zwlr_data_control_device_v1 *d) { (void)data, (void)d; }
 static void wlr_device_primary(void *data, struct zwlr_data_control_device_v1 *d, struct zwlr_data_control_offer_v1 *o) {
     (void)data, (void)d;
-    if (o) forget(zwlr_data_control_offer_v1_get_user_data(o));
+    if (o) forget(zwlr_data_control_offer_v1_get_user_data(o));  // the primary selection isn't ours to share
 }
 static const struct zwlr_data_control_device_v1_listener wlr_device_listener = {wlr_device_offer, wlr_device_selection,
                                                                                 wlr_device_finished, wlr_device_primary};
@@ -258,7 +258,7 @@ static void wlr_source_send(void *data, struct zwlr_data_control_source_v1 *s, c
 }
 static void wlr_source_cancelled(void *data, struct zwlr_data_control_source_v1 *s) {
     (void)data, (void)s;
-    g_cancelled = true;
+    g_cancelled = true;  // something else was copied
 }
 static const struct zwlr_data_control_source_v1_listener wlr_source_listener = {wlr_source_send, wlr_source_cancelled};
 

@@ -95,6 +95,7 @@
 #include "park.h"
 #include "pidfile.h"
 #include "pinch.h"
+#include "pubgate.h"
 #include "questfeatures.h"
 #include "questhands.h"
 #include "record.h"
@@ -707,6 +708,7 @@ int main(int argc, char **argv) {
     }
     // after the NPU backends and the Quest model it points at, so it goes first on the way out
     Tracker tracker(used, nets, pool);
+    PubGate gate;   // hands it can't place with confidence go no further (track/pubgate.h)
     tracker.set_quest(quest.get(), quest_engine);
     if (quest_engine) std::printf("engine: quest%s\n", quest ? " (Meta's model leads the hands it holds)" : " (no model: frametop's)");
     if (!npu_dir.empty()) {
@@ -1390,7 +1392,9 @@ int main(int argc, char **argv) {
             }
         }
 
-        const auto hands = tracker.step(images, int64_t(tmin));
+        const auto hands = gate.filter(tracker.step(images, int64_t(tmin)), int64_t(tmin));
+        for (const std::string &line : gate.log) std::printf("gate: %s\n", line.c_str());
+        gate.log.clear();
         const uint64_t capture = uint64_t(int64_t(tmin) - raw_off);   // CLOCK_MONOTONIC
         const std::vector<Seen> views = tracker.views_now();
         std::vector<Seen> side_views;   // the tracker's views, plus the side check's own looks

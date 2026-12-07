@@ -10,6 +10,10 @@
 // darker joints, the accents glowing nearly solid; solid, matte ceramic white shells and dark grey
 // metal joints with cyan accents.
 //
+// The glove looks (galaxy, cosmos, nebula, blackhole, celestial, milkyway, rainbow, neon, chrome,
+// xray, anime, ninja: handgloves.h) colour a hand model in its body pass instead; the robot and the
+// capsules keep ghost's look under them (the numbers here are ghost's).
+//
 // No GPU or SteamVR calls here (tests use it).
 #pragma once
 
@@ -33,19 +37,39 @@ struct Style {
     // the drawn outline round the hand: its colour and opacity (0: none), and its width in texels
     // of a 320 px eye
     float line[4], lineW;
+    // a glove look (handgloves::kNames's index), or -1
+    int glove;
 };
+
+// ghost's numbers after the name, for the glove looks' robot and capsules
+#define HANDSTYLE_GHOST                                                                                    \
+    {0.84f, 0.88f, 0.95f}, 0.30f, 0.30f, 0.90f, 2.2f, {1, 1, 1}, 0.30f, {0.86f, 0.92f, 1}, {0.30f, 0.36f, 0.44f}, \
+        {0.35f, 0.90f, 1}, {0.30f, 0.50f, 0.95f, 0.50f}, {0.25f, 0.35f}, {1, 1, 1}, 0.016f, false, {0, 0, 0, 0}, 0
 
 inline constexpr Style kStyles[] = {
     {"ghost", {0.84f, 0.88f, 0.95f}, 0.30f, 0.30f, 0.90f, 2.2f, {1, 1, 1}, 0.30f,
      {0.86f, 0.92f, 1}, {0.30f, 0.36f, 0.44f}, {0.35f, 0.90f, 1}, {0.30f, 0.50f, 0.95f, 0.50f}, {0.25f, 0.35f},
-     {1, 1, 1}, 0.016f, false, {0, 0, 0, 0}, 0},
+     {1, 1, 1}, 0.016f, false, {0, 0, 0, 0}, 0, -1},
     {"solid", {0.82f, 0.83f, 0.86f}, 0.45f, 0.96f, 0.55f, 2.6f, {0.85f, 0.93f, 1}, 0.12f,
      {0.93f, 0.94f, 0.95f}, {0.15f, 0.16f, 0.18f}, {0.30f, 0.88f, 1}, {0.97f, 0.98f, 1, 0.97f}, {0.22f, 0.50f},
-     {0.85f, 0.93f, 1}, 0.016f, false, {0, 0, 0, 0}, 0},
+     {0.85f, 0.93f, 1}, 0.016f, false, {0, 0, 0, 0}, 0, -1},
     {"quest", {0.13f, 0.14f, 0.16f}, 0.20f, 0.80f, 0.80f, 1.6f, {0.34f, 0.35f, 0.38f}, 1.0f,
      {0.86f, 0.92f, 1}, {0.30f, 0.36f, 0.44f}, {0.35f, 0.90f, 1}, {0.30f, 0.50f, 0.95f, 0.50f}, {0.25f, 0.35f},
-     {0.55f, 0.82f, 1}, 0.035f, true, {0.80f, 0.81f, 0.84f, 0.75f}, 2.0f},
+     {0.55f, 0.82f, 1}, 0.035f, true, {0.80f, 0.81f, 0.84f, 0.75f}, 2.0f, -1},
+    {"galaxy", HANDSTYLE_GHOST, 0},
+    {"cosmos", HANDSTYLE_GHOST, 1},
+    {"nebula", HANDSTYLE_GHOST, 2},
+    {"blackhole", HANDSTYLE_GHOST, 3},
+    {"celestial", HANDSTYLE_GHOST, 4},
+    {"milkyway", HANDSTYLE_GHOST, 5},
+    {"rainbow", HANDSTYLE_GHOST, 6},
+    {"neon", HANDSTYLE_GHOST, 7},
+    {"chrome", HANDSTYLE_GHOST, 8},
+    {"xray", HANDSTYLE_GHOST, 9},
+    {"anime", HANDSTYLE_GHOST, 10},
+    {"ninja", HANDSTYLE_GHOST, 11},
 };
+#undef HANDSTYLE_GHOST
 
 inline const Style *Find(const char *name) {
     for (const Style &s : kStyles)

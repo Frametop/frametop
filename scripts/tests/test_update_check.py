@@ -119,6 +119,30 @@ class KWinEis(unittest.TestCase):
                 self.assertIn("Zed", detail)
 
 
+class KWinDataControl(unittest.TestCase):
+    """The shared clipboard's desktop side needs one of KWin's data-control globals."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def test_kwin_6_6_ext_and_6_2_wlr(self):
+        for blob, name in ((b"\0ext_data_control_manager_v1\0", "ext_data_control_manager_v1"),
+                           (b"\0zwlr_data_control_manager_v1\0", "zwlr_data_control_manager_v1")):
+            with self.subTest(name=name):
+                state, label, detail = self.m.kwin_data_control(blob)
+                self.assertEqual((state, label), ("ok", "KWin data control"))
+                self.assertIn(name, detail)
+
+    def test_neither_warns(self):
+        # A longer name that merely contains one doesn't count.
+        for blob in (b"", b"\0ext_data_control_manager_v1_x\0"):
+            with self.subTest(blob=blob):
+                state, _, detail = self.m.kwin_data_control(blob)
+                self.assertEqual(state, "warn")
+                self.assertIn("ft-clip", detail)
+
+
 class Readouts(unittest.TestCase):
     """The palm menu's temperature and battery files, in a made-up /sys."""
 

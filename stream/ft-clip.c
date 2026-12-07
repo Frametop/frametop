@@ -1,7 +1,9 @@
 // ft-clip: the Frametop desktop's clipboard (its text or PNG image) for ft-stream's shared clipboard
-// (docs/shared-clipboard.md). A Wayland client of the nested KWin through
-// wlr-data-control (protocols/wlr-data-control-unstable-v1.xml), which KWin gives clients that
-// aren't focused, as a clipboard manager needs.
+// (docs/shared-clipboard.md). A Wayland client of the nested KWin through data control, which KWin
+// gives clients that aren't focused, as a clipboard manager needs: ext-data-control
+// (protocols/ext-data-control-v1.xml), the only one KWin 6.6 has, else wlr-data-control
+// (protocols/wlr-data-control-unstable-v1.xml), the only one KWin 6.2 has. They're the same
+// protocol under two names, so each request and event below comes in both.
 //
 //   ft-clip get   the clipboard's text on stdout. Exit 1 when it holds no text (empty, an image
 //                 only, nothing copied), more than FT_CLIP_MAX bytes, or a password (the app that copied
@@ -18,6 +20,7 @@
 // WAYLAND_DISPLAY names the desktop (ft-stream gives $XDG_RUNTIME_DIR/frametop/wayland-0).
 // Nothing is logged of the content itself.
 #define _GNU_SOURCE
+#include "ext-data-control-v1-client-protocol.h"
 #include "wlr-data-control-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -53,14 +56,17 @@ static bool is_png(const char *data, size_t len) {
 static const char kSecretHint[] = "x-kde-passwordManagerHint";  // offered with a password
 
 static struct wl_seat *g_seat;
-static struct zwlr_data_control_manager_v1 *g_manager;
+static struct ext_data_control_manager_v1 *g_ext;   // used when the desktop has it
+static struct zwlr_data_control_manager_v1 *g_wlr;  // else this
 
 static void global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version) {
     (void)data, (void)version;
     if (!g_seat && strcmp(iface, wl_seat_interface.name) == 0)
         g_seat = wl_registry_bind(reg, name, &wl_seat_interface, 1);
-    else if (!g_manager && strcmp(iface, zwlr_data_control_manager_v1_interface.name) == 0)
-        g_manager = wl_registry_bind(reg, name, &zwlr_data_control_manager_v1_interface, 1);
+    else if (!g_ext && strcmp(iface, ext_data_control_manager_v1_interface.name) == 0)
+        g_ext = wl_registry_bind(reg, name, &ext_data_control_manager_v1_interface, 1);
+    else if (!g_wlr && strcmp(iface, zwlr_data_control_manager_v1_interface.name) == 0)
+        g_wlr = wl_registry_bind(reg, name, &zwlr_data_control_manager_v1_interface, 1);
 }
 static void global_remove(void *data, struct wl_registry *reg, uint32_t name) { (void)data, (void)reg, (void)name; }
 static const struct wl_registry_listener registry_listener = {global, global_remove};
@@ -68,7 +74,8 @@ static const struct wl_registry_listener registry_listener = {global, global_rem
 // ------------------------------------------------------------------------------------ get
 
 struct offer {
-    struct zwlr_data_control_offer_v1 *offer;
+    struct ext_data_control_offer_v1 *ext;  // the desktop's offer: one of these
+    struct zwlr_data_control_offer_v1 *wlr;
     int best;  // index into kTypes, kNumTypes: no text type
     bool png;  // offers kPng
     bool secret;  // offers kSecretHint
@@ -76,45 +83,84 @@ struct offer {
 static struct offer *g_selection;  // the clipboard's offer, NULL while it's empty
 static bool g_selection_seen;
 
-static void offer_type(void *data, struct zwlr_data_control_offer_v1 *o, const char *type) {
-    (void)o;
-    struct offer *of = data;
+static void offer_type(struct offer *of, const char *type) {
     if (strcmp(type, kSecretHint) == 0) of->secret = true;
     if (strcmp(type, kPng) == 0) of->png = true;
     for (int i = 0; i < of->best; ++i)
         if (strcmp(type, kTypes[i]) == 0) of->best = i;
 }
-static const struct zwlr_data_control_offer_v1_listener offer_listener = {offer_type};
 
 static void forget(struct offer *of) {
     if (!of) return;
-    zwlr_data_control_offer_v1_destroy(of->offer);
+    if (of->ext) ext_data_control_offer_v1_destroy(of->ext);
+    if (of->wlr) zwlr_data_control_offer_v1_destroy(of->wlr);
     free(of);
 }
 
-static void device_offer(void *data, struct zwlr_data_control_device_v1 *d, struct zwlr_data_control_offer_v1 *o) {
-    (void)data, (void)d;
+static struct offer *new_offer(void) {
     struct offer *of = calloc(1, sizeof *of);
+    if (of) of->best = kNumTypes;
+    return of;
+}
+static void selection(struct offer *of) {
+    if (g_selection && g_selection != of) forget(g_selection);
+    g_selection = of;
+    g_selection_seen = true;
+}
+
+static void ext_offer_type(void *data, struct ext_data_control_offer_v1 *o, const char *type) {
+    (void)o;
+    offer_type(data, type);
+}
+static const struct ext_data_control_offer_v1_listener ext_offer_listener = {ext_offer_type};
+static void ext_device_offer(void *data, struct ext_data_control_device_v1 *d, struct ext_data_control_offer_v1 *o) {
+    (void)data, (void)d;
+    struct offer *of = new_offer();
+    if (!of) {
+        ext_data_control_offer_v1_destroy(o);
+        return;
+    }
+    of->ext = o;
+    ext_data_control_offer_v1_add_listener(o, &ext_offer_listener, of);
+}
+static void ext_device_selection(void *data, struct ext_data_control_device_v1 *d, struct ext_data_control_offer_v1 *o) {
+    (void)data, (void)d;
+    selection(o ? ext_data_control_offer_v1_get_user_data(o) : NULL);
+}
+static void ext_device_finished(void *data, struct ext_data_control_device_v1 *d) { (void)data, (void)d; }
+static void ext_device_primary(void *data, struct ext_data_control_device_v1 *d, struct ext_data_control_offer_v1 *o) {
+    (void)data, (void)d;
+    if (o) forget(ext_data_control_offer_v1_get_user_data(o));  // the primary selection isn't ours to share
+}
+static const struct ext_data_control_device_v1_listener ext_device_listener = {ext_device_offer, ext_device_selection,
+                                                                               ext_device_finished, ext_device_primary};
+
+static void wlr_offer_type(void *data, struct zwlr_data_control_offer_v1 *o, const char *type) {
+    (void)o;
+    offer_type(data, type);
+}
+static const struct zwlr_data_control_offer_v1_listener wlr_offer_listener = {wlr_offer_type};
+static void wlr_device_offer(void *data, struct zwlr_data_control_device_v1 *d, struct zwlr_data_control_offer_v1 *o) {
+    (void)data, (void)d;
+    struct offer *of = new_offer();
     if (!of) {
         zwlr_data_control_offer_v1_destroy(o);
         return;
     }
-    of->offer = o, of->best = kNumTypes;
-    zwlr_data_control_offer_v1_add_listener(o, &offer_listener, of);
+    of->wlr = o;
+    zwlr_data_control_offer_v1_add_listener(o, &wlr_offer_listener, of);
 }
-static void device_selection(void *data, struct zwlr_data_control_device_v1 *d, struct zwlr_data_control_offer_v1 *o) {
+static void wlr_device_selection(void *data, struct zwlr_data_control_device_v1 *d, struct zwlr_data_control_offer_v1 *o) {
     (void)data, (void)d;
-    if (g_selection && (!o || g_selection->offer != o)) forget(g_selection);
-    g_selection = o ? zwlr_data_control_offer_v1_get_user_data(o) : NULL;
-    g_selection_seen = true;
+    selection(o ? zwlr_data_control_offer_v1_get_user_data(o) : NULL);
 }
-static void device_finished(void *data, struct zwlr_data_control_device_v1 *d) { (void)data, (void)d; }
-static void device_primary(void *data, struct zwlr_data_control_device_v1 *d, struct zwlr_data_control_offer_v1 *o) {
+static void wlr_device_finished(void *data, struct zwlr_data_control_device_v1 *d) { (void)data, (void)d; }
+static void wlr_device_primary(void *data, struct zwlr_data_control_device_v1 *d, struct zwlr_data_control_offer_v1 *o) {
     (void)data, (void)d;
     if (o) forget(zwlr_data_control_offer_v1_get_user_data(o));  // the primary selection isn't ours to share
 }
-static const struct zwlr_data_control_device_v1_listener device_listener = {device_offer, device_selection,
-                                                                            device_finished, device_primary};
+static const struct zwlr_data_control_device_v1_listener wlr_device_listener = {wlr_device_offer, wlr_device_selection,
+                                                                                wlr_device_finished, wlr_device_primary};
 
 static int64_t now_ms(void) {
     struct timespec t;
@@ -123,8 +169,12 @@ static int64_t now_ms(void) {
 }
 
 static int get(struct wl_display *dpy) {
-    struct zwlr_data_control_device_v1 *dev = zwlr_data_control_manager_v1_get_data_device(g_manager, g_seat);
-    zwlr_data_control_device_v1_add_listener(dev, &device_listener, NULL);
+    if (g_ext)
+        ext_data_control_device_v1_add_listener(ext_data_control_manager_v1_get_data_device(g_ext, g_seat),
+                                                &ext_device_listener, NULL);
+    else
+        zwlr_data_control_device_v1_add_listener(zwlr_data_control_manager_v1_get_data_device(g_wlr, g_seat),
+                                                 &wlr_device_listener, NULL);
     // The device's first events are the clipboard as it stands: its offer, the offer's types,
     // then the selection.
     for (int i = 0; i < 2 && !g_selection_seen; ++i)
@@ -133,7 +183,11 @@ static int get(struct wl_display *dpy) {
     if (g_selection->secret) return fprintf(stderr, "ft-clip: the clipboard holds a password, which isn't shared\n"), 1;
     int fds[2];
     if (pipe2(fds, O_CLOEXEC) != 0) return 2;
-    zwlr_data_control_offer_v1_receive(g_selection->offer, g_image ? kPng : kTypes[g_selection->best], fds[1]);
+    const char *type = g_image ? kPng : kTypes[g_selection->best];
+    if (g_selection->ext)
+        ext_data_control_offer_v1_receive(g_selection->ext, type, fds[1]);
+    else
+        zwlr_data_control_offer_v1_receive(g_selection->wlr, type, fds[1]);
     wl_display_flush(dpy);
     close(fds[1]);
     // The app that owns the clipboard writes it, then closes its end.
@@ -172,8 +226,7 @@ static char *g_text;
 static size_t g_len;
 static bool g_cancelled;
 
-static void source_send(void *data, struct zwlr_data_control_source_v1 *s, const char *type, int32_t fd) {
-    (void)data, (void)s, (void)type;
+static void source_send(int32_t fd) {
     // A pasting app that stops reading mustn't hold the clipboard up for the others: the
     // writes never block, and the app gets g_timeout_ms for all of it.
     const int flags = fcntl(fd, F_GETFL);
@@ -190,11 +243,24 @@ static void source_send(void *data, struct zwlr_data_control_source_v1 *s, const
     }
     close(fd);
 }
-static void source_cancelled(void *data, struct zwlr_data_control_source_v1 *s) {
+static void ext_source_send(void *data, struct ext_data_control_source_v1 *s, const char *type, int32_t fd) {
+    (void)data, (void)s, (void)type;
+    source_send(fd);
+}
+static void ext_source_cancelled(void *data, struct ext_data_control_source_v1 *s) {
     (void)data, (void)s;
     g_cancelled = true;  // something else was copied
 }
-static const struct zwlr_data_control_source_v1_listener source_listener = {source_send, source_cancelled};
+static const struct ext_data_control_source_v1_listener ext_source_listener = {ext_source_send, ext_source_cancelled};
+static void wlr_source_send(void *data, struct zwlr_data_control_source_v1 *s, const char *type, int32_t fd) {
+    (void)data, (void)s, (void)type;
+    source_send(fd);
+}
+static void wlr_source_cancelled(void *data, struct zwlr_data_control_source_v1 *s) {
+    (void)data, (void)s;
+    g_cancelled = true;  // something else was copied
+}
+static const struct zwlr_data_control_source_v1_listener wlr_source_listener = {wlr_source_send, wlr_source_cancelled};
 
 // set's text, from stdin: all of it, before the desktop is asked anything.
 static int read_input(void) {
@@ -214,14 +280,20 @@ static int read_input(void) {
 }
 
 static int set(struct wl_display *dpy) {
-    struct zwlr_data_control_source_v1 *src = zwlr_data_control_manager_v1_create_data_source(g_manager);
-    zwlr_data_control_source_v1_add_listener(src, &source_listener, NULL);
-    if (g_image)
-        zwlr_data_control_source_v1_offer(src, kPng);
-    else
-        for (int i = 0; i < kNumTypes; ++i) zwlr_data_control_source_v1_offer(src, kTypes[i]);
-    struct zwlr_data_control_device_v1 *dev = zwlr_data_control_manager_v1_get_data_device(g_manager, g_seat);
-    zwlr_data_control_device_v1_set_selection(dev, src);
+    // An image as image/png alone, text as each text type
+    const char *const *types = g_image ? (const char *const[]){kPng} : kTypes;
+    const int ntypes = g_image ? 1 : kNumTypes;
+    if (g_ext) {
+        struct ext_data_control_source_v1 *src = ext_data_control_manager_v1_create_data_source(g_ext);
+        ext_data_control_source_v1_add_listener(src, &ext_source_listener, NULL);
+        for (int i = 0; i < ntypes; ++i) ext_data_control_source_v1_offer(src, types[i]);
+        ext_data_control_device_v1_set_selection(ext_data_control_manager_v1_get_data_device(g_ext, g_seat), src);
+    } else {
+        struct zwlr_data_control_source_v1 *src = zwlr_data_control_manager_v1_create_data_source(g_wlr);
+        zwlr_data_control_source_v1_add_listener(src, &wlr_source_listener, NULL);
+        for (int i = 0; i < ntypes; ++i) zwlr_data_control_source_v1_offer(src, types[i]);
+        zwlr_data_control_device_v1_set_selection(zwlr_data_control_manager_v1_get_data_device(g_wlr, g_seat), src);
+    }
     if (wl_display_roundtrip(dpy) < 0) return 2;
     if (g_cancelled) return 0;  // replaced at once
     // The text stays ours to hand out: a child keeps the connection, and the caller goes on.
@@ -255,7 +327,7 @@ int main(int argc, char **argv) {
     struct wl_registry *reg = wl_display_get_registry(dpy);
     wl_registry_add_listener(reg, &registry_listener, NULL);
     if (wl_display_roundtrip(dpy) < 0) return 2;
-    if (!g_seat || !g_manager) return fprintf(stderr, "ft-clip: the desktop has no %s\n", g_seat ? "data control" : "seat"), 2;
+    if (!g_seat || (!g_ext && !g_wlr)) return fprintf(stderr, "ft-clip: the desktop has no %s\n", g_seat ? "data control" : "seat"), 2;
     const int r = want_get ? get(dpy) : set(dpy);
     wl_display_disconnect(dpy);
     return r;

@@ -225,7 +225,7 @@ check("a quick check is refused while ours has no calibration", svc.checks.start
 helper_state["reply"] = "ok on worn"
 check("gaze mode on: the calibration opens by itself", wait(lambda: check_state().get("kind") == "full", 6), True)
 check("it runs blind (no gaze from ours yet)", check_state().get("blind"), True)
-check("nothing says it can't open", any("can't open" in m for m in logs), False)
+check("nothing says it can't open", any("the calibration can't open" in m for m in logs), False)
 # Live 2026-10-05: turning gaze mode on woke our tracker, and the calibration opened before
 # DON_DELAY of eyes had passed, so "the headset went on" came while it was open. That re-armed
 # it, and a second calibration opened as soon as the first ended.

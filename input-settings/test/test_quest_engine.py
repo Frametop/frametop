@@ -144,6 +144,20 @@ class Engine(unittest.TestCase):
         self.e.use("other")
         self.assertEqual(len(self.restarts), 1)
 
+    def test_back_to_frametop_drops_the_default_folder(self):
+        # HANDS_QUEST set makes ft-hands refine Frametop's hands with the Quest model: at the default
+        # folder it's taken out, so Frametop's model runs alone and the Quest engine still finds it
+        default = os.path.join(HOME, ".local/share/frametop-research/quest3")
+        for given in (default, "~/.local/share/frametop-research/quest3"):
+            self.conf.update(HANDS_ENGINE="quest", HANDS_QUEST=given)
+            self.e.use("frametop")
+            self.assertEqual((self.conf["HANDS_ENGINE"], self.conf["HANDS_QUEST"]), ("frametop", ""))
+            self.assertEqual(qe.folder(self.conf), default)
+        self.conf.update(HANDS_ENGINE="quest", HANDS_QUEST=self.dir)   # another folder: kept (the page's hint)
+        self.e.use("frametop")
+        self.assertEqual(self.conf["HANDS_QUEST"], self.dir)
+        self.assertTrue(self.e.view["extraPoints"])
+
     def test_a_failing_switch_frees_the_page(self):
         def broken(key, value):
             raise OSError(28, "No space left on device")

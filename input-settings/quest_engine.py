@@ -7,7 +7,10 @@ Nothing of Meta's ships with Frametop (hands/quest/README.md): the wearer copies
 private folder on the headset, ~/.local/share/frametop-research/quest3 unless HANDS_QUEST names another.
 Picking the Quest model splits them once with hands/quest/convert.py (the backbone for the NPU, the heads
 for the CPU), sets HANDS_ENGINE=quest in frametop.conf and restarts hand tracking; picking Frametop's sets
-HANDS_ENGINE=frametop. ft-hands reads both as it starts (hands/track/main.cpp).
+HANDS_ENGINE=frametop, and takes out a HANDS_QUEST that names the default folder: ft-hands lets the Quest
+model refine Frametop's hands whenever HANDS_QUEST is set, so Frametop's model was never alone and the
+switch did nothing you could see (user, 2026-12-07: "Hot swapping didn't seem to work"). The Quest engine
+finds that folder by itself. ft-hands reads both as it starts (hands/track/main.cpp).
 
 The NPU runs either Frametop's landmark model or the Quest model's backbone (npu/install.sh install
 [--quest]), which needs the password, so the page shows the command rather than running it, and says which
@@ -170,6 +173,9 @@ class QuestEngine(QObject):
     def _switch(self, engine):
         """Write the engine and restart hand tracking; what to say."""
         self._write_conf(ENGINE_KEY, engine)
+        conf = self._read_conf()
+        if engine == "frametop" and conf.get(FOLDER_KEY) and folder(conf) == os.path.expanduser(DEFAULT_FOLDER):
+            self._write_conf(FOLDER_KEY, "")   # (the default: Frametop's model alone, the Quest engine still finds it)
         name = "Meta's Quest 3 model" if engine == "quest" else "Frametop's model"
         return f"Hand tracking engine: {name}" + (", hand tracking restarted" if self._restart()
                                                   else " (used when hand tracking starts)")

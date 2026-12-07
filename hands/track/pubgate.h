@@ -17,7 +17,10 @@
 //                hand moving fast moves smoothly, a misplaced one jumps;
 //   lost         one of its points, or its size, isn't a number;
 //   unreachable  its palm more than reach_max_m from the head, or nearer than reach_min_m;
-//   misfit       its size (Hand::scale) outside [scale_min, scale_max] of the model's average hand;
+//   misfit       its size (Hand::scale) outside [scale_min, scale_max] of the model's average hand. Real
+//                hands read about 1.16 (tracker.cpp's kSizePrior) and swing up to 1.34 live; a wrong fit runs
+//                to the tracker's clamp (profile::kScaleMax, 1.6). At 1.30 a wearer whose hands read 1.30-1.32
+//                lost them every second or two (a 2026-12-07 report: an unstable right hand);
 // and after a teleport, unreachable or misfit frame it stays out until settle_s of frames with none.
 // The points judged are the ones published (the fitted skeleton's, else the filtered landmarks), in the head
 // frame. Header-only, and it takes any hand type with Hand's id, scale, nviews, fit and smooth (tracker.h's
@@ -38,7 +41,7 @@ struct PubGateParams {
     double jump_m = 0.10, max_gap_s = 0.15;
     double depth_accel = 40, across_accel = 200;   // m/s^2 (teleport)
     double reach_max_m = 1.0, reach_min_m = 0.10;
-    double scale_min = 0.75, scale_max = 1.30;
+    double scale_min = 0.75, scale_max = 1.50;
     double settle_s = 0.15;
 };
 

@@ -124,6 +124,17 @@ void UnreachableAndMisfitAreLeftOut() {
     }
 }
 
+// A big real hand reads near 1.3 (a 2026-12-07 report: 1.30-1.32, left out every second at a 1.30 limit)
+void BigRealHandPasses() {
+    PubGate g;
+    FakeHand h;
+    h.at(kFront), h.scale = 1.32;
+    int64_t t = 0;
+    bool passed = false;
+    for (int i = 0; i < 10; ++i) passed = step(g, t += kFrame, {&h}, h);
+    CHECK(passed);
+}
+
 void FitPointsAreJudgedWhenValid() {
     PubGate g;
     FakeHand h;
@@ -228,6 +239,7 @@ int main() {
     SmoothMotionPassesTeleportDoesNot();
     JitterLeavesItOut();
     UnreachableAndMisfitAreLeftOut();
+    BigRealHandPasses();
     FitPointsAreJudgedWhenValid();
     GoneHandStartsOver();
     LogsOnceWhenLeftOutAndBack();

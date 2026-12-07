@@ -67,6 +67,12 @@ private:
     vr::DriverPose_t pose_{};
     bool connected_ = false, reportedOff_ = false, inputsSent_ = false;
     int flips_ = 0;
+    // SteamVR gives a hand role to a connected controller only once it sends input, not when it
+    // connects (tested 2026-12-06: a connected, tracked controller stayed roleless until its
+    // trigger moved). So a hand that connects touches its trigger for a few frames: a touch takes
+    // the role without clicking anything.
+    static constexpr int kClaimFrames = 12;
+    int claimFrames_ = 0;
     Button buttons_[kBtnCount];
     vr::VRInputComponentHandle_t stickX_ = 0, stickY_ = 0, skeleton_ = 0, haptic_ = 0;
     double sentX_ = 0, sentY_ = 0;

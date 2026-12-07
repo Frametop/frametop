@@ -95,6 +95,7 @@ void HandDevice::Update(const HandState &s) {
         // Claim the hand before connecting; give it back when going.
         VRProperties()->SetInt32Property(container_, Prop_ControllerHandSelectionPriority_Int32, s.connected ? kClaim : kYield);
         connected_ = s.connected;
+        claimFrames_ = s.connected ? kClaimFrames : 0;
     }
     DriverPose_t pose{};
     pose.qWorldFromDriverRotation.w = 1;
@@ -117,7 +118,8 @@ void HandDevice::Update(const HandState &s) {
         Button &b = buttons_[i];
         if (!b.click) continue;
         const bool on = s.connected && s.pressed[i];
-        const bool touched = on || (Btn(i) == Btn::Thumbstick && s.connected && s.stickTouched);
+        const bool touched = on || (Btn(i) == Btn::Thumbstick && s.connected && s.stickTouched) ||
+                             (Btn(i) == Btn::Trigger && claimFrames_ > 0);
         if (!inputsSent_ || on != b.sent) {
             input->UpdateBooleanComponent(b.click, on, 0);
             if (b.value) input->UpdateScalarComponent(b.value, on ? 1.f : 0.f, 0);
@@ -129,6 +131,7 @@ void HandDevice::Update(const HandState &s) {
     if (!inputsSent_ || x != sentX_) input->UpdateScalarComponent(stickX_, float(sentX_ = x), 0);
     if (!inputsSent_ || y != sentY_) input->UpdateScalarComponent(stickY_, float(sentY_ = y), 0);
     inputsSent_ = true;
+    if (claimFrames_ > 0) --claimFrames_;
 
     if (s.connected && s.haveBones) {
         VRBoneTransform_t bones[kBones];

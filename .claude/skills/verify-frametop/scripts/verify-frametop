@@ -339,6 +339,21 @@ def claim(run, allow_host_input=False):
             json.dump({'run': str(run), 'started': time.time(), 'allow_host_input': bool(allow_host_input)}, f)
 
 
+def paused_for_game(report):
+    """Whether the only units and sockets down are the gaze service's, with the relay paused."""
+    checks = {c['name']: c['detail'] for c in report['checks']}
+    if checks.get('Frametop services active', '') not in ('frametop-gaze=inactive', 'all active'):
+        return False
+    if checks.get('Frametop sockets listening', '') not in ('@ft_gazed', 'all listening'):
+        return False
+    try:
+        out = subprocess.run([sys.argv[0], 'ask', 'frametop_relay', 'devices'], capture_output=True, text=True,
+                             timeout=5).stdout
+        return bool(json.loads(out).get('paused'))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
 def launch(name, allow_host_input=False):
     holder = lock_holder()
     if holder and not holder['stale']:
@@ -352,6 +367,10 @@ def launch(name, allow_host_input=False):
         print(json.dumps(report, indent=2))
         detail = next(c['detail'] for c in report['checks'] if c['name'] == 'no host-input streams')
         sys.exit(f'verify-frametop: no host-input streams: {detail}')
+    if failed & {'Frametop services active', 'Frametop sockets listening'} and paused_for_game(report):
+        # Frametop stops its gaze service while paused for a VR game: an in-game run still drives.
+        failed -= {'Frametop services active', 'Frametop sockets listening'}
+        code = 0 if not failed else code
     if code and failed - {'no host-input streams'}:
         print(json.dumps(report, indent=2))
         sys.exit('verify-frametop: not ready (see the failed checks; overrides left by an earlier '

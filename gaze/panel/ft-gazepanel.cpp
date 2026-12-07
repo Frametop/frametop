@@ -418,11 +418,11 @@ void Draw(Panel &p) {
     Text(p, p.title, titleSize, p.w / 2, int(titleSize * 1.2), faint);
     // The keys line at the very bottom (the way out for someone stuck: the gaze service's), wrapped
     // to the panel; the text and the note sit over it.
-    const int small = int(pxPerDeg * (p.full ? 0.8 : 0.6));
+    const int small = int(pxPerDeg * (p.full ? 0.9 : 0.7));
     const std::vector<std::string> keys = Wrap(p.keys, small, int(p.w * 0.9));
     int bottom = p.h;
     for (size_t i = 0; i < keys.size(); ++i)
-        Text(p, keys[i], small, p.w / 2, p.h - int(small * (1.1 + 1.3 * double(keys.size() - 1 - i))), faint * 0.8);
+        Text(p, keys[i], small, p.w / 2, p.h - int(small * (1.1 + 1.3 * double(keys.size() - 1 - i))), faint);
     if (!keys.empty()) bottom -= int(small * (1.3 * double(keys.size()) + 0.4));
     Text(p, p.text, textSize, p.w / 2, bottom - int(textSize * 1.3), faint);
     // Under the full calibration's lowest dots (RING degrees down) and over the text.

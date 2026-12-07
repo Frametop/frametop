@@ -4,22 +4,16 @@ ft-floatd asks KWin for a spare's scale and ft-screens for its size, and both ca
 asked: KWin turned the spare outputs off and on again as the session started, moved the windows on
 them to the screen and ft-floatd took that for docking (the window came back later at the screen's
 scale, not its own: user, 2026-12-07: "the konsole is mismatched and not fitted to it's frametop size
-bounds"), and a spare's size asked for at one scale came out at another's. These are the rules for
-noticing that; ft_floatd.py does the asking and the fixing.
+bounds"), and a spare's size asked for at one scale came out at another's. A floating window leaves
+its spare docked only when ft-floatd's dock sent it; KWin moving it is put back (ft_floatd.restore).
+These are the rules for noticing what's off; ft_floatd.py does the asking and the fixing.
 """
 
 SETTLE_MS = 1000      # a floating window's fit is checked once it has stood this long
 MAX_FIXES = 3         # fixes in a row before ft-floatd logs that it can't fit it and stops trying
-MAX_RESTORES = 3      # windows put back on a spare KWin turned off, per window per RESTORE_SECONDS
+MAX_RESTORES = 3      # times a window KWin moved off its spare goes back on it, per RESTORE_SECONDS
 RESTORE_SECONDS = 60
 SCALE_SLACK = 0.01
-
-
-def evacuated(states, output):
-    """Whether KWin moved a window off its spare because the spare went (turned off, or gone from its
-    list), not because it was docked: docking moves it to a screen with the spare still on."""
-    state = states.get(output)
-    return not (state and state.get("enabled"))
 
 
 def misfit(want_size, got_size, want_scale, got_scale):

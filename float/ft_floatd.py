@@ -199,16 +199,6 @@ def output_scales():
     return {**shown, **ft_layout.kwin_scales()}
 
 
-def output_states():
-    """Each output's state in KWin as kscreen-doctor shows it: {name: {"enabled"}}. Not its scale:
-    from KWin 6.6 kscreen-doctor shows 1 for every one (the script's "outputScale" is a window's)."""
-    try:
-        data = json.loads(kscreen("-j") or "{}")
-    except ValueError:
-        return {}
-    return {o["name"]: {"enabled": bool(o.get("enabled"))} for o in data.get("outputs", []) if o.get("name")}
-
-
 def facing_axes(pt, eye):
     """Right, up and front of a panel at pt facing the eye, upright: FacingPose in screens/posemath.h."""
     z = [eye[k] - pt[k] for k in range(3)]
@@ -445,6 +435,7 @@ class Float:
         self.fixes = 0            # fixes in a row by check_fit (ft_floatfit.MAX_FIXES)
         self.restores = []        # when it went back on a spare KWin turned off (restore)
         self.kwin_scale = None    # its spare's scale as KWin last reported it (the script's outputScale)
+        self.docking = False      # dock sent it to a screen: leaving its spare now is docking (restore)
 
 
 class Slot:
@@ -666,8 +657,8 @@ class Daemon:
         if not f and self.prompt_for(ev):
             return
         if f and f.slot is not slot and ev["ev"] == "output":
-            # Left its spare (KWin moved it, or docking): it's not floating any more. Unless KWin moved
-            # it because its spare went off (ft_floatfit.evacuated): back onto it (restore).
+            # Left its spare: docked (dock sent it), not floating any more. KWin moving it on its own
+            # (its spare turned off and on as the session starts) isn't docking: back onto it (restore).
             if slot is None:
                 if self.restore(f, ev):
                     return
@@ -970,16 +961,16 @@ class Daemon:
         self.check_soon(f)
 
     def restore(self, f, ev):
-        """KWin moved a floating window off its spare because the spare went off (the session's start
-        turned the spares off and on: ft_floatfit): the spare on again, as it was, and the window back
-        on it, at its size. False when it was docked, or has gone back too often."""
+        """A floating window left its spare without being docked (KWin moved it: the session's start
+        turned the spares off and on, ft_floatfit): the spare on again, as it was, and the window back
+        on it, at its size and scale. False when dock sent it, or it has gone back too often."""
         now = time.monotonic()
-        if not ft_floatfit.evacuated(output_states(), f.slot.output) or not ft_floatfit.may_restore(f.restores, now):
+        if f.docking or not ft_floatfit.may_restore(f.restores, now):
             return False
         f.restores = [t for t in f.restores if now - t < ft_floatfit.RESTORE_SECONDS] + [now]
         slot, s, m = f.slot, f.scale, self.margin
         w, h = f.normal or (round(ev["frame"]["w"] * s), round(ev["frame"]["h"] * s))
-        log(f"{f.id[:9]} was moved off {slot.output} as KWin turned it off: back onto it, {w}x{h} px, scale {s:g}")
+        log(f"{f.id[:9]} was moved off {slot.output} without docking: back onto it, {w}x{h} px, scale {s:g}")
         slot.want = None
         self.set_size(slot, (w + 2 * m, h + 2 * m), whole(slot.kscale, s))
         kscreen(f"output.{slot.output}.enable", f"output.{slot.output}.scale.{s:g}",
@@ -1069,6 +1060,7 @@ class Daemon:
                     w, h = min(fr["w"], ow or fr["w"]), min(fr["h"], oh or fr["h"])
                     fr = {"x": x0 + max(0, (ow - w) / 2), "y": y0 + max(0, (oh - h) / 2), "w": w, "h": h}
         log(f"{f.id[:9]} back to {output}")
+        f.docking = True
         self.command(cmd="place", id=f.id, output=output, x=fr["x"], y=fr["y"], w=fr["w"], h=fr["h"],
                      onAllDesktops=bool(saved.get("onAllDesktops")), maximized=maximized)
 

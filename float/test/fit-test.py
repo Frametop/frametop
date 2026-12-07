@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ft-floatd keeps a floating window fitted to its spare (ft_floatfit.py, docs/floating-windows.md,
-"Staying fitted"): a window KWin moves off a spare it turned off goes back on it instead of docking;
+"Staying fitted"): a window KWin moves off its spare goes back on it, and only dock docks it;
 a window taken over floats at the scale KWin reports, not kscreen-doctor's 1; a spare is sized again
 at the new scale even when ft-floatd thinks it had that scale; and a spare whose size or scale isn't
 as asked is asked again, a few times. D-Bus and GLib are stand-ins; KWin and ft-screens are fakes.
@@ -46,9 +46,6 @@ def check(what, got, want):
 
 
 # ---- the rules
-check("a spare turned off: evacuated", fit.evacuated({"WL-1": {"enabled": False}}, "WL-1"), True)
-check("a spare gone from KWin's list: evacuated", fit.evacuated({}, "WL-1"), True)
-check("a spare still on: docked", fit.evacuated({"WL-1": {"enabled": True}}, "WL-1"), False)
 check("as asked: fits", fit.misfit((2306, 1570), (2306, 1570), 1.55, 1.55), [])
 check("not known yet: fits", fit.misfit((2306, 1570), None, 1.55, None), [])
 check("the size off", fit.misfit((1700, 1226), (3313, 2389), 1.0, 1.0), ["size"])
@@ -59,7 +56,6 @@ check("...and again after a minute", fit.may_restore([0, 10, 20], 75), True)
 
 # ---- the daemon, faked
 asks, commands, kscreens = [], [], []
-states = {"WL-0": {"enabled": True}, "WL-1": {"enabled": True}, "WL-2": {"enabled": True}}
 toplevel = {}
 
 
@@ -82,7 +78,6 @@ d.primary = lambda: 0
 d.reference = lambda: None
 d.command = lambda **cmd: commands.append(cmd)
 floatd.kscreen = lambda *a: kscreens.append(a) or ""
-floatd.output_states = lambda: states
 floatd.output_scales = lambda: {"WL-0": 1.0}
 floatd.save_places = lambda places: None
 d.slots = [floatd.Slot(k, 1) for k in range(3)]
@@ -104,13 +99,12 @@ f = d.floats.get("k")
 check("taken over", f is not None and f.slot is slot, True)
 check("...at the scale KWin reports", (f.scale, slot.kscale), (1.55, 1.55))
 
-# KWin turns the spare off (the session's start) and moves the window to the screen: back on the spare.
-states["WL-1"] = {"enabled": False}
+# KWin moves the window to the screen on its own (the session's start turned the spares off and on): back on the spare.
 commands.clear()
 d.follow(f, window("k", "WL-0", 100, 100, 1099, 625))
 check("a geometry event off its spare changes nothing", (f.frame["x"], commands), (x0, []))
 d.seen(window("k", "WL-0", 100, 100, 1099, 625, ev="output"))
-check("evacuated: still floating", d.floats.get("k") is f and slot.window is f, True)
+check("not docked: still floating", d.floats.get("k") is f and slot.window is f, True)
 check("...the spare on again at its scale", any(f"output.{slot.output}.enable" in a and f"output.{slot.output}.scale.1.55" in a
                                                 for a in kscreens), True)
 check("...and the window back on it", commands[-1]["cmd"] == "place" and commands[-1]["output"] == slot.output, True)
@@ -120,10 +114,11 @@ for _ in range(2):
 d.seen(window("k", "WL-0", 100, 100, 1099, 625, ev="output"))
 check("a fourth time in a minute: it stays docked", "k" in d.floats, False)
 
-# Docked with the spare still on: docked.
-states["WL-1"] = {"enabled": True}
+# Docked (dock sent it): docked.
 d.seen(window("k2", "WL-1", x0, y0, 1099, 625, scale=1.55, ev="added"))
 f2 = d.floats["k2"]
+d.concealed = lambda: set()
+d.dock(f2)
 d.seen(window("k2", "WL-0", 100, 100, 1099, 625, ev="output"))
 check("docked: not floating", "k2" in d.floats, False)
 

@@ -59,6 +59,7 @@ void HandControllers::RunFrame() {
     CheckGate(now);
     CheckMap(now);
     CheckConf(now);
+    CheckTyping(now);
     ReadHands(now);
     CheckOtherControllers(now);
     tracking_ = tracker_.Running(now);
@@ -159,6 +160,28 @@ void HandControllers::CheckMap(double now) {
     for (int r = 0; r < 2; ++r) side_[r].chords.SetMapped(map_.Chords(r));
 }
 
+// The hands typing holds back (typinggate.h), ten times a second: the helper's file and its age.
+void HandControllers::CheckTyping(double now) {
+    if (now - typingAt_ < 0.1) return;
+    typingAt_ = now;
+    const std::string path = fh::RuntimeDir() + "/typing";
+    struct stat st;
+    std::string text;
+    double age = -1;
+    if (stat(path.c_str(), &st) == 0) {
+        timespec wall;
+        clock_gettime(CLOCK_REALTIME, &wall);
+        age = double(wall.tv_sec - st.st_mtim.tv_sec) + double(wall.tv_nsec - st.st_mtim.tv_nsec) * 1e-9;
+        std::ifstream f(path);
+        std::getline(f, text);
+    }
+    if (!typing_.Set(text, age) || !gate_) return;
+    char line[160];
+    std::snprintf(line, sizeof line, "ft_pointer: typing holds back the %s: out of range, nothing pressed",
+                  typing_.held[0] && typing_.held[1] ? "both hands" : typing_.held[0] ? "left hand" : typing_.held[1] ? "right hand" : "neither hand");
+    VRDriverLog()->Log(line);
+}
+
 // The held aim's trim (heldpose.h) from frametop.conf, when it changes (checked once a second).
 void HandControllers::CheckConf(double now) {
     if (now - confAt_ < 1.0) return;
@@ -231,17 +254,23 @@ void HandControllers::ReadHands(double now) {
                                  : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
         s.ctl = ToController(h, head, &aim);
         s.seenAt = now;
-        s.state.tracked = true;
         s.state.raw = s.ctl.raw;
         s.state.haveBones = true;
         std::memcpy(s.state.bones, s.ctl.bones, sizeof s.state.bones);
         s.palmUp = PalmUp(h, s.palmUp);
         s.chords.SetGunGrip(gameAim_);
+        // a hand on a real keyboard is out of range and lets go of its chord at once (typinggate.h);
+        // not in a game, where the guard's desk and keyboard don't apply
+        const bool typing = typing_.held[h.right ? 1 : 0] && !gameAim_;
+        if (typing && !s.typing) s.chords.Reset();
+        s.typing = typing;
+        s.state.tracked = !typing;
         // a hand resting low starts no chord, but in a game (a holster at the hip): chords.h, "Quiet"
         const double below = head.p.y - knuckles.y;
-        s.chords.SetQuiet(s.lowered.Update(below) && !gameAim_);
+        const bool lowered = s.lowered.Update(below) && !gameAim_;
+        s.chords.SetQuiet(lowered || typing);
         const int held = s.chords.Update(SampleOf(h.joint, capture));
-        if (s.chords.HeldBack() && gate_) {
+        if (s.chords.HeldBack() && gate_ && !typing) {
             char line[120];
             std::snprintf(line, sizeof line, "ft_pointer: %s hand: lowered (%.2f m below the eyes): no chord", h.right ? "right" : "left",
                           below);

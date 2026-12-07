@@ -8,6 +8,7 @@
 //     slow to change, since ft-hands' frames come in bursts while it starts);
 //   - no real controller is in that hand (held.h: picked up takes the side, put down gives it
 //     back).
+// A hand on a real keyboard (typinggate.h) is out of range too, with nothing pressed: no laser.
 // A hand lost from view keeps its controller, out of range, with nothing pressed after
 // ChordParams::lost_s. A side connects or goes at most once in kMinFlipS: each moves a hand role.
 // After kFlipsStop role changes they stay as they are until SteamVR restarts.
@@ -21,6 +22,7 @@
 #include "palmup.h"
 #include "rayaim.h"
 #include "tracking.h"
+#include "typinggate.h"
 
 #include <string>
 #include <sys/types.h>
@@ -51,12 +53,14 @@ private:
         bool palmUp = false;        // its palm toward the eyes (palmup.h)
         bool menuChord = false;     // the chord held now began palm up in a game: the Steam button
         int lastHeld = 0;           // the chord held at the last update
+        bool typing = false;        // typing holds it back (typinggate.h): out of range, nothing pressed
     };
 
     void CheckGate(double now);
     void Connect(Side &s, double now);
     void CheckMap(double now);
     void CheckConf(double now);
+    void CheckTyping(double now);
     void ReadHands(double now);
     void CheckOtherControllers(double now);
     void Press(Side &s, int held, bool tapped, const Pose &head, double t);
@@ -73,6 +77,7 @@ private:
     bool gameAim_ = false;   // $XDG_RUNTIME_DIR/frametop-hands/game-aim: a game has the view
     bool inGame_ = false;    // .../in-game: a VR game runs (the dashboard may be open)
     bool guide_ = false;     // .../pose-guide: the Hands page shows the pose guide (held aim everywhere)
+    TypingGate typing_;      // .../typing: the hands the pointer helper's typing guard holds back
     PoseTrim trim_;          // frametop.conf's HANDS_GAME_* (heldpose.h)
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
@@ -82,7 +87,7 @@ private:
     Side side_[2] = {Side(false), Side(true)};
     ButtonMap map_ = ParseButtonMap("");
     bool gate_ = false;
-    double gateAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9;
+    double gateAt_ = -1e9, typingAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9;
     int64_t mapMtime_ = -1;     // ns: a same-second rewrite (a Settings slider's next step) still counts
     off_t mapSize_ = -1;
     int64_t confMtime_ = -1;

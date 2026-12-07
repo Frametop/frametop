@@ -2,6 +2,7 @@
 // made-up fingertip distances at 30 Hz, as ft-hands publishes them.
 // Build and run: just test-c (or g++ -std=c++17 -I. pointer/tests/handchords-test.cpp).
 #include "pointer/driver/hands/chords.h"
+#include "pointer/driver/hands/typinggate.h"
 
 #include <cstdio>
 
@@ -188,6 +189,32 @@ void LoweredHasAMargin() {
     CHECK(!l.Update(0.40), "back up past end_m");
 }
 
+// A hand typing (typinggate.h) lets go at once: the driver resets its chords and quiets it, so a pinch
+// held onto the keyboard presses nothing, there or when the hand comes off still pinched.
+void TypingLetsGoAHeldChord() {
+    Run r(kMapped);
+    r.Step(0);
+    CHECK(r.Step(kLittle) == kLittle, "pressed before typing");
+    r.c.Reset();
+    r.c.SetQuiet(true);
+    CHECK(r.Step(kLittle) == 0, "typing: let go");
+    r.c.SetQuiet(false);
+    CHECK(r.Step(kLittle) == 0, "off the keyboard still touching: nothing");
+    r.Step(0);
+    CHECK(r.Step(kLittle) == kLittle, "opened, then a tap presses");
+}
+
+void TypingGateReadsTheHelper() {
+    TypingGate g;
+    CHECK(!g.Set("typing 0 0", 0.1) && !g.held[0] && !g.held[1], "none held back");
+    CHECK(g.Set("typing 0 1", 0.1) && !g.held[0] && g.held[1], "the right hand");
+    CHECK(!g.Set("typing 0 1\n", 2.0) && g.held[1], "the same, a second later");
+    CHECK(g.Set("typing 1 1", 0.1) && g.held[0] && g.held[1], "both");
+    CHECK(g.Set("typing 1 1", kTypingStale + 0.5) && !g.held[0] && !g.held[1], "stale: the helper stopped");
+    CHECK(!g.Set("", -1) && !g.held[0] && !g.held[1], "no file");
+    CHECK(!g.Set("garbage", 0.1) && !g.held[0], "unreadable: nothing held back");
+}
+
 }  // namespace
 
 int main() {
@@ -203,6 +230,8 @@ int main() {
     RaisedStillTouchingWaitsToOpen();
     QuietKeepsAHeldChord();
     LoweredHasAMargin();
+    TypingLetsGoAHeldChord();
+    TypingGateReadsTheHelper();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

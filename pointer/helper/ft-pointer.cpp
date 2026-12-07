@@ -1515,6 +1515,8 @@ struct Pointer {
     bool inLink = false, linkSent = false;  // Steam Link's client is the scene app (DEE-346)
     // the relay's word that the hands are SteamVR's controllers (handControllers)
     const std::string controllersPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/controllers";
+    // the hands typing holds back, for the hand controllers' SteamVR laser (pointer/driver/hands/typinggate.h)
+    const std::string typingPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/typing";
     bool mouseHasSent = false;  // "mousehas" as the relay last heard it (mousehas.h)
     Clock::time_point mouseHasAt{};
     Clock::time_point inGameAt{}, gazeAwakeAt{}, gameSentAt{};
@@ -3613,6 +3615,13 @@ void Pointer::SendTypingAndRays(const bool typingSide[2]) {
         if (typingMsg != typingSent && debug) std::printf("%s\n", typingMsg.c_str());
         typingSent = typingMsg, typingSentAt = fr.tnow;
         SendTo(out, FT_SOCK_SCREENS, typingMsg);   // no pokes, near grabs or "grab that" by those hands
+        // and to the hand controllers: those hands out of range, so no SteamVR laser (typinggate.h). Its
+        // time is its freshness: rewritten every second, whole (written aside, then renamed over).
+        const std::string tmp = typingPath + ".new";
+        if (FILE *f = std::fopen(tmp.c_str(), "w")) {
+            std::fprintf(f, "%s\n", typingMsg.c_str());
+            if (std::fclose(f) == 0) std::rename(tmp.c_str(), typingPath.c_str());
+        }
     }
     // Which hands' rays are up: our laser on a panel is a hand pointing at it only then (else it's
     // the mouse's or the gaze's), for ft-screens' "no grab-that glow under a laser".

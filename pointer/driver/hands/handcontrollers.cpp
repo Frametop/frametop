@@ -34,9 +34,9 @@ std::string MapPath() {
 }
 
 constexpr double kHandStale = 0.3;     // no frame with the hand for this long: the hand is lost (s)
-constexpr double kTrackerGone = 2.0;   // no frame from ft-hands for this long: hand tracking isn't running (s)
 constexpr double kMinFlipS = 2.0;      // a side connects or goes at most once in this long (s)
 constexpr int kFlipsWarn = 100;        // role changes before the log warns (SteamVR gives up near 185)
+constexpr int kFlipsStop = 150;        // ... and after which the hand controllers stay as they are
 
 }  // namespace
 
@@ -51,6 +51,10 @@ void HandControllers::RunFrame() {
     CheckMap(now);
     ReadHands(now);
     CheckOtherControllers(now);
+    tracking_ = tracker_.Running(now);
+    if (tracker_.changed())
+        VRDriverLog()->Log(tracking_ ? "ft_pointer: hand tracking runs: the hands can be controllers"
+                                     : "ft_pointer: no hand tracking for a minute: the hand controllers go");
     for (Side &s : side_) {
         if (now - s.seenAt > kHandStale) {
             // Lost: the pose holds, out of range, and the chord lets go after its own wait.
@@ -70,8 +74,15 @@ void HandControllers::RunFrame() {
 
 // Whether a side's controller is in SteamVR (see the top), changing at most once in kMinFlipS.
 void HandControllers::Connect(Side &s, double now) {
-    const bool want = gate_ && now - framesAt_ < kTrackerGone && !s.otherHeld;
-    if (want == s.state.connected || now - s.flippedAt < kMinFlipS) return;
+    const bool want = gate_ && tracking_ && !s.otherHeld;
+    if (want == s.state.connected || now - s.flippedAt < kMinFlipS || frozen_) return;
+    const int flips = side_[0].device.Flips() + side_[1].device.Flips() + 1;
+    if (flips > kFlipsStop) {
+        frozen_ = true;
+        VRDriverLog()->Log("ft_pointer: the hand controllers have moved a hand role 150 times since SteamVR started; "
+                           "they stay as they are until it restarts, before SteamVR stops loading bindings");
+        return;
+    }
     s.state.connected = want;
     s.flippedAt = now;
     if (!want) {
@@ -80,7 +91,6 @@ void HandControllers::Connect(Side &s, double now) {
         s.stick = StickTracker();
         s.state.stickX = s.state.stickY = 0, s.state.stickTouched = false;
     }
-    const int flips = side_[0].device.Flips() + side_[1].device.Flips() + 1;
     if (flips == kFlipsWarn)
         VRDriverLog()->Log("ft_pointer: the hand controllers have moved a hand role 100 times since SteamVR started; "
                            "SteamVR stops loading bindings near 185 (pointer/driver/hands/README.md)");
@@ -125,7 +135,7 @@ void HandControllers::ReadHands(double now) {
     if (!hands_.Read(&copy, sizeof copy, offsetof(fh_hands_t, seq))) return;
     if (copy.v1.seq == seq_ && hands_.opens == opens_) return;
     seq_ = copy.v1.seq, opens_ = hands_.opens;
-    framesAt_ = now;
+    tracker_.Frame(now);
     if (copy.v1.version < 2 || hands_.Size() < sizeof(fh_hands_v2_t)) return;   // no skeleton in it
 
     // The head when the cameras took the frames.

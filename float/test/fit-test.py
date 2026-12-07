@@ -165,6 +165,10 @@ d.follow(f4, window("k4", slot3.output, xs, ys, 720, 480, scale=1.55))
 d.check_fit(f4)
 check("720x480 logical: its size again", [(c["cmd"], round(c["w"] * 1.55), round(c["h"] * 1.55)) for c in commands if c["id"] == "k4"][-1:],
       [("geometry", 1703, 969)])
+# KWin shrinks it as it turns the spare off, then moves it off: back at the size it was put at.
+d.follow(f4, window("k4", slot3.output, xs, ys, 720, 480, scale=1.55))
+d.seen(window("k4", "WL-0", 100, 100, 720, 480, ev="output", scale=1.0))
+check("restored at the size it was put at", (round(commands[-1]["w"] * 1.55), round(commands[-1]["h"] * 1.55)), (1703, 969))
 d.request(f"resize {slot3.index} 1200 800")
 check("a resize of the user's: no longer put back", f4.placed, None)
 

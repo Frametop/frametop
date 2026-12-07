@@ -987,7 +987,9 @@ class Daemon:
             return False
         f.restores = [t for t in f.restores if now - t < ft_floatfit.RESTORE_SECONDS] + [now]
         slot, s, m = f.slot, f.scale, self.margin
-        w, h = f.normal or (round(ev["frame"]["w"] * s), round(ev["frame"]["h"] * s))
+        # at the size it was put on at, unless the user has sized it since: KWin shrinks a window to its
+        # spare's starting size as it turns the spare off (Konsole to 720x480, 2026-12-07)
+        w, h = f.placed or f.normal or (round(ev["frame"]["w"] * s), round(ev["frame"]["h"] * s))
         log(f"{f.id[:9]} was moved off {slot.output} without docking: back onto it, {w}x{h} px, scale {s:g}")
         slot.want = None
         self.set_size(slot, (w + 2 * m, h + 2 * m), whole(slot.kscale, s))

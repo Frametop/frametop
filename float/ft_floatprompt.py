@@ -48,6 +48,8 @@ class Prompts:
         if last is None:   # (nothing activated since ft-floatd started: the app window KWin last did)
             apps = [w for w, ev in self.d.windows.items() if w in self.d.floats or asks_for_focus(ev)]
             last = max(apps, key=lambda w: self.d.windows[w].get("activeAt", 0), default="")
+            if not self.d.windows.get(last, {}).get("activeAt"):
+                return None   # (none known active: the prompt stays on the screens)
         return self.d.floats.get(last)
 
     def place(self, ev, output_rects):

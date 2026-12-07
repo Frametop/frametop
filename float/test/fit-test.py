@@ -272,4 +272,11 @@ asks.clear()
 d.fit.check(f10)
 check("no report yet: the spare's size asked again", any(a.startswith(f"size {slot10.index} ") for a in asks), True)
 
+# The app won't take its placed size: once that's accepted, the spare's new size gets its own tries (pass 4).
+f10.fixes, f10.placed, f10.placed_until = fit.MAX_FIXES, (1703, 969), 0
+f10.last = window("k10", slot10.output, slot10.pos[0] + 300 / 1.55, slot10.pos[1] + 300 / 1.55, 720, 480, scale=1.55)
+f10.frame = f10.last["frame"]
+d.fit.check(f10)
+check("accepted: its repair count starts over", f10.fixes, 0)
+
 sys.exit(1 if failed else 0)

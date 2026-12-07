@@ -132,6 +132,10 @@ d5.windows = {"set": dict(window("set", "WL-1", "settings"), activeAt=5),
 check("started with a screen window active last: no owner", d5.prompt.owner(), None)
 d5.windows["set"]["activeAt"] = 10
 check("...with the floating one active last: that one", d5.prompt.owner(), settings)
+d6 = daemon()
+d6.floats = {"set": settings}
+d6.windows = {"set": window("set", "WL-1", "settings"), "kate": window("kate", "WL-0", "kate")}
+check("none known active (a dialog was): no owner", d6.prompt.owner(), None)
 # KWin's rect for the window's output only while it's on its spare (Neon, 2026-12-07)
 d5.windows["set"] = dict(window("set", "WL-0", "settings"), outputRect={"x": 0, "y": 0, "w": 2560, "h": 1440})
 check("its last report from elsewhere: the spare's rect from kscreen", d5.prompt.rect(settings, floatd.output_rects), RECTS["WL-1"])

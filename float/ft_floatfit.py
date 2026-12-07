@@ -142,7 +142,7 @@ class Fitter:
         """The size it came out at is the app's from now on (PLACED_SECONDS passed, or it wouldn't fit): no
         longer put back at the size it was put on at, and its spare follows it. Its last report may be KWin's
         early fit filling the spare: that isn't going full screen."""
-        f.placed = None
+        f.placed, f.fixes = None, 0   # (the spare's new size gets its own tries)
         if f.last:
             f.unfull_until = time.monotonic() + 1.0
             self.d.follow(f, f.last)

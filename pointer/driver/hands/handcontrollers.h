@@ -17,6 +17,8 @@
 #include "../../../hands/include/fh_shm.hpp"
 #include "handdevice.h"
 #include "held.h"
+#include "heldpose.h"
+#include "palmup.h"
 #include "rayaim.h"
 #include "tracking.h"
 
@@ -45,11 +47,15 @@ private:
         bool otherHeld = false;     // a real controller of this side is in this hand (held.h)
         double flippedAt = -1e9;    // when it last connected or went
         int logged = 0;             // the held chord last logged
+        bool palmUp = false;        // its palm toward the eyes (palmup.h)
+        bool menuChord = false;     // the chord held now began palm up in a game: the Steam button
+        int lastHeld = 0;           // the chord held at the last update
     };
 
     void CheckGate(double now);
     void Connect(Side &s, double now);
     void CheckMap(double now);
+    void CheckConf(double now);
     void ReadHands(double now);
     void CheckOtherControllers(double now);
     void Press(Side &s, int held, bool tapped, const Pose &head, double t);
@@ -64,6 +70,9 @@ private:
     uint64_t seq_ = 0;
     TrackerWatch tracker_;
     bool gameAim_ = false;   // $XDG_RUNTIME_DIR/frametop-hands/game-aim: a game has the view
+    bool inGame_ = false;    // .../in-game: a VR game runs (the dashboard may be open)
+    bool guide_ = false;     // .../pose-guide: the Hands page shows the pose guide (held aim everywhere)
+    PoseTrim trim_;          // frametop.conf's HANDS_GAME_* (heldpose.h)
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
     Other others_[vr::k_unMaxTrackedDeviceCount];
@@ -72,9 +81,11 @@ private:
     Side side_[2] = {Side(false), Side(true)};
     ButtonMap map_ = ParseButtonMap("");
     bool gate_ = false;
-    double gateAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9;
+    double gateAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9;
     time_t mapMtime_ = -1;
     off_t mapSize_ = -1;
+    time_t confMtime_ = -1;
+    off_t confSize_ = -1;
 };
 
 }  // namespace fthand

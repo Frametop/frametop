@@ -77,7 +77,11 @@ In a VR game with the dashboard closed, the fist is a gun grip (user, 2026-12-06
 
 ### The pose in games
 
-In a VR game with the dashboard closed (the input relay's `$XDG_RUNTIME_DIR/frametop-hands/game-aim`), each hand controller is placed so the Frame controller's `openxr_grip` pose lies on the hand's own OpenXR grip pose (`skeleton.h`, `HandGrip`): at the palm, `-Z` where the fingers point, twisting with the wrist. Games anchor their hands and what they hold to the grip, so the game's hands follow the wrists. Elsewhere (Frametop, the dashboard, SteamVR's menus) the aim is Frametop's shoulder-to-knuckles hand ray (`rayaim.h`). Both are One Euro filtered.
+In a VR game with the dashboard closed (the input relay's `$XDG_RUNTIME_DIR/frametop-hands/game-aim`), each hand is held as a controller (`heldpose.h`): the Frame controller's `openxr_grip` pose sits on the palm and its aim points from the wrist through the middle knuckle, where a fist points, twisting with the wrist. Games anchor their hands and what they hold to the grip, so the game's hands follow the wrists. Until 2026-12-07 the grip pose took that turn instead, and the aim, 43 degrees below a Frame controller's grip, pointed that far down. Elsewhere (Frametop, the dashboard, SteamVR's menus) the aim is Frametop's shoulder-to-knuckles hand ray (`rayaim.h`). Both are One Euro filtered.
+
+The held aim's trim is `HANDS_GAME_TILT` (up), `HANDS_GAME_TURN` (inward) and `HANDS_GAME_ROLL` (the top outward) in `frametop.conf`, in degrees, mirrored on the left hand and read within a second. Frametop Settings' Hands page sets them, with a pose guide: while it's on (`$XDG_RUNTIME_DIR/frametop-hands/pose-guide`), the hands are held this way everywhere and the pointer helper puts labelled arrows on each one (`pointer/helper/poseguide.h`): front, back, left and right on a level card, top and bottom on an upright one.
+
+In a VR game (`in-game`, the dashboard open or not), index to thumb with the palm turned toward the eyes, open, presses the Steam button (`palmup.h`, the palm menu's own test: `screens/palmmenu.cpp`), which opens and closes Steam's menu. Frametop's hand view stays off over the game meanwhile.
 
 The stick (`StickTracker`) measures how far the hand has moved since the chord closed, on the level plane the head faced then: 1 cm is the dead zone and 5 cm is full deflection. A hold shorter than 0.3 s that moved less than 1.5 cm clicks the stick instead.
 

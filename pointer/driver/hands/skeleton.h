@@ -83,27 +83,7 @@ inline Pose HandAim(const HandJoints &h) {
     return {knuckles, skel::Aimed(h.joint[0].p, knuckles, thumbSide)};
 }
 
-// aim: the aim in the room to give it (rayaim.h); nullptr: the hand's own (HandAim).
-// The Frame controller's OpenXR grip pose relative to its raw pose (frame_controller_{left,right}.json,
-// component "openxr_grip": origin, rotate_xyz 2.8091 0 0; the same on both sides).
-inline Pose GripOffset() { return {{0.003117, -0.004277, 0.099501}, AxisAngle({1, 0, 0}, 2.8091)}; }
-
-// The hand's OpenXR grip pose in the head frame (the spec's, for a tracked hand): at the palm's centre
-// on its surface, -Z where the straightened fingers point, +X normal to the palm toward the hand's
-// right (out of the palm on the left hand, out of the back on the right), +Y toward the thumb. A game
-// puts what the hand holds, and its own hand, at the grip pose: a controller placed so its grip lies
-// here follows the wrist (user, 2026-12-06: "They don't seem to actually be following my wrists").
-inline Pose HandGrip(const HandJoints &h) {
-    const Vec3 wrist = h.joint[0].p, middle = h.joint[9].p;
-    const Vec3 fwd = md::Normalize(middle - wrist);
-    Vec3 back = Rotate(h.joint[0].q, {0, 1, 0});            // out of the back of the hand
-    back = md::Normalize(back - fwd * md::Dot(back, fwd));
-    const Vec3 x = h.right ? back : back * -1.0;
-    const Vec3 at = (wrist + middle) * 0.5 - back * 0.015;   // the palm's surface
-    const Vec3 z = fwd * -1.0;
-    return {at, FromBasis({x, md::Cross(z, x), z})};
-}
-
+// aim: the aim in the room to give it (rayaim.h, heldpose.h); nullptr: the hand's own (HandAim).
 inline HandController ToController(const HandJoints &h, const Pose &head, const Pose *aim = nullptr) {
     HandController out;
     out.aim = aim ? *aim : head * HandAim(h);

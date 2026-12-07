@@ -68,5 +68,59 @@ ColumnLayout {
             enabled: box.view.on
             onClicked: box.view.resetButtons()
         }
+
+        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand pose in games" }
+        Controls.Switch {
+            objectName: "poseGuideSwitch"
+            Kirigami.FormData.label: "Pose guide:"
+            text: "Show arrows on your hands"
+            enabled: box.view.on
+            checked: box.view.guide
+            onToggled: {
+                box.view.setGuide(checked)
+                checked = Qt.binding(() => box.view.guide)
+            }
+        }
+        Ft.Hint {
+            text: "In VR games each hand is held like a controller, pointing where your fist points. With the guide "
+                + "on, every hand shows the arrows a game goes by, here too: hold a hand flat and turn the sliders "
+                + "until LEFT and RIGHT run across your palm and FRONT runs along your fingers."
+        }
+        Repeater {
+            objectName: "handPoseRows"
+            model: box.view.pose
+            delegate: RowLayout {
+                id: row
+                required property var modelData
+                Kirigami.FormData.label: modelData.label + ":"
+                enabled: box.view.on
+                Controls.Slider {
+                    id: slider
+                    objectName: "handPose_" + row.modelData.key
+                    from: -box.view.poseRange
+                    to: box.view.poseRange
+                    stepSize: 1
+                    value: row.modelData.value
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 12
+                    onMoved: send.restart()
+                    onPressedChanged: if (!pressed) send.restart()
+                }
+                Timer {
+                    id: send
+                    interval: 150
+                    onTriggered: box.view.setPose(row.modelData.key, Math.round(slider.value))
+                }
+                Controls.Label {
+                    text: Math.round(slider.value) + "° " + (slider.value < 0 ? "(" + row.modelData.plus + " −)" : "(+ " + row.modelData.plus + ")")
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 7
+                }
+            }
+        }
+        Controls.Button {
+            text: "Pose as tracked"
+            icon.name: "edit-undo"
+            enabled: box.view.on
+            onClicked: box.view.resetPose()
+        }
     }
 }

@@ -9,6 +9,12 @@ HandButtons, the page's object ("backend.handButtons"), which reads and writes f
 tells the relay only through what ft_input_settings' Backend hands it, so it runs without a relay
 in input-settings/test/test_hand_buttons.py.
 
+Its Hand pose in games: the trim of a hand held as a game's controller (HANDS_GAME_TILT, _TURN, _ROLL
+in frametop.conf, degrees; the driver reads them within a second: pointer/driver/hands/heldpose.h),
+and the pose guide, arrows on each hand controller while the page shows it (pointer/helper/poseguide.h,
+up while $XDG_RUNTIME_DIR/frametop-hands/pose-guide is there and fresh: kept fresh here, removed when
+it's switched off or Settings quits).
+
 The page sets chords for both hands at once. Lines for one hand (left. or right.) and comments
 written by hand stay in the file; the page says when there are any.
 """
@@ -16,10 +22,19 @@ import os
 import re
 import tempfile
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
 PATH = os.path.join(os.path.expanduser("~"), ".config", "frametop", "hand-buttons.conf")
 CONF_KEY = "HANDS_CONTROLLERS"  # frametop.conf: 0 = off, on by default (input/game_pause.py)
+GUIDE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "frametop-hands", "pose-guide")
+GUIDE_TOUCH_MS = 60 * 1000   # under poseguide.h's kStale
+# The held pose's trim (heldpose.h): frametop.conf key, the page's label, what + is; degrees.
+POSE = (
+    ("HANDS_GAME_TILT", "Tilt", "up"),
+    ("HANDS_GAME_TURN", "Turn", "inward"),
+    ("HANDS_GAME_ROLL", "Roll", "top outward"),
+)
+POSE_RANGE = 60
 FINGERS = ("index", "middle", "ring", "little")
 FIST = "fist"
 STICK = "stick"
@@ -151,10 +166,17 @@ class HandButtons(QObject):
     keys, reload() tells the relay to read it again, say(text, problem) speaks in the window."""
     changed = Signal()
 
-    def __init__(self, read_conf, write_conf, reload, say, path=None, parent=None):
+    def __init__(self, read_conf, write_conf, reload, say, path=None, guide_path=None, parent=None):
         super().__init__(parent)
         self._read_conf, self._write_conf, self._reload, self._say = read_conf, write_conf, reload, say
         self._path = path
+        self._guide_path = guide_path or GUIDE
+        self._guide_timer = QTimer(self, interval=GUIDE_TOUCH_MS, timeout=self._touch_guide)
+        if os.path.exists(self._guide_path):
+            self._guide_timer.start()   # left up by an earlier Settings: keep it until switched off
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(lambda: self.setGuide(False))
 
     @Property(bool, notify=changed)
     def on(self):
@@ -204,6 +226,61 @@ class HandButtons(QObject):
             self._say(f"Couldn't reset the hand buttons: {e.strerror}", True)
         self.changed.emit()
         self._say("Hand buttons: the defaults", False)
+
+    @Property("QVariantList", notify=changed)
+    def pose(self):
+        """The held pose's trim: one {key, label, plus, value} per axis, value in whole degrees."""
+        conf = self._read_conf()
+        out = []
+        for key, label, plus in POSE:
+            try:
+                value = round(float(conf.get(key) or 0))
+            except ValueError:
+                value = 0
+            out.append({"key": key, "label": label, "plus": plus,
+                        "value": max(-POSE_RANGE, min(POSE_RANGE, value))})
+        return out
+
+    @Property(int, constant=True)
+    def poseRange(self):
+        return POSE_RANGE
+
+    @Slot(str, int)
+    def setPose(self, key, value):
+        if key not in {k for k, _, _ in POSE}:
+            return
+        self._write_conf(key, str(max(-POSE_RANGE, min(POSE_RANGE, int(value)))))
+        self.changed.emit()
+
+    @Slot()
+    def resetPose(self):
+        for key, _, _ in POSE:
+            self._write_conf(key, "0")
+        self.changed.emit()
+        self._say("Hand pose in games: as tracked", False)
+
+    @Property(bool, notify=changed)
+    def guide(self):
+        return os.path.exists(self._guide_path)
+
+    @Slot(bool)
+    def setGuide(self, on):
+        try:
+            if on:
+                os.makedirs(os.path.dirname(self._guide_path), exist_ok=True)
+                self._touch_guide()
+                self._guide_timer.start()
+            else:
+                self._guide_timer.stop()
+                if os.path.exists(self._guide_path):
+                    os.remove(self._guide_path)
+        except OSError as e:
+            self._say(f"Couldn't {'show' if on else 'hide'} the pose guide: {e.strerror}", True)
+        self.changed.emit()
+
+    def _touch_guide(self):
+        with open(self._guide_path, "a"):
+            os.utime(self._guide_path)
 
     @Slot()
     def refresh(self):

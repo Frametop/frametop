@@ -1,6 +1,9 @@
 // Unit tests for the hand controllers' pose and skeleton (pointer/driver/hands/skeleton.h): a
-// made-up right and left hand, turned into SteamVR's bones and walked back up the bone tree.
+// made-up right and left hand, turned into SteamVR's bones and walked back up the bone tree; the
+// held pose with its trim (heldpose.h) and the palm turned up (palmup.h).
 // Build and run: just test-c (or g++ -std=c++17 -I. pointer/tests/handskeleton-test.cpp).
+#include "pointer/driver/hands/heldpose.h"
+#include "pointer/driver/hands/palmup.h"
 #include "pointer/driver/hands/skeleton.h"
 
 #include <cstdio>
@@ -86,11 +89,50 @@ void Check(bool right) {
     CHECK(dot > 0.9999, "%s: the wrist's frame (%.5f)", name, dot);
 }
 
+// Held as a game's controller: the aim points where the hand's frame does, its grip pose at the
+// frame's origin, and the trim turns it up, inward (mirrored on the left) and rolls it.
+void CheckHeld(bool right) {
+    const char *name = right ? "right" : "left";
+    const Pose frame = HeldFrame(FlatHand(right));
+    const Vec3 fwd = Rotate(frame.q, {0, 0, -1});
+    CHECK(md::Dot(fwd, md::Normalize(FlatHand(right).joint[9].p - FlatHand(right).joint[0].p)) > 0.999999,
+          "%s: the frame points from the wrist through the middle knuckle", name);
+    Pose aim = HeldAim(frame, {}, right);
+    CHECK(md::Dot(Rotate(aim.q, {0, 0, -1}), fwd) > 0.999999, "%s: untrimmed, the aim points where the fist does", name);
+    const Pose raw = aim * Inverse(TipOffset(right));
+    CHECK(Dist((raw * GripOffset()).p, frame.p) < 1e-9, "%s: the grip pose on the palm", name);
+    // the trim, in the frame's own axes (+X the hand's right, +Y the thumb's side)
+    auto local = [&](const PoseTrim &t, Vec3 v) { return Rotate(Conj(frame.q) * HeldAim(frame, t, right).q, v); };
+    const double s20 = std::sin(20 * M_PI / 180);
+    CHECK(std::fabs(local({20, 0, 0}, {0, 0, -1}).y - s20) < 1e-9, "%s: tilt 20 points 20 deg up", name);
+    const double in = local({0, 20, 0}, {0, 0, -1}).x * (right ? -1 : 1);   // toward the other hand
+    CHECK(std::fabs(in - s20) < 1e-9, "%s: turn 20 turns 20 deg inward (%.4f)", name, in);
+    const Vec3 rolled = local({0, 0, 20}, {0, 1, 0});
+    CHECK(md::Dot(local({0, 0, 20}, {0, 0, -1}), {0, 0, -1}) > 0.999999 && std::fabs(rolled.x * (right ? 1 : -1) - s20) < 1e-9,
+          "%s: roll 20 keeps the aim and turns the top 20 deg outward", name);
+}
+
+// The flat hand is palm down: not up. Turned over (about the forearm) it faces the eyes.
+void CheckPalmUp(bool right) {
+    const char *name = right ? "right" : "left";
+    HandJoints h = FlatHand(right);
+    CHECK(!PalmUp(h, false), "%s: palm down isn't up", name);
+    const Vec3 w = h.joint[0].p;
+    for (Pose &j : h.joint) {
+        const Vec3 d = j.p - w;
+        j.p = Vec3{-d.x, -d.y - 0.30, w.z + d.z};   // at chest height: 30 cm under the eyes, ahead
+    }
+    CHECK(PalmUp(h, false), "%s: turned over at chest height, it's up", name);
+    for (Pose &j : h.joint) j.p.z = -j.p.z;   // behind the head
+    CHECK(!PalmUp(h, true), "%s: not where the head looks", name);
+}
+
 }  // namespace
 
 int main() {
     Check(true);
     Check(false);
+    for (bool right : {true, false}) CheckHeld(right), CheckPalmUp(right);
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

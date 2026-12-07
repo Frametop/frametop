@@ -1,8 +1,10 @@
 // pointer/driver/hands/handcontrollers.h
 #include "handcontrollers.h"
 
+#include "../../../conf/ft_conf.h"
 #include "../../../conf/vrdevices.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -49,6 +51,7 @@ void HandControllers::RunFrame() {
     const double now = Monotonic();
     CheckGate(now);
     CheckMap(now);
+    CheckConf(now);
     ReadHands(now);
     CheckOtherControllers(now);
     tracking_ = tracker_.Running(now);
@@ -101,11 +104,16 @@ void HandControllers::CheckGate(double now) {
     gateAt_ = now;
     // A VR game has the view (the input relay: a game runs, the dashboard closed): the hands aim as
     // held controllers, not along the shoulder's ray (rayaim.h).
-    const bool game = access((fh::RuntimeDir() + "/game-aim").c_str(), F_OK) == 0;
-    if (game != gameAim_) {
-        gameAim_ = game;
-        VRDriverLog()->Log(game ? "ft_pointer: hand controllers aim as held controllers (a VR game has the view)"
-                                : "ft_pointer: hand controllers aim along the hand ray");
+    // The Hands page's pose guide holds them that way everywhere, to see the trim (heldpose.h).
+    const std::string dir = fh::RuntimeDir();
+    const bool game = access((dir + "/game-aim").c_str(), F_OK) == 0;
+    const bool guide = access((dir + "/pose-guide").c_str(), F_OK) == 0;
+    inGame_ = access((dir + "/in-game").c_str(), F_OK) == 0;
+    if (game != gameAim_ || guide != guide_) {
+        gameAim_ = game, guide_ = guide;
+        VRDriverLog()->Log(guide ? "ft_pointer: hand controllers aim as held controllers (the pose guide is up)"
+                           : game ? "ft_pointer: hand controllers aim as held controllers (a VR game has the view)"
+                                  : "ft_pointer: hand controllers aim along the hand ray");
     }
     const bool on = access((fh::RuntimeDir() + "/controllers").c_str(), F_OK) == 0;
     if (on == gate_) return;
@@ -136,6 +144,27 @@ void HandControllers::CheckMap(double now) {
     VRDriverLog()->Log(there ? "ft_pointer: hand buttons from ~/.config/frametop/hand-buttons.conf"
                              : "ft_pointer: hand buttons: the defaults");
     for (int r = 0; r < 2; ++r) side_[r].chords.SetMapped(map_.Chords(r));
+}
+
+// The held aim's trim (heldpose.h) from frametop.conf, when it changes (checked once a second).
+void HandControllers::CheckConf(double now) {
+    if (now - confAt_ < 1.0) return;
+    confAt_ = now;
+    const std::string path = ft_conf::Path();
+    struct stat st;
+    const bool there = stat(path.c_str(), &st) == 0;
+    const time_t mtime = there ? st.st_mtime : 0;
+    const off_t size = there ? st.st_size : -2;
+    if (mtime == confMtime_ && size == confSize_) return;
+    confMtime_ = mtime, confSize_ = size;
+    const auto conf = ft_conf::Read(path);
+    const PoseTrim t{ft_conf::Double(conf, "HANDS_GAME_TILT", 0), ft_conf::Double(conf, "HANDS_GAME_TURN", 0),
+                     ft_conf::Double(conf, "HANDS_GAME_ROLL", 0)};
+    if (t.tilt == trim_.tilt && t.turn == trim_.turn && t.roll == trim_.roll) return;
+    trim_ = t;
+    char line[160];
+    std::snprintf(line, sizeof line, "ft_pointer: held hand pose: tilt %g, turn %g, roll %g degrees", t.tilt, t.turn, t.roll);
+    VRDriverLog()->Log(line);
 }
 
 void HandControllers::ReadHands(double now) {
@@ -177,16 +206,17 @@ void HandControllers::ReadHands(double now) {
         const Vec3 knuckles = Apply(head, (h.joint[5].p + h.joint[9].p) * 0.5);
         const Vec3 thumbSide = Rotate(head.q, h.joint[5].p - h.joint[17].p);
         const bool trigger = s.state.pressed[int(Btn::Trigger)];
-        // in a game: the controller placed so its grip pose is the hand's (skeleton.h, HandGrip)
-        const Pose aim = gameAim_ ? aim_.Held(h.right, head * HandGrip(h), capture, now, trigger) * Inverse(GripOffset()) *
-                                        TipOffset(h.right)
-                                  : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
+        // in a game: held as a controller, pointing where the fist points, trimmed (heldpose.h)
+        const bool heldAim = gameAim_ || guide_;
+        const Pose aim = heldAim ? HeldAim(aim_.Held(h.right, head * HeldFrame(h), capture, now, trigger), trim_, h.right)
+                                 : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
         s.ctl = ToController(h, head, &aim);
         s.seenAt = now;
         s.state.tracked = true;
         s.state.raw = s.ctl.raw;
         s.state.haveBones = true;
         std::memcpy(s.state.bones, s.ctl.bones, sizeof s.state.bones);
+        s.palmUp = PalmUp(h, s.palmUp);
         s.chords.SetGunGrip(gameAim_);
         const int held = s.chords.Update(SampleOf(h.joint, capture));
         Press(s, held, s.chords.Tapped(), head, capture);
@@ -198,13 +228,16 @@ void HandControllers::Press(Side &s, int held, bool tapped, const Pose &head, do
     const bool right = &s == &side_[1];
     // a gun grip's trigger comes on top of the fist (chords.h): each presses its own button
     const int extra = held & kFist ? held & ~kFist : 0;
-    const Btn b = map_.For(right, extra ? kFist : held);
+    // in a VR game, index to thumb with the palm toward the eyes is the Steam button (palmup.h), for
+    // as long as that chord is held
+    if (held != s.lastHeld) s.menuChord = held == kIndex && s.palmUp && inGame_, s.lastHeld = held;
+    const Btn b = s.menuChord ? Btn::System : map_.For(right, extra ? kFist : held);
     const bool stick = b == Btn::Stick;
     if (held != s.logged && gate_) {
         // Each chord as it closes, and what it pressed: what a game was given (pointer/driver/hands/README.md).
         if (held) {
-            std::string line = std::string("ft_pointer: ") + (right ? "right" : "left") + " hand: " + ChordName(held) + " -> " +
-                               ButtonLabel(b) + (tapped ? " (tap)" : "") + (s.state.connected ? "" : " (not connected)");
+            std::string line = std::string("ft_pointer: ") + (right ? "right" : "left") + " hand: " + ChordName(held) +
+                               (s.menuChord ? " (palm up)" : "") + " -> " + ButtonLabel(b) + (tapped ? " (tap)" : "") + (s.state.connected ? "" : " (not connected)");
             VRDriverLog()->Log(line.c_str());
         }
         s.logged = held;

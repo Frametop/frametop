@@ -610,6 +610,7 @@
 #include "handsin.h"
 #include "kbray.h"
 #include "mousehas.h"
+#include "poseguide.h"
 #include "twohand.h"
 #include "rayowner.h"
 #include "typing.h"
@@ -1298,6 +1299,7 @@ struct Pointer {
     vr::EVRInitError err = vr::VRInitError_None;
     vr::IVRSystem *sys = nullptr;
     vr::IVROverlay *overlay = nullptr;
+    poseguide::PoseGuide poseGuide;  // the Hands page's arrows on the hand controllers (poseguide.h)
     vr::VROverlayHandle_t cursor = vr::k_ulOverlayHandleInvalid;
     const int texSize = 64;
     std::vector<uint8_t> tex;
@@ -2730,6 +2732,7 @@ bool Pointer::Tick() {
     RayDrive();
     HeadFollow();
     RefreshOverlays();
+    poseGuide.Tick(overlay, sys);
     PosePointer();
     HeldPresses();
     if (!Events()) return false;

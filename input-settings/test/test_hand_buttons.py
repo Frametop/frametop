@@ -89,7 +89,23 @@ class Object(unittest.TestCase):
         self.path = os.path.join(tempfile.mkdtemp(dir=HOME), "hand-buttons.conf")
         self.v = hb.HandButtons(read_conf=lambda: dict(self.conf), write_conf=self.conf.__setitem__,
                                 reload=lambda: self.reloads.append(1), say=lambda t, bad: self.said.append((t, bad)),
-                                path=self.path)
+                                path=self.path, guide_path=os.path.join(os.path.dirname(self.path), "rt", "pose-guide"))
+
+    def test_pose_and_guide(self):
+        QGuiApplication.instance() or QGuiApplication([])   # (the guide's timer needs one)
+        self.assertEqual([p["value"] for p in self.v.pose], [0, 0, 0])
+        self.v.setPose("HANDS_GAME_TILT", 25)
+        self.v.setPose("HANDS_GAME_ROLL", -200)   # held to the range
+        self.v.setPose("HOME", 3)                 # not one of the page's
+        self.assertEqual(self.conf, {"HANDS_GAME_TILT": "25", "HANDS_GAME_ROLL": "-60"})
+        self.assertEqual([p["value"] for p in self.v.pose], [25, 0, -60])
+        self.v.resetPose()
+        self.assertEqual([p["value"] for p in self.v.pose], [0, 0, 0])
+        self.assertFalse(self.v.guide)
+        self.v.setGuide(True)
+        self.assertTrue(self.v.guide and self.v._guide_timer.isActive())
+        self.v.setGuide(False)
+        self.assertFalse(self.v.guide or self.v._guide_timer.isActive())
 
     def test_switch(self):
         self.assertTrue(self.v.on)   # on unless 0
@@ -141,6 +157,8 @@ class Page(unittest.TestCase):
         pick = QMetaObject.invokeMethod(rows, "itemAt", Q_RETURN_ARG(QQuickItem), Q_ARG(int, at))
         self.assertEqual(pick.objectName(), "handButton_index+middle")
         self.assertEqual(pick.property("currentText"), dict(hb.BUTTONS)["stick"])
+        self.assertIsNotNone(window.findChild(QObject, "poseGuideSwitch"))
+        self.assertEqual(window.findChild(QObject, "handPoseRows").property("count"), len(hb.POSE))
 
 
 if __name__ == "__main__":

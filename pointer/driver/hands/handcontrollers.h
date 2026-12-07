@@ -2,9 +2,8 @@
 // button map (pointer/driver/hands/README.md). Runs on vrserver's frame (Provider::RunFrame).
 //
 // A hand controller is in SteamVR while:
-//   - the input relay wants them: $XDG_RUNTIME_DIR/frametop-hands/controllers exists, which it
-//     writes while Frametop is paused, a VR game runs and HANDS_CONTROLLERS=1
-//     (input/game_pause.py);
+//   - the input relay wants them: $XDG_RUNTIME_DIR/frametop-hands/controllers exists (it says
+//     when in input/game_pause.py, update_controllers: in games, and in SteamVR's room setup);
 //   - its hand has been seen since then;
 //   - no other controller of that side is in that hand: one tracked within 15 cm of the palm
 //     takes the side back (and keeps it until it's 22 cm away), as a Frame controller picked up.

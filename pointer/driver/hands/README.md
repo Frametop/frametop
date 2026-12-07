@@ -1,12 +1,13 @@
 # Hand controllers
 
-While Frametop is paused for a VR game, the `ft_pointer` driver puts each tracked hand into SteamVR as a Frame controller. A game sees the hand's pose, its fingers as a skeleton, and buttons pressed by touching fingers to the thumb. Games that support hand tracking get the fingers; games that only know controllers get a controller they already have bindings for.
+While Frametop is paused for a VR game, and while SteamVR sets up the room for one, the `ft_pointer` driver puts each tracked hand into SteamVR as a Frame controller. A game sees the hand's pose, its fingers as a skeleton, and buttons pressed by touching fingers to the thumb. Games that support hand tracking get the fingers; games that only know controllers get a controller they already have bindings for.
 
 ## When the hands are controllers
 
 - `HANDS_CONTROLLERS` in `~/.config/frametop.conf` is `1`. It's off by default (`0`). Frametop Settings' Hands page has the switch.
-- Frametop is paused and a VR game is running. The input relay writes `$XDG_RUNTIME_DIR/frametop-hands/controllers` while both hold (`input/game_pause.py`, `update_controllers`), and the driver checks for it twice a second. A pause by hand doesn't bring the hand controllers, and neither does SteamVR's room setup, which runs before a game's process starts. On the desktop, Frametop's own hand input stays as it was.
-- The hand has been seen since the pause began. Each side connects on its own.
+- Frametop is paused and a VR game is running. The input relay writes `$XDG_RUNTIME_DIR/frametop-hands/controllers` while both hold (`input/game_pause.py`, `update_controllers`), and the driver checks for it twice a second. A pause by hand doesn't bring the hand controllers. On the desktop, Frametop's own hand input stays as it was.
+- Or SteamVR is setting up for a game, with any hand tracking on (`POINTER_HANDS=1`, `HANDS_NEAR=on`, `HANDS_MODE=always` or `HANDS_CONTROLLERS=1`), whether `HANDS_CONTROLLERS` is on or not. SteamVR's room setup takes only controllers, and when a game is launched in a room it has no bounds for, room setup runs before the game's process does, so the relay doesn't count a game yet. The pointer helper says "vrsetup 1" while the scene app is starting, or after SteamVR's room-setup event until it's committed, the dashboard comes back, a game runs or 10 minutes pass (`pointer/helper/vrsetup.h`). Point with the hand and pinch index to thumb for the trigger. Frametop's own hand ray steps aside while the controllers file is there, outside the dashboard, so one pinch doesn't click twice.
+- The hand has been seen since the file appeared. Each side connects on its own.
 - No other controller of that side is within 15 cm of that palm. Pick up a real Frame controller and that side goes back to it; put it 22 cm away and the hand takes the side again.
 
 With hand controllers on, the pause keeps hand tracking running and unparked through the game (as `HANDS_MODE=always` does), so it costs headset CPU in games. Hand tracking still has to be running when the game starts: with `HANDS_MODE=frametop` and `pause_desktop` set to close the desktop, it stops with the desktop.

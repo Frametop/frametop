@@ -747,6 +747,8 @@ class GamePause:
         self.ends_with_game = False  # resume when the VR game ends
         self.game = False
         self.game_seen = 0.0  # last "vrgame" from the helper
+        self.setup = False  # SteamVR is starting a game or setting up the room (the helper's "vrsetup")
+        self.setup_seen = 0.0  # last "vrsetup 1" from the helper
         self.resume_at = None
         self.settings = settings_of({}, buttons)
         self.hands = False  # hand interaction is on (set_hands)
@@ -911,16 +913,22 @@ class GamePause:
 
     def update_controllers(self):
         """The hands are Frame controllers in SteamVR while Frametop is paused, a VR game runs and
-        hand controllers are on: CONTROLLERS_PATH says so to the ft_pointer driver, which reads it
-        twice a second."""
-        want = self.paused and self.game and self.hand_controllers
+        hand controllers are on, and, with any hand tracking on, while SteamVR starts a game or
+        sets up the room: its room setup takes only controllers, and runs before a game's process
+        does (user, 2026-12-06: "I need to be able to set up the play space while I am in the
+        headset with hand tracking enabled"). CONTROLLERS_PATH says so to the ft_pointer driver,
+        which reads it twice a second, and to the pointer helper, whose own hand ray steps aside."""
+        hands = self.hands or self.hands_always or self.hand_controllers
+        want = (self.paused and self.game and self.hand_controllers) or (self.setup and not self.game and hands)
         if want == self.controllers:
             return
         try:
             if want:
                 os.makedirs(os.path.dirname(CONTROLLERS_PATH), mode=0o700, exist_ok=True)
                 with open(CONTROLLERS_PATH, "w") as f:
-                    f.write("hand controllers on: Frametop is paused (the input relay)\n")
+                    f.write("hand controllers on: " + ("Frametop is paused for a game" if self.game
+                                                       else "SteamVR is starting a game or setting up the room")
+                            + " (the input relay)\n")
             elif os.path.exists(CONTROLLERS_PATH):
                 os.remove(CONTROLLERS_PATH)
         except OSError as e:
@@ -984,9 +992,22 @@ class GamePause:
             self.resume_at = now + RESUME_DELAY
         self.update_controllers()
 
+    def setup_state(self, on, now):
+        """From the pointer helper: SteamVR is starting a game or setting up the room, or not (on a
+        change and every 5 s)."""
+        if on:
+            self.setup_seen = now
+        if on == self.setup:
+            return
+        self.setup = on
+        self.log("SteamVR " + ("is starting a game or setting up the room" if on else "setup is over"))
+        self.update_controllers()
+
     def tick(self, now):
         if self.game and now - self.game_seen > GAME_STALE:
             self.game_state(False, now)  # the helper went quiet: SteamVR (or the helper) stopped
+        if self.setup and now - self.setup_seen > GAME_STALE:
+            self.setup_state(False, now)
         if self.resume_at is not None and now >= self.resume_at:
             self.resume("the game ended", now)
 

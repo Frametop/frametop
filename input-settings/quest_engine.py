@@ -147,8 +147,9 @@ class QuestEngine(QObject):
         if self._busy or engine not in ("quest", "frametop"):
             return
         path = folder(self._read_conf())
-        if engine == "quest" and missing(path):
-            self._say(f"The Quest 3 model isn't all there yet: {', '.join(missing(path))} missing from {path}", True)
+        gone = missing(path) if engine == "quest" else []
+        if gone:
+            self._say(f"The Quest 3 model isn't all there yet: {', '.join(gone)} missing from {path}", True)
             self.changed.emit()
             return
         split = engine == "quest" and not split_current(path)

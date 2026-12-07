@@ -101,6 +101,7 @@ void HandControllers::Connect(Side &s, double now) {
         std::memset(s.state.pressed, 0, sizeof s.state.pressed);
         s.stick = StickTracker();
         s.state.stickX = s.state.stickY = 0, s.state.stickTouched = false;
+        s.lastHeld = 0, s.menuChord = false;   // as a lost hand: a pinch held across it starts over
     }
     if (flips == kFlipsWarn)
         VRDriverLog()->Log("ft_pointer: the hand controllers have moved a hand role 100 times since SteamVR started; "

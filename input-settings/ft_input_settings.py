@@ -559,7 +559,8 @@ class Backend(QObject):
             say=self.message.emit, parent=self)
         self._quest_engine = quest_engine.QuestEngine(
             read_conf=read_conf, write_conf=write_conf_value, restart=self._restart_hands,
-            say=self.message.emit, parent=self)
+            say=self.message.emit, move_npu=lambda engine, path: quest_engine.move_npu(engine, path, host),
+            parent=self)
         self.mappingsChanged.connect(self._remote_keys.refresh)
         self._combo_mods = set()
         self._combo_tap = None  # a modifier pressed alone, nothing since: released, it's a tap

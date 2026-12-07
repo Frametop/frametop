@@ -13,8 +13,11 @@ switch did nothing you could see (user, 2026-12-07: "Hot swapping didn't seem to
 finds that folder by itself. ft-hands reads both as it starts (hands/track/main.cpp).
 
 The NPU runs either Frametop's landmark model or the Quest model's backbone (npu/install.sh install
-[--quest]), which needs the password, so the page shows the command rather than running it, and says which
-one ft-npud serves: its unit names quest_serve.py when it serves the Quest backbone (npu/quest/tree.sh).
+[--quest]); its unit names quest_serve.py when it serves the Quest backbone (npu/quest/tree.sh). A switch
+moves it too when ft-npud is installed and serves the other one (move_npu: root.sh through pkexec, which
+asks for the password, as the Bluetooth fixes do): on its own it stayed where it was, so Frametop's model
+ran on the CPU after a switch back (user, 2026-12-07, a password prompt with each switch). Cancelled or
+failed, the engine still switches and the page shows the command to run.
 
 Plain functions for the folder, and QuestEngine, the page's object ("backend.questEngine"), which gets
 frametop.conf, the restart and the converter from ft_input_settings' Backend, so
@@ -38,6 +41,7 @@ FOLDER_KEY = "HANDS_QUEST"
 DEFAULT_FOLDER = os.path.join("~", ".local", "share", "frametop-research", "quest3")   # main.cpp's
 CONVERT = os.path.join(REPO, "hands", "quest", "convert.py")
 CONVERT_TIMEOUT = 300   # s; it takes seconds on the Frame
+NPU_TIMEOUT = 300       # s: the password prompt, then root.sh (about 10 s)
 # convert.py needs numpy: the image's venv has it, the python3 Settings runs as (scripts/in-box puts the
 # host's PATH first) doesn't.
 VENV_PYTHON = "/opt/frametop/venv/bin/python3"
@@ -92,18 +96,47 @@ def convert(path, timeout=CONVERT_TIMEOUT):
     return lines[-1] if lines else f"convert.py stopped ({r.returncode})"
 
 
+def move_npu(engine, path, run, root=REPO, uid=None):
+    """Have ft-npud serve ENGINE's model: Frametop's landmark model, or the Quest backbone from PATH (tree.sh
+    makes that tree as the user first). run(*cmd, timeout=) runs a command on the host, as
+    ft_input_settings.host does; root.sh goes through pkexec, which asks for the password. None when it's
+    in place, else why not, for the page."""
+    tree = os.path.join(root, "npu", "build", "tree")
+    if not os.path.isfile(os.path.join(tree, "ft-npud.service")):
+        return "this Frametop has no NPU tree (npu/build/tree)"
+    if engine == "quest":
+        r = run("/usr/bin/bash", os.path.join(root, "npu", "quest", "tree.sh"), tree, path, timeout=120)
+        if r.returncode != 0:
+            return last_line(r, "npu/quest/tree.sh")
+        tree += "-quest"
+    r = run("pkexec", "/usr/bin/bash", os.path.join(root, "npu", "root.sh"), "install", tree,
+            str(os.getuid() if uid is None else uid), timeout=NPU_TIMEOUT)
+    if r.returncode in (0, 3):   # (3: in place, ft-npud starting)
+        return None
+    if r.returncode in (126, 127):   # pkexec: the password dialog dismissed, or not allowed
+        return "the password wasn't given"
+    return last_line(r, "npu/root.sh")
+
+
+def last_line(r, what):
+    lines = (r.stderr or r.stdout or "").strip().splitlines()
+    return lines[-1] if lines else f"{what} stopped ({r.returncode})"
+
+
 class QuestEngine(QObject):
     """The page's state. read_conf() reads frametop.conf, write_conf(key, value) sets one of its keys,
     restart() restarts hand tracking if it runs (True when it does), say(text, problem) speaks in the
-    window, run_convert(path) splits the model (convert's contract), npu() says what ft-npud serves."""
+    window, run_convert(path) splits the model (convert's contract), npu() says what ft-npud serves,
+    move_npu(engine, path) has it serve that engine's model (move_npu's contract; None: the page can't)."""
     changed = Signal()
     _done = Signal(str, bool)   # from the worker thread: what to say, and whether it's a problem
 
     def __init__(self, read_conf, write_conf, restart, say, run_convert=convert, npu=npu_serves,
-                 command_root=REPO, spawn=None, parent=None):
+                 command_root=REPO, spawn=None, move_npu=None, parent=None):
         super().__init__(parent)
         self._read_conf, self._write_conf, self._restart, self._say = read_conf, write_conf, restart, say
         self._run_convert, self._npu, self._root = run_convert, npu, command_root
+        self._move_npu = move_npu
         self._spawn = spawn or (lambda work: threading.Thread(target=work, daemon=True).start())
         self._busy = ""
         self._done.connect(self._finish)
@@ -156,7 +189,10 @@ class QuestEngine(QObject):
             self.changed.emit()
             return
         split = engine == "quest" and not split_current(path)
-        self._busy = "Preparing the Quest 3 model (a few seconds)…" if split else "Restarting hand tracking…"
+        serves = self._npu() if self._move_npu else ""
+        move = bool(serves) and serves != engine
+        self._busy = ("Preparing the Quest 3 model (a few seconds)…" if split
+                      else "Moving the NPU: it asks for your password…" if move else "Restarting hand tracking…")
         self.changed.emit()
 
         def work():
@@ -165,20 +201,25 @@ class QuestEngine(QObject):
                 if problem:
                     self._done.emit(f"Couldn't prepare the Quest 3 model: {problem}", True)
                 else:
-                    self._done.emit(self._switch(engine), False)
+                    self._done.emit(*self._switch(engine, path, move))
             except Exception as e:   # noqa: BLE001  (anything: the page mustn't stay busy)
                 self._done.emit(f"Couldn't switch the hand tracking engine: {e}", True)
         self._spawn(work)
 
-    def _switch(self, engine):
-        """Write the engine and restart hand tracking; what to say."""
+    def _switch(self, engine, path, move):
+        """Write the engine, move the NPU to it (`move`), and restart hand tracking; what to say, and whether
+        it's a problem (the NPU left where it was)."""
         self._write_conf(ENGINE_KEY, engine)
         conf = self._read_conf()
         if engine == "frametop" and conf.get(FOLDER_KEY) and folder(conf) == os.path.expanduser(DEFAULT_FOLDER):
             self._write_conf(FOLDER_KEY, "")   # (the default: Frametop's model alone, the Quest engine still finds it)
         name = "Meta's Quest 3 model" if engine == "quest" else "Frametop's model"
-        return f"Hand tracking engine: {name}" + (", hand tracking restarted" if self._restart()
-                                                  else " (used when hand tracking starts)")
+        stuck = self._move_npu(engine, path) if move else None   # (before the restart: ft-hands finds it there)
+        text = f"Hand tracking engine: {name}" + (", NPU moved" if move and not stuck else "") + (
+            ", hand tracking restarted" if self._restart() else " (used when hand tracking starts)")
+        if stuck:
+            text += f". The NPU didn't move ({stuck}): the page shows the command for it"
+        return text, bool(stuck)
 
     def _finish(self, text, problem):
         self._busy = ""

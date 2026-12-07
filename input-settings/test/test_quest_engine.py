@@ -144,6 +144,62 @@ class Engine(unittest.TestCase):
         self.e.use("other")
         self.assertEqual(len(self.restarts), 1)
 
+    def test_a_switch_moves_the_npu_first(self):
+        # ft-npud serving the other model: moved (before the restart, so ft-hands finds it there); the same
+        # one, or none installed: left alone
+        log, serves = [], ["quest"]
+        e = qe.QuestEngine(read_conf=lambda: dict(self.conf), write_conf=self.conf.__setitem__,
+                           restart=lambda: log.append("restart") or True, say=lambda t, bad: self.said.append((t, bad)),
+                           npu=lambda: serves[0], spawn=lambda work: work(),
+                           move_npu=lambda engine, path: log.append(("move", engine, path)) or None)
+        self.conf["HANDS_ENGINE"] = "quest"
+        e.use("frametop")
+        self.assertEqual(log, [("move", "frametop", self.dir), "restart"])
+        self.assertEqual(self.said[-1], ("Hand tracking engine: Frametop's model, NPU moved, hand tracking restarted", False))
+        for serves[0] in ("frametop", ""):
+            log.clear()
+            e.use("frametop")
+            self.assertEqual(log, ["restart"])
+
+    def test_a_cancelled_npu_move_still_switches(self):
+        e = qe.QuestEngine(read_conf=lambda: dict(self.conf), write_conf=self.conf.__setitem__, restart=lambda: True,
+                           say=lambda t, bad: self.said.append((t, bad)), npu=lambda: "quest", spawn=lambda work: work(),
+                           move_npu=lambda engine, path: "the password wasn't given")
+        self.conf["HANDS_ENGINE"] = "quest"
+        e.use("frametop")
+        self.assertEqual(self.conf["HANDS_ENGINE"], "frametop")
+        self.assertTrue(self.said[-1][1])
+        self.assertIn("the password wasn't given", self.said[-1][0])
+        self.assertEqual(e.view["busy"], "")
+
+    def test_move_npu_commands(self):
+        root = tempfile.mkdtemp()
+        touch(os.path.join(root, "npu", "build", "tree"), ["ft-npud.service"])
+        ran, codes = [], [0]
+
+        class Done:
+            def __init__(self, code):
+                self.returncode, self.stdout, self.stderr = code, "", "boom" if code not in (0, 3) else ""
+
+        def run(*cmd, timeout):
+            ran.append(cmd)
+            return Done(codes.pop(0) if codes else 0)
+        tree = os.path.join(root, "npu", "build", "tree")
+        root_sh = ("pkexec", "/usr/bin/bash", os.path.join(root, "npu", "root.sh"), "install")
+        self.assertIsNone(qe.move_npu("frametop", self.dir, run, root=root, uid=1000))
+        self.assertEqual(ran, [root_sh + (tree, "1000")])
+        ran.clear()
+        codes[:] = [0, 3]   # (3: in place, starting)
+        self.assertIsNone(qe.move_npu("quest", self.dir, run, root=root, uid=1000))
+        self.assertEqual(ran, [("/usr/bin/bash", os.path.join(root, "npu", "quest", "tree.sh"), tree, self.dir),
+                               root_sh + (tree + "-quest", "1000")])
+        codes[:] = [126]
+        self.assertEqual(qe.move_npu("frametop", self.dir, run, root=root), "the password wasn't given")
+        codes[:] = [1]
+        self.assertEqual(qe.move_npu("quest", self.dir, run, root=root), "boom")   # tree.sh failed: no pkexec
+        self.assertEqual(ran[-1][0], "/usr/bin/bash")
+        self.assertIn("no NPU tree", qe.move_npu("quest", self.dir, run, root=self.dir))
+
     def test_back_to_frametop_drops_the_default_folder(self):
         # HANDS_QUEST set makes ft-hands refine Frametop's hands with the Quest model: at the default
         # folder it's taken out, so Frametop's model runs alone and the Quest engine still finds it

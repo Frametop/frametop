@@ -113,9 +113,9 @@ ColumnLayout {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: "4. Optional, for less CPU: run this once in a terminal (it asks for your password), so the "
-                + "headset's NPU runs most of the Quest model. The NPU then runs only that, so if you switch back "
-                + "to Frametop's model, this page shows the command that gives the NPU back."
+            text: "4. With the NPU service installed, a switch asks for your password and moves the headset's NPU "
+                + "to the model you picked: it runs one of them at a time. Cancelled, the model runs on the CPU "
+                + "instead; this command (in a terminal, with your password) moves the NPU to the Quest model."
         }
         Controls.TextField {
             objectName: "questNpuCommand"

@@ -26,26 +26,7 @@ ColumnLayout {
               help: "Research: the hand model from your Quest 3 tracks the hands it's sure of, and Frametop's "
                   + "model finds them. Frametop doesn't include it: set it up with the steps below." }
         ]
-        onChose: {
-            if (picked !== (box.v.engine || "frametop")) box.switchedFrom = box.v.engine || "frametop"
-            box.engine.use(picked)
-        }
-    }
-    // A switch takes a headset restart to settle (user, 2026-12-07): said up front, and again, louder,
-    // once the engine has changed here.
-    property string switchedFrom: ""
-    Ft.Hint {
-        visible: !restartNow.visible
-        text: "Switching engines takes a headset restart to finish."
-    }
-    Kirigami.InlineMessage {
-        id: restartNow
-        objectName: "questRestartNotice"
-        Layout.fillWidth: true
-        type: Kirigami.MessageType.Warning
-        visible: box.switchedFrom !== "" && !box.v.busy && (box.v.engine || "frametop") !== box.switchedFrom
-        text: "Restart your headset to finish switching to "
-            + (box.v.engine === "quest" ? "Meta's Quest 3 model." : "Frametop's model.")
+        onChose: box.engine.use(picked)
     }
     RowLayout {
         visible: !!box.v.busy

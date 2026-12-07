@@ -106,7 +106,7 @@ exec(compile(body, "ExecStartPre", "exec"), {"__name__": "__main__"})' "$1" "$2"
 manifest() {    # TREE UNIT
     (cd "$1" && find . -mindepth 1 ! -path ./MANIFEST -printf '%y %m %U:%G %p %l\n' | sort &&
         { [ ! -f "$QUEST" ] || echo "size $(stat -c %s "$QUEST") ./$QUEST"; } &&
-        find . -mindepth 1 ! -path ./MANIFEST ! -path "./$QUEST" -type f -print0 | sort -z | xargs -0 sha256sum)
+        find . -mindepth 1 ! -path ./MANIFEST ! -path "./$QUEST" -type f -print0 | sort -z | xargs -0 sha256sum) || return
     echo "unit $(sha256sum < "$2" | cut -d' ' -f1)"
 }
 

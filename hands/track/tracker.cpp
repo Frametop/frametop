@@ -18,6 +18,7 @@ namespace {
 const V3 kShoulders[2] = {{0.17, -0.25, 0.08}, {-0.17, -0.25, 0.08}};
 // landmark pairs across the palm, rigid enough for single-view depth
 const int kPalmPairs[][2] = {{0, 5}, {0, 9}, {0, 13}, {0, 17}, {5, 17}, {5, 13}, {9, 17}, {1, 17}, {1, 5}};
+constexpr int64_t kSmoothGapNs = 300'000'000;   // a hand unseen longer is back after a gap: its filter starts over
 constexpr double kFastSpeed = 0.25;    // m/s
 constexpr double kSearchInterval = 0.2;
 // With one view, the hand's distance from the camera comes from how big it looks, which
@@ -865,7 +866,9 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         for (Hand *h : seen)
             if (!led.count(h->id) && !quest_ran.count(h->id)) {
                 batch.push_back({h->id, h->right(), {}, false});
-                batch.back().palm_vel = h->dpalm;   // kept as the model's filter starts afresh on it
+                // kept as the model's filter starts afresh on it, unless the hand is back after a gap (as
+                // Tracker::smooth would start over)
+                if (t_ns - h->smooth_ns <= kSmoothGapNs) batch.back().palm_vel = h->dpalm;
                 std::copy(h->pts, h->pts + 21, batch.back().pts);
             }
         if (!batch.empty()) quest_->run(batch, images, cams_, t_ns);
@@ -1002,7 +1005,7 @@ void Tracker::smooth(Hand &h, int64_t t_ns) {
         h.quest_smoothed = false;
         return;
     }
-    if (h.frames <= 1 || dt <= 0 || dt > 0.3) {   // new, or back after a gap: start over
+    if (h.frames <= 1 || dt <= 0 || dt * 1e9 > kSmoothGapNs) {   // new, or back after a gap: start over
         std::copy(h.pts, h.pts + 21, h.smooth);
         h.dpalm = {0, 0, 0};
         return;

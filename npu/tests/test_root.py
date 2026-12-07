@@ -53,6 +53,12 @@ class RootSh(unittest.TestCase):
         self.assertIn("size 3 ./graphs/quest_backbone.npz", lines)
         hashed = [line for line in lines if re.match(r"[0-9a-f]{64}  ", line)]
         self.assertEqual([line.split()[1] for line in hashed], ["./app/npud/trust.py", "./graphs/landmarks.npz"])
+        # a file it can't hash fails it, rather than a short manifest status would compare
+        (self.tmp / "tree/graphs/landmarks.npz").chmod(0)
+        r = subprocess.run(["bash", "-c", f'{quest}\n{func}manifest "$1" "$2"', "-", self.tmp / "tree", UNIT],
+                           capture_output=True, text=True, timeout=60)
+        if os.getuid() != 0:   # (root reads it anyway)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
 
     def test_a_users_tree_is_refused_before_trust_py_runs(self):
         code, out = self.root_sh("check", UNIT, self.tmp / "tree")

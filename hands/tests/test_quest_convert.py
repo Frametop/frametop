@@ -72,5 +72,35 @@ class Heads(unittest.TestCase):
         self.assertIn('images', head.inputs)
 
 
+
+class DamagedFiles(unittest.TestCase):
+    """A cut-off or damaged model file ends in convert.py's one-line message for Frametop Settings, not a
+    traceback."""
+    def run_main(self, data):
+        import contextlib
+        import io
+        import tempfile
+        folder = tempfile.mkdtemp()
+        for name in convert.MODELS:
+            with open(os.path.join(folder, f'fwdpe_{name}.onnx'), 'wb') as f:
+                f.write(data)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = convert.main(['convert.py', folder])
+        return code, err.getvalue()
+
+    def test_cut_off(self):
+        whole = pb.encode([(pb.MODEL_GRAPH, pb.LEN, b'x' * 40)])
+        code, err = self.run_main(whole[:5])
+        self.assertEqual((code, err), (1, 'convert.py: truncated field\n'))
+
+    def test_a_float_attribute_of_the_wrong_size(self):
+        attr = pb.encode([(pb.ATTR_NAME, pb.LEN, b'alpha'), (pb.ATTR_F, pb.LEN, b'xx')])
+        n = pb.encode([(pb.NODE_OP, pb.LEN, b'LeakyRelu'), (pb.NODE_ATTR, pb.LEN, attr)])
+        code, err = self.run_main(pb.encode([(pb.MODEL_GRAPH, pb.LEN, pb.encode([(pb.GRAPH_NODE, pb.LEN, n)]))]))
+        self.assertEqual(code, 1)
+        self.assertIn('cut off or not an ONNX model', err)
+
+
 if __name__ == '__main__':
     unittest.main()

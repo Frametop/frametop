@@ -73,7 +73,6 @@ class ProgressPage:
         self.state = state
         version = state.get("version", "")
         kind = state.get("kind")
-        uninstalling = kind == "uninstall"
         self.progress = quest.Progress() if kind == "quest" else job.Progress()
         what = {"uninstall": "uninstall", "quest": "copy"}.get(kind, "install")
         title = {"uninstall": "Uninstalling Frametop", "quest": "Taking the hand model off your Quest 3"}

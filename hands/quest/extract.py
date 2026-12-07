@@ -121,6 +121,8 @@ class Adb:
             if '\t' not in line or line.startswith(('List of devices', '*')):
                 continue
             serial, _, rest = line.partition('\t')
+            if not serial.strip():
+                continue
             state = 'no permissions' if 'no permissions' in rest else rest.split(' ')[0].strip()
             found.append((serial.strip(), state))
         return found

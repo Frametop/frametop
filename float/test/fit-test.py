@@ -204,4 +204,31 @@ f6.docking_until -= fit.DOCK_SECONDS + 1
 d.seen(window("k6", "WL-0", 100, 100, 1099, 625, ev="output"))
 check("a dock long ago: put back on its spare", d.floats.get("k6") is f6, True)
 
+# An early fit that fills the spare isn't it going full screen (Fable, 2026-12-07).
+toplevel.clear()
+slot7 = d.free_slot()
+d.float_window(window("k7", "WL-0", 100, 100, 1099, 625, ev="float-request", scale=1.55), scale=1.55,
+               place=([0, 1, -2], [1, 0, 0], [0, 1, 0], [0, 0, 1]))
+f7, want7 = d.floats["k7"], slot7.want
+ev7 = window("k7", slot7.output, slot7.pos[0], slot7.pos[1], 720, 480, scale=1.55)
+ev7["outputRect"] = dict(ev7["frame"])
+d.follow(f7, ev7)
+check("fills the spare early: not full screen", (f7.full, slot7.want), (False, want7))
+
+# Both its size and its window off: the spare's size taken before the window's put back (Neon, 2026-12-07).
+toplevel[slot7.index] = (100, 100)
+order = []
+real_sized, real_command = d.sized, d.command
+d.sized = lambda slot, size, timeout=1.0: order.append("sized") or True
+d.command = lambda **cmd: order.append(cmd["cmd"])
+d.fit.check(f7)
+check("...sized, then the window put back", [o for o in order if o in ("sized", "geometry")][-2:], ["sized", "geometry"])
+# PLACED_SECONDS pass before it's fitted: its size is the app's, and the spare follows it (Neon, 2026-12-07).
+d.sized, d.command = real_sized, real_command
+f7.placed_until, f7.fixes = 0, 0
+f7.last = window("k7", slot7.output, slot7.pos[0] + 300 / 1.55, slot7.pos[1] + 300 / 1.55, 720, 480, scale=1.55)
+d.fit.check(f7)
+check("placed long ago: its size is the app's", f7.placed, None)
+check("...and the spare follows it", slot7.want, (1116 + 600, 744 + 600))
+
 sys.exit(1 if failed else 0)

@@ -136,6 +136,14 @@ class ProfileWindows(WindowTest):
         self.assertEqual(list(self.profiles()["Work"]["remote"]), ["linuxpc-window-aa"])
         self.assertIn("profile 'Work': moved org.gnome.Nautilus.desktop on linuxpc as linuxpc-window-aa", self.said)
 
+    def test_a_moved_panel_is_shown_or_hidden_as_the_profile_has_it(self):
+        d = {"id": "linuxpc-window-aa", "pos": [0, 0, -1]}
+        self.p.adopt(d, dict(PLACE, hidden=True))
+        self.assertTrue(d["hidden"])
+        self.p.adopt(d, dict(PLACE))
+        self.assertNotIn("hidden", d)
+        self.assertEqual({k: d[k] for k in PLACE}, PLACE)
+
     def test_no_app_is_started_with_no_room_for_its_panel(self):
         self.close_on_the_pc()
         self.m.REMOTE_MAX = len(self.m.remote_displays(self.m.load_layout()))

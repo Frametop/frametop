@@ -193,6 +193,10 @@ class WaitTest(unittest.TestCase):
         adb = extract.Adb('/nonexistent', lambda argv, timeout: (0, out))
         self.assertEqual(adb.devices(), [('2G0Y', 'device')])
 
+    def test_a_line_with_no_serial_isnt_a_device(self):
+        adb = extract.Adb('/nonexistent', lambda argv, timeout: (0, 'List of devices attached\n\tdevice\n2G0Y\tdevice\n'))
+        self.assertEqual(adb.devices(), [('2G0Y', 'device')])
+
     def test_frame_as_the_device_asks_for_host(self):
         with self.assertRaises(extract.Stop) as e:
             self.wait([[]], device_role=lambda: True)

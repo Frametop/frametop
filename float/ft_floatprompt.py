@@ -28,15 +28,13 @@ class Prompts:
     def __init__(self, d, log):
         self.d, self.log = d, log
         self.owners = {}         # prompt id -> the floating window's id it shows over
-        self.last_active = None  # the floating window KWin made active last; "" a window on the screens; None not known
+        self.last_active = None  # the app window KWin made active last (floating or not); None not known
 
     def activated(self, ev):
         """KWin made a window active (the script's "activated")."""
         wid = ev.get("id", "")
-        if wid in self.d.floats:
-            self.last_active = wid
-        elif asks_for_focus(ev):
-            self.last_active = ""
+        if wid in self.d.floats or asks_for_focus(ev):
+            self.last_active = wid   # (one on the screens floated later is still the active one: KWin says nothing again)
 
     def owner_of(self, wid):
         return self.owners.get(wid, "")
@@ -46,9 +44,11 @@ class Prompts:
 
     def owner(self):
         """The floating window a prompt opening now goes over, or None."""
-        if self.last_active is None:   # (nothing activated since ft-floatd started: the last one KWin did)
-            return max(self.d.floats.values(), key=lambda o: self.d.windows.get(o.id, {}).get("activeAt", 0), default=None)
-        return self.d.floats.get(self.last_active)
+        last = self.last_active
+        if last is None:   # (nothing activated since ft-floatd started: the app window KWin last did)
+            apps = [w for w, ev in self.d.windows.items() if w in self.d.floats or asks_for_focus(ev)]
+            last = max(apps, key=lambda w: self.d.windows[w].get("activeAt", 0), default="")
+        return self.d.floats.get(last)
 
     def place(self, ev, output_rects):
         """A prompt (is_prompt) that opened while a floating window was active: shown over that one's panel
@@ -75,8 +75,10 @@ class Prompts:
 
     def rect(self, owner, output_rects):
         """The owner's output in KWin's logical layout: as KWin last reported it with the owner's window
-        (kscreen-doctor shows a spare at scale 1 from KWin 6.6, so its rect would be the size in pixels)."""
-        r = self.d.windows.get(owner.id, {}).get("outputRect")
-        if isinstance(r, dict) and all(k in r for k in ("x", "y", "w", "h")):
+        while the window was on it (kscreen-doctor shows a spare at scale 1 from KWin 6.6, so its rect would
+        be the size in pixels)."""
+        ev = self.d.windows.get(owner.id, {})
+        r = ev.get("outputRect")
+        if ev.get("output") == owner.slot.output and isinstance(r, dict) and all(k in r for k in "xywh"):
             return r["x"], r["y"], r["w"], r["h"]
         return output_rects().get(owner.slot.output, (0, 0, 0, 0))

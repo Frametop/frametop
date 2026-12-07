@@ -874,12 +874,13 @@ class Daemon:
         # window that fills its output is going full screen. (Not just after it left full
         # screen: then it fills the output until the output grows back.)
         fills = self.margin > 0 and (fr["x"], fr["y"], fr["w"], fr["h"]) == (out["x"], out["y"], out["w"], out["h"])
-        full = bool(ev.get("fullScreen")) or (fills and time.monotonic() > f.unfull_until)
-        f.full = full
         w, h = round(fr["w"] * s), round(fr["h"] * s)
         # KWin fitted it to its spare before the spare had its size: not a size to keep, nor to size the
-        # spare to (Fitter.check puts the window back at the size it was put on at, into the spare as asked)
-        early = not full and not f.resizing and self.fit.early(f, (w, h))
+        # spare to (Fitter.check puts the window back at the size it was put on at, into the spare as asked).
+        # Fitted to all of the spare that early isn't going full screen either.
+        early = not ev.get("fullScreen") and not f.resizing and self.fit.early(f, (w, h))
+        full = bool(ev.get("fullScreen")) or (fills and not early and time.monotonic() > f.unfull_until)
+        f.full = full
         if not full and not early and not (f.normal and abs(f.normal[0] - w) <= math.ceil(s) and abs(f.normal[1] - h) <= math.ceil(s)):
             # (Within a logical pixel it's the same size: a size asked for in pixels comes out
             # rounded to whole logical pixels. Keeping it stops scale changes from creeping.)

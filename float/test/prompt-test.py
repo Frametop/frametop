@@ -114,4 +114,26 @@ d3.windows["set"] = dict(window("set", "WL-1", "settings"), outputRect={"x": 400
 d3.on_event(dict(window("pk4", "WL-0", "polkit-kde-authentication-agent-1", x=100, y=100), ev="added"))
 check("centred in KWin's rect for the spare", (d3.commands[-1]["x"], d3.commands[-1]["y"]), (4000, 100))
 
+# a window made active on the screens, then floated: KWin says nothing again, and it's still the active one (Fable, 2026-12-07)
+d4 = daemon()
+d4.on_event(dict(window("kate", "WL-0", "kate"), ev="activated"))
+kate = floatd.Float("kate", d4.slots[0], {"output": "WL-0"})
+kate.scale = 2.0
+d4.floats = {"kate": kate}
+d4.slots[0].window = kate
+check("floated after it was made active: its prompt goes over it", d4.prompt.owner(), kate)
+
+# nothing activated since ft-floatd started: the app window KWin made active last, floating or not (Neon, 2026-12-07)
+d5 = daemon()
+d5.floats = {"set": settings}
+d5.windows = {"set": dict(window("set", "WL-1", "settings"), activeAt=5),
+              "kate": dict(window("kate", "WL-0", "kate"), activeAt=9),
+              "menu": dict(window("menu", "WL-0", "kate"), popup=True, activeAt=12)}
+check("started with a screen window active last: no owner", d5.prompt.owner(), None)
+d5.windows["set"]["activeAt"] = 10
+check("...with the floating one active last: that one", d5.prompt.owner(), settings)
+# KWin's rect for the window's output only while it's on its spare (Neon, 2026-12-07)
+d5.windows["set"] = dict(window("set", "WL-0", "settings"), outputRect={"x": 0, "y": 0, "w": 2560, "h": 1440})
+check("its last report from elsewhere: the spare's rect from kscreen", d5.prompt.rect(settings, floatd.output_rects), RECTS["WL-1"])
+
 sys.exit(1 if failed else 0)

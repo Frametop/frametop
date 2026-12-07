@@ -104,10 +104,12 @@ def place_of(entry):
 
 
 def adopt(d, entry):
-    """Panel d (open already) to a profile's place."""
+    """Panel d (open already) to a profile's place, shown or hidden as the profile has it."""
     for k in L.SPATIAL:
         d.pop(k, None)
-    d.update({k: v for k, v in place_of(entry).items() if k != "hidden"})   # (it's open: it shows)
+    d.update(place_of(entry))
+    if not entry.get("hidden"):
+        d.pop("hidden", None)
 
 
 def place_now(layout, ids):

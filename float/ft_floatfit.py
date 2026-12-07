@@ -5,7 +5,7 @@ asked: KWin turned the spare outputs off and on again as the session started, mo
 them to the screen and ft-floatd took that for docking (the window came back later at the screen's
 scale, not its own: user, 2026-12-07: "the konsole is mismatched and not fitted to it's frametop size
 bounds"), and a spare's size asked for at one scale came out at another's. A floating window leaves
-its spare docked only when ft-floatd's dock sent it; KWin moving it is put back (ft_floatd.restore).
+its spare docked only when ft-floatd's dock sent it; KWin moving it is put back (Fitter.restore).
 These are the rules for noticing what's off; Fitter does the asking and the fixing, through ft_floatd.py's daemon.
 """
 import math
@@ -17,6 +17,7 @@ MAX_RESTORES = 3      # times a window KWin moved off its spare goes back on it,
 RESTORE_SECONDS = 60
 SCALE_SLACK = 0.01
 PLACED_SECONDS = 5    # this long after ft-floatd puts a window on its spare, its size is the one put
+DOCK_SECONDS = 5      # this long after dock sends a window to a screen, its leaving its spare is docking
 
 
 def misfit(want_size, got_size, want_scale, got_scale):
@@ -44,7 +45,6 @@ def resized_early(placed, got, until, now, slack):
     size asked in pixels comes out rounded to whole logical pixels."""
     return bool(placed and got and now < until and
                 (abs(placed[0] - got[0]) > slack or abs(placed[1] - got[1]) > slack))
-DOCK_SECONDS = 5      # this long after dock sends a window to a screen, its leaving its spare is docking
 
 
 class Fitter:
@@ -92,6 +92,9 @@ class Fitter:
         d, slot = self.d, f.slot
         if f.full or f.resizing or slot.window is not f:
             return
+        if f.placed and time.monotonic() >= f.placed_until:
+            self.accept(f)   # (following it checks it again)
+            return
         off = misfit(slot.size, self.toplevel_size(slot), f.scale, f.kwin_scale)
         if self.early(f):
             off.append("window")
@@ -102,9 +105,8 @@ class Fitter:
             if f.fixes == MAX_FIXES:
                 self.log(f"{f.id[:9]} can't fit {slot.output}: its {' and '.join(off)} stays off")
                 f.fixes += 1
-                if "window" in off and f.last:
-                    f.placed = None        # (the size it came out at is the app's: the spare follows it)
-                    d.follow(f, f.last)
+                if "window" in off:
+                    self.accept(f)
             return
         f.fixes += 1
         self.log(f"{f.id[:9]} {slot.output}'s {' and '.join(off)} isn't as asked ({slot.size}, scale {f.scale:g}; "
@@ -120,13 +122,20 @@ class Fitter:
         if "window" in off:
             m, s = d.margin, f.scale
             want = (f.placed[0] + 2 * m, f.placed[1] + 2 * m)
-            if slot.want != want:   # (shrunk since: KWin would fit the window to it again)
+            if not slot.size or slot.size[0] < want[0] or slot.size[1] < want[1]:   # (shrunk since)
                 slot.want = None
                 d.set_size(slot, want, self.whole(slot.kscale, s))
-                d.sized(slot, slot.size)
+            d.sized(slot, slot.size)   # (KWin fits a window to its output: the spare's size first)
             d.command(cmd="geometry", id=f.id, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
                       w=f.placed[0] / s, h=f.placed[1] / s)
         self.soon(f)
+
+    def accept(self, f):
+        """The size it came out at is the app's from now on (PLACED_SECONDS passed, or it wouldn't fit): no
+        longer put back at the size it was put on at, and its spare follows it."""
+        f.placed = None
+        if f.last:
+            self.d.follow(f, f.last)
 
     def put_on(self, f, pixels):
         """The window onto its spare at pixels (its size), once the spare has its size: KWin fits a

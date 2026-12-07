@@ -15,7 +15,7 @@
 //                one view's depth goes wrong), across_accel across it (a swing, or a head turn sweeping
 //                the head frame past the hand: council, 2026-12-07, a plain jump_m dropped those). A real
 //                hand moving fast moves smoothly, a misplaced one jumps;
-//   lost         its palm or size isn't a number;
+//   lost         one of its points, or its size, isn't a number;
 //   unreachable  its palm more than reach_max_m from the head, or nearer than reach_min_m;
 //   misfit       its size (Hand::scale) outside [scale_min, scale_max] of the model's average hand;
 // and after a teleport, unreachable or misfit frame it stays out until settle_s of frames with none.
@@ -59,7 +59,7 @@ public:
             const V3 palm = Palm(*h);
             std::string why;
             const double reach = norm(palm);
-            const bool lost = !std::isfinite(reach) || !std::isfinite(h->scale);
+            const bool lost = !Finite(*h) || !std::isfinite(h->scale);
             // (each check passes only on a number in range: a NaN fails them all)
             if (lost) {
                 why = "lost: not a number";
@@ -107,6 +107,14 @@ public:
     static V3 Palm(const H &h) {
         const V3 *p = h.fit.valid ? h.fit.pts : h.smooth;
         return (p[0] + p[5] + p[9] + p[13] + p[17]) * 0.2;
+    }
+    // Every point it publishes is a number (a NaN fingertip would be drawn, and pointed with, as one)
+    template <class H>
+    static bool Finite(const H &h) {
+        const V3 *p = h.fit.valid ? h.fit.pts : h.smooth;
+        for (int i = 0; i < 21; ++i)
+            if (!std::isfinite(p[i][0]) || !std::isfinite(p[i][1]) || !std::isfinite(p[i][2])) return false;
+        return true;
     }
 
 private:

@@ -209,6 +209,9 @@ void NotANumberIsLeftOutAndForgotten() {
     CHECK(!step(g, t += kFrame, {&h}, h));
     h.at(kFront), h.scale = NAN;
     CHECK(!step(g, t += kFrame, {&h}, h));
+    h.scale = 1.0, h.smooth[8][2] = NAN;   // a fingertip, not the palm
+    CHECK(!step(g, t += kFrame, {&h}, h));
+    h.at(kFront);
     h.scale = 1.0;   // a number again, where it was: no jump from the NaN, back once settled
     for (int i = 0; i < 4; ++i) step(g, t += kFrame, {&h}, h);
     CHECK(step(g, t += kFrame, {&h}, h));

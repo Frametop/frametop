@@ -116,12 +116,22 @@ if pgrep -f '[k]rdpserver --plasma' >/dev/null; then echo 'capture (krdp, 127.0.
     case ${2:-status} in
       install)
         "$root/scripts/sync.sh" >/dev/null
-        # Enabled, not started: started under a running SteamVR it would grab the
-        # mouse away from it. It comes up before SteamVR on the next start.
+        # A first install is enabled, not started: started under a running SteamVR it
+        # would grab the mouse away from it. It comes up before SteamVR on the next start.
+        # One already running is restarted onto the new unit: a SteamVR restart doesn't
+        # restart it (steamvr.service only wants it), so an update would otherwise leave
+        # the old relay running until a reboot, speaking an older protocol to the new
+        # desktop and keyboard (a 2026-12-06 report: Full Keyboard never opened). Its fd
+        # store keeps the virtual devices, so SteamVR keeps them, as with fast-install.
         install_unit "$root/input/$unit"
         "$frame" --host "set -e
 $(enable_units $unit)
-echo 'enabled; starts before SteamVR on the next reboot or SteamVR restart'" ;;
+if systemctl --user -q is-active $unit; then
+  systemctl --user restart $unit
+  echo 'enabled, and restarted onto this version'
+else
+  echo 'enabled; starts before SteamVR on the next reboot or SteamVR restart'
+fi" ;;
       uninstall) "$frame" --host "systemctl --user disable --now $unit 2>/dev/null; systemctl --user clean --what=fdstore $unit 2>/dev/null; rm -f ~/.config/systemd/user/$unit; systemctl --user daemon-reload; echo removed" ;;
       status) "$frame" --host "systemctl --user is-enabled $unit 2>/dev/null; systemctl --user is-active $unit 2>/dev/null
 echo \"fd store: \$(systemctl --user show -p NFileDescriptorStore --value $unit)\"

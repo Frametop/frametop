@@ -71,7 +71,7 @@ private:
     Side side_[2] = {Side(false), Side(true)};
     ButtonMap map_ = ParseButtonMap("");
     bool gate_ = false;
-    double gateAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, headLogAt_ = -1e9;
+    double gateAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9;
     time_t mapMtime_ = -1;
     off_t mapSize_ = -1;
 };

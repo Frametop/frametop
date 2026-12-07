@@ -3,7 +3,6 @@
 
 #include "../../../conf/vrdevices.h"
 
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -52,17 +51,6 @@ void HandControllers::RunFrame() {
     CheckMap(now);
     ReadHands(now);
     CheckOtherControllers(now);
-    if (now - headLogAt_ >= 5.0) {
-        // DEBUG (jam): the head this driver composes hands with, to compare with a client's raw HMD.
-        headLogAt_ = now;
-        TrackedDevicePose_t hmd{};
-        VRServerDriverHost()->GetRawTrackedDevicePoses(0.f, &hmd, 1);
-        const HmdMatrix34_t &m = hmd.mDeviceToAbsoluteTracking;
-        char line[256];
-        std::snprintf(line, sizeof line, "ft_pointer: DEBUG head valid %d pos %+.3f %+.3f %+.3f fwd %+.2f %+.2f %+.2f", int(hmd.bPoseIsValid),
-                      m.m[0][3], m.m[1][3], m.m[2][3], -m.m[0][2], -m.m[1][2], -m.m[2][2]);
-        VRDriverLog()->Log(line);
-    }
     tracking_ = tracker_.Running(now);
     if (tracker_.changed())
         VRDriverLog()->Log(tracking_ ? "ft_pointer: hand tracking runs: the hands can be controllers"

@@ -372,7 +372,7 @@ public:
         for (const tilegrid::Col &col : grid_.Cols())
             for (const tilegrid::Cell &cell : col.cells) {
                 const Info i = absent.count(cell.id) ? Info{0, 0} : info(cell.id);   // (not shown: a column of its own)
-                items.push_back(ItemOf({cell.id, i.widthM * cell.scale, i.heightM * cell.scale}));
+                items.push_back(ItemOf({cell.id, i.widthM * cell.scale, i.heightM * cell.scale, 0, false, i.arc}));
                 scales[cell.id] = cell.scale;
             }
         if (items.empty()) return;
@@ -394,7 +394,8 @@ public:
 
 private:
     tilepack::Item ItemOf(const tiling::Tile &t) const {
-        return {t.id, SpanDeg(params, t.widthM), SpanDeg(params, t.heightM), tiling::Wide(params, t.widthM, t.heightM), t.row};
+        const double h = t.arc ? tiling::ArcHeight(params.radius, t.widthM, t.heightM) : t.heightM;   // (one not shown: no size)
+        return {t.id, SpanDeg(params, t.widthM), SpanDeg(params, h), tiling::Wide(params, t.widthM, t.heightM), t.row};
     }
     bool Changed(bool changed) {
         if (changed) EndBatch();
@@ -411,7 +412,7 @@ public:
             c.base = gc.base;
             for (const tilegrid::Cell &cell : gc.cells) {
                 const Info i = absent.count(cell.id) ? Info{0, 0} : info(cell.id);
-                c.tiles.push_back({cell.id, i.widthM * cell.scale, i.heightM * cell.scale, cell.align, cell.row});
+                c.tiles.push_back({cell.id, i.widthM * cell.scale, i.heightM * cell.scale, cell.align, cell.row, i.arc});
             }
             cols.push_back(c);
         }
@@ -438,7 +439,7 @@ public:
                 if (absent.count(t.id)) {
                     const Info own = info(t.id);
                     const double scale = grid_.Cols()[ci].cells[size_t(r)].scale;   // (cells and tiles row for row)
-                    shown.back() = ItemOf({t.id, own.widthM * scale, own.heightM * scale, t.align, t.row});
+                    shown.back() = ItemOf({t.id, own.widthM * scale, own.heightM * scale, t.align, t.row, own.arc});
                 }
             }
             fills_.push_back(tilepack::FillOf(deskUp, params.gapDeg, widest, wideRow >= 0));

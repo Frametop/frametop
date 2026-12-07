@@ -21,6 +21,7 @@ namespace dashtiles {
 // What the host says about a panel: its natural size at the wall (its pixels, tiling::MetresPerPx each).
 struct Info {
     double widthM = 1.6, heightM = 0.9;
+    bool arc = false;   // curved round the arc (tiling::Tile::arc)
 };
 
 // A column `height` tall from the desk line (ctx: the board's tiling::Params): no taller than

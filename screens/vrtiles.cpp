@@ -193,12 +193,7 @@ dashtiles::Info TileInfo(int id) {
     at.radius = g_tileEyes.radius;   // (as big as it was with the wall round your eyes: the arc's centre is further)
     const double mpp = tiling::MetresPerPx(at);
     if (pw > 0 && ph > 0) info.widthM = pw * mpp, info.heightM = ph * mpp;
-    // The centre curved round the arc: as tall as it shows there. Curved, it's as long as the turn it
-    // takes (centreglow::ArcWidth), shorter than flat across it, and its height shrinks with it; laid
-    // out flat, the rows over and under it stood that much off (user, 2026-12-06: "the tiled apps have
-    // massive gaps from the main display on the rows": 5 degrees where the gap is 0.6).
-    if (ArcTile(id) && info.widthM > 0)
-        info.heightM *= centreglow::ArcWidth(info.widthM, g_tiles.params.radius, g_tiles.params.radius) / info.widthM;
+    info.arc = ArcTile(id);   // (as tall as it shows round the arc: tiling::ArcHeight)
     return info;
 }
 // A tile being dragged: the others stay as they are under it (no gap filled, nothing settled) till

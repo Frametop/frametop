@@ -1,7 +1,8 @@
 """The Quest 3 hand model (research): what the window needs to offer it and follow it, without GTK.
 
-The installed release's hands/quest/extract.sh does the work, in the install's service (job.start_quest),
-and prints a `quest: {json}` line at each step (hands/quest/extract.py has the list). Progress reads them
+The installed release's hands/quest/extract.sh does the work, in the install's service (job.start_quest), from a
+Quest 3 over USB or from a firmware export of one (a .zip or folder of its hand tracking runtime folder,
+extract.sh --export PATH). It prints a `quest: {json}` line at each step (hands/quest/extract.py has the list). Progress reads them
 for the progress page: the step, what the user has to do now (plug the Quest in, allow USB debugging), and
 why it stopped.
 
@@ -16,8 +17,11 @@ from . import job
 
 ACKNOWLEDGE = ("This reads Meta's hand tracking files from my own Quest 3 for use on my own Frame. Meta's "
                "terms may not allow this.")
-# extract.sh's steps, in order (extract.py's STEPS between access and engine; host only when it's needed)
-STEPS = ("access", "usb", "host", "pull", "fetch", "build", "split", "install", "engine", "check")
+ACKNOWLEDGE_EXPORT = ("This reads Meta's hand tracking files from a Quest 3 firmware export for use on my own Frame. "
+                      "Meta's terms may not allow this.")
+# extract.sh's steps, in order (extract.py's STEPS between access and engine; host only when it's needed). From a
+# firmware export (--export) it's read, then fetch on: no access, usb, host or pull.
+STEPS = ("access", "usb", "host", "pull", "read", "fetch", "build", "split", "install", "engine", "check")
 PREFIX = "quest: "
 
 

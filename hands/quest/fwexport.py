@@ -1,0 +1,94 @@
+"""The two files extract.py needs, read from a Quest 3 firmware export instead of a Quest (research, README.md).
+
+An export is the Quest 3's hand tracking runtime folder (/odm/etc/handtracking/runtime) as someone copied it off
+their headset: a .zip of it (its entries under runtime/dpe/, runtime/common/ and so on), that folder unpacked, or
+any folder holding it. take() copies each wanted file out of it under its own name, and extract.py checks them by
+sha256 as it checks files pulled off a Quest, so an export of other firmware stops there the same way.
+
+Only the wanted files are read, each at most MAX_BYTES, and written under fixed names: an entry's path in the
+.zip never names a file here.
+"""
+import os
+import zipfile
+
+MAX_BYTES = 64 << 20     # neither file is near it (5 MB and 0.2 MB): an entry bigger than this isn't one of them
+MAX_ENTRIES = 100_000    # files looked at in a folder before giving up (a home folder picked by mistake)
+CHUNK = 1 << 20
+
+
+class ExportError(Exception):
+    pass
+
+
+def pick(paths, name, suffix):
+    """The one path of PATHS (/-separated, relative to the export) for file NAME: the one ending in SUFFIX (its
+    place under the runtime folder, as dpe/DPEV32MG.ptez), else the one named NAME anywhere."""
+    exact = [p for p in paths if p == suffix or p.endswith('/' + suffix)]
+    loose = [p for p in paths if p.rsplit('/', 1)[-1] == name]
+    for found in (exact, loose):
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise ExportError(f'the export has more than one {name} ({found[0]}, {found[1]}): pick the Quest 3\'s '
+                              'hand tracking runtime folder itself, or a .zip of it')
+    raise ExportError(f"the export has no {suffix}: pick a .zip or folder of the Quest 3's hand tracking "
+                      'runtime folder (/odm/etc/handtracking/runtime)')
+
+
+def _copy(src, out, what):
+    """Copies the open file SRC to the new file OUT (0600), stopping past MAX_BYTES."""
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    total = 0
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            while chunk := src.read(CHUNK):
+                total += len(chunk)
+                if total > MAX_BYTES:
+                    raise ExportError(f'{what} in the export is bigger than any hand model file')
+                f.write(chunk)
+    except BaseException:
+        os.unlink(out)
+        raise
+
+
+def _folder_files(root):
+    found = []
+    for here, dirs, files in os.walk(root):   # (not into symlinked folders)
+        dirs.sort()
+        rel = os.path.relpath(here, root)
+        for n in sorted(files):
+            found.append(n if rel == '.' else f"{rel.replace(os.sep, '/')}/{n}")
+            if len(found) > MAX_ENTRIES:
+                raise ExportError(f'{root} holds more than {MAX_ENTRIES} files: pick the export itself')
+    return found
+
+
+def take(src, dest, wanted):
+    """Copies each file of WANTED ({name: suffix}) out of the export SRC (a .zip or a folder) into the folder DEST,
+    as DEST/name. Raises ExportError when SRC isn't one, or a file is missing, doubled or too big."""
+    if os.path.isdir(src):
+        paths = _folder_files(src)
+        for name, suffix in wanted.items():
+            path = pick(paths, name, suffix)
+            if os.path.getsize(os.path.join(src, path)) > MAX_BYTES:
+                raise ExportError(f'{path} in the export is bigger than any hand model file')
+            with open(os.path.join(src, path), 'rb') as f:
+                _copy(f, os.path.join(dest, name), path)
+        return
+    if not os.path.exists(src):
+        raise ExportError(f'{src} is not there (or this user cannot see it)')
+    if not zipfile.is_zipfile(src):
+        raise ExportError(f"{os.path.basename(src)} isn't a .zip or a folder: pick the Quest 3's hand tracking "
+                          'runtime folder, or a .zip of it')
+    try:
+        with zipfile.ZipFile(src) as z:
+            infos = {i.filename: i for i in z.infolist() if not i.is_dir()}
+            for name, suffix in wanted.items():
+                path = pick(list(infos), name, suffix)
+                if infos[path].file_size > MAX_BYTES:
+                    raise ExportError(f'{path} in the export is bigger than any hand model file')
+                with z.open(infos[path]) as f:
+                    _copy(f, os.path.join(dest, name), path)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:   # (a damaged or encrypted .zip)
+        raise ExportError(f"couldn't read {os.path.basename(src)}: {e}") from None
+

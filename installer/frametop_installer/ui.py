@@ -14,7 +14,7 @@ Opening it also looks for updates: a newer Frametop Installer is offered first (
 and the version page says when a newer Frametop than the installed one is out.
 
 With an experimental Frametop installed, the version page also offers the Quest 3 hand model (research,
-quest_page.py): Meta's hand tracking model, taken from the user's own Quest 3 over USB.
+quest_page.py): Meta's hand tracking model, taken from the user's own Quest 3 over USB or from a firmware export.
 
 The Debug button in the title bar, on every page, opens a window that saves a debug report to
 send (debug_page.py).
@@ -68,6 +68,7 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         self.get = releases.memo()      # GitHub's answers, each asked for once per look
         self.osr = releases.os_release()
         self.has_quest_extract = False
+        self.quest_exports = False   # the installed extract.sh reads firmware exports (--export)
 
         header = Gtk.HeaderBar()
         debug = button("Debug", self.show_debug)
@@ -159,6 +160,7 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         build, get, self.get = self.osr.get("BUILD_ID", ""), self.get, releases.memo()
         def work():
             self.has_quest_extract = host.has_quest_extract()
+            self.quest_exports = self.has_quest_extract and host.quest_extract_reads_exports()
             return releases.lookup_both(build, get), host.installed(), host.has_camera_module(), host.has_hand_recorder()
         in_thread(work, self.versions_found, self.went_wrong)
 

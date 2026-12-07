@@ -41,6 +41,23 @@ class Start(Temp):
         state = job.load_state()
         self.assertEqual((state["kind"], state["sudo"], state["restart"]), ("quest", True, False))
 
+    def test_from_an_export_without_a_password(self):
+        self.assertEqual(job.start_quest(False, export="/run/user/1000/doc/ab12/runtime.zip"), "")
+        cmd = next(c for c in self.calls if c[0] == "systemd-run")
+        self.assertFalse([a for a in cmd if a.startswith("--setenv=SUDO_ASKPASS")])
+        self.assertEqual(cmd[-4:], ["/usr/bin/bash", str(host.QUEST_EXTRACT), "--export",
+                                    "/run/user/1000/doc/ab12/runtime.zip"])
+        self.assertEqual(job.load_state()["sudo"], False)
+
+    def test_an_export_test_run(self):
+        job.start_quest(True, dry_run=True, export="/x.zip")
+        cmd = next(c for c in self.calls if c[0] == "systemd-run")
+        self.assertEqual(cmd[-4:], ["/usr/bin/bash", str(host.BIN / "fake-quest.sh"), "--export", "/x.zip"])
+
+    def test_the_release_script_takes_an_export(self):
+        # (host.quest_extract_reads_exports greps the installed extract.sh for this case label)
+        self.assertIn("--export)", (REPO / host.QUEST_EXTRACT.relative_to(host.CURRENT)).read_text())
+
     def test_a_test_run(self):
         job.start_quest(True, dry_run=True)
         cmd = next(c for c in self.calls if c[0] == "systemd-run")
@@ -65,6 +82,22 @@ class Reading(unittest.TestCase):
         p = quest.Progress()
         self.assertEqual(p.feed(b"quest: {not json\nDownloading nothing\n"), ["quest: {not json", "Downloading nothing"])
         self.assertIsNone(quest.parse('quest: [1]'))
+
+    def test_the_test_runs_lines_from_an_export(self):
+        r = subprocess.run(["bash", str(HOST / "fake-quest.sh"), "--export", "/x.zip"], capture_output=True,
+                           timeout=30, env=dict(os.environ, FAKE_SLEEP="0", SUDO_ASKPASS=""))
+        self.assertEqual(r.returncode, 0)
+        p = quest.Progress()
+        steps = []
+        for line in r.stdout.decode().splitlines():
+            what = quest.parse(line)
+            if what and "step" in what:
+                steps.append(what["step"])
+        p.feed(r.stdout)
+        p.flush()
+        self.assertEqual(steps, ["read", "fetch", "build", "split", "install", "engine", "check"])
+        self.assertTrue(all(s in quest.STEPS for s in steps))
+        self.assertTrue(p.done)
 
     def test_the_test_runs_lines(self):
         for rc in ("0", "1"):

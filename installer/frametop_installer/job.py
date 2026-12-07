@@ -48,17 +48,19 @@ def uninstall_args(flags, dry_run=False):
             *(["--dry-run"] if dry_run else []), *flags]
 
 
-def quest_args(dry_run=False):
-    """The installed release's hands/quest/extract.sh (it needs that release's image: its adb and Python)."""
+def quest_args(dry_run=False, export=""):
+    """The installed release's hands/quest/extract.sh (it needs that release's image: its adb and Python), reading
+    the firmware export EXPORT (a host path) instead of a Quest when it's given."""
+    source = ["--export", export] if export else []
     if dry_run:
-        return ["/usr/bin/bash", str(host.BIN / "fake-quest.sh")]
-    return ["/usr/bin/bash", str(host.QUEST_EXTRACT)]
+        return ["/usr/bin/bash", str(host.BIN / "fake-quest.sh"), *source]
+    return ["/usr/bin/bash", str(host.QUEST_EXTRACT), *source]
 
 
-def start_quest(askpass, dry_run=False):
-    """Start extract.sh in the same service: it needs sudo (askpass) for its udev rule."""
-    return _launch({"kind": "quest", "version": "", "flags": [], "restart": False}, quest_args(dry_run), False,
-                   askpass, dry_run, "Quest 3 hand model (Frametop Installer)")
+def start_quest(askpass, dry_run=False, export=""):
+    """Start extract.sh in the same service: it needs sudo (askpass) for its udev rule, and for ft-npud."""
+    return _launch({"kind": "quest", "version": "", "flags": [], "restart": False},
+                   quest_args(dry_run, export), False, askpass, dry_run, "Quest 3 hand model (Frametop Installer)")
 
 
 def start(version, channel, flags, restart, askpass, dry_run=False):

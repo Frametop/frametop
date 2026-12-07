@@ -271,8 +271,11 @@ struct Screen {
     }
     // Buffer pixels from OpenVR's mouse position on the panel (its origin is bottom left).
     // A cropped panel too: SteamVR gives the position in the whole texture, not the crop.
-    void ToBuffer(double mx, double my, double *x, double *y) const {
-        *x = mouseX0 + mx, *y = mouseY0 + (mouseH > 0 ? mouseH : height) - my;
+    // whole: a floating window's popup, a crop of the whole buffer even while the panel shows a
+    // cutout buffer (CropOverlay), so not in the cutout's terms (mouseX0, mouseY0, mouseH).
+    void ToBuffer(double mx, double my, double *x, double *y, bool whole = false) const {
+        if (whole) *x = mx, *y = height - my;
+        else *x = mouseX0 + mx, *y = mouseY0 + (mouseH > 0 ? mouseH : height) - my;
     }
     std::array<vr::VROverlayHandle_t, kControls> Controls() const { return {bar, handle}; }
     std::array<vr::VROverlayHandle_t, kControls + 1> All() const { return {overlay, bar, handle}; }

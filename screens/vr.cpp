@@ -2708,6 +2708,9 @@ void DropFloatPanel(Screen &s) {
     s.overlay = s.bar = s.handle = vr::k_ulOverlayHandleInvalid;
     s.visible = s.controlsUp = s.barLit = s.cornerLit = false;
     s.controls = 0;
+    // (a cutout showing went with the overlay: the next panel starts plain, its mouse in the whole buffer)
+    s.cutting = false, s.cutShown = 0;
+    s.mouseX0 = s.mouseY0 = s.mouseH = 0;
     std::fill(std::begin(s.hover), std::end(s.hover), false);
 }
 
@@ -6995,7 +6998,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             if (ev.eventType == vr::VREvent_MouseButtonDown || ev.eventType == vr::VREvent_ScrollDiscrete ||
                 ev.eventType == vr::VREvent_ScrollSmooth || g_press.buttons)
                 s.useMs = NowMs();
-            auto at = [&] { s.ToBuffer(ev.data.mouse.x, ev.data.mouse.y, &e.x, &e.y); };
+            auto at = [&] { s.ToBuffer(ev.data.mouse.x, ev.data.mouse.y, &e.x, &e.y, sub); };
             switch (ev.eventType) {
                 case vr::VREvent_MouseMove:
                     // KWin's pointer stays where the title bar was pressed (or a torn-off window was: KWin's had its release)

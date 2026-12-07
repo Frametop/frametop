@@ -1613,6 +1613,17 @@ Item {
                     text: "Eye tracking pointer is experimental. Look at what you want to click, then nudge with your mouse "
                           + "or pinch to fine-tune if needed — each small correction teaches eye tracking to become more accurate."
                 }
+                Kirigami.InlineMessage {
+                    objectName: "gazeControllersNote"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    visible: true
+                    type: Kirigami.MessageType.Warning
+                    // (gaze/tripletap.py: the gaze service closes its panel on three quick presses)
+                    text: "Eye tracking and its calibration use hand tracking or a keyboard and mouse. If you only have "
+                          + "controllers, you may get stuck on the calibration screen: to close it, triple-tap the aux "
+                          + "button on the right side of the headset."
+                }
                 Controls.Switch {
                     Kirigami.FormData.label: "Eye-tracking pointer:"
                     text: backend.gazeMode < 0 ? "Pointer service not running" : "Move pointer where you look"

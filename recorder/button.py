@@ -190,9 +190,11 @@ class ButtonReader:
         self._thread.start()
         return self
 
-    def stop(self):
+    def stop(self, wait=True):
+        """wait: for the thread to end (up to 2 s); without, it ends by itself within its select's 0.2 s."""
         self._stop.set()
-        self._thread.join(2)
+        if wait:
+            self._thread.join(2)
 
     def _report(self, gestures):
         for g in gestures:

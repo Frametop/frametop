@@ -83,9 +83,10 @@ inline Pose HandAim(const HandJoints &h) {
     return {knuckles, skel::Aimed(h.joint[0].p, knuckles, thumbSide)};
 }
 
-inline HandController ToController(const HandJoints &h, const Pose &head) {
+// aim: the aim in the room to give it (rayaim.h); nullptr: the hand's own (HandAim).
+inline HandController ToController(const HandJoints &h, const Pose &head, const Pose *aim = nullptr) {
     HandController out;
-    out.aim = head * HandAim(h);
+    out.aim = aim ? *aim : head * HandAim(h);
     out.raw = out.aim * Inverse(TipOffset(h.right));
     out.palm = Apply(head, (h.joint[0].p + h.joint[9].p) * 0.5);
 

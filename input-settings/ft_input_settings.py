@@ -208,7 +208,7 @@ HAND_INTERACTIONS = [
      "With eye tracking on: pinch thumb, index, and middle fingers together, then move your hand to scroll where you're looking."),
     ("POINTER_GAZE_CHORD", False, "1", "Eye tracking + hands", "Hold both mouse buttons with two hands",
      "With eye tracking on: pinching with both hands holds left and right mouse buttons together."),
-    ("POINTER_RAY_BEAM", False, "1", "Hand pointer ray", "Show full laser beam",
+    ("POINTER_RAY_BEAM", True, "1", "Hand pointer ray", "Show full laser beam",
      "Shows the full beam extending from your hand instead of just the cursor dot."),
     ("POINTER_RAY_READY", True, "6", "Hand pointer ray", "Show ray only when ready to pinch",
      "Only shows the hand ray once your thumb and index finger come within 6 cm of each other."),

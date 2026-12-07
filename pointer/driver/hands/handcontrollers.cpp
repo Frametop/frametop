@@ -158,17 +158,30 @@ void HandControllers::ReadHands(double now) {
     if (!hmd.bPoseIsValid) return;
     const Pose head = PoseOf(hmd.mDeviceToAbsoluteTracking);
 
+    // Each hand's joints, and the body model turned toward the wrists seen (rayaim.h).
+    HandJoints hands[FH_HANDS_MAX_HANDS];
+    Vec3 wrists[FH_HANDS_MAX_HANDS];
+    int n = 0;
     for (uint32_t k = 0; k < copy.v1.nhands && k < FH_HANDS_MAX_HANDS; ++k) {
         const fh_hand_fit_t &fit = copy.fits[k];
         if (!(fit.flags & FH_FIT_VALID)) continue;
-        Side &s = side_[(fit.flags & FH_FIT_RIGHT) ? 1 : 0];
-        HandJoints h;
+        HandJoints &h = hands[n];
         h.right = fit.flags & FH_FIT_RIGHT;
         for (int j = 0; j < 21; ++j) {
             const fh_joint_t &jt = fit.joints[j];
             h.joint[j] = {{jt.p[0], jt.p[1], jt.p[2]}, Normalized({jt.q[3], jt.q[0], jt.q[1], jt.q[2]})};
         }
-        s.ctl = ToController(h, head);
+        wrists[n++] = Apply(head, h.joint[0].p);
+    }
+    aim_.Body(capture, head, wrists, n);
+
+    for (int k = 0; k < n; ++k) {
+        const HandJoints &h = hands[k];
+        Side &s = side_[h.right ? 1 : 0];
+        const Vec3 knuckles = Apply(head, (h.joint[5].p + h.joint[9].p) * 0.5);
+        const Vec3 thumbSide = Rotate(head.q, h.joint[5].p - h.joint[17].p);
+        const Pose aim = aim_.Aim(h.right, knuckles, thumbSide, capture, now, s.state.pressed[int(Btn::Trigger)]);
+        s.ctl = ToController(h, head, &aim);
         s.seenAt = now;
         s.state.tracked = true;
         s.state.raw = s.ctl.raw;

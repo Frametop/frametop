@@ -1221,10 +1221,11 @@ struct Pointer {
     // most accidental clicks were these ("no ray up: a press where the pointer is", a dozen in 2 minutes,
     // on a remote display the pointer was last on); a pinch with no laser only wakes the pointer.
     bool pinchNoRay = false;
-    // POINTER_RAY_BEAM (0): a hand's ray shows only its dot (the beam starts just short of it, as the eye's
-    // does; user 2026-10-11, SteamVR's beam width is one setting for every laser and can't change live). 1:
-    // the whole beam from the hand.
-    bool rayBeam = false;
+    // POINTER_RAY_BEAM (1): a hand's beam starts just ahead of its knuckles, a few inches past the palm (user,
+    // 2026-12-06: gaze and the 3D mouse keep theirs by the panel, a hand's is to be seen and to reach close
+    // things). 0: only its dot (the beam starts just short of it, as the eye's
+    // does; user 2026-10-11, SteamVR's beam width is one setting for every laser and can't change live).
+    bool rayBeam = true;
     // Typing in gaze mode (user, 2026-10-11: "the laser is still turned on while I am typing ... with the dot
     // close it is massive"): a key within POINTER_TYPING_HIDE (1.5 s) and nothing held hides the gaze dot,
     // and the laser starts at the point (SteamVR's hit dot shrinks to nothing); the next look after it shows it.
@@ -1555,7 +1556,7 @@ struct Pointer {
         umeframeHands = hs != conf.end() && hs->second == "umeframe";
         gazePinchOn = ConfDouble(conf, "POINTER_GAZE_PINCH", 1) != 0;
         pinchNoRay = ConfDouble(conf, "POINTER_PINCH_NO_RAY", 0) != 0;
-        rayBeam = ConfDouble(conf, "POINTER_RAY_BEAM", 0) != 0;
+        rayBeam = ConfDouble(conf, "POINTER_RAY_BEAM", 1) != 0;
         gazeChord = ConfDouble(conf, "POINTER_GAZE_CHORD", 0) != 0;
         gazeRightDrag = std::clamp(ConfDouble(conf, "POINTER_GAZE_RIGHT_DRAG", 0), 0.0, 5.0);
         gazeTwoHand = ConfDouble(conf, "POINTER_GAZE_TWO_HAND", 1) != 0;

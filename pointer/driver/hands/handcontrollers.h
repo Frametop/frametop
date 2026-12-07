@@ -17,6 +17,7 @@
 #include "../../../hands/include/fh_shm.hpp"
 #include "handdevice.h"
 #include "held.h"
+#include "rayaim.h"
 #include "tracking.h"
 
 #include <string>
@@ -62,6 +63,7 @@ private:
     fh::ShmFile hands_;
     uint64_t seq_ = 0;
     TrackerWatch tracker_;
+    RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
     Other others_[vr::k_unMaxTrackedDeviceCount];
     double othersLookedAt_ = -1e9;

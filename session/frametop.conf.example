@@ -201,7 +201,7 @@ POINTER_RAY_SCROLL=1       # hand ray: scroll speed for a held middle or three-f
 POINTER_RAY_THREE_WAIT=110 # hand ray: a pinch made with the middle tip already within 5 cm of the thumb waits this many ms (up to 400) for the middle to join, so a three-finger scroll doesn't click first; 0 = clicks at once
 POINTER_RAY_RELEASE=2      # hand ray: seconds after the ray goes before the pointer it woke lets go of the laser
 POINTER_RAY_GRACE=0.5      # hand ray: seconds a hand keeps the laser after its ray drops (the other hand's ray takes it after this, or at once by pinching or raising)
-POINTER_RAY_BEAM=0         # hand ray: 0 = only its dot shows (the beam starts just short of it; SteamVR's beam width is one setting for every laser, read only when SteamVR starts) | 1 = the whole beam from the hand
+POINTER_RAY_BEAM=1         # hand ray: 1 = the beam from just ahead of the hand (gaze and the 3D mouse keep theirs starting by the panel) | 0 = only its dot shows (the beam starts just short of it; SteamVR's beam width is one setting for every laser, read only when SteamVR starts)
 POINTER_RAY_READY=6        # hand ray: shows only with the thumb tip within this many cm of the index or middle tip (gone past POINTER_RAY_READY_HIDE, 10): a laser for pinching | 0 = whenever the hand points
 POINTER_RAY_FIST_CURL=1.1  # hand ray: a fist (the index and the other fingers curled under this, tip-to-wrist over knuckle-to-wrist) drops the laser, and a pinch made closing into one doesn't click | 0 = off
 POINTER_PINCH_NO_RAY=0     # hands, gaze off: 1 = a pinch or fist with no laser up presses where the pointer is and drags it (air mouse; most accidental clicks of the 2026-10-11 test) | 0 = it only wakes the pointer

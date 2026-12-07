@@ -38,7 +38,7 @@ SETTINGS = [
     ("POINTER_HANDS", 0, "on"),
     ("POINTER_GAZE_PINCH", 1, "on"),
     ("POINTER_PINCH_NO_RAY", 0, "on"),
-    ("POINTER_RAY_BEAM", 0, "on"),
+    ("POINTER_RAY_BEAM", 1, "on"),
     ("POINTER_GAZE_CHORD", 0, "on"),
     ("POINTER_GAZE_RIGHT_DRAG", 0, (0.0, 5.0)),
     ("POINTER_GAZE_TWO_HAND", 1, "on"),

@@ -509,11 +509,15 @@ def kwin_eis(plugin="/usr/lib/qt6/plugins/kwin/plugins/eis.so"):
             "KWin's nested backend without its steps, and Zed doesn't scroll (input/kwin_ei.py)")
 
 
+def kwin_library_paths():
+    """Each libkwin the image has, links resolved, once each."""
+    return sorted({os.path.realpath(p) for p in glob.glob("/usr/lib/libkwin.so*")})
+
+
 def kwin_library():
     """The newest libkwin's bytes, where KWin keeps its Wayland globals' interface names."""
-    paths = sorted({os.path.realpath(p) for p in glob.glob("/usr/lib/libkwin.so*")})
     try:
-        with open(max(paths, key=os.path.basename), "rb") as f:
+        with open(max(kwin_library_paths(), key=os.path.basename), "rb") as f:
             return f.read()
     except (OSError, ValueError):
         return b""
@@ -535,7 +539,7 @@ def kwin_data_control(lib):
 def check_kwin_host_protocols():
     """KWin 6.6 exits when ft-screens lacks a host protocol. The built binary names the ones it offers."""
     blob, src, newest = b"", "", ""
-    for path in sorted({os.path.realpath(p) for p in glob.glob("/usr/lib/libkwin.so*")}):
+    for path in kwin_library_paths():
         newest = max(newest, os.path.basename(path))
         try:
             with open(path, "rb") as f:

@@ -124,6 +124,7 @@ std::string ReadMatteSettings(MatteParams &p) {
     num("HANDS_MATTE_MARGIN", p.marginDeg, kMarginMinDeg, kMarginMaxDeg);
     num("HANDS_MATTE_MOTION", p.motionMs, 0, 200);
     num("HANDS_MATTE_MOTION_MAX", p.motionMaxDeg, 0, 10);
+    num("HANDS_MATTE_OPACITY", p.opacity, kOpacityMin, 1);
     const std::string sh = Setting("HANDS_MATTE_SHIFT", "");
     if (!sh.empty()) log += "HANDS_MATTE_SHIFT=" + sh + (ParseShift(sh, p.shift) ? " " : " (ignored) ");
     return log;
@@ -423,6 +424,7 @@ std::array<float, 3> F3(const V &v) { return {float(v.x), float(v.y), float(v.z)
 void BuildMatte(const std::vector<Hand> &hands, const std::vector<Capsule> &fileCapsules, const double headPos[3],
                 const MatteParams &p, Matte &out) {
     out.clear();
+    out.opacity = float(p.opacity);
     const V head(headPos[0], headPos[1], headPos[2]);
     if (p.shape == MatteShape::Capsules) {
         // ft-hands' capsules have a margin of 4 mm in them already; the angular margin is
@@ -791,6 +793,7 @@ bool Project(const Panel &p, const Matte &m, const double eyes[2][3], Spots out[
     bool any = false;
     for (int e = 0; e < 2; ++e) {
         out[e].clear();
+        out[e].opacity = m.opacity;
         double eye[3];
         ToLocal(p.pose, eyes[e], eye);
         if (eye[2] <= 0.01) continue;  // behind the panel

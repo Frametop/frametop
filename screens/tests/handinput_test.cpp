@@ -2255,6 +2255,16 @@ void TestMatte() {
         thin.marginDeg = 0;
         NEAR(thin.Margin(0.4, 0), thin.minMarginM, 1e-12);   // at 0 the floor still holds
     }
+    // the opacity: all of the hand by default, and what's set reaches each eye's spots
+    {
+        handcut::MatteParams half = mp;
+        CHECK(half.opacity == 1);
+        half.opacity = 0.4;
+        handcut::BuildMatte(r.hands.shown(), r.hands.capsules(), head, half, m);
+        handcut::Spots hs[2];
+        CHECK(handcut::Project(p, m, eyes, hs));
+        CHECK(std::fabs(hs[0].opacity - 0.4f) < 1e-6 && std::fabs(hs[1].opacity - 0.4f) < 1e-6);
+    }
     // the circle: one round hole per hand, around every joint as each eye sees
     // it, and a margin past the outermost
     {

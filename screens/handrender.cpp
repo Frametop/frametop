@@ -89,11 +89,12 @@ void main() {
     gl_FragColor = vec4(mix(c, w, k), 1.0);
 })";
 
-// Coverage of one tapered capsule; blended to take that much alpha away.
+// Coverage of one tapered capsule, as the alpha left: 1 - opacity x coverage (Spots::opacity),
+// blended into the buffer's alpha (Draw).
 const char *kCut = R"(
 precision highp float;
 uniform vec2 a, b, r;
-uniform float feather;
+uniform float feather, opacity;
 varying vec2 px;
 void main() {
     vec2 ab = b - a;
@@ -101,7 +102,7 @@ void main() {
     float d = length(px - (a + t * ab));
     float rad = mix(r.x, r.y, t);
     if (d >= rad + feather) discard;   // outside it: nothing to blend
-    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - smoothstep(rad - feather, rad + feather, d));
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - opacity * (1.0 - smoothstep(rad - feather, rad + feather, d)));
 })";
 
 // Coverage of one convex polygon grown by r (handcut.h, Hull2D); blended like kCut.
@@ -109,7 +110,7 @@ const char *kHull = R"(
 precision highp float;
 uniform vec3 edges[16];
 uniform int n;
-uniform float r, feather;
+uniform float r, feather, opacity;
 varying vec2 px;
 void main() {
     float d = -1e9;
@@ -118,7 +119,7 @@ void main() {
         d = max(d, dot(edges[i].xy, px) - edges[i].z);
         if (d >= r + feather) discard;   // outside: most of the box (and no blend to pay for)
     }
-    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - smoothstep(r - feather, r + feather, d));
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - opacity * (1.0 - smoothstep(r - feather, r + feather, d)));
 })";
 
 // A glow of hand input: a soft ring with a faint fill, or a filled dot; blended over the
@@ -247,6 +248,9 @@ bool Renderer::Init(const std::vector<uint64_t> &modifiers, std::function<void(c
     glowProg_ = Program(kGlow);
     markProg_ = Program(kMark);
     keyedProg_ = Program(kKeyed);
+    const char *ext = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
+    minmax_ = ext && std::strstr(ext, "GL_EXT_blend_minmax");
+    if (!minmax_) std::fprintf(stderr, "handcut: no GL_EXT_blend_minmax: a part-opacity cutout is clearer where pieces overlap\n");
     if (!copyProg_ || !cutProg_ || !hullProg_ || !glowProg_ || !markProg_ || !keyedProg_) return false;
     const float quad[] = {0, 0, 1, 0, 0, 1, 1, 1};
     glGenBuffers(1, &vbo_);
@@ -374,7 +378,8 @@ bool Near(float a, float b) { return std::fabs(a - b) <= 0.25f; }
 bool SameSpots(const Spots a[2], const Spots b[2]) {
     for (int e = 0; e < 2; ++e) {
         const Spots &x = a[e], &y = b[e];
-        if (x.caps.size() != y.caps.size() || x.hulls.size() != y.hulls.size() || x.glows.size() != y.glows.size())
+        if (x.caps.size() != y.caps.size() || x.hulls.size() != y.hulls.size() || x.glows.size() != y.glows.size() ||
+            std::fabs(x.opacity - y.opacity) > 0.005f)
             return false;
         for (size_t i = 0; i < x.caps.size(); ++i) {
             const Capsule2D &p = x.caps[i], &q = y.caps[i];
@@ -453,9 +458,13 @@ void Renderer::Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], 
             glActiveTexture(GL_TEXTURE0);
         }
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        // take alpha away where the hand is; the colour stays (straight alpha)
+        // take alpha away where the hand is; the colour stays (straight alpha). All of it: the
+        // pieces' alphas multiply, as before. Part of it: the least alpha left wins, so a finger
+        // over the palm isn't clearer than either (without GL_EXT_blend_minmax they multiply).
         glEnable(GL_BLEND);
-        glBlendFuncSeparate(GL_ZERO, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFuncSeparate(GL_ZERO, GL_ONE, GL_ZERO, GL_SRC_ALPHA);
+        const float opacity = std::clamp(eyes[e].opacity, 0.0f, 1.0f);
+        if (opacity < 1 && minmax_) glBlendEquationSeparate(GL_FUNC_ADD, GL_MIN_EXT);
         float b[4];
         if (!eyes[e].caps.empty()) {
             glUseProgram(cutProg_);
@@ -463,6 +472,7 @@ void Renderer::Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], 
             const GLint uRect = glGetUniformLocation(cutProg_, "rect"), uA = glGetUniformLocation(cutProg_, "a"),
                         uB = glGetUniformLocation(cutProg_, "b"), uR = glGetUniformLocation(cutProg_, "r"),
                         uF = glGetUniformLocation(cutProg_, "feather");
+            glUniform1f(glGetUniformLocation(cutProg_, "opacity"), opacity);
             for (const Capsule2D &c : eyes[e].caps) {
                 Bounds(c, b);
                 glUniform4f(uRect, b[0], b[1], b[2], b[3]);
@@ -477,6 +487,7 @@ void Renderer::Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], 
             glUseProgram(hullProg_);
             glUniform2f(glGetUniformLocation(hullProg_, "size"), float(w), float(h));
             glUniform1f(glGetUniformLocation(hullProg_, "feather"), kHullFeather);
+            glUniform1f(glGetUniformLocation(hullProg_, "opacity"), opacity);
             const GLint uE = glGetUniformLocation(hullProg_, "edges"), uN = glGetUniformLocation(hullProg_, "n"),
                         uR = glGetUniformLocation(hullProg_, "r");
             // the grown polygon itself, not its box: a forearm across the panel covers a fraction of it
@@ -491,6 +502,7 @@ void Renderer::Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], 
             glBindBuffer(GL_ARRAY_BUFFER, vbo_);
             glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
         }
+        glBlendEquation(GL_FUNC_ADD);
         if (!eyes[e].glows.empty()) {
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
             glUseProgram(glowProg_);

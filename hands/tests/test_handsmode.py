@@ -85,6 +85,14 @@ class ConfTest(unittest.TestCase):
         self.assertEqual(hm.margin_of({"HANDS_MATTE_MARGIN": "-1.5"}), -1.5)   # narrower than the fingers
         self.assertEqual(hm.margin_of({"HANDS_MATTE_MARGIN": "-4"}), hm.MARGIN_DEFAULT)
 
+    def test_matte_and_opacity(self):
+        self.assertEqual(hm.matte_of({}), "mesh")   # the fingers by default
+        self.assertEqual(hm.matte_of({"HANDS_MATTE": "circle"}), "circle")
+        self.assertEqual(hm.matte_of({"HANDS_MATTE": "capsules"}), "mesh")
+        self.assertEqual(hm.opacity_of({}), 1.0)
+        self.assertEqual(hm.opacity_of({"HANDS_MATTE_OPACITY": "0.6"}), 0.6)
+        self.assertEqual(hm.opacity_of({"HANDS_MATTE_OPACITY": "0.05"}), 1.0)   # ft-screens ignores it too
+
     def test_write_keeps_comment_and_others(self):
         with open(self.conf, "w") as f:
             f.write("SCREENS=2\nHANDS_MODE=off        # when hand tracking runs\n# HANDS_MODE=always\n")

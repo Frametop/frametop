@@ -2190,13 +2190,36 @@ class Backend(QObject):
     def setHandsCutouts(self, on):
         """HANDS_CUTOUTS, and to ft-screens now: a hole per finger (and the palm) in Frametop's panels,
         so Room View shows the real hands through them (off, the default since 920d16e: only the drawn
-        hands). On, it also sets the hand-shaped matte (HANDS_MATTE=mesh): older installs' frametop.conf
-        has the round hole per hand that this switch used to give."""
+        hands; setHandsMatte picks a bubble per hand instead)."""
         write_conf_value("HANDS_CUTOUTS", "1" if on else "0")
-        if on:
-            write_conf_value("HANDS_MATTE", "mesh")
-            self._send("cutouts matte mesh", SCREENS)
         self._send("cutouts on" if on else "cutouts off", SCREENS)
+        self.handsChanged.emit()
+
+    @Property(str, notify=handsChanged)
+    def handsMatte(self):
+        return handsmode.matte_of(read_conf())
+
+    @Slot(str)
+    def setHandsMatte(self, shape):
+        """HANDS_MATTE, and to ft-screens now: mesh, a hole per finger, the palm and the wrist; circle,
+        a round bubble around each whole hand."""
+        if shape not in handsmode.MATTES:
+            return
+        write_conf_value("HANDS_MATTE", shape)
+        self._send(f"cutouts matte {shape}", SCREENS)
+        self.handsChanged.emit()
+
+    @Property(float, notify=handsChanged)
+    def handsOpacity(self):
+        return handsmode.opacity_of(read_conf())
+
+    @Slot(float)
+    def setHandsOpacity(self, value):
+        """HANDS_MATTE_OPACITY, and to ft-screens now: how much the real hand shows through its hole
+        (1 only the hand; less leaves that much of the screen over it)."""
+        value = format(round(min(max(value, handsmode.OPACITY_MIN), 1.0), 2), "g")
+        write_conf_value("HANDS_MATTE_OPACITY", value)
+        self._send(f"cutouts opacity {value}", SCREENS)
         self.handsChanged.emit()
 
     @Property(float, notify=handsChanged)

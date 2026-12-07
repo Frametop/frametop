@@ -69,13 +69,27 @@ class Page(unittest.TestCase):
         self.assertFalse(self.b.handsCutouts)
         self.b.setHandsCutouts(True)
         self.assertEqual(fis.read_conf()["HANDS_CUTOUTS"], "1")
-        self.assertEqual(fis.read_conf()["HANDS_MATTE"], "mesh")   # the fingers, not a round hole per hand
-        self.assertEqual(self.sent[-2:], [("cutouts matte mesh", fis.SCREENS), ("cutouts on", fis.SCREENS)])
+        self.assertEqual(self.sent[-1], ("cutouts on", fis.SCREENS))
         self.assertTrue(self.b.handsCutouts)
         self.b.setHandsCutouts(False)
         self.assertEqual(fis.read_conf()["HANDS_CUTOUTS"], "0")
         self.assertEqual(self.sent[-1], ("cutouts off", fis.SCREENS))
         self.assertIn("# mine", Path(fis.CONF_PATH).read_text())
+
+    def test_shape_and_opacity(self):
+        # The fingers by default; a bubble per whole hand on request. Both sent live.
+        self.assertEqual(self.b.handsMatte, "mesh")
+        self.b.setHandsMatte("circle")
+        self.assertEqual((fis.read_conf()["HANDS_MATTE"], self.sent[-1]), ("circle", ("cutouts matte circle", fis.SCREENS)))
+        self.assertEqual(self.b.handsMatte, "circle")
+        n = len(self.sent)
+        self.b.setHandsMatte("blob")   # not a shape: nothing written or sent
+        self.assertEqual((self.b.handsMatte, len(self.sent)), ("circle", n))
+        self.assertEqual(self.b.handsOpacity, 1.0)
+        self.b.setHandsOpacity(0.55)
+        self.assertEqual((fis.read_conf()["HANDS_MATTE_OPACITY"], self.sent[-1]), ("0.55", ("cutouts opacity 0.55", fis.SCREENS)))
+        self.b.setHandsOpacity(0)
+        self.assertEqual(self.sent[-1], ("cutouts opacity 0.1", fis.SCREENS))
 
     def test_finger_width_goes_below_the_finger(self):
         # The margin slider is the fingers' width: below 0 the holes are narrower than the fingers.

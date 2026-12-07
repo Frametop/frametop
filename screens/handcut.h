@@ -79,6 +79,7 @@ struct Matte {
     // How much wider than the hand each piece is drawn (metres at the hand), per piece: the
     // capsules have it in their radii already; a hull grows by it on the panel.
     std::vector<float> hullMargin;
+    float opacity = 1;   // MatteParams::opacity
     void clear() { circles.clear(), caps.clear(), hulls.clear(), hullMargin.clear(); }
 };
 
@@ -111,6 +112,10 @@ struct Spots {
     std::vector<Capsule2D> caps;
     std::vector<Hull2D> hulls;
     std::vector<Glow> glows;
+    // How much of the screen a hole takes away (MatteParams::opacity): 1, all of it (only the
+    // real hand there); less leaves that much of the screen over the hand, evenly where pieces
+    // overlap.
+    float opacity = 1;
     bool empty() const { return caps.empty() && hulls.empty() && glows.empty(); }
     void clear() { caps.clear(), hulls.clear(), glows.clear(); }
 };
@@ -173,6 +178,7 @@ bool ParseShape(const std::string &name, MatteShape *out);   // circle|mesh|caps
 
 constexpr double kMarginMinDeg = -3, kMarginMaxDeg = 10;   // HANDS_MATTE_MARGIN's range
 constexpr double kMinFingerM = 0.001;   // a finger's hole is never narrower than this, each side
+constexpr double kOpacityMin = 0.1;     // HANDS_MATTE_OPACITY's range: kOpacityMin-1
 
 struct MatteParams {
     MatteShape shape = MatteShape::Mesh;
@@ -188,13 +194,16 @@ struct MatteParams {
     double motionMs = 25;     // ...plus how far the hand moves in this long
     double motionMaxDeg = 1.5;   // ...up to this much more
     double minMarginM = 0.003;   // with marginDeg >= 0
+    // How much the real hand shows through the hole: 1 only it, 0.5 half the hand and half the
+    // screen (Spots::opacity).
+    double opacity = 1;
     std::vector<Shift> shift;    // empty: off
     double Margin(double dist, double speed) const;
 };
 
 // Parses settings from ~/.config/frametop.conf (FT_<NAME> in the environment overrides):
 // HANDS_MATTE (mesh|circle|capsules), HANDS_MATTE_MARGIN (deg, kMarginMinDeg-kMarginMaxDeg), HANDS_MATTE_MOTION (ms),
-// HANDS_MATTE_MOTION_MAX (deg), HANDS_MATTE_SHIFT ("dist:yaw,pitch dist:yaw,pitch ...", deg).
+// HANDS_MATTE_MOTION_MAX (deg), HANDS_MATTE_OPACITY (kOpacityMin-1), HANDS_MATTE_SHIFT ("dist:yaw,pitch dist:yaw,pitch ...", deg).
 // Returns what it read as "NAME=value" lines, for the log.
 std::string ReadMatteSettings(MatteParams &p);
 // "dist:yaw,pitch ..." -> p.shift. False if it doesn't parse.
@@ -364,6 +373,7 @@ private:
     void Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], bool partial);
     void UploadWallpaper();
     bool ready_ = false;
+    bool minmax_ = false;   // GL_EXT_blend_minmax (Draw's part-opacity cutouts)
     void *gbm_ = nullptr, *dpy_ = nullptr, *ctx_ = nullptr;
     unsigned copyProg_ = 0, cutProg_ = 0, hullProg_ = 0, glowProg_ = 0, markProg_ = 0, vbo_ = 0;
     unsigned keyedProg_ = 0, wallTex_[2] = {0, 0};

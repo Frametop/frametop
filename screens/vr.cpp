@@ -7469,6 +7469,9 @@ void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char 
             g_matte.marginDeg = ms;
             if (got >= 2) g_matte.motionMs = std::clamp(a, 0.0, 200.0);
             if (got >= 3) g_matte.motionMaxDeg = std::clamp(b, 0.0, 10.0);
+        } else if (!std::strcmp(word, "opacity") && std::sscanf(cmd, "cutouts opacity %lf", &a) == 1 &&
+                   a >= handcut::kOpacityMin && a <= 1) {
+            g_matte.opacity = a;
         } else if (!std::strcmp(word, "shift")) {
             const char *spec = cmd + std::strlen("cutouts shift");
             while (*spec == ' ') ++spec;
@@ -7482,7 +7485,7 @@ void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char 
                               g_sceneApp, g_constructRoomView);
         } else if (std::strcmp(word, "state") != 0)
             return (void)std::snprintf(reply, size, "error cutouts on|off|state|predict on|off|lead <ms>|matte mesh|circle|capsules|"
-                                                    "margin <deg -3..10> [ms [deg]]|shift off|<spec>|roomview auto|on|off");
+                                                    "margin <deg -3..10> [ms [deg]]|opacity <0.1..1>|shift off|<spec>|roomview auto|on|off");
         // Composite's counts since the last state, per second.
         static auto since = Clock::now();
         const double dt = std::max(1e-3, std::chrono::duration<double>(Clock::now() - since).count());
@@ -7491,13 +7494,14 @@ void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char 
         const int calls = c.draws + c.same + c.busy;
         std::snprintf(reply, size,
                       "ok %s %s %.2f ms, predict %s lead %.0f ms; per s: %.1f draws (%.1f partial), %.1f same, %.1f busy, "
-                      "%.1f waits; CPU %.2f ms avg %.2f worst; matte %s margin %.2f deg + %.0f ms (max %.2f), shift %s; "
+                      "%.1f waits; CPU %.2f ms avg %.2f worst; matte %s margin %.2f deg + %.0f ms (max %.2f), opacity %.2f, "
+                      "shift %s; "
                       "room view %s (%s%s)",
                       g_cutouts ? "on" : "off", g_cutterState > 0 ? "ready" : g_cutterState < 0 ? "unavailable" : "idle",
                       g_cutter.lastMs(), g_hands.predicting() ? "on" : "off", g_hands.leadMs(), c.draws / dt,
                       c.partial / dt, c.same / dt, c.busy / dt, c.waits / dt, calls ? c.cpuMs / calls : 0.0, c.worstMs,
                       handcut::ShapeName(g_matte.shape), g_matte.marginDeg, g_matte.motionMs, g_matte.motionMaxDeg,
-                      g_matte.shift.empty() ? "off" : "on", g_roomView.on() ? "on" : "off", g_roomView.why(),
+                      g_matte.opacity, g_matte.shift.empty() ? "off" : "on", g_roomView.on() ? "on" : "off", g_roomView.why(),
                       g_roomView.on() ? "" : ": no cutouts");
         return;
     }

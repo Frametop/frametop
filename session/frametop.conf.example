@@ -117,6 +117,7 @@ HANDS_MATTE=mesh           # hand cutouts: mesh = a hole per finger, the palm an
 HANDS_MATTE_MARGIN=1.5     # hand cutouts: degrees (seen from the eyes) the hole reaches past each finger, held still, -3 to 10; below 0 narrower than the finger (Finger width on the Hands page, live)
 HANDS_MATTE_MOTION=25      # ... plus how far the hand moves in this many ms
 HANDS_MATTE_MOTION_MAX=1.5 # ... up to this many degrees more
+HANDS_MATTE_OPACITY=1      # hand cutouts: how much the real hand shows through, 0.1-1; less leaves some of the screen over it (Passthrough opacity on the Hands page, live)
 HANDS_MATTE_LEAD=36        # hand cutouts: ms ahead the hands are moved along their velocity (about when a frame reaches the displays)
 #HANDS_MATTE_SHIFT=        # hand cutouts: a correction by distance, "metres:yaw,pitch ..." in degrees (right, up); off when empty
 HANDS_NEAR_REACH=0.075     # Frametop panels: a bare hand this close (m) in front of one touches it (about 3 inches): its ray hides, the index pokes, its pinches and fists are the panel's (beyond it they're the ray's or the gaze's; a hand resting low by the body: 0.04 at most)

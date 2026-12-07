@@ -28,7 +28,6 @@ FROM_USB = ("From my Quest 3, over USB", "Plug your Quest 3 into the Frame. It n
 FROM_EXPORT = ("From a firmware export",
                "A copy of a Quest 3's hand tracking runtime folder (/odm/etc/handtracking/runtime): a .zip of it, "
                "or the folder unpacked. No Quest, cable or Developer mode needed.")
-EXPORT_NEEDS_UPDATE = "Needs a newer experimental Frametop: update Frametop first."
 WHAT_IT_DOES = (
     "Frametop copies two files off your Quest 3: its hand pose model and its generic hand. Nothing on the Quest "
     "changes. It checks them against the Quest 3 firmware Frametop was tested with, builds the model files for "
@@ -53,7 +52,6 @@ class QuestPages:
     done_buttons."""
 
     def show_quest(self):
-        exports = self.quest_exports
         self.quest_usb = Gtk.CheckButton(active=True)
         self.quest_export = Gtk.CheckButton(group=self.quest_usb)
         self.quest_path = Gtk.Entry(placeholder_text="~/Downloads/runtime.zip", hexpand=True)
@@ -63,12 +61,10 @@ class QuestPages:
         pick.append(button("Choose folder", lambda: self.quest_choose(folder=True)))
         sources = boxed_list()
         usb_row, _ = check_row(self.quest_usb, *FROM_USB)
-        export_row, _ = check_row(self.quest_export, FROM_EXPORT[0],
-                                  FROM_EXPORT[1] if exports else f"{FROM_EXPORT[1]} {EXPORT_NEEDS_UPDATE}", pick)
+        export_row, _ = check_row(self.quest_export, *FROM_EXPORT, pick)
         sources.append(usb_row)
         sources.append(export_row)
-        self.quest_export.set_sensitive(exports)
-        if exports and getattr(self, "quest_from", ""):   # (back from the password page: as it was)
+        if getattr(self, "quest_from", ""):   # (back from the password page: as it was)
             self.quest_path.set_text(self.quest_from)
             self.quest_export.set_active(True)
         steps = boxed_list()
@@ -205,8 +201,9 @@ class QuestPages:
     def quest_begin(self, pw):
         """Start extract.sh; PW None: with no password helper (an export, with no ft-npud to move)."""
         dry_run, export = self.dry_run, self.quest_from
-        self.launch(pw, lambda: job.start_quest(pw is not None, dry_run=dry_run, export=export), "Starting...",
-                    "Taking the Quest 3 hand model didn't start")
+        bundled = not self.quest_exports   # (the release's extract.sh can't read it: the installer's own copy does)
+        self.launch(pw, lambda: job.start_quest(pw is not None, dry_run=dry_run, export=export, bundled=bundled),
+                    "Starting...", "Taking the Quest 3 hand model didn't start")
 
     def quest_finished(self, where, rc):
         """The progress page's end for kind "quest": what happened, and what next."""

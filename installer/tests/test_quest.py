@@ -49,6 +49,22 @@ class Start(Temp):
                                     "/run/user/1000/doc/ab12/runtime.zip"])
         self.assertEqual(job.load_state()["sudo"], False)
 
+    def test_an_export_on_a_release_that_cant_read_one(self):
+        # the installer's own extract.sh, extract.py and fwexport.py, staged in BIN/quest, on the installed release
+        self.assertEqual(job.start_quest(False, export="/e.zip", bundled=True), "")
+        cmd = next(c for c in self.calls if c[0] == "systemd-run")
+        self.assertEqual(cmd[-6:], ["/usr/bin/env", f"FRAMETOP_RELEASE={host.CURRENT}", "/usr/bin/bash",
+                                    str(host.BIN / "quest" / "extract.sh"), "--export", "/e.zip"])
+        for name in host.QUEST_FILES:
+            staged = host.BIN / "quest" / name
+            self.assertEqual(staged.read_bytes(), (REPO / "hands" / "quest" / name).read_bytes(), name)
+        self.assertEqual(job.quest_args(bundled=True), ["/usr/bin/bash", str(host.QUEST_EXTRACT)])   # (USB: its own)
+
+    def test_the_app_carries_the_export_reader(self):
+        build = (REPO / "installer/flatpak/build.sh").read_text()
+        self.assertIn('"$root"/hands/quest/{' + ",".join(host.QUEST_FILES) + '}', build)
+        self.assertIn('install -d "$share/quest"', build)
+
     def test_an_export_test_run(self):
         job.start_quest(True, dry_run=True, export="/x.zip")
         cmd = next(c for c in self.calls if c[0] == "systemd-run")

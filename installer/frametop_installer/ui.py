@@ -68,7 +68,7 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         self.get = releases.memo()      # GitHub's answers, each asked for once per look
         self.osr = releases.os_release()
         self.has_quest_extract = False
-        self.quest_exports = False   # the installed extract.sh reads firmware exports (--export)
+        self.quest_exports = False   # the installed extract.sh reads firmware exports (else: the installer's copy)
 
         header = Gtk.HeaderBar()
         debug = button("Debug", self.show_debug)

@@ -11,8 +11,14 @@
 # (extract.py's): the installer's progress page reads them.
 # --export PATH reads the files out of a Quest 3 firmware export instead (a .zip or folder of the Quest's hand
 # tracking runtime folder; fwexport.py): no Quest, no udev rule and no USB, so steps 1 and 2's retry are skipped.
+#
+# The Frametop Installer carries its own copy of this script, extract.py and fwexport.py, for releases whose own
+# extract.sh doesn't take --export yet: it runs that copy with FRAMETOP_RELEASE set to the installed release, and
+# everything else (the container, build.py, convert.py, ft_conf, npu/install.sh) is the release's.
 set -uo pipefail
-root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
+here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+root=${FRAMETOP_RELEASE:-$(cd "$here/../.." && pwd)}
+[ -f "$root/scripts/_env.sh" ] || { echo "extract.sh: no Frametop in $root" >&2; exit 2; }
 . "$root/scripts/_env.sh"
 q() { printf %q "$1"; }
 usb=$root/hands/quest/usb-access.sh
@@ -22,6 +28,8 @@ check_s=${QUEST_CHECK_S:-90}
 say() { python3 -c 'import json, sys; print("quest: " + json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))), flush=True)' "$@"; }
 fail() { say error "$1"; exit "${2:-1}"; }
 as_root() { frame_sudo "/usr/bin/bash $(q "$usb") $*"; }
+# extract.py beside this script, with the release's own modules after it (build, convert, umeframe, ft_conf)
+extract_py() { "$root/scripts/in-box" env "PYTHONPATH=$root/hands/quest:$root/conf" "$py" "$here/extract.py" "$@"; }
 
 from_quest() {   # steps 1 and 2
   say step access say "Letting Frametop reach the Quest 3 over USB"
@@ -29,7 +37,7 @@ from_quest() {   # steps 1 and 2
   trap 'as_root off >/dev/null 2>&1 || echo "warning: the udev rule $(q /etc/udev/rules.d/70-frametop-quest.rules) is still there: uninstall.sh takes it out" >&2' EXIT
   local try rc
   for try in 1 2; do
-    "$root/scripts/in-box" "$py" "$root/hands/quest/extract.py"
+    extract_py
     rc=$?
     [ "$rc" = 4 ] && [ "$try" = 1 ] || break
     say step host say "Making the Frame the USB host"
@@ -43,7 +51,7 @@ from_export() {   # step 2 from PATH, with no Quest
   [ -n "$path" ] || fail "--export needs the path of a firmware export"
   case $path in /*) ;; *) path=$PWD/$path ;; esac
   [ -e "$path" ] || fail "$path is not there"
-  "$root/scripts/in-box" "$py" "$root/hands/quest/extract.py" --export "$path" || exit   # (extract.py said why)
+  extract_py --export "$path" || exit   # (extract.py said why)
 }
 
 case ${1:-} in

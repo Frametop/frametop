@@ -28,7 +28,8 @@ ColumnLayout {
         Ft.Hint {
             text: "While a VR game runs, each tracked hand shows up as a controller with its fingers, and "
                 + "touching fingers to your thumb presses buttons. Picking up a real controller takes that "
-                + "hand back. Hand tracking keeps running during games while this is on."
+                + "hand back. Hand tracking keeps running during games while this is on. SteamVR's room setup "
+                + "gets your hands as controllers whether this is on or not: point, and pinch index to thumb."
         }
         Repeater {
             objectName: "handButtonsRows"

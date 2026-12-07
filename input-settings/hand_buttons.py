@@ -1,8 +1,8 @@
 """Frametop Settings' Hand buttons (HandButtons.qml, on the Hands page): which finger chord presses
-which button on the hand controllers in VR games, and whether there are any (HANDS_CONTROLLERS).
+which button on the hand controllers, and whether there are any (HANDS_CONTROLLERS, on by default).
 
-The ft_pointer driver puts each tracked hand into SteamVR as a Frame controller while Frametop is
-paused for a game, and reads the chords' buttons from ~/.config/frametop/hand-buttons.conf once a
+The ft_pointer driver puts each tracked hand into SteamVR as a Frame controller whenever hand
+tracking runs, and reads the chords' buttons from ~/.config/frametop/hand-buttons.conf once a
 second (pointer/driver/hands/README.md). This module reads and writes that file the way the
 driver's parser reads it (pointer/driver/hands/buttonmap.h): plain functions for the file, and
 HandButtons, the page's object ("backend.handButtons"), which reads and writes frametop.conf and
@@ -19,7 +19,7 @@ import tempfile
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 PATH = os.path.join(os.path.expanduser("~"), ".config", "frametop", "hand-buttons.conf")
-CONF_KEY = "HANDS_CONTROLLERS"  # frametop.conf: 1 = on, off by default (input/game_pause.py)
+CONF_KEY = "HANDS_CONTROLLERS"  # frametop.conf: 0 = off, on by default (input/game_pause.py)
 FINGERS = ("index", "middle", "ring", "little")
 FIST = "fist"
 STICK = "stick"
@@ -158,7 +158,7 @@ class HandButtons(QObject):
 
     @Property(bool, notify=changed)
     def on(self):
-        return self._read_conf().get(CONF_KEY, "0") == "1"
+        return self._read_conf().get(CONF_KEY, "1") != "0"
 
     @Slot(bool)
     def setOn(self, on):

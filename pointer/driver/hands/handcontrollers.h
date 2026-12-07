@@ -1,19 +1,21 @@
 // The two hand controllers: what each shows, from ft-hands' skeleton, the finger chords and the
 // button map (pointer/driver/hands/README.md). Runs on vrserver's frame (Provider::RunFrame).
 //
-// A hand controller is in SteamVR while:
-//   - the input relay wants them: $XDG_RUNTIME_DIR/frametop-hands/controllers exists (it says
-//     when in input/game_pause.py, update_controllers: in games, and in SteamVR's room setup);
-//   - its hand has been seen since then;
-//   - no other controller of that side is in that hand: one tracked within 15 cm of the palm
-//     takes the side back (and keeps it until it's 22 cm away), as a Frame controller picked up.
-// A hand lost for a moment keeps its controller, out of range, with nothing pressed after
-// ChordParams::lost_s.
+// A hand controller is in SteamVR while (user, 2026-12-06: "Always on works"):
+//   - hand controllers are on: $XDG_RUNTIME_DIR/frametop-hands/controllers exists (the input
+//     relay writes it while HANDS_CONTROLLERS is on, input/game_pause.py, update_controllers);
+//   - hand tracking runs: ft-hands published a frame in the last kTrackerGone seconds (parked or
+//     stopped, there are no hands to be controllers);
+//   - no real controller is in that hand (held.h: picked up takes the side, put down gives it
+//     back).
+// A hand lost from view keeps its controller, out of range, with nothing pressed after
+// ChordParams::lost_s. A side connects or goes at most once in kMinFlipS: each moves a hand role.
 #pragma once
 
 #include "../../../hands/include/fh_hands.h"
 #include "../../../hands/include/fh_shm.hpp"
 #include "handdevice.h"
+#include "held.h"
 
 #include <string>
 #include <sys/types.h>
@@ -36,20 +38,30 @@ private:
         StickTracker stick;
         HandState state;
         HandController ctl;
-        bool seen = false;          // seen since the relay asked for the controllers
         double seenAt = -1e9;       // monotonic seconds of its last frame
-        bool otherHeld = false;     // another controller of this side is in this hand
+        bool otherHeld = false;     // a real controller of this side is in this hand (held.h)
+        double flippedAt = -1e9;    // when it last connected or went
         int logged = 0;             // the held chord last logged
     };
 
     void CheckGate(double now);
+    void Connect(Side &s, double now);
     void CheckMap(double now);
     void ReadHands(double now);
     void CheckOtherControllers(double now);
     void Press(Side &s, int held, bool tapped, const Pose &head, double t);
 
+    // A real controller, as the held check last looked it up (once a second).
+    struct Other {
+        int side = -1;   // -1: not a controller of a side (or not a real one); 2: either side
+        HeldDetector held[2];
+    };
+
     fh::ShmFile hands_;
     uint64_t seq_ = 0;
+    double framesAt_ = -1e9;   // ft-hands' last new frame
+    Other others_[vr::k_unMaxTrackedDeviceCount];
+    double othersLookedAt_ = -1e9;
     int opens_ = -1;
     Side side_[2] = {Side(false), Side(true)};
     ButtonMap map_ = ParseButtonMap("");

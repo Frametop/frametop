@@ -67,7 +67,7 @@ class Paths(unittest.TestCase):
         self.assertEqual(rebuilt('frunner/reserve.h'), {'screens'})
         self.assertEqual(rebuilt('frunner/ft_frunner.py'), set())
         self.assertEqual(rebuilt('gaze/tracker/grab.c'), {'gaze/tracker'})
-        self.assertEqual(rebuilt('hands/include/fh_hands.h'), {'hands', 'screens', 'pointer/helper'})
+        self.assertEqual(rebuilt('hands/include/fh_hands.h'), {'hands', 'screens', 'pointer/helper', 'pointer/driver'})
         self.assertEqual(rebuilt('hands/handsmode.py'), set())       # Python runs as it is
         self.assertEqual(rebuilt('keyboard/fetch.py'), {'keyboard'})   # what it downloads
         self.assertEqual(rebuilt('keyboard/build.sh'), {'keyboard'})

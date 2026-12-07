@@ -1,18 +1,37 @@
 # Hand controllers
 
-While Frametop is paused for a VR game, and while SteamVR sets up the room for one, the `ft_pointer` driver puts each tracked hand into SteamVR as a Frame controller. A game sees the hand's pose, its fingers as a skeleton, and buttons pressed by touching fingers to the thumb. Games that support hand tracking get the fingers; games that only know controllers get a controller they already have bindings for.
+Whenever hand tracking runs, the `ft_pointer` driver puts each tracked hand into SteamVR as a Frame controller (user, 2026-12-06: "Always on works"). SteamVR and its apps see the hand's pose, its fingers as a skeleton, and buttons pressed by touching fingers to the thumb. Games that support hand tracking get the fingers; games that only know controllers get a controller they already have bindings for. SteamVR's own menus, its dashboard and its room setup get a laser from the hand: point, and pinch index to thumb for the trigger.
+
+The design follows UmeFrame's (github.com/Minty245/UmeFrame, MIT): hands that stay controllers, with fixed hand roles, giving a side to a real controller only while one is held.
 
 ## When the hands are controllers
 
-- `HANDS_CONTROLLERS` in `~/.config/frametop.conf` is `1`. It's off by default (`0`). Frametop Settings' Hands page has the switch.
-- Frametop is paused and a VR game is running. The input relay writes `$XDG_RUNTIME_DIR/frametop-hands/controllers` while both hold (`input/game_pause.py`, `update_controllers`), and the driver checks for it twice a second. A pause by hand doesn't bring the hand controllers. On the desktop, Frametop's own hand input stays as it was.
-- Or SteamVR is setting up for a game, with any hand tracking on (`POINTER_HANDS=1`, `HANDS_NEAR=on`, `HANDS_MODE=always` or `HANDS_CONTROLLERS=1`), whether `HANDS_CONTROLLERS` is on or not. SteamVR's room setup takes only controllers, and when a game is launched in a room it has no bounds for, room setup runs before the game's process does, so the relay doesn't count a game yet. The pointer helper says "vrsetup 1" while the scene app is starting, or after SteamVR's room-setup event until it's committed, the dashboard comes back, a game runs or 10 minutes pass (`pointer/helper/vrsetup.h`). Point with the hand and pinch index to thumb for the trigger. Frametop's own hand ray steps aside while the controllers file is there, outside the dashboard, so one pinch doesn't click twice.
-- The hand has been seen since the file appeared. Each side connects on its own.
-- No other controller of that side is within 15 cm of that palm. Pick up a real Frame controller and that side goes back to it; put it 22 cm away and the hand takes the side again.
+- `HANDS_CONTROLLERS` in `~/.config/frametop.conf` isn't `0`. It's on by default. Frametop Settings' Hands page has the switch. The input relay writes `$XDG_RUNTIME_DIR/frametop-hands/controllers` while it's on (`input/game_pause.py`, `update_controllers`), and the driver checks for it twice a second.
+- Hand tracking runs: ft-hands published a frame in the last 2 s. It publishes about once a second with no hand in view, so a hand out of view keeps its controller, shown out of range. Parked or stopped, there are no hands, and both controllers go.
+- No real controller is in that hand (`held.h`, below).
 
-With hand controllers on, the pause keeps hand tracking running and unparked through the game (as `HANDS_MODE=always` does), so it costs headset CPU in games. Hand tracking still has to be running when the game starts: with `HANDS_MODE=frametop` and `pause_desktop` set to close the desktop, it stops with the desktop.
+A side connects or goes at most once in 2 s, and the driver logs each change with a count (`ft_pointer: left hand controller connected (role change N)`). Every hand role change makes SteamVR reload every app's input bindings, and near 185 reloads SteamVR refuses its compositor's: the dashboard and the lasers stop working until SteamVR restarts (UmeFrame's finding). The log warns at 100.
 
-A hand lost for a moment keeps its controller, shown out of range. After 0.25 s lost, nothing is pressed.
+### In VR games
+
+The hands are a game's controllers only while hand tracking runs in the game. Hand tracking follows `HANDS_MODE`: with `always` it runs through games unparked; with `frametop` a pause for a game parks or stops it, and the hand controllers go until the dashboard opens (which unparks it). Hand tracking at 60 Hz takes headset CPU a game may need (2026-12-06: frame rates fell in The Light Brigade with it running), so `HANDS_CONTROLLERS` alone doesn't keep it running. SteamVR's room setup for a game launched in a room without bounds runs before the game counts as started, so the hands work there in either mode.
+
+### Picking up a controller
+
+`held.h` decides, per real controller and side, with UmeFrame's rules (its `HeldDetector`):
+
+- A controller the hand is seen holding (the palm within 15 cm), or one moving faster than 0.1 m/s with no hand seen, is held, and that side's hand controller goes (priority -1000, reported disconnected). The 3D mouse and bare hands (UmeFrame's too) aren't real controllers (`conf/vrdevices.h`).
+- A held controller stays held until it's put down: it lies within 2 mm and 1 degree for 0.75 s, and then the hand is seen away from it for 0.3 s, or no hand is seen for 4 s. A hand seen elsewhere while the controller still moves doesn't count: that's often the other hand or a false find.
+- One that loses tracking stops being held 1.5 s later. With Frametop's 60 fps hand tracking (`hands/handsrate.py`) the Frame's controllers don't track at all.
+
+### Frametop's panels and SteamVR's
+
+Two rays could work one panel from one hand, so the hand's work is split by panel (user, 2026-12-06: "Split by panel"):
+
+- Frametop's hand ray (`POINTER_HANDS`) works only Frametop's own panels while the controllers file is there (`pointer/helper/ft-pointer.cpp`, `SteamVRHands`), and gives ft-screens no SteamVR panels to touch.
+- The hand controller's SteamVR laser works SteamVR's panels: the dashboard, its menus, room setup. ft-screens drops its events on Frametop's panels while Frametop's hand input runs (`screens/vr.cpp`, `DropHandLaser`), so one pinch doesn't click twice; without it (no `POINTER_HANDS`, or paused for a game) the laser works Frametop's panels too.
+- The pointer helper's handoff, the hand view and the input relay's controller reader (`input/vrws.py`) leave the hand controllers out: they're hands, not controllers anyone holds.
+- A chord that presses a Frame controller button Frametop maps (`actions/bindings_frame_controller.json`, the Controllers page) does that button's action outside games, as the controller's would.
 
 ## What SteamVR sees
 
@@ -22,7 +41,7 @@ Each hand is a device of its own, `ft_hand_left` or `ft_hand_right` (`handdevice
 - Its render model, `{ft_pointer}/rendermodels/ft_hand_{left,right}`, is invisible, with the Frame model's pose components (`tip`, `openxr_aim`, `openxr_grip`, `handgrip` and so on) copied from SteamVR's `frame_controller` driver. A game that aims from `tip` aims along the hand.
 - The pose is the hand's aim (`skeleton.h`, `HandAim`): from the wrist through the index and middle knuckles, the thumb's side up, with the Frame model's `tip` offset taken back off. A game's laser starts at the knuckles and points where the fingers do.
 - The skeleton (`/input/skeleton/{left,right}`, full tracking) has SteamVR's 31 bones from ft-hands' 21 joints (`/run/user/UID/frametop-hands/hands`, version 2, `HANDS_SKELETON`). The joints are posed with the head where it was when the cameras took the frame. The metacarpals, which ft-hands doesn't fit, sit a fifth of the way from the wrist to each knuckle.
-- Its role hint is the hand's while it's connected, and opt-out while it isn't, as `ft_pointer`'s own device does: a hand role kept by a gone device stays reserved.
+- Its role hint is its hand, always (UmeFrame found a hand device hinted opt-out stuck with no clicks at all). `Prop_ControllerHandSelectionPriority_Int32` is 1000 while it's connected, above any controller's, and -1000 while a real controller has the hand.
 
 ## Buttons
 
@@ -65,11 +84,13 @@ The stick (`StickTracker`) measures how far the hand has moved since the chord c
 | `chords.h` | The finger chords and the drag stick |
 | `buttonmap.h` | The chord-to-button map and its file |
 | `handdevice.h`, `handdevice.cpp` | One hand as a SteamVR device |
-| `handcontrollers.h`, `handcontrollers.cpp` | Both hands: the relay's file, the map file, ft-hands' frames, and other controllers in the hand |
+| `held.h` | Whether a real controller is in a hand (UmeFrame's rules) |
+| `handcontrollers.h`, `handcontrollers.cpp` | Both hands: the relay's file, the map file, ft-hands' frames, and real controllers in the hand |
 
-`pointer/tests/handskeleton-test.cpp`, `handchords-test.cpp` and `handbuttons-test.cpp` test the first four offline.
+`pointer/tests/handskeleton-test.cpp`, `handchords-test.cpp`, `handbuttons-test.cpp` and `handheld-test.cpp` test them offline, and `vrdevices-test.cpp` which controllers count as held.
 
 ## Open questions
 
 - Whether Battle Group VR 2 and other Frame-aware games take a device whose model number is "Frametop hand" as a Frame controller. They bind by controller type, so they should; test on the headset.
 - Haptics go nowhere. A game's rumble on a hand controller is dropped.
+- Whether SteamVR draws its laser from the hand on Frametop's panels beside Frametop's hand ray. Its clicks there are dropped either way.

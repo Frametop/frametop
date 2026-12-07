@@ -92,11 +92,11 @@ class Object(unittest.TestCase):
                                 path=self.path)
 
     def test_switch(self):
-        self.assertFalse(self.v.on)   # off unless 1
-        self.v.setOn(True)
-        self.assertEqual((self.conf, self.v.on, len(self.reloads)), ({"HANDS_CONTROLLERS": "1"}, True, 1))
+        self.assertTrue(self.v.on)   # on unless 0
         self.v.setOn(False)
-        self.assertEqual((self.conf["HANDS_CONTROLLERS"], self.v.on), ("0", False))
+        self.assertEqual((self.conf, self.v.on, len(self.reloads)), ({"HANDS_CONTROLLERS": "0"}, False, 1))
+        self.v.setOn(True)
+        self.assertEqual((self.conf["HANDS_CONTROLLERS"], self.v.on), ("1", True))
 
     def test_rows_and_set(self):
         rows = {r["chord"]: r for r in self.v.rows}

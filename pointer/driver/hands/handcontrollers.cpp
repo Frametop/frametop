@@ -1,6 +1,8 @@
 // pointer/driver/hands/handcontrollers.h
 #include "handcontrollers.h"
 
+#include "../../../conf/vrdevices.h"
+
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -31,8 +33,10 @@ std::string MapPath() {
     return std::string(home ? home : "") + "/.config/frametop/hand-buttons.conf";
 }
 
-constexpr double kOtherNear = 0.15, kOtherFar = 0.22;   // another controller in the hand (m)
-constexpr double kHandStale = 0.3;                      // no frame for this long: the hand is lost (s)
+constexpr double kHandStale = 0.3;     // no frame with the hand for this long: the hand is lost (s)
+constexpr double kTrackerGone = 2.0;   // no frame from ft-hands for this long: hand tracking isn't running (s)
+constexpr double kMinFlipS = 2.0;      // a side connects or goes at most once in this long (s)
+constexpr int kFlipsWarn = 100;        // role changes before the log warns (SteamVR gives up near 185)
 
 }  // namespace
 
@@ -59,9 +63,27 @@ void HandControllers::RunFrame() {
                 s.state.stickX = s.state.stickY = 0, s.state.stickTouched = false;
             }
         }
-        s.state.connected = gate_ && s.seen && !s.otherHeld;
+        Connect(s, now);
         s.device.Update(s.state);
     }
+}
+
+// Whether a side's controller is in SteamVR (see the top), changing at most once in kMinFlipS.
+void HandControllers::Connect(Side &s, double now) {
+    const bool want = gate_ && now - framesAt_ < kTrackerGone && !s.otherHeld;
+    if (want == s.state.connected || now - s.flippedAt < kMinFlipS) return;
+    s.state.connected = want;
+    s.flippedAt = now;
+    if (!want) {
+        s.chords.Reset();
+        std::memset(s.state.pressed, 0, sizeof s.state.pressed);
+        s.stick = StickTracker();
+        s.state.stickX = s.state.stickY = 0, s.state.stickTouched = false;
+    }
+    const int flips = side_[0].device.Flips() + side_[1].device.Flips() + 1;
+    if (flips == kFlipsWarn)
+        VRDriverLog()->Log("ft_pointer: the hand controllers have moved a hand role 100 times since SteamVR started; "
+                           "SteamVR stops loading bindings near 185 (pointer/driver/hands/README.md)");
 }
 
 void HandControllers::CheckGate(double now) {
@@ -70,12 +92,7 @@ void HandControllers::CheckGate(double now) {
     const bool on = access((fh::RuntimeDir() + "/controllers").c_str(), F_OK) == 0;
     if (on == gate_) return;
     gate_ = on;
-    VRDriverLog()->Log(on ? "ft_pointer: hand controllers on (Frametop paused for a game)" : "ft_pointer: hand controllers off");
-    for (Side &s : side_) {
-        s.seen = false;   // each connects again once its hand is seen
-        s.chords.Reset();
-        std::memset(s.state.pressed, 0, sizeof s.state.pressed);
-    }
+    VRDriverLog()->Log(on ? "ft_pointer: hand controllers on (HANDS_CONTROLLERS)" : "ft_pointer: hand controllers off");
 }
 
 void HandControllers::CheckMap(double now) {
@@ -108,6 +125,7 @@ void HandControllers::ReadHands(double now) {
     if (!hands_.Read(&copy, sizeof copy, offsetof(fh_hands_t, seq))) return;
     if (copy.v1.seq == seq_ && hands_.opens == opens_) return;
     seq_ = copy.v1.seq, opens_ = hands_.opens;
+    framesAt_ = now;
     if (copy.v1.version < 2 || hands_.Size() < sizeof(fh_hands_v2_t)) return;   // no skeleton in it
 
     // The head when the cameras took the frames.
@@ -130,7 +148,6 @@ void HandControllers::ReadHands(double now) {
         }
         s.ctl = ToController(h, head);
         s.seenAt = now;
-        if (gate_) s.seen = true;
         s.state.tracked = true;
         s.state.raw = s.ctl.raw;
         s.state.haveBones = true;
@@ -162,38 +179,54 @@ void HandControllers::Press(Side &s, int held, bool tapped, const Pose &head, do
     s.state.stickX = s.stick.X(), s.state.stickY = s.stick.Y(), s.state.stickTouched = s.stick.Touched();
 }
 
-// Another controller of a side within reach of that palm: it's in that hand.
+// Whether a real controller is in each hand (held.h), ten times a second.
 void HandControllers::CheckOtherControllers(double now) {
-    if (now - othersAt_ < 0.25) return;
+    if (now - othersAt_ < 0.1) return;
     othersAt_ = now;
+    auto props = VRProperties();
+    if (now - othersLookedAt_ >= 1.0) {
+        // Which devices are real controllers, and of which side: not the 3D mouse, not a bare hand
+        // (ours, or UmeFrame's: conf/vrdevices.h).
+        othersLookedAt_ = now;
+        for (uint32_t i = 1; i < k_unMaxTrackedDeviceCount; ++i) {
+            int side = -1;
+            if (i != side_[0].device.Id() && i != side_[1].device.Id()) {
+                const PropertyContainerHandle_t c = props->TrackedDeviceToPropertyContainer(i);
+                ETrackedPropertyError err;
+                if (props->GetInt32Property(c, Prop_DeviceClass_Int32, &err) == TrackedDeviceClass_Controller &&
+                    ftdev::IsHeld(props->GetStringProperty(c, Prop_ControllerType_String, &err).c_str(),
+                                  props->GetStringProperty(c, Prop_ModelNumber_String, &err).c_str())) {
+                    const int32_t hint = props->GetInt32Property(c, Prop_ControllerRoleHint_Int32, &err);
+                    side = hint == TrackedControllerRole_LeftHand ? 0 : hint == TrackedControllerRole_RightHand ? 1 : 2;
+                }
+            }
+            if (side != others_[i].side) others_[i] = Other(), others_[i].side = side;
+        }
+    }
     static TrackedDevicePose_t poses[k_unMaxTrackedDeviceCount];
     VRServerDriverHost()->GetRawTrackedDevicePoses(0, poses, k_unMaxTrackedDeviceCount);
-    auto props = VRProperties();
-    double nearest[2] = {1e9, 1e9};
+    bool held[2] = {false, false};
     for (uint32_t i = 1; i < k_unMaxTrackedDeviceCount; ++i) {
-        if (i == side_[0].device.Id() || i == side_[1].device.Id()) continue;
+        Other &o = others_[i];
+        if (o.side < 0) continue;
         const TrackedDevicePose_t &p = poses[i];
-        if (!p.bPoseIsValid || !p.bDeviceIsConnected || p.eTrackingResult != TrackingResult_Running_OK) continue;
-        const PropertyContainerHandle_t c = props->TrackedDeviceToPropertyContainer(i);
-        ETrackedPropertyError err;
-        if (props->GetInt32Property(c, Prop_DeviceClass_Int32, &err) != TrackedDeviceClass_Controller) continue;
-        if (props->GetStringProperty(c, Prop_ControllerType_String, &err) == "ft_pointer") continue;   // the 3D mouse
-        const int32_t hint = props->GetInt32Property(c, Prop_ControllerRoleHint_Int32, &err);
-        const Vec3 at{p.mDeviceToAbsoluteTracking.m[0][3], p.mDeviceToAbsoluteTracking.m[1][3], p.mDeviceToAbsoluteTracking.m[2][3]};
+        const bool tracked = p.bPoseIsValid && p.bDeviceIsConnected && p.eTrackingResult == TrackingResult_Running_OK;
+        const auto &m = p.mDeviceToAbsoluteTracking.m;
+        const Vec3 at{m[0][3], m[1][3], m[2][3]}, forward{m[0][2], m[1][2], m[2][2]};
+        const Vec3 v{p.vVelocity.v[0], p.vVelocity.v[1], p.vVelocity.v[2]};
         for (int r = 0; r < 2; ++r) {
-            const bool sideOk = hint == (r ? TrackedControllerRole_RightHand : TrackedControllerRole_LeftHand) ||
-                                (hint != TrackedControllerRole_LeftHand && hint != TrackedControllerRole_RightHand);
-            if (sideOk) nearest[r] = std::fmin(nearest[r], md::Length(at - side_[r].ctl.palm));
+            if (o.side != 2 && o.side != r) continue;
+            const Side &s = side_[r];
+            const bool seen = now - s.seenAt <= kHandStale;
+            held[r] = o.held[r].Update(now, tracked, at, forward, md::Length(v), seen, s.ctl.palm) || held[r];
         }
     }
     for (int r = 0; r < 2; ++r) {
         Side &s = side_[r];
-        if (now - s.seenAt > kHandStale) continue;   // where the hand is isn't known: as it was
-        const bool held = s.otherHeld ? nearest[r] < kOtherFar : nearest[r] < kOtherNear;
-        if (held != s.otherHeld)
-            VRDriverLog()->Log(held ? (r ? "ft_pointer: a controller is in the right hand" : "ft_pointer: a controller is in the left hand")
-                                    : (r ? "ft_pointer: the right hand is free" : "ft_pointer: the left hand is free"));
-        s.otherHeld = held;
+        if (held[r] != s.otherHeld)
+            VRDriverLog()->Log(held[r] ? (r ? "ft_pointer: a controller is in the right hand" : "ft_pointer: a controller is in the left hand")
+                                       : (r ? "ft_pointer: the right hand is free" : "ft_pointer: the left hand is free"));
+        s.otherHeld = held[r];
     }
 }
 

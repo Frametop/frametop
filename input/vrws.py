@@ -50,13 +50,24 @@ def getstate(timeout=3):
         return json.load(resp)
 
 
+# Frametop's hand controllers (pointer/driver/hands) take the Frame controller's type, so games
+# take them; they're tracked hands, not controllers anyone holds, so they're left out here (their
+# chords pressing the touch feed's sensors would turn Frametop's own hand ray off).
+HAND_DEVICES = "/devices/frametop/"
+
+
+def is_frame_controller(d):
+    """A Frame controller in getstate's devices: SteamVR's, or the testbench's; not a hand."""
+    return (d.get("controller_type") == "frame_controller" and bool(d.get("root_path"))
+            and d.get("side") in ("left", "right")
+            and not str(d.get("device_path", "")).startswith(HAND_DEVICES))
+
+
 def controller_states(timeout=3):
     """{root path: (side, connected)} for the Frame controllers SteamVR has now. One that has gone
     to sleep stays listed, not connected."""
     return {d["root_path"]: (d["side"], bool(d.get("is_connected")))
-            for d in getstate(timeout).get("devices", [])
-            if d.get("controller_type") == "frame_controller" and d.get("root_path")
-            and d.get("side") in ("left", "right")}
+            for d in getstate(timeout).get("devices", []) if is_frame_controller(d)}
 
 
 def controllers(timeout=3):

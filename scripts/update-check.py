@@ -1024,7 +1024,8 @@ def check_vr_socket():
                        "an older driver (role 2), or SteamVR moved the treadmill path. Retest the laser with "
                        "pointer/probe/build/lasertest (frame-hands/notes/hand-interaction.md, probe P1)")
     found = [d for d in devices if d.get("controller_type") == "frame_controller" and d.get("root_path")
-             and d.get("side") in ("left", "right")]
+             and d.get("side") in ("left", "right")
+             and not str(d.get("device_path", "")).startswith("/devices/frametop/")]   # (Frametop's hand controllers: input/vrws.py)
     if found and not all(any(str(c.get("path", "")).endswith("/touch") for c in d.get("components", [])) for d in found):
         report("warn", "controller touch sensors", "a Frame controller lists no touch component; hand interaction's "
                "handoff (pointer/helper/handoff.h) falls back to motion alone")

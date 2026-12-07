@@ -1,5 +1,5 @@
 // The Hands page's Hand buttons (hand_buttons.py, "backend.handButtons"): your tracked hands as
-// Frame controllers in VR games (HANDS_CONTROLLERS), and which finger chord presses which button
+// SteamVR's Frame controllers (HANDS_CONTROLLERS, on by default), and which finger chord presses which button
 // (~/.config/frametop/hand-buttons.conf, which the ft_pointer driver reads within a second).
 import QtQuick
 import QtQuick.Controls as Controls
@@ -14,11 +14,11 @@ ColumnLayout {
 
     Kirigami.FormLayout {
         Layout.fillWidth: true
-        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand buttons in VR games" }
+        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hands as controllers" }
         Controls.Switch {
             objectName: "handControllersSwitch"
             Kirigami.FormData.label: "Hand controllers:"
-            text: "Use your hands as controllers in games"
+            text: "Use your hands as SteamVR controllers"
             checked: box.view.on
             onToggled: {
                 box.view.setOn(checked)
@@ -26,10 +26,11 @@ ColumnLayout {
             }
         }
         Ft.Hint {
-            text: "While a VR game runs, each tracked hand shows up as a controller with its fingers, and "
-                + "touching fingers to your thumb presses buttons. Picking up a real controller takes that "
-                + "hand back. Hand tracking keeps running during games while this is on. SteamVR's room setup "
-                + "gets your hands as controllers whether this is on or not: point, and pinch index to thumb."
+            text: "While hand tracking runs, each tracked hand is a controller to SteamVR, with its fingers: "
+                + "touching fingers to your thumb presses buttons, and its laser works SteamVR's menus and room "
+                + "setup (pinch index to thumb). Frametop's own hand ray keeps Frametop's windows. Picking up a "
+                + "real controller takes that hand back. In VR games they work when Hand tracking above is set to "
+                + "\"Always in SteamVR\"."
         }
         Repeater {
             objectName: "handButtonsRows"

@@ -1394,6 +1394,9 @@ void UpdateVisibility() {
         if (s.glueTo >= 0) continue;   // (with what it's glued to, below)
         bool visible = TileAnchored(i) ? TileShown(s, i, dashUp)
                                        : !g_paused && s.shown && (shared || s.drag != Drag::None || i == PadPanel()) && !s.alone;
+        // Steam paints its window only while its tab shows: out in the room too, it goes with the
+        // dashboard (user, 2026-12-06: "it will remain in place but be black").
+        if (s.steamDash && !dashUp && s.drag == Drag::None) visible = false;
         // A gaze calibration panel's dots sit at 1.5 m (its eyes' vergence is part of the fit), and
         // the compositor draws a nearer panel over them whatever their sort order: every panel
         // steps aside while one is up (user, 2026-11-22: "show in front of other content").

@@ -426,6 +426,15 @@ def tests():
     check("meta_tap off: Meta+Shift+H still toggles the screens",
           [m for m in LOG if m.startswith("key combination")], ["key combination 42+125+35: screens_toggle"])
     typed()
+    # A Meta combination that is none of Frametop's says so (codes only), so a report shows the keys came
+    LOG.clear()
+    key(META, 1); key(30, 1); key(30, 0); key(META, 0)  # A
+    check("Meta+A, unbound: the log says the keys came and nothing was bound",
+          [m for m in LOG if m.startswith("Meta combination")], ["Meta combination 125+30: nothing of Frametop's (none is bound to it)"])
+    LOG.clear()
+    key(30, 1); key(30, 0)
+    check("...and a key without Meta says nothing", [m for m in LOG if m.startswith("Meta combination")], [])
+    typed()
     meta_tap["on"] = True
     use(None)
     key(META, 1); key(META, 0)

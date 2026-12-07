@@ -1962,6 +1962,15 @@ class Relay:
             self.held.lifted.clear()
             self.held.waiting.clear()  # (ft-screens forgets one with its press)
         if action is None:
+            if value == 1 and self.held.meta and combo:
+                # A Meta combination that did nothing of Frametop's, and why: a report that its key
+                # combinations didn't work (2026-12-07) had no line at all, so whether the keys even
+                # came was unknown. Codes only, never what was typed.
+                bound = self.rules["key_bindings"].get(combo)
+                log(f"Meta combination {combo}: nothing of Frametop's ("
+                    + ("none is bound to it" if not bound
+                       else f"{bound}, but Frametop is paused for a VR game" if self.pause.paused
+                       else f"{bound}, not now") + ")")
             return value == 2 and code in self.held.combos
         self.held.combos[code] = action
         # Modifiers held back for a PC's sake were for this, Frametop's own: they wait no longer

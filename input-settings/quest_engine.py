@@ -72,10 +72,10 @@ def npu_serves(roots=None):
 
 
 def convert(path, timeout=CONVERT_TIMEOUT):
-    """Run convert.py on PATH with this Python (the release image's: numpy). None when it worked, else
-    its last line of output, for the page."""
+    """Run convert.py on PATH with this Python (the release image's, with numpy on its PYTHONPATH, so no
+    -I). None when it worked, else its last line of output, for the page."""
     try:
-        r = subprocess.run([sys.executable, "-I", CONVERT, path], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([sys.executable, CONVERT, path], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         return str(e)
     if r.returncode == 0:

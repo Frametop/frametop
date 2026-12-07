@@ -190,6 +190,18 @@ class Page(unittest.TestCase):
         self.assertIn("missing", window.findChild(QObject, "questModelState").property("text"))
         self.assertTrue(window.findChild(QObject, "questSteps").property("expanded"))
         self.assertTrue(window.findChild(QObject, "questNpuCommand").property("text").endswith("install --quest"))
+        # The restart notice: only once the engine has changed on this page.
+        notice = window.findChild(QObject, "questRestartNotice")
+        self.assertFalse(notice.property("visible"))
+        box = notice.parent()
+        box.setProperty("switchedFrom", "frametop")
+        fis.write_conf_value("HANDS_ENGINE", "quest")
+        b.questEngine.refresh()
+        for _ in range(5):
+            APP.processEvents()
+        self.assertTrue(notice.property("visible"))
+        self.assertIn("Quest 3", notice.property("text"))
+        box.setProperty("switchedFrom", "")
 
         # The hand model picker: folded to one greyed line with the Quest engine, back with Frametop's.
         def shown(engine_name):

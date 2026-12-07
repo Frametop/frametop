@@ -286,6 +286,8 @@
 // in your hand counts as used through its touch sensors and takes its hand's role back, and then
 // no click lands (see "no hand role" in the main loop): with a controller held in the right hand,
 // the pointer needs the left hand, or the stylus role. docs/design-input.md, "Treadmill role".
+// While the hands are SteamVR's controllers (HANDS_CONTROLLERS, or UmeFrame's) they hold both hand
+// roles, so left and right wait and the pointer is a treadmill outside games (see RoleNow).
 //
 // Hands (POINTER_HANDS, off by default; needs hand tracking, hands/): ft-hands publishes
 // pinches and grips (hands/include/fh_gestures.h), read here every frame.
@@ -1298,7 +1300,14 @@ struct Pointer {
     // POINTER_ROLE says, as ft_pointer_remapping.json binds only the right; outside games POINTER_ROLE
     // again. (SteamVR takes a treadmill hint back at runtime; the driver gives a hand up while hidden,
     // so a controller keeps its role then.)
-    std::string RoleNow() const { return !inGame || dashboardUp ? role : "right"; }
+    // While the hands are SteamVR's controllers they hold both hand roles: a hand role here fought the
+    // hand controller for it, which won, and the pointer was released a second after each wake, its
+    // clicks and the dashboard key lost (a 2026-12-07 report, POINTER_ROLE=right). A treadmill then.
+    std::string RoleNow() const {
+        if (inGame && !dashboardUp) return "right";
+        return SteamVRHands() && HandRole(role) ? "treadmill" : role;
+    }
+    static bool HandRole(const std::string &r) { return r == "left" || r == "right"; }
     double pickupScale = 1;  // POINTER_CONTROLLER_PICKUP: scales the controller-moved limits
     std::vector<std::string> ignore;  // POINTER_IGNORE (see ParseIgnore)
     float laserWidth = 0;
@@ -2794,9 +2803,14 @@ void Pointer::GazeAwake() {
         inLink = kind == ftscene::Kind::Link;
         inGame = ftscene::GivesWay(kind, inLink && ftscene::PcGame());
         const bool controllers = access(controllersPath.c_str(), F_OK) == 0;
-        if (controllers != handControllers)
+        if (controllers != handControllers) {
             std::printf("the hands %s SteamVR's controllers (the relay): a hand ray works %s\n",
                         controllers ? "are" : "are no longer", controllers ? "only Frametop's panels" : "every panel");
+            if (HandRole(role) && !umeframeHands)
+                std::printf("POINTER_ROLE=%s: %s\n", role.c_str(),
+                            controllers ? "the pointer is a treadmill while they are (they hold both hands)"
+                                        : "the pointer takes that hand again");
+        }
         handControllers = controllers;
     }
     // Hand gestures in the last two minutes keep it the same way.

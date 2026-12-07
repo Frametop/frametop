@@ -151,7 +151,8 @@ def window_add(layout, host, port, address, title, size, fields=None):
             return d  # already a panel
     if len(L.remote_displays(layout)) >= L.REMOTE_MAX:
         raise RuntimeError(f"at most {L.REMOTE_MAX} remote displays and windows")
-    ids = {d["id"] for _, _, d in L.remote_displays(layout)}
+    import ft_profilewindows   # (a closed window's id a profile keeps: not this one's, or it would take its place)
+    ids = {d["id"] for _, _, d in L.remote_displays(layout)} | ft_profilewindows.kept(layout)
     display_id = base = L.slug(f"{host.get('name') or host['address']}-window-{address[2:]}")
     for k in range(2, 100):
         if display_id not in ids:

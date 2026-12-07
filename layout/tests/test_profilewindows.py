@@ -123,6 +123,47 @@ class ProfileWindows(WindowTest):
         self.p.record(layout, remote)
         self.assertEqual(remote["linuxpc-window-66bb10"]["window"]["app"], "org.gnome.Nautilus.desktop")
 
+    def test_an_open_panel_of_it_is_moved_there_not_started_twice(self):
+        self.close_on_the_pc()
+        self.answers["/api/frametop/windows"] = (200, {"windows": [dict(NAUTILUS, address="0xaa")], "outputs": []})
+        self.run_window("open", "linuxpc", "0xaa")   # opened again by hand: a panel the profile doesn't have
+        self.api.clear()
+        self.assertEqual(self.p.reopen("Work"), 1)
+        self.assertFalse(any(c[3] == "/api/frametop/windows/open" for c in self.api))
+        [d] = [d for d in self.displays() if d.get("window")]
+        self.assertEqual(d["id"], "linuxpc-window-aa")
+        self.assertEqual({k: d[k] for k in PLACE}, PLACE)
+        self.assertEqual(list(self.profiles()["Work"]["remote"]), ["linuxpc-window-aa"])
+        self.assertIn("profile 'Work': moved org.gnome.Nautilus.desktop on linuxpc as linuxpc-window-aa", self.said)
+
+    def test_no_app_is_started_with_no_room_for_its_panel(self):
+        self.close_on_the_pc()
+        self.m.REMOTE_MAX = len(self.m.remote_displays(self.m.load_layout()))
+        self.api.clear()
+        self.assertEqual(self.p.reopen("Work"), 0)
+        self.assertFalse(any(c[3] == "/api/frametop/windows/open" for c in self.api))
+        self.assertTrue(any("at most" in s for s in self.said))
+
+    def test_a_new_panel_never_takes_an_id_a_profile_keeps(self):
+        self.close_on_the_pc()
+        self.answers["/api/frametop/windows"] = (200, {"windows": [dict(NAUTILUS, title="Other")], "outputs": []})
+        self.run_window("open", "linuxpc", "0x66bb10")   # the PC gave the address to another window
+        self.assertEqual([d["id"] for d in self.displays() if d.get("window")], ["linuxpc-window-66bb10-2"])
+
+    def test_each_profile_keeps_the_size_it_was_saved_with(self):
+        layout = self.m.load_layout()
+        layout["profiles"]["Work"]["remote"]["linuxpc-window-66bb10"]["window"] = {
+            "host": "linuxpc", "app": "org.gnome.Nautilus.desktop", "size": [1000, 700]}
+        self.m.save_layout(layout)
+        self.close_on_the_pc()
+        self.assertEqual(self.profiles()["Work"]["remote"]["linuxpc-window-66bb10"]["window"]["size"], [1000, 700])
+        self.assertEqual(self.profiles()["Other"]["remote"]["linuxpc-window-66bb10"]["window"]["size"], [1280, 800])
+
+    def test_rekey_leaves_a_profiles_own_place_for_the_new_id(self):
+        layout = {"profiles": {"A": {"remote": {"old": {"pos": [1]}, "new": {"pos": [2]}}}}}
+        self.p.rekey(layout, "old", "new")
+        self.assertEqual(layout["profiles"]["A"]["remote"], {"old": {"pos": [1]}, "new": {"pos": [2]}})
+
 
 if __name__ == "__main__":
     unittest.main()

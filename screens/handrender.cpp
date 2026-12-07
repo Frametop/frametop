@@ -44,12 +44,13 @@ const char *kVertex = R"(
 attribute vec2 pos;          // the unit square
 uniform vec4 rect;           // where it goes, in pixels of the eye's half: x0 y0 x1 y1
 uniform vec2 size;           // the half's size in pixels
+uniform vec4 from;           // where the half's pixels are in the client buffer: origin, scale (uv)
 varying vec2 px;
 varying vec2 uv;
 void main() {
     px = mix(rect.xy, rect.zw, pos);
-    uv = px / size;
-    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+    uv = from.xy + px * from.zw;
+    gl_Position = vec4(px / size * 2.0 - 1.0, 0.0, 1.0);
 })";
 
 // Pixel positions as they are (a hull's polygon, handcut.h Hull2D::fan).
@@ -422,7 +423,8 @@ bool Renderer::Passed(Output &o, int64_t timeoutNs) {
 
 // Draws one buffer. Partial: the buffer holds this client frame already, with o.spots drawn,
 // so each eye is drawn again only inside the box around those and the new spots.
-void Renderer::Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], bool partial) {
+void Renderer::Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], bool partial, const Crop &crop,
+                    int srcW, int srcH) {
     glBindFramebuffer(GL_FRAMEBUFFER, o.fbo);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glEnableVertexAttribArray(0);
@@ -441,14 +443,16 @@ void Renderer::Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], 
         }
         glViewport(e * w, 0, w, h);
         glDisable(GL_BLEND);
-        const GLuint prog = wallW_ > 0 ? keyedProg_ : copyProg_;
+        // (a crop is a floating window's: no wallpaper behind it)
+        const GLuint prog = wallW_ > 0 && !crop.w ? keyedProg_ : copyProg_;
         glUseProgram(prog);
+        glUniform4f(glGetUniformLocation(prog, "from"), float(crop.x) / srcW, float(crop.y) / srcH, 1.0f / srcW, 1.0f / srcH);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_EXTERNAL_OES, tex);
         glUniform1i(glGetUniformLocation(prog, "tex"), 0);
         glUniform4f(glGetUniformLocation(prog, "rect"), 0, 0, float(w), float(h));
         glUniform2f(glGetUniformLocation(prog, "size"), float(w), float(h));
-        if (wallW_ > 0) {
+        if (prog == keyedProg_) {
             // cover: the picture fills the screen, its overhang cut off evenly on both sides
             const float screen = float(w) / float(h), pic = float(wallW_) / float(wallH_);
             glActiveTexture(GL_TEXTURE1);
@@ -527,11 +531,18 @@ void Renderer::Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], 
 }
 
 const Output *Renderer::Composite(int panel, const void *key, uint64_t serial, const ft_dmabuf &src,
-                                  const Spots eyes[2]) {
+                                  const Spots eyes[2], Crop crop) {
     if (!ready_) return nullptr;
     if (wallDirty_) UploadWallpaper();
     const int64_t t0 = SteadyNs();
-    const int w = src.width, h = src.height;
+    if (crop.w > 0 && crop.h > 0) {   // within the buffer
+        crop.x = std::clamp(crop.x, 0, std::max(0, int(src.width) - 1));
+        crop.y = std::clamp(crop.y, 0, std::max(0, int(src.height) - 1));
+        crop.w = std::min(crop.w, int(src.width) - crop.x), crop.h = std::min(crop.h, int(src.height) - crop.y);
+    } else {
+        crop = {};
+    }
+    const int w = crop.w ? crop.w : int(src.width), h = crop.w ? crop.h : int(src.height);
     Ring &ring = rings_[panel];
     if (ring.w != w || ring.h != h) {
         for (Output &old : ring.out) FreeOutput(old);
@@ -547,7 +558,7 @@ const Output *Renderer::Composite(int panel, const void *key, uint64_t serial, c
 
     const int newest = ring.drawing >= 0 ? ring.drawing : ring.shown;
     const Output *n = newest >= 0 ? &ring.out[newest] : nullptr;
-    if (n && n->key == key && n->serial == serial && n->wall == wallVersion_ && SameSpots(n->spots, eyes)) {
+    if (n && n->key == key && n->serial == serial && n->wall == wallVersion_ && n->crop == crop && SameSpots(n->spots, eyes)) {
         ++stats_.same;
     } else if (ring.drawing >= 0) {
         ++stats_.busy;   // drawn on a later tick, from what's current then
@@ -558,12 +569,12 @@ const Output *Renderer::Composite(int panel, const void *key, uint64_t serial, c
         if (!o.bo && !MakeOutput(o, 2 * w, h)) return nullptr;
         const GLuint tex = Texture(key, src);
         if (!tex) return nullptr;
-        const bool partial = o.drawn && o.key == key && o.serial == serial && o.wall == wallVersion_;
-        Draw(o, tex, w, h, eyes, partial);
+        const bool partial = o.drawn && o.key == key && o.serial == serial && o.wall == wallVersion_ && o.crop == crop;
+        Draw(o, tex, w, h, eyes, partial, crop, int(src.width), int(src.height));
         o.fence = egl.createSync(EGLDisplay(dpy_), EGL_SYNC_FENCE_KHR, nullptr);
         glFlush();
         if (!o.fence) glFinish();   // no fence: wait here, as before
-        o.key = key, o.serial = serial, o.drawn = true, o.wall = wallVersion_;
+        o.key = key, o.serial = serial, o.drawn = true, o.wall = wallVersion_, o.crop = crop;
         for (int e = 0; e < 2; ++e) o.spots[e] = eyes[e];
         ring.drawing = i;
         ++stats_.draws, stats_.partial += partial;

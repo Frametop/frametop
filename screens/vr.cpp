@@ -2655,8 +2655,21 @@ void CropOverlay(vr::VROverlayHandle_t o, const Screen &s, int x, int y, int w, 
     vr::VROverlay()->SetOverlayMouseScale(o, &scale);
 }
 
+// While a floating window's panel shows a cutout buffer, that buffer is the window's crop
+// already: the whole texture, SteamVR's mouse positions in the crop's pixels (ToBuffer adds
+// its corner back).
+void CutBounds(Screen &s) {
+    if (s.cropW <= 0 || s.cropH <= 0) return;
+    const vr::VRTextureBounds_t all = {0, 0, 1, 1};
+    vr::VROverlay()->SetOverlayTextureBounds(s.overlay, &all);
+    vr::HmdVector2_t scale = {float(s.cropW), float(s.cropH)};
+    vr::VROverlay()->SetOverlayMouseScale(s.overlay, &scale);
+    s.mouseX0 = s.cropX, s.mouseY0 = s.cropY, s.mouseH = s.cropH;
+}
+
 void ApplyCrop(Screen &s) {
-    CropOverlay(s.overlay, s, s.cropX, s.cropY, s.cropW, s.cropH);
+    if (s.cutting) CutBounds(s);
+    else CropOverlay(s.overlay, s, s.cropX, s.cropY, s.cropW, s.cropH);
     for (const auto &[k, sub] : s.subs) CropOverlay(sub.overlay, s, sub.x, sub.y, sub.w, sub.h);
 }
 
@@ -3503,13 +3516,18 @@ void StopCutting(Screen &s) {
     vr::VROverlay()->SetOverlayFlag(s.overlay, vr::VROverlayFlags_IgnoreTextureAlpha, true);
     if (s.plain) SetScreenTexture(s, s.plain);
     s.cutting = false, s.cutShown = 0;
+    if (s.floating) {
+        s.mouseX0 = s.mouseY0 = s.mouseH = 0;
+        CropOverlay(s.overlay, s, s.cropX, s.cropY, s.cropW, s.cropH);
+    }
 }
 
 // Each tick: for each visible screen with a hand in front of it (for either eye), or a glow
 // of hand input on it, draw its client buffer with the hands cut out and the glows on top, and
 // show that; else show the client buffer.
-// Floating windows don't get cutouts yet: their panel and popups show crops of the client
-// buffer (texture bounds), which a side-by-side buffer doesn't match.
+// A floating window's panel shows a crop of its output's buffer (texture bounds), which a side-by-side
+// buffer of the whole output doesn't match: its cutout buffer is that crop only (CutBounds). Its
+// popups stay their own crops of the client buffer, without cutouts.
 
 void UpdateCutouts() {
     Mat head;
@@ -3533,17 +3551,20 @@ void UpdateCutouts() {
         handcut::Spots spots[2];
         Mat p;
         bool cut = false;
-        if ((g_wallpaper || (g_cutouts && haveHead)) && s.visible && !s.floating && s.key && s.width > 0 && ScreenPose(s, &p)) {
-            cut = g_wallpaper;   // a picture per eye, hands or not
+        const bool shows = s.floating ? s.cropW > 0 && s.cropH > 0 && !s.heldFloat : true;
+        if ((g_wallpaper || (g_cutouts && haveHead)) && s.visible && shows && s.key && s.width > 0 && ScreenPose(s, &p)) {
+            cut = g_wallpaper && !s.floating;   // a picture per eye, hands or not (a screen's)
             if (hands)
-                cut = handcut::Project({p, s.metres, s.heightMetres(), s.curve, s.width, s.height}, g_matteNow, eyes, spots) || cut;
+                cut = handcut::Project({p, s.metres, s.heightMetres(), s.curve, PictureW(s), PictureH(s)}, g_matteNow, eyes, spots) ||
+                      cut;
             const auto g = glows.find(i);
-            if (g_cutouts && haveHead && g != glows.end() && !g->second.empty()) {
+            if (g_cutouts && haveHead && !s.floating && g != glows.end() && !g->second.empty()) {
                 spots[0].glows = spots[1].glows = g->second;   // on the surface: the same texture point for both eyes
                 cut = true;
             }
         }
-        const handcut::Output *out = cut && CutterReady() ? g_cutter.Composite(i, s.key, s.frames, s.buf, spots) : nullptr;
+        const handcut::Crop crop = s.floating ? handcut::Crop{s.cropX, s.cropY, s.cropW, s.cropH} : handcut::Crop{};
+        const handcut::Output *out = cut && CutterReady() ? g_cutter.Composite(i, s.key, s.frames, s.buf, spots, crop) : nullptr;
         const vr::SharedTextureHandle_t h = out ? ImportCutout(out) : 0;
         if (!h) {
             StopCutting(s);
@@ -3553,6 +3574,7 @@ void UpdateCutouts() {
             vr::VROverlay()->SetOverlayFlag(s.overlay, vr::VROverlayFlags_IgnoreTextureAlpha, false);
             vr::VROverlay()->SetOverlayFlag(s.overlay, vr::VROverlayFlags_SideBySide_Parallel, true);
             s.cutting = true;
+            if (s.floating) CutBounds(s);
         }
         if (h != s.cutShown) SetScreenTexture(s, h), s.cutShown = h;   // the same buffer stays: no new frame for SteamVR
     }

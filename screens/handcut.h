@@ -297,6 +297,12 @@ bool Project(const Panel &p, const std::vector<Capsule> &caps, const double eyes
 void EyePositions(const Mat &head, double out[2][3]);
 
 // An output buffer: the dmabuf SteamVR imports (see vr.cpp), stable while it exists.
+// A rectangle of a client buffer, pixels from the top left; w 0: the whole buffer.
+struct Crop {
+    int x = 0, y = 0, w = 0, h = 0;
+    bool operator==(const Crop &o) const { return x == o.x && y == o.y && w == o.w && h == o.h; }
+};
+
 struct Output {
     ft_dmabuf buf{};
     void *bo = nullptr;
@@ -310,6 +316,7 @@ struct Output {
     bool drawn = false;
     Spots spots[2];
     uint64_t wall = 0;            // the stereo wallpaper it was drawn with (Renderer's wallVersion_)
+    Crop crop;                    // the part of the client buffer it shows
 };
 
 // A dot for ft-handtest --probe: centre and radius in pixels of the eye's half, colour.
@@ -344,8 +351,10 @@ public:
     // buffer has, and when only the spots moved, a buffer that holds the same client frame
     // is drawn again only around them. The first call after a pause (no call for 30 ms, about
     // 3 ticks: the panel showed its client buffer meanwhile) waits for its buffer, so a stale
-    // one never shows.
-    const Output *Composite(int panel, const void *key, uint64_t serial, const ft_dmabuf &src, const Spots eyes[2]);
+    // one never shows. With a crop (a floating window's rectangle of its output) the buffer
+    // is that rectangle only, each eye's half crop.w x crop.h, and the spots are in its pixels.
+    const Output *Composite(int panel, const void *key, uint64_t serial, const ft_dmabuf &src, const Spots eyes[2],
+                            Crop crop = {});
     // ft-handtest --probe: a transparent w x h buffer per eye (side by side) with only the
     // dots in it, drawn every call, fenced as Composite's. Returns the newest finished one.
     const Output *Marks(int panel, int w, int h, const std::vector<Mark> eyes[2]);
@@ -370,7 +379,8 @@ private:
     bool MakeOutput(Output &o, int w, int h);
     void FreeOutput(Output &o);
     bool Passed(Output &o, int64_t timeoutNs);
-    void Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], bool partial);
+    void Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], bool partial, const Crop &crop, int srcW,
+              int srcH);
     void UploadWallpaper();
     bool ready_ = false;
     bool minmax_ = false;   // GL_EXT_blend_minmax (Draw's part-opacity cutouts)

@@ -12,8 +12,8 @@
 # that to moonlight-common-c (LiSendMicrophoneOpusData), and moonlight-hostin.patch the host's
 # keyboard and mouse (docs/host-input.md); the checkout is made again when either changes.
 # Also stream/build/ft-appless (ft-appless.cpp and apple_hp*.h, MIT), the built-in macOS High
-# Performance Screen Sharing helper, and stream/build/ft-clip (ft-clip.c, on wlr-data-control:
-# protocols/), the desktop's side of the shared clipboard, which ft-stream runs from its own folder.
+# Performance Screen Sharing helper, and stream/build/ft-clip (ft-clip.c, on ext-data-control or
+# wlr-data-control: protocols/), the desktop's side of the shared clipboard, which ft-stream runs from its own folder.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 "$root/scripts/sync.sh" >/dev/null
@@ -55,9 +55,12 @@ strip --strip-unneeded build/ft-stream
 g++ $flags -o build/ft-appless ft-appless.cpp \
   $(pkg-config --libs gbm egl glesv2 openssl zlib libpulse-simple) -ldl -lpthread $vr
 strip --strip-unneeded build/ft-appless
-wayland-scanner client-header protocols/wlr-data-control-unstable-v1.xml build/include/wlr-data-control-unstable-v1-client-protocol.h
-wayland-scanner private-code protocols/wlr-data-control-unstable-v1.xml build/wlr-data-control-protocol.c
-gcc -std=gnu11 -O2 -Wall -Wextra -Ibuild/include -o build/ft-clip ft-clip.c build/wlr-data-control-protocol.c \
+for p in ext-data-control-v1 wlr-data-control-unstable-v1; do
+  wayland-scanner client-header protocols/$p.xml build/include/$p-client-protocol.h
+  wayland-scanner private-code protocols/$p.xml build/$p-protocol.c
+done
+gcc -std=gnu11 -O2 -Wall -Wextra -Ibuild/include -o build/ft-clip ft-clip.c build/ext-data-control-v1-protocol.c \
+  build/wlr-data-control-unstable-v1-protocol.c \
   $(pkg-config --cflags --libs wayland-client)
 strip --strip-unneeded build/ft-clip
 echo "built build/ft-stream build/ft-appless build/ft-clip"

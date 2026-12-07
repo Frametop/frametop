@@ -1,5 +1,6 @@
-// ft-clip (stream/ft-clip.c) against a compositor of its own: a wlroots seat with
-// wlr-data-control, as KWin gives it, in this process. Runs build/tests/ft-clip (built with
+// ft-clip (stream/ft-clip.c) against a compositor of its own, in this process: a wlroots seat with
+// ext-data-control alone, as KWin 6.6 gives it, then one with wlr-data-control alone, as KWin 6.2
+// does. The same cases on each. Runs build/tests/ft-clip (built with
 // FT_CLIP_MAX and FT_CLIP_MAX_IMAGE 262144, above a pipe's 64 KiB) for each case while
 // dispatching the compositor's clients.
 //   ft-clip-test PATH-TO-FT-CLIP
@@ -18,18 +19,20 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_seat.h>
 
 static struct wl_display *g_display;
 static struct wl_event_loop *g_loop;
 static struct wlr_seat *g_seat;
 static const char *g_clip;
+static const char *g_kind;  // the data control the seat has
 static int g_failed;
 
 #define CHECK(cond, ...)                                       \
     do {                                                       \
         if (!(cond)) {                                         \
-            fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+            fprintf(stderr, "FAIL %s:%d (%s): ", __FILE__, __LINE__, g_kind); \
             fprintf(stderr, __VA_ARGS__);                      \
             fprintf(stderr, "\n");                             \
             ++g_failed;                                        \
@@ -147,10 +150,10 @@ static void secret_send(struct wlr_data_source *s, const char *type, int32_t fd)
 }
 static const struct wlr_data_source_impl secret_impl = {.send = secret_send, .destroy = image_destroy};
 
-int main(int argc, char **argv) {
-    if (argc != 2) return fprintf(stderr, "usage: ft-clip-test FT-CLIP\n"), 2;
-    g_clip = argv[1];
-    signal(SIGPIPE, SIG_IGN);
+// Every case, on a seat whose data control is ext-data-control (ext) or wlr-data-control. 2 when it
+// can't start a compositor.
+static int cases(bool ext) {
+    g_kind = ext ? "ext-data-control" : "wlr-data-control";
     char dir[] = "/tmp/ft-clip-test-XXXXXX";
     if (!mkdtemp(dir)) return perror("mkdtemp"), 2;
     setenv("XDG_RUNTIME_DIR", dir, 1);
@@ -160,7 +163,10 @@ int main(int argc, char **argv) {
     if (!socket) return fprintf(stderr, "no socket\n"), 2;
     setenv("WAYLAND_DISPLAY", socket, 1);
     g_seat = wlr_seat_create(g_display, "seat0");
-    wlr_data_control_manager_v1_create(g_display);
+    if (ext)
+        wlr_ext_data_control_manager_v1_create(g_display, 1);
+    else
+        wlr_data_control_manager_v1_create(g_display);
     wl_signal_add(&g_seat->events.request_set_selection, &g_set_selection);
 
     expect_get(NULL, 0, 1, "nothing copied yet");
@@ -261,7 +267,18 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s/%s.lock", dir, socket);
     unlink(path);
     rmdir(dir);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) return fprintf(stderr, "usage: ft-clip-test FT-CLIP\n"), 2;
+    g_clip = argv[1];
+    signal(SIGPIPE, SIG_IGN);
+    for (int ext = 1; ext >= 0; --ext) {
+        const int r = cases(ext);
+        if (r) return r;
+    }
     if (g_failed) return fprintf(stderr, "%d failed\n", g_failed), 1;
-    printf("ft-clip: all cases passed\n");
+    printf("ft-clip: all cases passed, with ext-data-control and with wlr-data-control\n");
     return 0;
 }

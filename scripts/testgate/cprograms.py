@@ -34,6 +34,7 @@ NET = ("together/net/quiclinks.cpp", "together/net/quicframes.cpp", "together/ne
        "together/net/lookup.cpp", "together/net/tailnet.cpp", "together/net/selfcert.cpp")
 XCB = "xcb xcb-xtest xcb-icccm"
 WLR_PROTO = "stream/protocols/wlr-data-control-unstable-v1.xml"
+EXT_PROTO = "stream/protocols/ext-data-control-v1.xml"
 
 
 def P(out, *sources, flags, test=True, **kw):
@@ -183,12 +184,17 @@ def items(root, env=os.environ):
         single("stream/test/route-settings-test.cpp", CXX, cflags="-Istream"),
         # ft-appless's macOS High Performance Screen Sharing client: SRP, its crypto and a loopback session
         single("stream/test/apple-hp-test.cpp", CXX2, cflags="-Istream", pkgs="openssl zlib", libs="-lpthread"),
-        # ft-clip, the shared clipboard's desktop side, against a wlroots data-control seat of the test's own
+        # ft-clip, the shared clipboard's desktop side, against wlroots data-control seats of the test's own
         Generate("build/tests/wlr-data-control-unstable-v1-client-protocol.h",
                  ("wayland-scanner", "client-header", WLR_PROTO, "{out}"), watch=(WLR_PROTO,)),
         Generate("build/tests/wlr-data-control-protocol.c", ("wayland-scanner", "private-code", WLR_PROTO, "{out}"),
                  watch=(WLR_PROTO,)),
-        P("ft-clip", "stream/ft-clip.c", "build/tests/wlr-data-control-protocol.c", cc="gcc", flags=GNU11, test=False,
+        Generate("build/tests/ext-data-control-v1-client-protocol.h",
+                 ("wayland-scanner", "client-header", EXT_PROTO, "{out}"), watch=(EXT_PROTO,)),
+        Generate("build/tests/ext-data-control-protocol.c", ("wayland-scanner", "private-code", EXT_PROTO, "{out}"),
+                 watch=(EXT_PROTO,)),
+        P("ft-clip", "stream/ft-clip.c", "build/tests/ext-data-control-protocol.c", "build/tests/wlr-data-control-protocol.c",
+          cc="gcc", flags=GNU11, test=False,
           cflags="-DFT_CLIP_MAX=262144 -DFT_CLIP_MAX_IMAGE=262144 -Ibuild/tests", pkgs="wayland-client"),
         P("ft-clip-test", "stream/test/ft-clip-test.c", cc="gcc", flags=GNU11, pkgs="wlroots-0.20 wayland-server",
           args=("build/tests/ft-clip",), needs=("ft-clip",)),

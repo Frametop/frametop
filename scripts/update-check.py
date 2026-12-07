@@ -331,6 +331,7 @@ def check_host():
     report(*kwin_effects(kwin))
     check_kwin_host_protocols()
     report(*kwin_eis())
+    report(*kwin_data_control(kwin_library()))
 
     # Frunner (frunner/ft_frunner.py) runs on the host's Python: GdkPixbuf's SVG loader
     # draws the apps' icons, and libxkbcommon turns keys into text on the desktop's layout.
@@ -506,6 +507,29 @@ def kwin_eis(plugin="/usr/lib/qt6/plugins/kwin/plugins/eis.so"):
         return "ok", "KWin EIS", "has connectToEIS (the desktop's wheel keeps its steps)"
     return ("warn", "KWin EIS", "no org.kde.KWin.EIS.RemoteDesktop connectToEIS: the wheel goes through "
             "KWin's nested backend without its steps, and Zed doesn't scroll (input/kwin_ei.py)")
+
+
+def kwin_library():
+    """The newest libkwin's bytes, where KWin keeps its Wayland globals' interface names."""
+    paths = sorted({os.path.realpath(p) for p in glob.glob("/usr/lib/libkwin.so*")})
+    try:
+        with open(max(paths, key=os.path.basename), "rb") as f:
+            return f.read()
+    except (OSError, ValueError):
+        return b""
+
+
+def kwin_data_control(lib):
+    """Whether KWin still offers a data-control protocol: the shared clipboard's desktop side,
+    stream/ft-clip.c, reads and sets the clipboard with ext-data-control (KWin 6.6) or
+    wlr-data-control (KWin 6.2), and shares nothing without either."""
+    have = [n for n in ("ext_data_control_manager_v1", "zwlr_data_control_manager_v1")
+            if binary_has_token(lib, n)]
+    if have:
+        return "ok", "KWin data control", "has " + " and ".join(have) + " (the shared clipboard works)"
+    return ("warn", "KWin data control", "no ext_data_control_manager_v1 or zwlr_data_control_manager_v1: "
+            "ft-clip can't reach the desktop's clipboard, so remote displays share none "
+            "(docs/shared-clipboard.md)")
 
 
 def check_kwin_host_protocols():

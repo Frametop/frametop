@@ -183,7 +183,7 @@ def main(argv):
     except (OSError, ValueError) as e:
         print(f'convert.py: {e}', file=sys.stderr)
         return 1
-    except (IndexError, KeyError, TypeError, AttributeError, struct.error) as e:   # onnxpb.py reading a cut-off or other file
+    except (IndexError, KeyError, TypeError, AttributeError, OverflowError, struct.error) as e:   # onnxpb.py reading a cut-off or other file
         print(f'convert.py: a model file in {argv[1]} is cut off or not an ONNX model ({type(e).__name__}: {e})',
               file=sys.stderr)
         return 1

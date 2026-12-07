@@ -102,5 +102,15 @@ class DamagedFiles(unittest.TestCase):
         self.assertIn('cut off or not an ONNX model', err)
 
 
+    def test_a_number_too_big_for_int64(self):
+        t = pb.encode([(pb.TENSOR_DIMS, pb.VARINT, 1), (pb.TENSOR_TYPE, pb.VARINT, 7),
+                       (pb.TENSOR_NAME, pb.LEN, b'big'), (pb.TENSOR_INT64S, pb.LEN, b'\x80' * 9 + b'\x7f')])
+        code, err = self.run_main(pb.encode([(pb.MODEL_GRAPH, pb.LEN,
+                                              pb.encode([(pb.GRAPH_INITIALIZER, pb.LEN, t)]))]))
+        self.assertEqual(code, 1)
+        self.assertNotIn('Traceback', err)
+        self.assertTrue(err.startswith('convert.py: '), err)
+
+
 if __name__ == '__main__':
     unittest.main()

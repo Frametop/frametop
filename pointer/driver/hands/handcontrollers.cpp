@@ -158,12 +158,15 @@ void HandControllers::CheckConf(double now) {
     if (mtime == confMtime_ && size == confSize_) return;
     confMtime_ = mtime, confSize_ = size;
     const auto conf = ft_conf::Read(path);
-    const PoseTrim t{ft_conf::Double(conf, "HANDS_GAME_TILT", 0), ft_conf::Double(conf, "HANDS_GAME_TURN", 0),
-                     ft_conf::Double(conf, "HANDS_GAME_ROLL", 0)};
-    if (t.tilt == trim_.tilt && t.turn == trim_.turn && t.roll == trim_.roll) return;
+    const PoseTrim t{ft_conf::Double(conf, "HANDS_GAME_TILT", 0),    ft_conf::Double(conf, "HANDS_GAME_TURN", 0),
+                     ft_conf::Double(conf, "HANDS_GAME_ROLL", 0),    ft_conf::Double(conf, "HANDS_GAME_FORWARD", 0),
+                     ft_conf::Double(conf, "HANDS_GAME_INWARD", 0),  ft_conf::Double(conf, "HANDS_GAME_UP", 0)};
+    if (t == trim_) return;
     trim_ = t;
-    char line[160];
-    std::snprintf(line, sizeof line, "ft_pointer: held hand pose: tilt %g, turn %g, roll %g degrees", t.tilt, t.turn, t.roll);
+    char line[200];
+    std::snprintf(line, sizeof line,
+                  "ft_pointer: held hand pose: tilt %g, turn %g, roll %g degrees; forward %g, inward %g, up %g mm", t.tilt,
+                  t.turn, t.roll, t.forward, t.inward, t.up);
     VRDriverLog()->Log(line);
 }
 

@@ -1092,6 +1092,12 @@ int main(int argc, char **argv) {
     const bool can_park = track && publish;
     bool parked = false, lent = false;   // lent: parked for another producer, which reads the ring
     uint64_t t_park = 0, t_hands_want = 0;
+    // run_dir/npu: whether the NPU tracks, for the palm menu's warning (screens/vrquick.cpp): with the NPU on
+    // (HANDS_NPU), "npu", "parked", or "cpu " and why, rewritten every 2 s (a reader takes one over 10 s old for
+    // no tracker); with it off, no file.
+    const std::string npu_status_file = run_dir() + "/npu";
+    uint64_t t_npu_status = 0;
+    if (!npu_session) unlink(npu_status_file.c_str());
     int exit_code = 0;
     // A flag request (see the top): taken, and answered with a folder.
     auto take_flag = [&] {
@@ -1146,6 +1152,14 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "ft-camd stopped\n");
             exit_code = 2;
             break;
+        }
+        if (npu_session && publish && mono_ns() - t_npu_status > 2'000'000'000ull) {
+            t_npu_status = mono_ns();
+            const std::string line = npu_session->status(parked) + "\n", tmp = npu_status_file + ".new";
+            if (std::FILE *f = std::fopen(tmp.c_str(), "w")) {
+                const bool ok = std::fputs(line.c_str(), f) >= 0;
+                if (std::fclose(f) == 0 && ok) std::rename(tmp.c_str(), npu_status_file.c_str());
+            }
         }
         if (can_park && mono_ns() - t_park > 250'000'000) {
             t_park = mono_ns();

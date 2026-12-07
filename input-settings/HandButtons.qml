@@ -84,13 +84,14 @@ ColumnLayout {
         Ft.Hint {
             text: "In VR games each hand is held like a controller, pointing where your fist points. With the guide "
                 + "on, every hand shows the arrows a game goes by, here too: hold a hand flat and turn the sliders "
-                + "until LEFT and RIGHT run across your palm and FRONT runs along your fingers."
+                + "until LEFT and RIGHT run across your palm and FRONT runs along your fingers. Then move the arrows' "
+                + "centre onto your middle finger's first knuckle, where it meets the palm."
         }
         Repeater {
             objectName: "handPoseRows"
             model: box.view.pose
-            // A slider for big turns, a number box for exact ones: either takes the arrow keys once
-            // clicked (a degree a press, Page Up and Down ten), and the box takes typed degrees.
+            // A slider for big changes, a number box for exact ones: either takes the arrow keys once
+            // clicked (a degree or millimetre a press, Page Up and Down ten), and the box takes typed values.
             delegate: RowLayout {
                 id: row
                 required property var modelData
@@ -98,7 +99,7 @@ ColumnLayout {
                 Kirigami.FormData.label: modelData.label + ":"
                 enabled: box.view.on
                 function put(x) {
-                    x = Math.max(-box.view.poseRange, Math.min(box.view.poseRange, Math.round(x)))
+                    x = Math.max(-row.modelData.range, Math.min(row.modelData.range, Math.round(x)))
                     if (x === v) return
                     v = x
                     send.restart()
@@ -110,8 +111,8 @@ ColumnLayout {
                 Controls.Slider {
                     id: slider
                     objectName: "handPose_" + row.modelData.key
-                    from: -box.view.poseRange
-                    to: box.view.poseRange
+                    from: -row.modelData.range
+                    to: row.modelData.range
                     stepSize: 1
                     value: row.v
                     focusPolicy: Qt.StrongFocus
@@ -127,8 +128,8 @@ ColumnLayout {
                 Controls.SpinBox {
                     id: spin
                     objectName: "handPoseBox_" + row.modelData.key
-                    from: -box.view.poseRange
-                    to: box.view.poseRange
+                    from: -row.modelData.range
+                    to: row.modelData.range
                     value: row.v
                     editable: true
                     onValueModified: row.put(value)
@@ -139,7 +140,7 @@ ColumnLayout {
                     onTriggered: box.view.setPose(row.modelData.key, row.v)
                 }
                 Controls.Label {
-                    text: "° (+ " + row.modelData.plus + ")"
+                    text: row.modelData.unit + " (+ " + row.modelData.plus + ")"
                     opacity: 0.7
                 }
             }

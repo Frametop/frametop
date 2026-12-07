@@ -12,7 +12,8 @@
 //   The palm hand's own pinch holds the card still where it was, lights Steam Menu (palmtiles::PinchSlot),
 // and moves what's lit as the pinch moves across it (quickaccess::Drag); its release does that tile
 // (PinchRelease). With no card to see, the pinch is Steam Menu.
-//   Its header shows CPU, GPU, memory, temperature and the battery (vrstats.cpp) and the Quick Settings button, which
+//   Its header shows CPU, GPU, memory, temperature and the battery (vrstats.cpp; in the battery's place, in amber,
+// a warning while NPU hand tracking is on but the CPU tracks: npuwarn.h) and the Quick Settings button, which
 // turns the card to that page's tiles with Back in the button's place; hidden, it's on its first page again.
 //   With gaze mode on (vrgazemode.cpp, read as it shows), a wide row sits under the tiles on both pages:
 // Quick Eye Calibrate at first (the relay's gaze_quickcal).
@@ -20,6 +21,7 @@
 #include "batteryart.h"
 #include "label.h"
 #include "labelfit.h"
+#include "npuwarn.h"
 #include "overlaytex.h"
 #include "palmmenu.h"
 #include "palmtiles.h"
@@ -79,6 +81,7 @@ struct {
     std::vector<uint8_t> eyeRow[kStyles];   // ...and the eye row's
     Look looks[kSlots];
     std::string head;                       // what the header's left last showed (empty: drawn again)
+    npuwarn::Watch npu;                     // NPU hand tracking on, but the CPU tracks: the warning in its place
 } g_card;
 
 void Invalidate() {
@@ -198,6 +201,8 @@ bool DrawHead() {
     using namespace quickaccess;
     std::string a, b;
     battery::Reading bat;
+    // NPU hand tracking on, but the CPU tracks (npuwarn.h): the warning in the battery's line, in amber
+    const bool npuOff = !g_card.settings && g_card.npu.Off(NowMs());
     if (g_card.settings) {
         a = "Quick Settings";
         b = Page().empty() ? "Pick them in Frametop Settings" : "";
@@ -208,7 +213,8 @@ bool DrawHead() {
         b = or_dash(w.mem, "Mem") + "    " + (w.temp.empty() ? std::string("\xe2\x80\x93 \xc2\xb0" "C") : w.temp);
         bat = BatteryNow(NowMs());
     }
-    const std::string text = a + "\n" + b + (g_card.settings ? "" : "\n" + battery::Say(bat));
+    constexpr const char *kNpuOff = "NPU off: hands on CPU";
+    const std::string text = a + "\n" + b + (g_card.settings ? "" : "\n" + (npuOff ? kNpuOff : battery::Say(bat)));
     if (text == g_card.head) return false;
     int x0, y0, x1, y1;
     StatsBox(&x0, &y0, &x1, &y1);
@@ -222,7 +228,9 @@ bool DrawHead() {
         const int line = size * 14 / 10;
         label::Draw(g_card.px.data(), kW, H(), a.c_str(), size, cx, cy - line, 255, ink);
         label::Draw(g_card.px.data(), kW, H(), b.c_str(), size, cx, cy, 255, ink);
-        DrawBattery(bat, cx, cy + line);
+        static const uint8_t amber[3] = {255, 176, 40};
+        if (npuOff) label::Draw(g_card.px.data(), kW, H(), kNpuOff, size, cx, cy + line, 255, amber);
+        else DrawBattery(bat, cx, cy + line);
     } else {
         label::Draw(g_card.px.data(), kW, H(), a.c_str(), size, cx, cy - size * 7 / 10, 255, ink);
         label::Draw(g_card.px.data(), kW, H(), b.c_str(), 20, cx, cy + size * 7 / 10, 255, ink);

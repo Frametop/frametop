@@ -10,7 +10,8 @@ tells the relay only through what ft_input_settings' Backend hands it, so it run
 in input-settings/test/test_hand_buttons.py.
 
 Its Hand pose in games: the trim of a hand held as a game's controller (HANDS_GAME_TILT, _TURN, _ROLL
-in frametop.conf, degrees; the driver reads them within a second: pointer/driver/hands/heldpose.h),
+in degrees, HANDS_GAME_FORWARD, _INWARD, _UP in millimetres, in frametop.conf; the driver reads them
+within a second: pointer/driver/hands/heldpose.h),
 and the pose guide, arrows on each hand controller while the page shows it (pointer/helper/poseguide.h,
 up while $XDG_RUNTIME_DIR/frametop-hands/pose-guide is there and fresh: kept fresh here, removed when
 it's switched off or Settings quits).
@@ -28,13 +29,17 @@ PATH = os.path.join(os.path.expanduser("~"), ".config", "frametop", "hand-button
 CONF_KEY = "HANDS_CONTROLLERS"  # frametop.conf: 0 = off, on by default (input/game_pause.py)
 GUIDE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "frametop-hands", "pose-guide")
 GUIDE_TOUCH_MS = 60 * 1000   # under poseguide.h's kStale
-# The held pose's trim (heldpose.h): frametop.conf key, the page's label, what + is; degrees.
+# The held pose's trim (heldpose.h): frametop.conf key, the page's label, what + is, its unit, and how far
+# either way it goes.
 POSE = (
-    ("HANDS_GAME_TILT", "Tilt", "up"),
-    ("HANDS_GAME_TURN", "Turn", "inward"),
-    ("HANDS_GAME_ROLL", "Roll", "top outward"),
+    ("HANDS_GAME_TILT", "Tilt", "up", "°", 180),
+    ("HANDS_GAME_TURN", "Turn", "inward", "°", 180),
+    ("HANDS_GAME_ROLL", "Roll", "top outward", "°", 180),
+    ("HANDS_GAME_FORWARD", "Forward", "forward", "mm", 200),
+    ("HANDS_GAME_INWARD", "Sideways", "inward", "mm", 200),
+    ("HANDS_GAME_UP", "Up", "up", "mm", 200),
 )
-POSE_RANGE = 180
+RANGE = {key: far for key, _, _, _, far in POSE}
 FINGERS = ("index", "middle", "ring", "little")
 FIST = "fist"
 STICK = "stick"
@@ -229,33 +234,31 @@ class HandButtons(QObject):
 
     @Property("QVariantList", notify=changed)
     def pose(self):
-        """The held pose's trim: one {key, label, plus, value} per axis, value in whole degrees."""
+        """The held pose's trim: one {key, label, plus, unit, range, value} per axis, value whole
+        (degrees or millimetres, as unit says) within ±range."""
         conf = self._read_conf()
         out = []
-        for key, label, plus in POSE:
+        for key, label, plus, unit, far in POSE:
             try:
                 value = round(float(conf.get(key) or 0))
             except ValueError:
                 value = 0
-            out.append({"key": key, "label": label, "plus": plus,
-                        "value": max(-POSE_RANGE, min(POSE_RANGE, value))})
+            out.append({"key": key, "label": label, "plus": plus, "unit": unit, "range": far,
+                        "value": max(-far, min(far, value))})
         return out
-
-    @Property(int, constant=True)
-    def poseRange(self):
-        return POSE_RANGE
 
     @Slot(str, int)
     def setPose(self, key, value):
-        if key not in {k for k, _, _ in POSE}:
+        far = RANGE.get(key)
+        if far is None:
             return
         # (no changed: the page already shows it, and a new pose list would rebuild its rows mid-drag,
         # taking the keyboard focus from the slider)
-        self._write_conf(key, str(max(-POSE_RANGE, min(POSE_RANGE, int(value)))))
+        self._write_conf(key, str(max(-far, min(far, int(value)))))
 
     @Slot()
     def resetPose(self):
-        for key, _, _ in POSE:
+        for key in RANGE:
             self._write_conf(key, "0")
         self.changed.emit()
         self._say("Hand pose in games: as tracked", False)

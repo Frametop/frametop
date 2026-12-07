@@ -5,7 +5,8 @@
 // arrows along its aim: front, back, left and right on a card level with the aim, top and bottom on an
 // upright one. The driver holds the hands as a game's controllers while it's up, trimmed by
 // HANDS_GAME_TILT, _TURN and _ROLL (pointer/driver/hands/heldpose.h), so the arrows are where a game
-// thinks the hand points: line left and right up with the palm's width.
+// thinks the hand points: line left and right up with the palm's width. Their centre is the controller's
+// grip, where a game holds its hand or gun: the middle finger's first knuckle, as the trim moves it.
 //
 // Plain overlays with pictures drawn here once, so no rendering of our own beside a game
 // (ft-handview's hung the GPU in one: 2026-12-06).
@@ -115,13 +116,14 @@ inline Canvas UprightCard() {
     return c;
 }
 
-// A card's place on a hand controller: the Frame controller's tip (aim) pose (frame_controller_*.json,
-// "tip": the driver's TipOffset), then the card's turn in it (columns: the card's x, y and normal).
-inline vr::HmdMatrix34_t OnTip(bool right, const double cardX[3], const double cardY[3], const double cardZ[3]) {
+// A card's place on a hand controller: turned as the Frame controller's tip (aim) pose (frame_controller_*.json,
+// "tip": the driver's TipOffset), then by the card's own turn (columns: the card's x, y and normal), and centred
+// on its OpenXR grip pose ("openxr_grip": the driver's GripOffset), which the driver puts on the hand.
+inline vr::HmdMatrix34_t OnHand(const double cardX[3], const double cardY[3], const double cardZ[3]) {
     const double a = -40 * M_PI / 180, c = std::cos(a), s = std::sin(a);
     const double tip[3][3] = {{1, 0, 0}, {0, c, -s}, {0, s, c}};
     const double card[3][3] = {{cardX[0], cardY[0], cardZ[0]}, {cardX[1], cardY[1], cardZ[1]}, {cardX[2], cardY[2], cardZ[2]}};
-    const double at[3] = {right ? -0.012694 : 0.012694, -0.02522, 0.020687};
+    const double at[3] = {0.003117, -0.004277, 0.099501};
     vr::HmdMatrix34_t m{};
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) m.m[i][j] = float(tip[i][0] * card[0][j] + tip[i][1] * card[1][j] + tip[i][2] * card[2][j]);
@@ -196,11 +198,11 @@ private:
     static vr::HmdMatrix34_t Place(int right, int upright) {
         if (!upright) {
             const double x[3] = {1, 0, 0}, y[3] = {0, 0, -1}, z[3] = {0, 1, 0};
-            return OnTip(right, x, y, z);
+            return OnHand(x, y, z);
         }
         const double s = right ? 1 : -1;
         const double x[3] = {0, 0, s}, y[3] = {0, 1, 0}, z[3] = {-s, 0, 0};
-        return OnTip(right, x, y, z);
+        return OnHand(x, y, z);
     }
 
     vr::VROverlayHandle_t h_[2][2] = {};

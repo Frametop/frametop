@@ -100,7 +100,15 @@ void CheckHeld(bool right) {
     Pose aim = HeldAim(frame, {}, right);
     CHECK(md::Dot(Rotate(aim.q, {0, 0, -1}), fwd) > 0.999999, "%s: untrimmed, the aim points where the fist does", name);
     const Pose raw = aim * Inverse(TipOffset(right));
-    CHECK(Dist((raw * GripOffset()).p, frame.p) < 1e-9, "%s: the grip pose on the palm", name);
+    CHECK(Dist((raw * GripOffset()).p, frame.p) < 1e-9, "%s: the grip pose at the frame's origin", name);
+    CHECK(Dist(frame.p, FlatHand(right).joint[9].p) < 1e-9, "%s: the frame at the middle finger's first knuckle", name);
+    // the move, along the frame: forward, toward the other hand, toward the thumb
+    auto grip = [&](const PoseTrim &t) { return Rotate(Conj(frame.q), ((HeldAim(frame, t, right) * Inverse(TipOffset(right))) * GripOffset()).p - frame.p); };
+    PoseTrim moved;
+    moved.forward = 30, moved.inward = 10, moved.up = -20;
+    const Vec3 g = grip(moved);
+    CHECK(std::fabs(g.z + 0.030) < 1e-9 && std::fabs(g.x * (right ? -1 : 1) - 0.010) < 1e-9 && std::fabs(g.y + 0.020) < 1e-9,
+          "%s: forward 30, inward 10, up -20 mm moves the grip so (%.4f %.4f %.4f)", name, g.x, g.y, g.z);
     // the trim, in the frame's own axes (+X the hand's right, +Y the thumb's side)
     auto local = [&](const PoseTrim &t, Vec3 v) { return Rotate(Conj(frame.q) * HeldAim(frame, t, right).q, v); };
     const double s20 = std::sin(20 * M_PI / 180);

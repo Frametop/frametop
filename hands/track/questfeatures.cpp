@@ -4,17 +4,21 @@
 #include <cstdio>
 #include <fstream>
 
+const char *QuestFeatures::refusal() const {
+    const NpuHeads &h = s_.heads();
+    return !h.backbone                                                              ? "serves the landmark model"
+           : h.backbone_id != id_                                                   ? "serves another conversion's backbone"
+           : h.crop != kCrop || h.feat_c != kC || h.feat_h != kH || h.feat_w != kW ? "serves another backbone shape"
+                                                                                    : nullptr;
+}
+
 bool QuestFeatures::ready() {
     if (!s_.ensure()) return false;
-    const NpuHeads &h = s_.heads();
-    const char *why = !h.backbone                                                 ? "serves the landmark model"
-                      : h.backbone_id != id_                                      ? "serves another conversion's backbone"
-                      : h.crop != kCrop || h.feat_c != kC || h.feat_h != kH || h.feat_w != kW ? "serves another backbone shape"
-                                                                                  : nullptr;
+    const char *why = refusal();
     if (!why) return true;
     if (refused_ != s_.connection())
         std::fprintf(stderr, "ft-hands: quest model: ft-npud %s (graph %08x); its backbone runs on the CPU%s\n", why,
-                     h.graph_id, h.backbone ? "" : " (npu/install.sh install --quest serves it)");
+                     s_.heads().graph_id, s_.heads().backbone ? "" : " (npu/install.sh install --quest serves it)");
     refused_ = s_.connection();
     return false;
 }

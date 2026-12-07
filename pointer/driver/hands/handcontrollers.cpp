@@ -4,11 +4,14 @@
 #include "../../../conf/ft_conf.h"
 #include "../../../conf/vrdevices.h"
 
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <ctime>
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -39,6 +42,10 @@ constexpr double kHandStale = 0.3;     // no frame with the hand for this long: 
 constexpr double kMinFlipS = 2.0;      // a side connects or goes at most once in this long (s)
 constexpr int kFlipsWarn = 100;        // role changes before the log warns (SteamVR gives up near 185)
 constexpr int kFlipsStop = 150;        // ... and after which the hand controllers stay as they are
+constexpr double kGuideStale = 15 * 60;  // the pose guide's flag older than this is left over (poseguide.h's kStale, s)
+
+// A file's change time in ns, so two writes in one second still differ.
+int64_t MtimeNs(const struct stat &st) { return int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec; }
 
 }  // namespace
 
@@ -62,6 +69,7 @@ void HandControllers::RunFrame() {
         if (now - s.seenAt > kHandStale) {
             // Lost: the pose holds, out of range, and the chord lets go after its own wait.
             s.state.tracked = false;
+            s.lastHeld = 0, s.menuChord = false;   // the next chord starts afresh: palm up or not as it is then
             HandSample lost;
             lost.t = now;
             if (!s.chords.Update(lost)) {
@@ -107,7 +115,11 @@ void HandControllers::CheckGate(double now) {
     // The Hands page's pose guide holds them that way everywhere, to see the trim (heldpose.h).
     const std::string dir = fh::RuntimeDir();
     const bool game = access((dir + "/game-aim").c_str(), F_OK) == 0;
-    const bool guide = access((dir + "/pose-guide").c_str(), F_OK) == 0;
+    // the guide's flag only while Settings keeps it fresh (poseguide.h's kStale): one left by a Settings that
+    // died doesn't hold the hands as a game's controllers everywhere
+    struct stat gst;
+    const bool guide = stat((dir + "/pose-guide").c_str(), &gst) == 0 &&
+                       std::difftime(std::time(nullptr), gst.st_mtime) < kGuideStale;
     inGame_ = access((dir + "/in-game").c_str(), F_OK) == 0;
     if (game != gameAim_ || guide != guide_) {
         gameAim_ = game, guide_ = guide;
@@ -127,7 +139,7 @@ void HandControllers::CheckMap(double now) {
     const std::string path = MapPath();
     struct stat st;
     const bool there = stat(path.c_str(), &st) == 0;
-    const time_t mtime = there ? st.st_mtime : 0;
+    const int64_t mtime = there ? MtimeNs(st) : 0;
     const off_t size = there ? st.st_size : -2;
     if (mtime == mapMtime_ && size == mapSize_) return;
     mapMtime_ = mtime, mapSize_ = size;
@@ -153,7 +165,7 @@ void HandControllers::CheckConf(double now) {
     const std::string path = ft_conf::Path();
     struct stat st;
     const bool there = stat(path.c_str(), &st) == 0;
-    const time_t mtime = there ? st.st_mtime : 0;
+    const int64_t mtime = there ? MtimeNs(st) : 0;
     const off_t size = there ? st.st_size : -2;
     if (mtime == confMtime_ && size == confSize_) return;
     confMtime_ = mtime, confSize_ = size;
@@ -195,10 +207,13 @@ void HandControllers::ReadHands(double now) {
         if (!(fit.flags & FH_FIT_VALID)) continue;
         HandJoints &h = hands[n];
         h.right = fit.flags & FH_FIT_RIGHT;
+        bool finite = true;   // a bad frame from ft-hands never reaches SteamVR as a valid pose
         for (int j = 0; j < 21; ++j) {
             const fh_joint_t &jt = fit.joints[j];
+            for (int c = 0; c < 4; ++c) finite = finite && std::isfinite(jt.q[c]) && (c == 3 || std::isfinite(jt.p[c]));
             h.joint[j] = {{jt.p[0], jt.p[1], jt.p[2]}, Normalized({jt.q[3], jt.q[0], jt.q[1], jt.q[2]})};
         }
+        if (!finite) continue;
         wrists[n++] = Apply(head, h.joint[0].p);
     }
     aim_.Body(capture, head, wrists, n);

@@ -137,7 +137,21 @@ void CheckPalmUp(bool right) {
 
 }  // namespace
 
+// skel::Aimed with `up` along the aim (council 2026-12-06: -Z snapped 53 degrees off the ray): -Z still on
+// the ray, and the frame still a turn (no zero axis).
+static void CheckAimedDegenerate() {
+    for (const Vec3 dir : {Vec3{0, 0, -1}, Vec3{0, -1, 0}, Vec3{0.6, 0, -0.8}}) {
+        for (const double s : {1.0, -1.0}) {
+            const Quat q = skel::Aimed({0, 0, 0}, dir, dir * s);
+            const Vec3 fwd = Rotate(q, {0, 0, -1}), up = Rotate(q, {0, 1, 0});
+            CHECK(md::Dot(fwd, dir) > 0.9999, "Aimed along (%g %g %g), up along it: -Z off the ray", dir.x, dir.y, dir.z);
+            CHECK(std::fabs(md::Dot(up, dir)) < 1e-6 && md::Dot(up, up) > 0.999, "Aimed: no +Y square to the ray");
+        }
+    }
+}
+
 int main() {
+    CheckAimedDegenerate();
     Check(true);
     Check(false);
     for (bool right : {true, false}) CheckHeld(right), CheckPalmUp(right);

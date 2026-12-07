@@ -44,7 +44,8 @@ class Agrees(unittest.TestCase):
         for key in (qe.ENGINE_KEY, qe.FOLDER_KEY):
             self.assertIn(f'setting("{key}")', MAIN)
         self.assertIn('engine == "quest"', MAIN)
-        self.assertIn('"' + qe.DEFAULT_FOLDER.removeprefix("~") + '"', MAIN)
+        self.assertIn('"' + qe.DEFAULT_FOLDER + '"', MAIN)
+        self.assertIn('quest_dir.rfind("~/", 0) == 0', MAIN)   # ft-hands reads ~/ as folder() does
         self.assertIn("quest_backbone.npz", CONVERT)
         self.assertIn("quest_backbone.id", CONVERT)
         self.assertIn("fwdpe_{name}_head.onnx", CONVERT)
@@ -142,6 +143,24 @@ class Engine(unittest.TestCase):
         self.assertEqual((self.conf["HANDS_ENGINE"], len(self.restarts)), ("frametop", 1))
         self.e.use("other")
         self.assertEqual(len(self.restarts), 1)
+
+    def test_a_failing_switch_frees_the_page(self):
+        def broken(key, value):
+            raise OSError(28, "No space left on device")
+        self.e._write_conf = broken
+        self.e.use("frametop")
+        self.assertEqual(self.e.view["busy"], "")
+        self.assertTrue(self.said[-1][1])
+        self.assertIn("No space left", self.said[-1][0])
+
+    def test_commands_quoted(self):
+        self.conf["HANDS_QUEST"] = os.path.join(self.dir, "my quest; rm -rf x")
+        e = qe.QuestEngine(read_conf=lambda: dict(self.conf), write_conf=self.conf.__setitem__, restart=lambda: True,
+                           say=lambda t, bad: None, npu=lambda: "", command_root="/my frametop", spawn=lambda w: w())
+        import shlex
+        self.assertEqual(shlex.split(e.view["npuCommand"]),
+                         ["/my frametop/npu/install.sh", "install", "--quest", self.conf["HANDS_QUEST"]])
+        self.assertEqual(shlex.split(e.view["frametopCommand"]), ["/my frametop/npu/install.sh", "install"])
 
     def test_make_folder(self):
         path = os.path.join(self.dir, "new")

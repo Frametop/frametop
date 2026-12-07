@@ -82,9 +82,9 @@ private:
     ButtonMap map_ = ParseButtonMap("");
     bool gate_ = false;
     double gateAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9;
-    time_t mapMtime_ = -1;
+    int64_t mapMtime_ = -1;     // ns: a same-second rewrite (a Settings slider's next step) still counts
     off_t mapSize_ = -1;
-    time_t confMtime_ = -1;
+    int64_t confMtime_ = -1;
     off_t confSize_ = -1;
 };
 

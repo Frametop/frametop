@@ -18,6 +18,7 @@ frametop.conf, the restart and the converter from ft_input_settings' Backend, so
 input-settings/test/test_quest_engine.py runs it without a headset.
 """
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -113,11 +114,11 @@ class QuestEngine(QObject):
         path = folder(conf)
         gone = missing(path)
         engine = "quest" if conf.get(ENGINE_KEY) == "quest" else "frametop"
-        install = os.path.join(self._root, "npu", "install.sh")
+        install = shlex.quote(os.path.join(self._root, "npu", "install.sh"))   # for a terminal: quoted
         return {"engine": engine, "folder": path, "missing": gone, "ready": not gone,
                 "split": not gone and split_current(path), "npu": self._npu(),
                 "npuCommand": f"{install} install --quest" + ("" if path == os.path.expanduser(DEFAULT_FOLDER)
-                                                              else f" {path}"),
+                                                              else f" {shlex.quote(path)}"),
                 "frametopCommand": f"{install} install",
                 "extraPoints": engine == "frametop" and bool(conf.get(FOLDER_KEY)),
                 "busy": self._busy}
@@ -140,32 +141,30 @@ class QuestEngine(QObject):
 
     @Slot(str)
     def use(self, engine):
-        """Run hand tracking on ENGINE ("quest" or "frametop"). The Quest model's files are split first
-        when they aren't yet (off the UI thread)."""
+        """Run hand tracking on ENGINE ("quest" or "frametop"), off the UI thread (the restart waits on the
+        host): the Quest model's files are split first when they aren't yet. Whatever happens, the page hears
+        how it went and is free again."""
         if self._busy or engine not in ("quest", "frametop"):
             return
-        conf = self._read_conf()
-        path = folder(conf)
-        if engine == "quest":
-            gone = missing(path)
-            if gone:
-                self._say(f"The Quest 3 model isn't all there yet: {', '.join(gone)} missing from {path}", True)
-                self.changed.emit()
-                return
-            if not split_current(path):
-                self._busy = "Preparing the Quest 3 model (a few seconds)…"
-                self.changed.emit()
-
-                def work():
-                    problem = self._run_convert(path)
-                    if problem:
-                        self._done.emit(f"Couldn't prepare the Quest 3 model: {problem}", True)
-                    else:
-                        self._done.emit(self._switch("quest"), False)
-                self._spawn(work)
-                return
-        self._say(self._switch(engine), False)
+        path = folder(self._read_conf())
+        if engine == "quest" and missing(path):
+            self._say(f"The Quest 3 model isn't all there yet: {', '.join(missing(path))} missing from {path}", True)
+            self.changed.emit()
+            return
+        split = engine == "quest" and not split_current(path)
+        self._busy = "Preparing the Quest 3 model (a few seconds)…" if split else "Restarting hand tracking…"
         self.changed.emit()
+
+        def work():
+            try:
+                problem = self._run_convert(path) if split else None
+                if problem:
+                    self._done.emit(f"Couldn't prepare the Quest 3 model: {problem}", True)
+                else:
+                    self._done.emit(self._switch(engine), False)
+            except Exception as e:   # noqa: BLE001  (anything: the page mustn't stay busy)
+                self._done.emit(f"Couldn't switch the hand tracking engine: {e}", True)
+        self._spawn(work)
 
     def _switch(self, engine):
         """Write the engine and restart hand tracking; what to say."""

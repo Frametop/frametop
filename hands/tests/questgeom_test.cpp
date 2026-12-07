@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 static int failures = 0;
@@ -110,6 +111,23 @@ int main() {
                 CHECK(worst < 1e-9, "procrustes %.1f deg about (%.2f %.2f %.2f): a point %.6f m off", deg, x, y, z, worst);
                 CHECK(std::fabs(m.det3() - 1) < 1e-9, "procrustes %.1f deg: not a turn (det %.6f)", deg, m.det3());
             }
+    // A wrong hand_model.json is refused, not thrown (an uncaught Json::LogicError ended ft-hands): JSON of the
+    // wrong shape, and words where numbers go.
+    for (const char *text : {"[1, 2, 3]", "{\"joint_rotation_axes\": 5}",
+                             "{\"joint_rotation_axes\": [\"x\"], \"joint_rest_positions\": {}}"}) {
+        const std::string path = "/tmp/questgeom-test-hand_model.json";
+        if (std::FILE *f = std::fopen(path.c_str(), "w")) std::fputs(text, f), std::fclose(f);
+        quest::Skeleton sk;
+        std::string err;
+        bool loaded = true;
+        try {
+            loaded = sk.load(path, err);
+        } catch (...) {
+            CHECK(false, "Skeleton::load threw on %s", text);
+        }
+        CHECK(!loaded && !err.empty(), "Skeleton::load took %s", text);
+        std::remove(path.c_str());
+    }
     if (failures) return std::printf("%d failures\n", failures), 1;
     std::printf("questgeom: ok\n");
     return 0;

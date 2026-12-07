@@ -18,6 +18,9 @@ public:
     // Connected to ft-npud serving this backbone. Tries to connect when it isn't (at most every
     // NpuSession::kRetrySeconds); says once why it can't use it.
     bool ready();
+    // Why the connected daemon's graph isn't this backbone ("serves the landmark model", ...), or null when it is.
+    // Reads the heads ensure() last loaded; says nothing.
+    const char *refusal() const;
     // The i-th view's slot: kCrop x kCrop gray bytes, row by row, written before run().
     uint8_t *crop(int i) { return s_.client().crop(i); }
     // n views in (n <= NpuClient::kMaxCrops), features(i) out; false (the session counts the failure) when the

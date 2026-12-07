@@ -110,6 +110,15 @@ class Object(unittest.TestCase):
         self.assertTrue(self.v.guide and self.v._guide_timer.isActive())
         self.v.setGuide(False)
         self.assertFalse(self.v.guide or self.v._guide_timer.isActive())
+        # a flag a Settings that died left long ago: down, and a new Settings doesn't bring it back
+        self.v.setGuide(True)
+        self.v._guide_timer.stop()
+        old = os.path.getmtime(self.v._guide_path) - hb.GUIDE_STALE_S - 1
+        os.utime(self.v._guide_path, (old, old))
+        self.assertFalse(self.v.guide)
+        again = hb.HandButtons(read_conf=dict, write_conf=lambda k, v: None, reload=lambda: None,
+                               say=lambda t, bad: None, path=self.path, guide_path=self.v._guide_path)
+        self.assertFalse(again.guide or again._guide_timer.isActive())
 
     def test_switch(self):
         self.assertTrue(self.v.on)   # on unless 0

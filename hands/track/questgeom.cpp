@@ -174,27 +174,33 @@ bool Skeleton::load(const std::string &path, std::string &err) {
         err = path + ": " + (f ? jerr : "can't read it");
         return false;
     }
-    const Json::Value &ax = v["joint_rotation_axes"], &rp = v["joint_rest_positions"],
-                      &lr = v["landmark_rest_positions"], &bi = v["landmark_rest_bone_indices"],
-                      &bw = v["landmark_rest_bone_weights"], &jl = v["joint_limits"], &wr = v["wrist_rigid_points"];
-    if (ax.size() != kJoints || rp.size() != kJoints || lr.size() != kLandmarks || bi.size() != kLandmarks ||
-        bw.size() != kLandmarks || jl.size() != kJoints || wr.size() != 7) {
-        err = path + ": not a hand model (22 joints, 21 landmarks and 7 wrist points)";
+    // A wrong file's JSON (a value where an object is, a word where a number is) throws: not a hand model.
+    bool good = true;
+    try {
+        const Json::Value &ax = v["joint_rotation_axes"], &rp = v["joint_rest_positions"],
+                          &lr = v["landmark_rest_positions"], &bi = v["landmark_rest_bone_indices"],
+                          &bw = v["landmark_rest_bone_weights"], &jl = v["joint_limits"], &wr = v["wrist_rigid_points"];
+        if (ax.size() != kJoints || rp.size() != kJoints || lr.size() != kLandmarks || bi.size() != kLandmarks ||
+            bw.size() != kLandmarks || jl.size() != kJoints || wr.size() != 7) {
+            err = path + ": not a hand model (22 joints, 21 landmarks and 7 wrist points)";
+            return false;
+        }
+        for (int j = 0; j < kJoints; ++j) {
+            good = good && vec3(ax[j], axes[j]) && vec3(rp[j], rest[j]) && jl[j].size() == 2;
+            if (good) limits[j] = {jl[j][0].asFloat(), jl[j][1].asFloat()};
+        }
+        for (int i = 0; i < kLandmarks && good; ++i) {
+            good = vec3(lr[i], landmark_rest[i]);
+            for (int k = 0; k < 3; ++k) {
+                bone_index[i][k] = k < int(bi[i].size()) ? bi[i][k].asInt() : 0;
+                bone_weight[i][k] = k < int(bw[i].size()) ? bw[i][k].asFloat() : 0.0f;
+            }
+        }
+        for (int i = 0; i < 7 && good; ++i) good = vec3(wr[i], wrist_rigid[i]);
+    } catch (const Json::Exception &e) {
+        err = path + ": not a hand model (" + e.what() + ")";
         return false;
     }
-    bool good = true;
-    for (int j = 0; j < kJoints; ++j) {
-        good = good && vec3(ax[j], axes[j]) && vec3(rp[j], rest[j]) && jl[j].size() == 2;
-        if (good) limits[j] = {jl[j][0].asFloat(), jl[j][1].asFloat()};
-    }
-    for (int i = 0; i < kLandmarks && good; ++i) {
-        good = vec3(lr[i], landmark_rest[i]);
-        for (int k = 0; k < 3; ++k) {
-            bone_index[i][k] = k < int(bi[i].size()) ? bi[i][k].asInt() : 0;
-            bone_weight[i][k] = k < int(bw[i].size()) ? bw[i][k].asFloat() : 0.0f;
-        }
-    }
-    for (int i = 0; i < 7 && good; ++i) good = vec3(wr[i], wrist_rigid[i]);
     if (!good) err = path + ": a point isn't 3 numbers";
     return good;
 }

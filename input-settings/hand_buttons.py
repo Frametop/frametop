@@ -22,6 +22,7 @@ written by hand stay in the file; the page says when there are any.
 import os
 import re
 import tempfile
+import time
 
 from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
@@ -29,6 +30,7 @@ PATH = os.path.join(os.path.expanduser("~"), ".config", "frametop", "hand-button
 CONF_KEY = "HANDS_CONTROLLERS"  # frametop.conf: 0 = off, on by default (input/game_pause.py)
 GUIDE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "frametop-hands", "pose-guide")
 GUIDE_TOUCH_MS = 60 * 1000   # under poseguide.h's kStale
+GUIDE_STALE_S = 15 * 60      # poseguide.h's kStale, handcontrollers.cpp's kGuideStale
 # The held pose's trim (heldpose.h): frametop.conf key, the page's label, what + is, its unit, and how far
 # either way it goes.
 POSE = (
@@ -177,7 +179,7 @@ class HandButtons(QObject):
         self._path = path
         self._guide_path = guide_path or GUIDE
         self._guide_timer = QTimer(self, interval=GUIDE_TOUCH_MS, timeout=self._touch_guide)
-        if os.path.exists(self._guide_path):
+        if self.guide:
             self._guide_timer.start()   # left up by an earlier Settings: keep it until switched off
         app = QCoreApplication.instance()
         if app is not None:
@@ -265,7 +267,12 @@ class HandButtons(QObject):
 
     @Property(bool, notify=changed)
     def guide(self):
-        return os.path.exists(self._guide_path)
+        """Up while its flag is fresh, as the driver and the helper read it (poseguide.h's kStale): one left by
+        a Settings that died long ago is down."""
+        try:
+            return time.time() - os.path.getmtime(self._guide_path) < GUIDE_STALE_S
+        except OSError:
+            return False
 
     @Slot(bool)
     def setGuide(self, on):

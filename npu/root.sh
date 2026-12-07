@@ -100,10 +100,13 @@ body = argv[5].replace("%%", "%").replace("/var/lib/ft-npud", root)   # systemd 
 exec(compile(body, "ExecStartPre", "exec"), {"__name__": "__main__"})' "$1" "$2"
 }
 
-# what status compares: every entry under the tree (type, mode, owner, link target), every file's hash, the unit's
+# what status compares: every entry under the tree (type, mode, owner, link target), every file's hash, the unit's.
+# The Quest backbone is root's alone (0600), and status runs as the user: it's listed with its owner, mode and size,
+# and its hash is in SOURCE.
 manifest() {    # TREE UNIT
     (cd "$1" && find . -mindepth 1 ! -path ./MANIFEST -printf '%y %m %U:%G %p %l\n' | sort &&
-        find . -mindepth 1 ! -path ./MANIFEST -type f -print0 | sort -z | xargs -0 sha256sum)
+        { [ ! -f "$QUEST" ] || echo "size $(stat -c %s "$QUEST") ./$QUEST"; } &&
+        find . -mindepth 1 ! -path ./MANIFEST ! -path "./$QUEST" -type f -print0 | sort -z | xargs -0 sha256sum)
     echo "unit $(sha256sum < "$2" | cut -d' ' -f1)"
 }
 

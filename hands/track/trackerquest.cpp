@@ -21,7 +21,7 @@ void Tracker::lead_with_quest(const std::map<std::string, Image> &images, int64_
     for (auto &[id, h] : hands_) {
         if (!h.has_pts || !quest_->holds(id, t_ns)) continue;
         QuestHands::Hand q;
-        q.id = id, q.right = h.right();
+        q.id = id, q.right = h.right(), q.palm_vel = h.dpalm;   // kept when the model's filter starts afresh
         const V3 ahead = h.dpalm * std::clamp((t_ns - h.seen_ns) / 1e9, 0.0, kAheadMaxS);
         for (int k = 0; k < 21; ++k) q.pts[k] = h.pts[k] + ahead;
         batch.push_back(q);

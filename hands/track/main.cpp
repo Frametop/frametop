@@ -696,8 +696,9 @@ int main(int argc, char **argv) {
     if (!engine.empty() && !quest_engine && engine != "frametop")
         std::fprintf(stderr, "ft-hands: HANDS_ENGINE=%s: not quest or frametop, so frametop\n", engine.c_str());
     std::string quest_dir = setting("HANDS_QUEST");
-    if (quest_dir.empty() && quest_engine && std::getenv("HOME"))
-        quest_dir = std::string(std::getenv("HOME")) + "/.local/share/frametop-research/quest3";
+    if (quest_dir.empty() && quest_engine) quest_dir = "~/.local/share/frametop-research/quest3";
+    // ~/ is your home, as Frametop Settings (input-settings/quest_engine.py) and npu/install.sh read it
+    if (quest_dir.rfind("~/", 0) == 0 && std::getenv("HOME")) quest_dir = std::getenv("HOME") + quest_dir.substr(1);
     if (!quest_dir.empty()) {
         const std::string th = setting("HANDS_QUEST_THREADS");
         quest = make_quest_hands(quest_dir, setting("HANDS_QUEST_ORT"), setting("HANDS_QUEST_INT8") != "0",
@@ -1155,7 +1156,13 @@ int main(int argc, char **argv) {
         }
         if (npu_session && publish && mono_ns() - t_npu_status > 2'000'000'000ull) {
             t_npu_status = mono_ns();
-            const std::string line = npu_session->status(parked) + "\n", tmp = npu_status_file + ".new";
+            // connected to a daemon serving the other engine's model leaves the engine's work on the CPU all the
+            // same (Frametop's engine with HANDS_QUEST: its landmark model is what matters)
+            const char *refused = !npu_session->connected()            ? nullptr
+                                  : quest_engine && quest_features      ? quest_features->refusal()
+                                  : npu_session->heads().backbone       ? "serves the Quest model's backbone"
+                                                                        : nullptr;
+            const std::string line = npu_session->status(parked, refused) + "\n", tmp = npu_status_file + ".new";
             if (std::FILE *f = std::fopen(tmp.c_str(), "w")) {
                 const bool ok = std::fputs(line.c_str(), f) >= 0;
                 if (std::fclose(f) == 0 && ok) std::rename(tmp.c_str(), npu_status_file.c_str());

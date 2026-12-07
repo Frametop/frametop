@@ -67,9 +67,12 @@ constexpr int kParent[kBones] = {-1, 0, 1, 2, 3, 4, 1, 6, 7, 8, 9, 1, 11, 12, 13
 constexpr int kAuxOf[5] = {4, 9, 14, 19, 24};
 
 // A frame whose -Z runs from `from` to `to`, with +Y as near `up` as that allows.
+// An `up` along the aim gives no +Y: then the room's up, or its +X when the aim is near vertical.
 inline Quat Aimed(Vec3 from, Vec3 to, Vec3 up) {
     const Vec3 z = md::Normalize(from - to);
-    const Vec3 x = md::Normalize(md::Cross(up, z));
+    Vec3 side = md::Cross(up, z);
+    if (md::Dot(side, side) < 1e-12) side = md::Cross(std::fabs(z.y) < 0.9 ? Vec3{0, 1, 0} : Vec3{1, 0, 0}, z);
+    const Vec3 x = md::Normalize(side);
     return FromBasis({x, md::Cross(z, x), z});
 }
 

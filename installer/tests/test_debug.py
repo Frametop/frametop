@@ -73,7 +73,8 @@ class Script(unittest.TestCase):
         self.assertIn("Deej__ on Discord", text.splitlines()[1])
         self.assertIn("dj_anuz@protonmail.com", text)   # the header isn't masked
         for section in ("The headset", "SteamVR", "Frametop Installer", "Frametop", "Services", "What's running",
-                        "Settings", "Recent warnings and errors", "Logs: the desktop and its screens",
+                        "Settings", "Recent warnings and errors", "How the last boot ended",
+                        "Logs: the desktop and its screens",
                         "Logs: input and the pointer", "Logs: gaze and the eye tracker", "Logs: hand tracking",
                         "NPU hand tracking (ft-npud, on the DSP)", "Logs: power",
                         "Logs: Frametop Voice (ft-voiced's own lines, without what was heard)",
@@ -97,6 +98,34 @@ class Script(unittest.TestCase):
         (stubs / "journalctl").chmod(0o755)
         text = self.run_it(PATH=f"{stubs}:{os.environ['PATH']}", LC_ALL="fr_FR.UTF-8")
         self.assertIn("Nov 25 17:56:30 <host> app[1]: up", text)
+
+    def test_a_boot_that_ended_without_shutting_down_says_so(self):
+        stubs = self.home / "stubs"
+        stubs.mkdir()
+        # (the boot before: systemd's last lines with no shutdown in them, and a kernel line to keep)
+        (stubs / "journalctl").write_text(
+            '#!/bin/sh\ncase "$*" in\n'
+            '  *"-b -1 _PID=1"*) echo "Dec 07 23:16:30 frame systemd[1]: Started Frametop hand tracking." ;;\n'
+            '  *"-b -1 -k"*) echo "Dec 07 23:16:33 frame kernel: thermal thermal_zone3: critical temperature reached"\n'
+            '               echo "Dec 07 23:16:33 frame kernel: overlayfs: upper fs does not support file handles" ;;\n'
+            'esac\n')
+        (stubs / "journalctl").chmod(0o755)
+        text = self.run_it(PATH=f"{stubs}:{os.environ['PATH']}")
+        part = text.split("\n===== How the last boot ended\n", 1)[1].split("\n===== ", 1)[0]
+        self.assertIn("the last boot: ended without shutting down", part)
+        self.assertIn("critical temperature reached", part)
+        self.assertNotIn("does not support file handles", part)
+
+    def test_a_boot_that_shut_down_says_so(self):
+        stubs = self.home / "stubs"
+        stubs.mkdir()
+        (stubs / "journalctl").write_text(
+            '#!/bin/sh\ncase "$*" in\n'
+            '  *"-b -1 _PID=1"*) echo "Dec 07 15:07:36 frame systemd[1]: Stopped target Local File Systems." ;;\n'
+            'esac\n')
+        (stubs / "journalctl").chmod(0o755)
+        text = self.run_it(PATH=f"{stubs}:{os.environ['PATH']}")
+        self.assertIn("the last boot: shut down or restarted cleanly", text)
 
     def test_what_was_said_typed_or_run_and_who_was_there_stay_out(self):
         stubs = self.home / "stubs"

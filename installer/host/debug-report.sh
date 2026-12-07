@@ -2,9 +2,9 @@
 # The Frametop Installer's Debug button runs this on the host. It writes one text file with what
 # a report of a problem needs, in Downloads: the headset and SteamOS, SteamVR, the Frametop
 # Installer, the installed Frametop and its settings, its services and what's running, the last
-# install's log, recent errors, each feature's logs and NPU hand tracking (debug-features.sh),
-# and, when a Frametop release is installed, its own report (scripts/report.sh). Nothing is sent
-# anywhere: the user sends the file.
+# install's log, recent errors, how the boot before ended, each feature's logs and NPU hand
+# tracking (debug-features.sh), and, when a Frametop release is installed, its own report
+# (scripts/report.sh). Nothing is sent anywhere: the user sends the file.
 #
 # It also runs by hand, when the window won't open:
 #   bash ~/.cache/frametop-installer/bin/debug-report.sh
@@ -164,6 +164,29 @@ print(", ".join(str(c.get("name", "?")) for c in cs) or "none")' "$f" 2>&1 | tai
   grep -a -i -E 'ft_pointer|frametop|\[error\]' "$logs/vrserver.txt" 2>/dev/null | tail -n 40
   echo "--- /tmp/frametop-session.log: Frametop's, D-Bus's and the portals' lines (last 40)"
   sessionlog /tmp/frametop-session.log 40
+
+  # A crash or a hang leaves this boot looking fine: what's left of it is in the boot before (a
+  # 2026-12-07 report's headset stopped with nothing in its logs after). Only the kernel's lines and
+  # systemd's own (PID 1): nothing a user typed, said or ran.
+  section "How the last boot ended"
+  t 10 journalctl --list-boots -n 3 --no-pager 2>/dev/null
+  last=$(t 15 journalctl -b -1 _PID=1 -n 30 --no-pager -o short 2>/dev/null)
+  if [ -z "$last" ]; then
+    echo "the last boot: no journal of it (a new install, or a journal kept only in memory)"
+  elif printf '%s\n' "$last" | grep -a -q -E 'Stopped target (Local File Systems|System Initialization|Basic System)|Stopping Flush Journal to Persistent Storage'; then
+    echo "the last boot: shut down or restarted cleanly"
+  else
+    echo "the last boot: ended without shutting down (a crash, a hang or the power going)"
+    printf '%s\n' "$last" | tail -n 10
+  fi
+  echo "--- its kernel lines, warnings and up (last 40, without the containers' overlayfs notes)"
+  t 15 journalctl -b -1 -k -p warning -n 400 --no-pager -o short 2>/dev/null |
+    grep -a -v -E 'kernel: overlayfs: ' | tail -n 40
+  if [ -r /sys/fs/pstore ]; then
+    echo "--- crash records the kernel kept (/sys/fs/pstore): $(ls /sys/fs/pstore 2>/dev/null | xargs)"
+  else
+    echo "--- crash records the kernel kept (/sys/fs/pstore): only root can read them"
+  fi
 
   t 150 bash "$here/debug-features.sh"
   [ $? -eq 124 ] && printf '\n(the feature logs stopped at 150 seconds: the rest of them is missing)\n'

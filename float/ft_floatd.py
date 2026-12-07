@@ -270,6 +270,16 @@ def pid_chain(pid):
 
 # Windows a profile doesn't keep: Plasma's own, the login splash.
 SKIP_APPS = ("org.kde.plasmashell", "org.kde.krunner", "org.kde.ksplashqml", "org.kde.polkit-kde-authentication-agent-1")
+# Password prompts from another process (pkexec's polkit agent, an SSH or GPG passphrase): top-level windows
+# with no parent, so one opened from a floating window floated on its own, sized wrong and couldn't be typed
+# in (user, 2026-12-07: "those just sit in front of the display that requested it"). One shows as a dialog
+# over the floating window last active instead, on its output (prompt_for).
+PROMPTS = ("polkit-kde-authentication-agent-1", "org.kde.polkit-kde-authentication-agent-1", "ksshaskpass",
+           "org.kde.ksshaskpass", "pinentry-qt", "pinentry-qt5", "org.gnupg.pinentry-qt")
+
+
+def is_prompt(ev):
+    return ev.get("normal") and (ev.get("cls", "") in PROMPTS or ev.get("app", "") in PROMPTS)
 
 
 # Frametop Settings stays out of profiles, as Display Settings did: profiles are saved from it, so
@@ -470,6 +480,8 @@ class Daemon:
         self.waiter = None       # (reply callback, timeout source) while the script waits
         self.screens = Screens(args.control)
         self.sub_numbers = {}    # popup/dialog id -> (window id, number)
+        self.prompts = {}        # password prompt id -> the floating window it shows over (prompt_for)
+        self.last_active = ""    # the floating window KWin made active last
         self.next_sub = 1
         self.launches = []       # Launch: apps we started, waiting for their window
         self.tear = None         # (window id, x, y): torn off its screen by a pull, held there (ft-screens' "tear")
@@ -543,6 +555,8 @@ class Daemon:
             return
         if wid in self.gone:
             return  # an event that came after the window closed (it would bring it back)
+        if kind == "activated" and wid in self.floats:
+            self.last_active = wid
         if kind == "screen-move":
             # (not the window's whole state: kept out of self.windows) ft-screens tears it off on a pull
             self.screens.ask(f"moving {wid} {1 if ev.get('moving') else 0}", quiet=True)
@@ -554,6 +568,7 @@ class Daemon:
                 log(f"{wid[:9]} closed")
                 self.release(self.floats.pop(wid))
             self.drop_sub(wid)
+            self.prompts.pop(wid, None)
             return
         if wid:
             self.windows[wid] = ev
@@ -561,6 +576,8 @@ class Daemon:
         if kind == "reported":
             self.captured(ev.get("token"))
             return
+        if kind == "added" and not f and self.prompt_for(ev):
+            return   # (before a launch or a hidden screen could float it on its own)
         if kind == "added" and self.launches and not f:
             launch = self.launched(ev)
             if launch and launch.dock:
@@ -631,6 +648,8 @@ class Daemon:
         wid = ev["id"]
         slot = self.spare_slot(ev.get("output", ""))
         f = self.floats.get(wid)
+        if not f and self.prompt_for(ev):
+            return
         if f and f.slot is not slot and ev["ev"] == "output":
             # Left its spare (KWin moved it, or docking): it's not floating any more.
             if slot is None:
@@ -1363,8 +1382,33 @@ class Daemon:
 
     # ------------------------------------------------------------ popups and dialogs
 
+    def prompt_for(self, ev):
+        """A password prompt (is_prompt) that opened while a floating window was active: shown over that
+        one's panel as its dialog, moved onto its output first (centred) when KWin put it elsewhere. True
+        when it's taken care of; False for anything else, and for one with no floating window to go
+        over (on the screens it's in front of you already)."""
+        wid = ev["id"]
+        owner = self.floats.get(self.prompts.get(wid, ""))
+        if owner is None:
+            if ev["ev"] != "added" or not is_prompt(ev):
+                return False
+            owner = self.floats.get(self.last_active) or max(
+                self.floats.values(), key=lambda o: self.windows.get(o.id, {}).get("activeAt", 0), default=None)
+            if owner is None:
+                return False
+            self.prompts[wid] = owner.id
+            log(f"{wid[:9]} ({ev.get('cls')}) asks for a password: over {owner.id[:9]}'s panel")
+        if ev.get("output") == owner.slot.output:
+            self.sub(dict(ev, parent=owner.id))
+        elif ev["ev"] == "added":
+            x0, y0, w0, h0 = output_rects().get(owner.slot.output, (0, 0, 0, 0))
+            fr = ev["frame"]
+            self.command(cmd="place", id=wid, output=owner.slot.output, x=x0 + max(0, (w0 - fr["w"]) // 2),
+                         y=y0 + max(0, (h0 - fr["h"]) // 2), w=fr["w"], h=fr["h"])
+        return True
+
     def sub(self, ev):
-        parent = self.floats.get(ev.get("parent", ""))
+        parent = self.floats.get(ev.get("parent", "") or self.prompts.get(ev.get("id", ""), ""))
         if parent is None:
             # A popup of a popup: its top-level parent is the floating window.
             known = self.sub_numbers.get(ev.get("parent", ""))

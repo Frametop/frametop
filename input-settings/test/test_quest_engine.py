@@ -191,6 +191,18 @@ class Page(unittest.TestCase):
         self.assertTrue(window.findChild(QObject, "questSteps").property("expanded"))
         self.assertTrue(window.findChild(QObject, "questNpuCommand").property("text").endswith("install --quest"))
 
+        # The hand model picker: folded to one greyed line with the Quest engine, back with Frametop's.
+        def shown(engine_name):
+            fis.write_conf_value("HANDS_ENGINE", engine_name)
+            b.questEngine.refresh()
+            for _ in range(5):
+                APP.processEvents()
+            fold = window.findChild(QObject, "handModelFolded")
+            picker = window.findChild(QObject, "handModelPicker")
+            return fold.property("visible"), fold.property("enabled"), picker.property("visible")
+        self.assertEqual(shown("quest"), (True, False, False))
+        self.assertEqual(shown("frametop"), (False, False, True))
+
 
 if __name__ == "__main__":
     unittest.main()

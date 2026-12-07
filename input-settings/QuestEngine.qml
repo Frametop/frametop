@@ -21,7 +21,7 @@ ColumnLayout {
         value: box.v.engine || "frametop"
         choices: [
             { value: "frametop", text: "Frametop's model" + (box.frametopModel ? " (" + box.frametopModel + ")" : ""),
-              help: "Frametop's own hand tracking: the model picked above." },
+              help: "Frametop's own hand tracking: the hand model picked below." },
             { value: "quest", text: "Meta's Quest 3 model (your own copy)",
               help: "Research: the hand model from your Quest 3 tracks the hands it's sure of, and Frametop's "
                   + "model finds them. Frametop doesn't include it: set it up with the steps below." }

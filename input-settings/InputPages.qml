@@ -2098,17 +2098,8 @@ Item {
                               : "It needs hand tracking, which isn't installed.")
                     }
 
-                    // Which hand models ft-hands runs (HANDS_MODEL): latest, a version, or stock MediaPipe.
-                    Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand model" }
-                    ModelPicker {
-                        Kirigami.FormData.label: "Model:"
-                        Kirigami.FormData.labelAlignment: Qt.AlignTop
-                        kind: "hands"
-                        view: backend.handModels
-                        Component.onCompleted: backend.reloadModels()
-                    }
-
                     // Frametop's models or the wearer's own Quest 3 model (HANDS_ENGINE): QuestEngine.qml.
+                    // First: it decides whether the hand model below is picked at all.
                     Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand tracking engine" }
                     QuestEngine {
                         Kirigami.FormData.label: "Engine:"
@@ -2116,6 +2107,38 @@ Item {
                         engine: backend.questEngine
                         frametopModel: backend.handModels.running || ""
                         Component.onCompleted: backend.questEngine.refresh()
+                    }
+
+                    // Which hand models ft-hands runs (HANDS_MODEL): latest, a version, or stock MediaPipe.
+                    // With the Quest engine, folded to one greyed line saying which one still finds the hands
+                    // (user, 2026-12-07: "collapse and grey out ... expand and be selectable when you select
+                    // frametops model again").
+                    Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand model" }
+                    ColumnLayout {
+                        id: handModelBox
+                        readonly property bool quest: ((backend.questEngine || {}).view || {}).engine === "quest"
+                        Kirigami.FormData.label: "Model:"
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
+                        spacing: Kirigami.Units.smallSpacing
+                        Ft.Disclosure {
+                            objectName: "handModelFolded"
+                            visible: handModelBox.quest
+                            enabled: false
+                            expanded: false
+                            title: "Frametop's model"
+                            summary: (backend.handModels.running || "–") + ", only finding the hands for the Quest model"
+                        }
+                        Ft.Hint {
+                            visible: handModelBox.quest
+                            text: "Pick Frametop's model under Hand tracking engine to choose a hand model again."
+                        }
+                        ModelPicker {
+                            objectName: "handModelPicker"
+                            visible: !handModelBox.quest
+                            kind: "hands"
+                            view: backend.handModels
+                            Component.onCompleted: backend.reloadModels()
+                        }
                     }
 
                     // Three ways the hands work the desktop, each on its own (handsmode.METHODS).

@@ -88,6 +88,24 @@ struct ButtonMap {
     }
 };
 
+// For logs: "index+middle", "fist", "none".
+inline std::string ChordName(int chord) {
+    if (chord == kFist) return "fist";
+    std::string out;
+    const char *names[4] = {"index", "middle", "ring", "little"};
+    for (int f = 0; f < 4; ++f)
+        if (chord & (1 << f)) out += (out.empty() ? "" : "+") + std::string(names[f]);
+    return out.empty() ? "none" : out;
+}
+
+// For logs: the button by the Frame controller's input name ("a", "dpad_down", "stick").
+inline const char *ButtonLabel(Btn b) {
+    static const char *const names[] = {"none", "trigger", "grip", "a", "b", "x", "y", "dpad_up", "dpad_down", "dpad_left",
+                                        "dpad_right", "menu", "view", "system", "bumper", "thumbstick", "stick"};
+    const int i = int(b);
+    return i >= 0 && i < int(sizeof names / sizeof *names) ? names[i] : "?";
+}
+
 namespace mapparse {
 
 inline std::string Trim(const std::string &s) {

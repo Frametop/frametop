@@ -22,6 +22,11 @@ namespace {
 void Defaults() {
     const ButtonMap m = ParseButtonMap("");
     CHECK(m.For(true, kIndex) == Btn::Trigger && m.For(false, kIndex) == Btn::Trigger, "index is the trigger");
+    CHECK(ChordName(kIndex | kMiddle) == "index+middle" && ChordName(kFist) == "fist" && ChordName(0) == "none",
+          "chords are named for the log");
+    CHECK(std::string(ButtonLabel(Btn::A)) == "a" && std::string(ButtonLabel(Btn::DpadDown)) == "dpad_down" &&
+              std::string(ButtonLabel(Btn::Stick)) == "stick",
+          "buttons are named for the log");
     CHECK(m.For(true, kFist) == Btn::Grip, "a fist is the grip");
     CHECK(m.For(true, kMiddle) == Btn::A && m.For(false, kMiddle) == Btn::DpadDown, "middle is primary: a, dpad_down");
     CHECK(m.For(true, kRing) == Btn::B && m.For(false, kRing) == Btn::DpadLeft, "ring is secondary: b, dpad_left");

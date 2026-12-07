@@ -145,6 +145,15 @@ void HandControllers::Press(Side &s, int held, bool tapped, const Pose &head, do
     const bool right = &s == &side_[1];
     const Btn b = map_.For(right, held);
     const bool stick = b == Btn::Stick;
+    if (held != s.logged && gate_) {
+        // Each chord as it closes, and what it pressed: what a game was given (pointer/driver/hands/README.md).
+        if (held) {
+            std::string line = std::string("ft_pointer: ") + (right ? "right" : "left") + " hand: " + ChordName(held) + " -> " +
+                               ButtonLabel(b) + (tapped ? " (tap)" : "") + (s.state.connected ? "" : " (not connected)");
+            VRDriverLog()->Log(line.c_str());
+        }
+        s.logged = held;
+    }
     s.stick.Update(stick && !tapped, s.ctl.aim.p, Rotate(head.q, {0, 0, -1}), t);
     if (stick && tapped) s.stick.Tap();
     std::memset(s.state.pressed, 0, sizeof s.state.pressed);

@@ -10,9 +10,9 @@ Paused:
     copying, the models stay loaded), and it unparks while the dashboard is open, so the hands work
     there during the game. Without hand interaction the park still holds ft-cutouts' tracker,
     which pausing doesn't stop. With HANDS_MODE=always it keeps running, unparked: the hands show
-    in the game (hands/handsmode.py). With hand controllers on (HANDS_CONTROLLERS, on unless 0) it
-    keeps running unparked too, and CONTROLLERS_PATH tells the ft_pointer driver to put the hands
-    in the game as Frame controllers (pointer/driver/hands/README.md).
+    in the game (hands/handsmode.py). With hand controllers on (HANDS_CONTROLLERS=1) it
+    keeps running unparked too, and while a VR game runs CONTROLLERS_PATH tells the ft_pointer
+    driver to put the hands in it as Frame controllers (pointer/driver/hands/README.md).
   - The desktop, by "pause_desktop": "hide" (the default) hides every screen and floating window
     and slows the desktop down ("pause on" to ft-screens: KWin gets one frame callback a second
     instead of 90, so it and the apps on it hardly draw), and remote desktop stops if it runs
@@ -80,8 +80,9 @@ UNITS = ("frametop-gaze.service", "frametop-hands.service", "frametop-camd.servi
 # also holds ft-cutouts' tracker, whose transient units aren't in UNITS.
 HAND_UNITS = ("frametop-hands.service", "frametop-camd.service")
 PARK_PATH = f"/run/user/{os.getuid()}/frametop-hands/park"
-# There while Frametop is paused with hand controllers on: the ft_pointer driver's hand controllers
-# are in SteamVR only then (pointer/driver/hands/handcontrollers.h).
+# There while Frametop is paused for a running VR game with hand controllers on: the ft_pointer
+# driver's hand controllers are in SteamVR only then (pointer/driver/hands/handcontrollers.h). Not
+# for a pause by hand or SteamVR's room setup, which take the Frame's hands as they are.
 CONTROLLERS_PATH = f"/run/user/{os.getuid()}/frametop-hands/controllers"
 # What still works while paused, besides commands ("command:CMD"): the toggle itself, Steam's menu,
 # and dictation (Frametop Voice types into games too).
@@ -863,8 +864,8 @@ class GamePause:
         """Hand interaction (POINTER_HANDS=1): feed the helper who holds a controller, and park hand
         tracking for games instead of stopping it. always (HANDS_MODE=always): neither.
         with_desktop (HANDS_MODE=frametop): a resume starts hand tracking only with the desktop.
-        controllers (HANDS_CONTROLLERS): in a pause, hand tracking runs unparked and the hands are
-        Frame controllers in the game."""
+        controllers (HANDS_CONTROLLERS=1): in a pause, hand tracking runs unparked, and while a
+        VR game runs the hands are Frame controllers in it."""
         self.hands, self.hands_always, self.hand_controllers = on, always, controllers
         kept = self.worker.keep
         self.worker.keep = HAND_UNITS if on or always or controllers else ()
@@ -909,9 +910,10 @@ class GamePause:
         self.parked = want
 
     def update_controllers(self):
-        """The hands are Frame controllers in SteamVR while Frametop is paused with hand controllers
-        on: CONTROLLERS_PATH says so to the ft_pointer driver, which reads it twice a second."""
-        want = self.paused and self.hand_controllers
+        """The hands are Frame controllers in SteamVR while Frametop is paused, a VR game runs and
+        hand controllers are on: CONTROLLERS_PATH says so to the ft_pointer driver, which reads it
+        twice a second."""
+        want = self.paused and self.game and self.hand_controllers
         if want == self.controllers:
             return
         try:
@@ -980,6 +982,7 @@ class GamePause:
                 self.pause("game", now)
         elif self.paused and self.ends_with_game:
             self.resume_at = now + RESUME_DELAY
+        self.update_controllers()
 
     def tick(self, now):
         if self.game and now - self.game_seen > GAME_STALE:

@@ -19,7 +19,7 @@ import tempfile
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 PATH = os.path.join(os.path.expanduser("~"), ".config", "frametop", "hand-buttons.conf")
-CONF_KEY = "HANDS_CONTROLLERS"  # frametop.conf: on unless 0 (input/game_pause.py)
+CONF_KEY = "HANDS_CONTROLLERS"  # frametop.conf: 1 = on, off by default (input/game_pause.py)
 FINGERS = ("index", "middle", "ring", "little")
 FIST = "fist"
 STICK = "stick"
@@ -158,7 +158,7 @@ class HandButtons(QObject):
 
     @Property(bool, notify=changed)
     def on(self):
-        return self._read_conf().get(CONF_KEY, "1") != "0"
+        return self._read_conf().get(CONF_KEY, "0") == "1"
 
     @Slot(bool)
     def setOn(self, on):

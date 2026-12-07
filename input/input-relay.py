@@ -1577,10 +1577,10 @@ class Relay:
         # Hand interaction: the pointer helper's handoff arbiter needs to know who holds a controller.
         # HANDS_MODE=always keeps hand tracking running through games.
         # Direct touch alone (HANDS_NEAR=on) needs the same: the helper's handoff runs for it.
-        # HANDS_CONTROLLERS (on unless 0): the hands are Frame controllers in VR games.
+        # HANDS_CONTROLLERS=1: the hands are Frame controllers in VR games (off by default).
         self.pause.set_hands(conf.get("POINTER_HANDS", "0") == "1" or conf.get("HANDS_NEAR") == "on",
                         conf.get("HANDS_MODE") == "always", conf.get("HANDS_MODE") == "frametop",
-                        conf.get("HANDS_CONTROLLERS", "1") != "0")
+                        conf.get("HANDS_CONTROLLERS", "0") == "1")
 
     def vr_bind(self, now):
         """Tell the pointer helper which controller buttons to take from games."""

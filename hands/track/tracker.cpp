@@ -1,5 +1,6 @@
 #include "tracker.h"
 #include "handsmooth.h"
+#include "pointsfit.h"
 #include "questhands.h"
 
 #include <pthread.h>
@@ -899,6 +900,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         Hand &h = hands_[p->id];
         if (skeleton_on_ && !led.count(h.id))
             skel_.update(h.fit, observation(h, t_ns));
+        else if (led.count(h.id))
+            pointsfit::fill(h.smooth, h.right() ? 1 : -1, t_ns, h.fit);   // its own skeleton, as a record
         else
             h.fit.valid = false;
     }

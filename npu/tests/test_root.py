@@ -1,8 +1,8 @@
 """npu/root.sh, offline and without root: its `check` reads the unit as systemd does and refuses any
 unit without exactly one python3 -I -S -B -c ExecStartPre in [Service], the preflight refuses a tree a
 user owns, install and uninstall refuse to run without root, and the paths it installs to are the
-ones uninstall.sh, update-check.py and handsnpu.py look for, and install waits for the line the daemons
-log once they serve."""
+ones uninstall.sh, update-check.py and handsnpu.py look for, install waits for the line the daemons
+log once they serve, and the manifest status compares lists the root-only Quest backbone without reading it."""
 import os
 import pathlib
 import re
@@ -34,6 +34,25 @@ class RootSh(unittest.TestCase):
         f = self.tmp / "ft-npud.service"
         f.write_text(text)
         return f
+
+    def test_manifest_leaves_the_quest_backbone_unread(self):
+        # status runs as the user and the backbone is root's alone (0600): its hash is in SOURCE, not here
+        text = ROOT_SH.read_text()
+        func = re.search(r"^manifest\(\) \{.*?^\}\n", text, re.M | re.S).group(0)
+        quest = re.search(r"^QUEST=\S+", text, re.M).group(0)
+        (self.tmp / "tree/graphs").mkdir()
+        (self.tmp / "tree/graphs/landmarks.npz").write_text("a")
+        backbone = self.tmp / "tree/graphs/quest_backbone.npz"
+        backbone.write_text("bbb")
+        backbone.chmod(0)
+        r = subprocess.run(["bash", "-c", f'{quest}\n{func}manifest "$1" "$2"', "-", self.tmp / "tree", UNIT],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        lines = r.stdout.splitlines()
+        self.assertIn("f 0 %d:%d ./graphs/quest_backbone.npz " % (os.getuid(), os.getgid()), lines)
+        self.assertIn("size 3 ./graphs/quest_backbone.npz", lines)
+        hashed = [line for line in lines if re.match(r"[0-9a-f]{64}  ", line)]
+        self.assertEqual([line.split()[1] for line in hashed], ["./app/npud/trust.py", "./graphs/landmarks.npz"])
 
     def test_a_users_tree_is_refused_before_trust_py_runs(self):
         code, out = self.root_sh("check", UNIT, self.tmp / "tree")

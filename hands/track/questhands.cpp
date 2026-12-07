@@ -309,8 +309,8 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
         const QuestFilter::Pose &f = st.filter.step(t_ns / 1e9, {angles, wrist}, sigmas ? sg.data.data() : nullptr);
         const quest::Points fp = quest::to_mediapipe(skel_.skin(f.angles, f.wrist), skel_.thumb_base(f.wrist));
         std::copy(fp.begin(), fp.end(), hand.smooth);
-        // (led afresh, the filter knows no velocity yet: the hand keeps the one Frametop's filter gave it, which
-        // Tracker::lead_with_quest put in palm_vel)
+        // (led afresh, the filter knows no velocity yet: the hand keeps the one Frametop's filter gave it, which the
+        // Tracker put in palm_vel)
         if (job.held) hand.palm_vel = st.filter.velocity_at((fp[0] + fp[5] + fp[9] + fp[13] + fp[17]) * 0.2);
         hand.smoothed = true;
     }

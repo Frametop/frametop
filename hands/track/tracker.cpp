@@ -865,6 +865,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         for (Hand *h : seen)
             if (!led.count(h->id) && !quest_ran.count(h->id)) {
                 batch.push_back({h->id, h->right(), {}, false});
+                batch.back().palm_vel = h->dpalm;   // kept as the model's filter starts afresh on it
                 std::copy(h->pts, h->pts + 21, batch.back().pts);
             }
         if (!batch.empty()) quest_->run(batch, images, cams_, t_ns);

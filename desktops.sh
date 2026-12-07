@@ -123,15 +123,29 @@ if pgrep -f '[k]rdpserver --plasma' >/dev/null; then echo 'capture (krdp, 127.0.
         # the old relay running until a reboot, speaking an older protocol to the new
         # desktop and keyboard (a 2026-12-06 report: Full Keyboard never opened). Its fd
         # store keeps the virtual devices, so SteamVR keeps them, as with fast-install.
+        # A failed one is started again when its fd store still holds them (SteamVR has
+        # them, so nothing is grabbed; rolling back over a release whose relay failed, say),
+        # and one systemd is starting again (auto-restart) is restarted now, as fast-install
+        # restarts failed units. One that failed holding nothing is left for the next start.
         install_unit "$root/input/$unit"
         "$frame" --host "set -e
 $(enable_units $unit)
-if systemctl --user -q is-active $unit; then
-  systemctl --user restart $unit
-  echo 'enabled, and restarted onto this version'
-else
-  echo 'enabled; starts before SteamVR on the next reboot or SteamVR restart'
-fi" ;;
+state=\$(systemctl --user show -p ActiveState --value $unit)
+held=\$(systemctl --user show -p NFileDescriptorStore --value $unit)
+case \$state in
+  active|activating|reloading)
+    systemctl --user restart $unit
+    echo 'enabled, and restarted onto this version' ;;
+  failed)
+    if [ \"\${held:-0}\" -gt 0 ]; then
+      systemctl --user reset-failed $unit
+      systemctl --user restart $unit
+      echo 'enabled, and started again onto this version (it had failed; SteamVR still has its devices)'
+    else
+      echo 'enabled; it had failed: starts before SteamVR on the next reboot or SteamVR restart'
+    fi ;;
+  *) echo 'enabled; starts before SteamVR on the next reboot or SteamVR restart' ;;
+esac" ;;
       uninstall) "$frame" --host "systemctl --user disable --now $unit 2>/dev/null; systemctl --user clean --what=fdstore $unit 2>/dev/null; rm -f ~/.config/systemd/user/$unit; systemctl --user daemon-reload; echo removed" ;;
       status) "$frame" --host "systemctl --user is-enabled $unit 2>/dev/null; systemctl --user is-active $unit 2>/dev/null
 echo \"fd store: \$(systemctl --user show -p NFileDescriptorStore --value $unit)\"

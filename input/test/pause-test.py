@@ -304,11 +304,12 @@ p.set_hands(False)
 
 # ---------------------------------------------------------------- hand controllers
 # Always on with HANDS_CONTROLLERS (user, 2026-12-06): the driver connects the hands whenever hand
-# tracking runs; whether it runs in a game is HANDS_MODE's (parking above).
+# tracking runs, and hand tracking runs through games with them on (a game's play space setup
+# comes after it starts; user, 2026-12-06).
 controllers = lambda: os.path.exists(gp.CONTROLLERS_PATH)  # noqa: E731
 p = new()
 p.set_hands(False, controllers=True)
-check("hand controllers alone keep no hand units through a pause", p.worker.keep, ())
+check("hand controllers alone keep the hand units through a pause", p.worker.keep, gp.HAND_UNITS)
 check("not paused: hand controllers on", controllers(), True)
 with open(gp.CONTROLLERS_PATH) as f:
     check("...the file says why", "HANDS_CONTROLLERS" in f.read(), True)
@@ -317,9 +318,9 @@ check("a pause by hand: still on", controllers(), True)
 p.toggle("gesture", 2)
 p.set_hands(True, controllers=True)
 p.game_state(True, 10)
-check("a game pauses Frametop: still on, and hand tracking parked as without them", (controllers(), parked()), (True, True))
+check("a game pauses Frametop: still on, and hand tracking not parked", (controllers(), parked()), (True, False))
 p.dashboard_state(True)
-check("the dashboard opens: unparked, the hands work it", (controllers(), parked()), (True, False))
+check("the dashboard opens: still unparked", (controllers(), parked()), (True, False))
 p.dashboard_state(False)
 p.set_hands(True, always=True, controllers=True)
 check("HANDS_MODE=always: unparked in the game, the hands are its controllers", (controllers(), parked()), (True, False))

@@ -14,7 +14,7 @@ A side connects or goes at most once in 2 s, and the driver logs each change wit
 
 ### In VR games
 
-The hands are a game's controllers only while hand tracking runs in the game. Hand tracking follows `HANDS_MODE`: with `always` it runs through games unparked; with `frametop` a pause for a game parks or stops it, and the hand controllers go until the dashboard opens (which unparks it). Hand tracking at 60 Hz takes headset CPU a game may need (2026-12-06: frame rates fell in The Light Brigade with it running), so `HANDS_CONTROLLERS` alone doesn't keep it running. SteamVR's room setup for a game launched in a room without bounds runs before the game counts as started, so the hands work there in either mode.
+With `HANDS_CONTROLLERS` on, the input relay keeps hand tracking running through a pause for a game, unparked, as `HANDS_MODE=always` does (`input/game_pause.py`, `update_park`). A game's play space setup comes after the game has started (Frametop is already paused), and parking there left the hand controllers at their last pose with no tracking behind them (2026-12-06). The cost: hand tracking at 60 Hz takes headset CPU a game may need (frame rates fell in The Light Brigade with it running); `HANDS_CONTROLLERS=0` gives it back.
 
 ### Picking up a controller
 

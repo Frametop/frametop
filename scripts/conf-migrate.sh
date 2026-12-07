@@ -13,6 +13,11 @@
 #   live test that day asked for about 3 inches: 0.075.
 #   HANDS_POKE_TRAVEL=0.025: the example's value from the hands-touch branch (2026-10-10). The second
 #   live test that day refused taps that came 1.7-2.0 cm in: 0.017.
+#   POINTER_ROLE=right or left: gone with hand controllers (HANDS_CONTROLLERS, on by default). A
+#   tracked hand is SteamVR's controller in that hand, and a pointer in a hand role fought it for
+#   the role and lost: the pointer let go a second after each wake, so no clicks landed and the
+#   dashboard key did nothing (a 2026-12-07 report). The helper makes it a treadmill while they're on;
+#   this writes treadmill too, unless HANDS_CONTROLLERS=0.
 # Then input/rules-migrate.py makes its one-time changes to ~/.config/frametop-input.json: a
 # key_bindings list of your own gets Meta+Shift+H, which was a KWin shortcut before, and
 # Ctrl+Alt+Shift+Esc, which lets go of a stuck modifier.
@@ -49,6 +54,15 @@ if grep -qxF "$old" "$f"; then
   cat "$tmp" > "$f"
   rm -f "$tmp"
   echo "settings: HANDS_POKE_TRAVEL=0.025 (the old default) is now 0.017: a quick short tap presses"
+fi
+new="POINTER_ROLE=treadmill     # the role the pointer's controller takes: treadmill (no hand: controllers keep theirs; needs the driver's default role 4 and a SteamVR restart) | right | left (a treadmill while hand controllers are on: they hold both hands) | stylus"
+if grep -qE '^POINTER_ROLE=(right|left)([[:space:]]|$)' "$f" && ! grep -qE '^HANDS_CONTROLLERS=0([[:space:]]|$)' "$f"; then
+  was=$(grep -oE '^POINTER_ROLE=(right|left)' "$f" | head -n1)
+  tmp=$(mktemp)
+  awk -v new="$new" '/^POINTER_ROLE=(right|left)([ \t]|$)/ { print new; next } { print }' "$f" > "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$tmp"
+  echo "settings: $was is now POINTER_ROLE=treadmill: with hand controllers on, the tracked hands hold both hand roles and the pointer lost its clicks to them"
 fi
 old="SHARE_KEYS=0       # 1 = keys of keyboards grabbed for the desktop also go to @frametop_keys, for hotkey tools (any local process can listen)"
 if grep -qxF "$old" "$f"; then

@@ -84,6 +84,8 @@ EVRInitError HandDevice::Activate(uint32_t objectId) {
 void HandDevice::Update(const HandState &s) {
     if (id_ == k_unTrackedDeviceIndexInvalid) return;
     if (s.connected != hinted_) {
+        VRDriverLog()->Log(s.connected ? (right_ ? "ft_pointer: right hand controller connected" : "ft_pointer: left hand controller connected")
+                                       : (right_ ? "ft_pointer: right hand controller gone" : "ft_pointer: left hand controller gone"));
         // Claim the hand before connecting; give it back when going.
         VRProperties()->SetInt32Property(container_, Prop_ControllerRoleHint_Int32,
                                          s.connected ? (right_ ? TrackedControllerRole_RightHand : TrackedControllerRole_LeftHand)

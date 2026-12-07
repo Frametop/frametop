@@ -3,7 +3,7 @@
 //
 // A hand controller is in SteamVR while:
 //   - the input relay wants them: $XDG_RUNTIME_DIR/frametop-hands/controllers exists, which it
-//     writes while Frametop is paused for a VR game and HANDS_CONTROLLERS is on
+//     writes while Frametop is paused, a VR game runs and HANDS_CONTROLLERS=1
 //     (input/game_pause.py);
 //   - its hand has been seen since then;
 //   - no other controller of that side is in that hand: one tracked within 15 cm of the palm
@@ -40,6 +40,7 @@ private:
         bool seen = false;          // seen since the relay asked for the controllers
         double seenAt = -1e9;       // monotonic seconds of its last frame
         bool otherHeld = false;     // another controller of this side is in this hand
+        int logged = 0;             // the held chord last logged
     };
 
     void CheckGate(double now);

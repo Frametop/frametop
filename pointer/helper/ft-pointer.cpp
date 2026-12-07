@@ -1213,6 +1213,12 @@ struct Pointer {
     // panel"). SteamVRHands() is either.
     bool umeframeHands = false, handControllers = false;
     bool SteamVRHands() const { return umeframeHands || handControllers; }
+    // Over a VR game Frametop is paused, and SteamVR's dashboard (Steam's menu) is all there is to point
+    // at: the hand controllers' own lasers work it, and our hand ray took SteamVR's laser from them (its
+    // claim is a button press on our device), so most pinches went nowhere (user, 2026-12-06: "when we
+    // open the Steam menu, we can't interact with it with just our hand tracked lasers"). No hand ray and
+    // no hand gestures here then.
+    bool LeftToControllers() const { return SteamVRHands() && inGame && framePaused; }
     // POINTER_GAZE_PINCH: in gaze mode, a hand with no ray up clicks at the gaze (see "Gaze pinch").
     // HANDS_NEAR=on: ft-screens' direct touch without POINTER_HANDS, so the handoff runs and its
     // "hands" word goes out for it (handsTrack) while the pointer takes no gestures (see "Hands").
@@ -3686,10 +3692,11 @@ bool Pointer::FingerAtOverlay(const hin::RoomHand &hand) {
     return false;
 }
 
-// Side s's hand ray may point: hands on and allowed, the side the hand's, not typing, the mouse idle 1 s.
+// Side s's hand ray may point: hands on and allowed (not left to the hand controllers), the side the hand's,
+// not typing, the mouse idle 1 s.
 bool Pointer::mayPoint(int s, const bool typingSide[2]) {
     const bool mouseIdle = fr.tnow - lastMouse >= std::chrono::seconds(1);
-    return handsOn && gazehand::RayAllowed(rayOn, gazeOn, gazeHandRay) && handsAllowed && mouseIdle &&
+    return handsOn && gazehand::RayAllowed(rayOn, gazeOn, gazeHandRay) && handsAllowed && !LeftToControllers() && mouseIdle &&
            arbiter.State(s) == handoff::Owner::Hand && !typingSide[s];
 }
 
@@ -3932,8 +3939,9 @@ void Pointer::HandFrame() {
             for (int s = 0; s < 2; ++s) seenBegins[k][s] = slots[k][s].begins, seenEnds[k][s] = slots[k][s].ends;
         handBaseline = true, handOpens = handFile.opens;
     }
-    // Not over a VR game (unless the dashboard is up), and not with the headset off.
-    const bool allowed = handsAllowed;
+    // Not over a VR game (unless the dashboard is up, and the hands aren't SteamVR's controllers), and
+    // not with the headset off.
+    const bool allowed = handsAllowed && !LeftToControllers();
     // ft-screens tells which hands are near its panels; while it does (a report within 2 s), a
     // gesture waits for its report on the begin's frame (60 ms at most), and one near is left to it.
     const bool screensNear = fr.tnow - nearAt < std::chrono::seconds(2);
@@ -3991,7 +3999,9 @@ void Pointer::GestureEdges(const fh_pinch_t *const slots[3], bool allowed, bool 
                 continue;
             }
             if (!allowed) {
-                if (k != 1) pinchLog(s, k, "ignored (hands not allowed: a VR game, or the headset off)");
+                if (k != 1)
+                    pinchLog(s, k, LeftToControllers() ? "left to the hand controller (SteamVR's menu over a VR game)"
+                                                       : "ignored (hands not allowed: a VR game, or the headset off)");
                 continue;
             }
             // The other hand's pinch while a ray's press carries something: a two-hand turn (twohand.h).

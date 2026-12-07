@@ -25,6 +25,7 @@ Each source has its own switch, on the Desktopless mode page under "What's in it
 
 - An app that had a panel in desktopless mode before goes back to that place. Frame apps use the place ft-floatd keeps for each app. PC apps use the place the layout keeps (`desktopless.places`, by PC and desktop app, or by window class when the app isn't known). Both places are kept relative to the screens, so they stay put in the room.
 - Panels without a place of their own are fanned out in front of you on a curve, each turned to face you (user choice, 2026-11-07). A row of the fan spans at most 150 degrees, then the next row goes above it.
+- A Frame app that hasn't floated before floats at 150% scale, or at its screen's scale when that is larger, as a newly launched floating window does ([floating-windows.md](floating-windows.md)). One that has keeps its own scale and size.
 
 ## How it works
 

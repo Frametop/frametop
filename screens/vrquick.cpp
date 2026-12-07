@@ -96,7 +96,10 @@ const palmtiles::Entry *At(int i) {
 }
 
 // Without the desktop (--quick-only), only the tiles that work without it, and Open Frametop.
-palmtiles::Menu Desktopless(palmtiles::Menu m) { return g_quickOnly ? palmtiles::WithoutDesktop(std::move(m)) : m; }
+palmtiles::Menu Desktopless(palmtiles::Menu m) {
+    if (g_quickOnly) m = palmtiles::WithoutDesktop(std::move(m));
+    return g_paused ? palmtiles::WhilePaused(std::move(m)) : m;   // paused for a game: Resume Frametop
+}
 
 // The palm menu's file now (palmtiles.h); with none, the default card.
 palmtiles::Menu ReadMenu() {

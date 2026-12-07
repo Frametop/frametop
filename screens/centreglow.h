@@ -31,6 +31,15 @@ inline bool Over(double az, double el, double centreAz, double centreEl, double 
 inline double ArcWidth(double widthM, double distM, double radius) {
     return distM > 0 ? radius * 2 * std::atan2(widthM / 2, distM) : widthM;
 }
+// ArcWidth the other way: the flat tile's width (its middle `distM` from the arc's centre) that is
+// `arcM` long round the arc at `radius`. A resize let go on the curved centre is that much on the grid
+// (vrtiles.cpp's TileResized); taken as flat, it came back about a third bigger each time, so it only
+// grew (user, 2026-12-07: "I can only make them larger"). Past kMaxArcHalfDeg each way, as at that.
+constexpr double kMaxArcHalfDeg = 80;
+inline double FlatWidth(double arcM, double distM, double radius) {
+    if (!(distM > 0) || !(radius > 0)) return arcM;
+    return 2 * distM * std::tan(std::min(arcM / (2 * radius), kMaxArcHalfDeg * M_PI / 180));
+}
 
 // The glow's band round a panel `dist` metres away (about 1.3 degrees, as the white target glow), metres.
 inline double Band(double dist) { return std::clamp(0.022 * dist, 0.02, 0.08); }

@@ -701,7 +701,11 @@ void TileResized(Screen &s, int i) {
     if (!p || p->widthM <= 0 || p->heightM <= 0) return;
     if (s.floating || IsWindowPanel(s))
         std::printf("%s: resized to %dx%d px on the grid, its scale kept\n", TileLabel(i).c_str(), TilePxW(s), TilePxH(s));
-    else g_tiles.Resized(i, std::sqrt(s.metres / p->widthM * s.heightMetres() / p->heightM) / tilecurve::Fit(TileWall(), *p));
+    else if (ArcTile(i)) {   // (round the arc it's wider than its cell: RetileDash's ArcWidth, the picture's shape kept)
+        const double k = centreglow::FlatWidth(s.metres, p->distM, g_tiles.params.radius) / p->widthM;
+        std::printf("%s: resized round the arc to %.2f m, %.3f times its tile\n", TileLabel(i).c_str(), s.metres, k);
+        g_tiles.Resized(i, k);
+    } else g_tiles.Resized(i, std::sqrt(s.metres / p->widthM * s.heightMetres() / p->heightM) / tilecurve::Fit(TileWall(), *p));
     if (g_tileBatch > 0) {
         g_tileBatchDirty = true;
         return;

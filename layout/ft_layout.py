@@ -1889,6 +1889,8 @@ def save_named(layout, name):
               for _, _, d in remote_displays(layout) if not d.get("off") and "pos" in d}
     profile = layout.setdefault("profiles", {}).setdefault(name, {})
     if remote:
+        import ft_profilewindows
+        ft_profilewindows.record(layout, remote)   # a window panel's PC app: opened again with the profile
         profile["remote"] = remote
     else:
         profile.pop("remote", None)
@@ -2061,6 +2063,14 @@ def use_hidden(layout, name):
                 d["hidden"] = True
             else:
                 d.pop("hidden", None)
+
+
+def reopen_windows(name):
+    """A profile's PC window panels whose window closed, opened again (ft_profilewindows): before
+    desktopless mode starts its PCs' apps, which counts them. Their dashboard tiles go back after."""
+    import ft_profilewindows
+    if ft_profilewindows.reopen(name):
+        use_tiles(load_layout(), name)
 
 
 def open_apps(name, wait=0):
@@ -2508,6 +2518,7 @@ def main(argv):
                     log(f"not arranged now: {e}")
                 use_tiles(layout, name)
                 if streams_only():
+                    reopen_windows(name)
                     ft_desktopless.resume(name, mode=mode)
                     return 0  # no KWin to scale, no Plasma to open apps in
                 for _ in range(30):  # Plasma may still be starting
@@ -2520,6 +2531,7 @@ def main(argv):
                 else:
                     log(f"kwin: {last}")
             open_apps(name, wait=90)  # ft-floatd starts with Plasma
+            reopen_windows(name)
             ft_desktopless.resume(name, wait=90, mode=mode)  # after its apps: they float too
         elif cmd == "reset":
             # Keep a separate lock through the reset so repeated clicks cannot queue jumps.
@@ -2652,6 +2664,7 @@ def main(argv):
                         kwin_follow()
                     use_tiles(layout, argv[2])  # (anchoring needs no head pose)
                     open_apps(argv[2])  # floating windows go relative to the screens, wherever they are
+                    reopen_windows(argv[2])
                     ft_desktopless.resume(argv[2], wait=10, mode=mode)
                 else:
                     changes = apply_scales()

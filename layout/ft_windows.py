@@ -116,8 +116,12 @@ def window_size(opts, default):
 
 def window_opening(host, answer, app, size):
     """(size, fields) of a window opening there, with the scale its app starts at: window_add's, and
-    the open's "scale" (`answer`: the PC's window list)."""
-    return ft_windowscale.opening(host, answer, app, size, WINDOW_RESIZE_MIN, WINDOW_RESIZE_MAX)
+    the open's "scale" (`answer`: the PC's window list). An app that can be started again is kept as
+    "pc_app" whether or not the PC takes a scale: a profile opens its panel with it (ft_profilewindows)."""
+    size, fields = ft_windowscale.opening(host, answer, app, size, WINDOW_RESIZE_MIN, WINDOW_RESIZE_MAX)
+    if isinstance(app, str) and WINDOW_APP.fullmatch(app):
+        fields = {"pc_app": app, **fields}
+    return size, fields
 
 
 def window_launch(host, port, app, size, fields):
@@ -167,16 +171,16 @@ def window_add(layout, host, port, address, title, size, fields=None):
 
 
 def window_forget(layout, host, d):
-    """The window panel goes from the desktop and the layout, and from the profiles: a later
-    window with its id starts fresh."""
+    """The window panel goes from the desktop and the layout. A profile that keeps it keeps what opens
+    its app again (ft_profilewindows), and forgets it when its app can't be started."""
+    import ft_profilewindows
     n = next(n for n, h, e in L.remote_displays(layout) if e is d)
     try:
         L.screens_socket().ask(f"remote {n} stop")
     except RuntimeError:
         pass
     host["displays"].remove(d)
-    for profile in layout.get("profiles", {}).values():
-        profile.get("remote", {}).pop(d["id"], None)
+    ft_profilewindows.keep(layout, host, d)
     L.save_layout(layout)
 
 

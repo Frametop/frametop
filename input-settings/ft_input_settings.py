@@ -35,7 +35,7 @@ to the input relay over its control socket (@frametop_relay):
     which follows new versions, or a version), each with notes and benchmarks, downloaded on use.
   - Hands: when hand tracking runs (HANDS_MODE: with the Frametop desktop, always with SteamVR,
     or off; hands/handsmode.py on the host starts and stops its services), the hand cutouts'
-    margin (HANDS_MATTE_MARGIN, sent live to ft-screens: "cutouts margin DEG"), and three hand
+    finger width (HANDS_MATTE_MARGIN, sent live to ft-screens: "cutouts margin DEG"), and three hand
     inputs, each on its own (handsmode.METHODS): clicks at the gaze (POINTER_HANDS,
     POINTER_GAZE_PINCH), the hand ray with gaze off (POINTER_HAND_RAY), and direct touch on
     Frametop's panels (HANDS_NEAR, sent live to ft-screens: "handinput on|off"), and the hand
@@ -2188,9 +2188,14 @@ class Backend(QObject):
 
     @Slot(bool)
     def setHandsCutouts(self, on):
-        """HANDS_CUTOUTS, and to ft-screens now: a hole per hand in Frametop's panels, so Room View
-        shows the real hands through them (off, the default since 920d16e: only the drawn hands)."""
+        """HANDS_CUTOUTS, and to ft-screens now: a hole per finger (and the palm) in Frametop's panels,
+        so Room View shows the real hands through them (off, the default since 920d16e: only the drawn
+        hands). On, it also sets the hand-shaped matte (HANDS_MATTE=mesh): older installs' frametop.conf
+        has the round hole per hand that this switch used to give."""
         write_conf_value("HANDS_CUTOUTS", "1" if on else "0")
+        if on:
+            write_conf_value("HANDS_MATTE", "mesh")
+            self._send("cutouts matte mesh", SCREENS)
         self._send("cutouts on" if on else "cutouts off", SCREENS)
         self.handsChanged.emit()
 
@@ -2201,8 +2206,10 @@ class Backend(QObject):
     @Slot(float)
     def setHandsMargin(self, value):
         """HANDS_MATTE_MARGIN, and to ft-screens now (only the still margin: its motion part stays).
-        Without the desktop running it takes it when it starts."""
-        value = format(round(min(max(value, 0.0), 10.0), 2), "g")
+        Below 0 the fingers' holes are narrower than the fingers. Without the desktop running it
+        takes it when it starts."""
+        lo, hi = handsmode.MARGIN_LIMITS
+        value = format(round(min(max(value, lo), hi), 2), "g")
         write_conf_value("HANDS_MATTE_MARGIN", value)
         self._send(f"cutouts margin {value}", SCREENS)
         self.handsChanged.emit()

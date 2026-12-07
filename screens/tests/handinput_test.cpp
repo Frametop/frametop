@@ -2201,7 +2201,7 @@ void TestMatte() {
     Rig r;
     r.Frame({TipAt(0, 0, 0.1)});
     handcut::MatteParams mp;
-    mp.shape = handcut::MatteShape::Mesh;
+    CHECK(mp.shape == handcut::MatteShape::Mesh);   // the default: a hole per finger, not one per hand
     handcut::Matte m;
     const double head[3] = {0, 0, 0};
     handcut::BuildMatte(r.hands.shown(), r.hands.capsules(), head, mp, m);
@@ -2230,13 +2230,38 @@ void TestMatte() {
     handcut::BuildMatte(t.hands.shown(), t.hands.capsules(), head, mp, m);
     handcut::Project(p, m, eyes, s);
     for (const handcut::Capsule2D &k : s[0].caps) CHECK(k.ra < 400 && k.rb < 400);
-    // the circle (the default): one round hole per hand, around every joint as each eye sees
+    // a margin below 0: fingers narrower than the finger, down to a line, never gone or inside out
+    {
+        handcut::MatteParams thin = mp;
+        thin.marginDeg = 0;   // the finger as it is (and the 3 mm floor)
+        handcut::BuildMatte(r.hands.shown(), r.hands.capsules(), head, thin, m);
+        const double finger = m.caps.size() == 15 ? m.caps[5].rb - thin.minMarginM : 0;   // index tip
+        thin.marginDeg = -0.5;
+        handcut::BuildMatte(r.hands.shown(), r.hands.capsules(), head, thin, m);
+        CHECK(m.caps.size() == 15);
+        if (m.caps.size() == 15) {
+            // the finger less the margin (0.5 degrees at the palm's 0.25-0.5 m: 2.2-4.4 mm)
+            CHECK(m.caps[5].rb < finger - 0.0022 && m.caps[5].rb > finger - 0.0045 && m.caps[5].rb > handcut::kMinFingerM);
+        }
+        thin.marginDeg = -3;
+        handcut::BuildMatte(r.hands.shown(), r.hands.capsules(), head, thin, m);
+        for (const handcut::Capsule &k : m.caps) CHECK(k.ra == float(handcut::kMinFingerM) && k.rb == float(handcut::kMinFingerM));
+        handcut::Spots ts[2];
+        CHECK(handcut::Project(p, m, eyes, ts) && ts[0].caps.size() == 15);
+        for (const handcut::Hull2D &k : ts[0].hulls) {
+            CHECK(k.r < 0);   // the palm shrunk inside its outline...
+            for (int i = 0; i < k.n; ++i) CHECK(std::isfinite(k.fan[i][0]) && std::isfinite(k.fan[i][1]));
+        }
+        thin.marginDeg = 0;
+        NEAR(thin.Margin(0.4, 0), thin.minMarginM, 1e-12);   // at 0 the floor still holds
+    }
+    // the circle: one round hole per hand, around every joint as each eye sees
     // it, and a margin past the outermost
     {
         Rig c;
         c.Frame({TipAt(0, 0, 0.1)});
         handcut::MatteParams cp;
-        CHECK(cp.shape == handcut::MatteShape::Circle);
+        cp.shape = handcut::MatteShape::Circle;
         handcut::BuildMatte(c.hands.shown(), c.hands.capsules(), head, cp, m);
         CHECK(m.circles.size() == 1 && m.caps.empty() && m.hulls.empty());
         CHECK(handcut::Project(p, m, eyes, s));

@@ -1970,17 +1970,20 @@ Item {
                     }
                     Controls.Switch {
                         Kirigami.FormData.label: "Real-hand passthrough:"
-                        text: "Show your real hands in front of screens"
+                        text: "Show your real fingers in front of screens"
                         checked: backend.handsCutouts
                         onToggled: backend.setHandsCutouts(checked)
                     }
-                    Ft.Hint { text: "Reveals your real hands via camera passthrough whenever they pass in front of a virtual screen." }
+                    Ft.Hint { text: "Cuts a hole the shape of each finger, your palm and wrist through a virtual screen, so camera passthrough shows your real hand there." }
+                    // HANDS_MATTE_MARGIN, degrees seen from the eyes, shown as millimetres either side of
+                    // each finger at arm's length (45 cm). Below 0 the holes are narrower than the fingers.
                     RowLayout {
-                        Kirigami.FormData.label: "Passthrough margin:"
+                        Kirigami.FormData.label: "Finger width:"
                         enabled: backend.handsCutouts
-                        Controls.Label { text: "smaller"; opacity: 0.7 }
+                        Controls.Label { text: "thinner"; opacity: 0.7 }
                         Controls.Slider {
                             id: marginSlider
+                            objectName: "fingerWidthSlider"
                             from: hpage.range.min
                             to: hpage.range.max
                             stepSize: hpage.range.step
@@ -1989,19 +1992,26 @@ Item {
                             Layout.preferredWidth: Kirigami.Units.gridUnit * 12
                             onMoved: backend.setHandsMargin(value)
                         }
-                        Controls.Label { text: "bigger"; opacity: 0.7 }
+                        Controls.Label { text: "wider"; opacity: 0.7 }
                         Controls.Label {
-                            text: marginSlider.value.toFixed(2) + "°"
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 3
+                            readonly property int mm: Math.round(450 * Math.tan(marginSlider.value * Math.PI / 180))
+                            text: mm === 0 ? "as is" : (mm > 0 ? "+" : "\u2212") + Math.abs(mm) + " mm"
+                            Layout.preferredWidth: Kirigami.Units.gridUnit * 3.5
                         }
                         Controls.ToolButton {
                             icon.name: "edit-undo"
                             display: Controls.AbstractButton.IconOnly
-                            text: "Default (" + hpage.range.default + "°)"
+                            text: "Default"
                             Controls.ToolTip.text: text
                             Controls.ToolTip.visible: hovered
                             onClicked: { marginSlider.value = hpage.range.default; backend.setHandsMargin(hpage.range.default) }
                         }
+                    }
+                    Ft.Hint {
+                        enabled: backend.handsCutouts
+                        text: marginSlider.value < 0
+                              ? "Narrower than your fingers: only the middle of each finger shows through, and the screen covers its edges."
+                              : "How far past each finger's edge the hole reaches, either side, at arm's length. Wider hides tracking error; a moving hand gets a little more."
                     }
 
                     // Where the landmark model runs (hands/handsnpu.py, HANDS_NPU): the NPU through its

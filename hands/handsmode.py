@@ -51,9 +51,11 @@ CONF_PATH = os.path.expanduser("~/.config/frametop.conf")
 MODES = ("frametop", "always", "off")
 DEFAULT_MODE = "off"
 # The cutouts' margin (HANDS_MATTE_MARGIN, degrees seen from the eyes; ft-screens' default) and the
-# range Frametop Settings offers. ft-screens takes 0-10.
+# range Frametop Settings offers. ft-screens takes -3 to 10 (handcut.h kMarginMinDeg, kMarginMaxDeg):
+# below 0 each finger's hole is narrower than the finger, so only its middle shows through.
 MARGIN_DEFAULT = 1.5
-MARGIN_MIN, MARGIN_MAX, MARGIN_STEP = 0.0, 3.0, 0.25
+MARGIN_MIN, MARGIN_MAX, MARGIN_STEP = -2.0, 3.0, 0.25
+MARGIN_LIMITS = (-3.0, 10.0)
 STEAMVR = "steamvr.service"
 TRACKING = ("frametop-camd.service", "frametop-hands.service")
 VIEW = "frametop-handview.service"  # draws the hands where Room View is off (hands-view)
@@ -84,12 +86,12 @@ def mode_of(conf):
 
 
 def margin_of(conf):
-    """HANDS_MATTE_MARGIN as ft-screens reads it: a number 0-10, else its default."""
+    """HANDS_MATTE_MARGIN as ft-screens reads it: a number in MARGIN_LIMITS, else its default."""
     try:
         v = float(conf.get("HANDS_MATTE_MARGIN", ""))
     except ValueError:
         return MARGIN_DEFAULT
-    return v if 0 <= v <= 10 else MARGIN_DEFAULT
+    return v if MARGIN_LIMITS[0] <= v <= MARGIN_LIMITS[1] else MARGIN_DEFAULT
 
 
 # How the hands work the desktop, as three switches that don't depend on each other (Frametop Input

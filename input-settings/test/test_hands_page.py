@@ -69,12 +69,24 @@ class Page(unittest.TestCase):
         self.assertFalse(self.b.handsCutouts)
         self.b.setHandsCutouts(True)
         self.assertEqual(fis.read_conf()["HANDS_CUTOUTS"], "1")
-        self.assertEqual(self.sent[-1], ("cutouts on", fis.SCREENS))
+        self.assertEqual(fis.read_conf()["HANDS_MATTE"], "mesh")   # the fingers, not a round hole per hand
+        self.assertEqual(self.sent[-2:], [("cutouts matte mesh", fis.SCREENS), ("cutouts on", fis.SCREENS)])
         self.assertTrue(self.b.handsCutouts)
         self.b.setHandsCutouts(False)
         self.assertEqual(fis.read_conf()["HANDS_CUTOUTS"], "0")
         self.assertEqual(self.sent[-1], ("cutouts off", fis.SCREENS))
         self.assertIn("# mine", Path(fis.CONF_PATH).read_text())
+
+    def test_finger_width_goes_below_the_finger(self):
+        # The margin slider is the fingers' width: below 0 the holes are narrower than the fingers.
+        r = self.b.handsMarginRange
+        self.assertLess(r["min"], 0)
+        self.b.setHandsMargin(-1.25)
+        self.assertEqual(fis.read_conf()["HANDS_MATTE_MARGIN"], "-1.25")
+        self.assertEqual(self.sent[-1], ("cutouts margin -1.25", fis.SCREENS))
+        self.assertEqual(self.b.handsMargin, -1.25)
+        self.b.setHandsMargin(-9)   # ft-screens' limit
+        self.assertEqual(self.sent[-1], ("cutouts margin -3", fis.SCREENS))
 
     def test_rate_switch_shows_the_camera_mode_and_runs_handsrate(self):
         # Off until the cameras are in the no-dark mode; the warning about the controllers always

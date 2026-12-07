@@ -82,6 +82,8 @@ class ConfTest(unittest.TestCase):
         self.assertEqual(hm.margin_of({"HANDS_MATTE_MARGIN": "0.75"}), 0.75)
         self.assertEqual(hm.margin_of({"HANDS_MATTE_MARGIN": "big"}), hm.MARGIN_DEFAULT)
         self.assertEqual(hm.margin_of({"HANDS_MATTE_MARGIN": "12"}), hm.MARGIN_DEFAULT)  # ft-screens ignores it too
+        self.assertEqual(hm.margin_of({"HANDS_MATTE_MARGIN": "-1.5"}), -1.5)   # narrower than the fingers
+        self.assertEqual(hm.margin_of({"HANDS_MATTE_MARGIN": "-4"}), hm.MARGIN_DEFAULT)
 
     def test_write_keeps_comment_and_others(self):
         with open(self.conf, "w") as f:

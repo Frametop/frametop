@@ -165,29 +165,35 @@ struct Shift {
 
 enum class MatteShape {
     Circle,     // a round hole per hand
-    Mesh,       // the hand-shaped matte
+    Mesh,       // the hand-shaped matte: a hole per finger bone, the palm, the web and the forearm
     Capsules,   // ft-hands' capsules
 };
 const char *ShapeName(MatteShape s);
 bool ParseShape(const std::string &name, MatteShape *out);   // circle|mesh|capsules
 
+constexpr double kMarginMinDeg = -3, kMarginMaxDeg = 10;   // HANDS_MATTE_MARGIN's range
+constexpr double kMinFingerM = 0.001;   // a finger's hole is never narrower than this, each side
+
 struct MatteParams {
-    MatteShape shape = MatteShape::Circle;
+    MatteShape shape = MatteShape::Mesh;
     // Margin around the hand, as an angle seen from the eyes: the probe measured the cutout
     // points 1.8-2.4 degrees (median) off the hand Room View shows with the hand still (p90
     // 4.1-4.5), 2.8-3.1 moving (p90 5.7-6.7); part of that is the video landmark model's own
     // error. A still margin of 1.5 and up to 1.5 more as the hand moves covers the median
-    // spread without making the hand a blob (see hands/cutouts.md).
+    // spread without making the hand a blob (see hands/cutouts.md). Below 0 the holes are
+    // narrower than the hand (each finger's down to kMinFingerM): only the middle of a finger
+    // shows through, if the wearer would rather lose its edges than see the screen's edge
+    // move about. Margin() has no floor then.
     double marginDeg = 1.5;
     double motionMs = 25;     // ...plus how far the hand moves in this long
     double motionMaxDeg = 1.5;   // ...up to this much more
-    double minMarginM = 0.003;
+    double minMarginM = 0.003;   // with marginDeg >= 0
     std::vector<Shift> shift;    // empty: off
     double Margin(double dist, double speed) const;
 };
 
 // Parses settings from ~/.config/frametop.conf (FT_<NAME> in the environment overrides):
-// HANDS_MATTE (circle|mesh|capsules), HANDS_MATTE_MARGIN (deg), HANDS_MATTE_MOTION (ms),
+// HANDS_MATTE (mesh|circle|capsules), HANDS_MATTE_MARGIN (deg, kMarginMinDeg-kMarginMaxDeg), HANDS_MATTE_MOTION (ms),
 // HANDS_MATTE_MOTION_MAX (deg), HANDS_MATTE_SHIFT ("dist:yaw,pitch dist:yaw,pitch ...", deg).
 // Returns what it read as "NAME=value" lines, for the log.
 std::string ReadMatteSettings(MatteParams &p);

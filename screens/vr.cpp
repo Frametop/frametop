@@ -7465,7 +7465,7 @@ void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char 
                  handcut::ParseShape(arg, &shape))
             g_matte.shape = shape;
         else if (const int got = std::sscanf(cmd, "cutouts margin %lf %lf %lf", &ms, &a, &b);
-                 !std::strcmp(word, "margin") && got >= 1 && ms >= 0 && ms <= 10) {
+                 !std::strcmp(word, "margin") && got >= 1 && ms >= handcut::kMarginMinDeg && ms <= handcut::kMarginMaxDeg) {
             g_matte.marginDeg = ms;
             if (got >= 2) g_matte.motionMs = std::clamp(a, 0.0, 200.0);
             if (got >= 3) g_matte.motionMaxDeg = std::clamp(b, 0.0, 10.0);
@@ -7481,8 +7481,8 @@ void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char 
             g_roomView.Update(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(),
                               g_sceneApp, g_constructRoomView);
         } else if (std::strcmp(word, "state") != 0)
-            return (void)std::snprintf(reply, size, "error cutouts on|off|state|predict on|off|lead <ms>|matte circle|mesh|capsules|"
-                                                    "margin <deg> [ms [deg]]|shift off|<spec>|roomview auto|on|off");
+            return (void)std::snprintf(reply, size, "error cutouts on|off|state|predict on|off|lead <ms>|matte mesh|circle|capsules|"
+                                                    "margin <deg -3..10> [ms [deg]]|shift off|<spec>|roomview auto|on|off");
         // Composite's counts since the last state, per second.
         static auto since = Clock::now();
         const double dt = std::max(1e-3, std::chrono::duration<double>(Clock::now() - since).count());

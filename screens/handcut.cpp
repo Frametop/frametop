@@ -121,7 +121,7 @@ std::string ReadMatteSettings(MatteParams &p) {
     };
     const std::string m = Setting("HANDS_MATTE", "");
     if (!m.empty()) log += "HANDS_MATTE=" + m + (ParseShape(m, &p.shape) ? " " : " (ignored) ");
-    num("HANDS_MATTE_MARGIN", p.marginDeg, 0, 10);
+    num("HANDS_MATTE_MARGIN", p.marginDeg, kMarginMinDeg, kMarginMaxDeg);
     num("HANDS_MATTE_MOTION", p.motionMs, 0, 200);
     num("HANDS_MATTE_MOTION_MAX", p.motionMaxDeg, 0, 10);
     const std::string sh = Setting("HANDS_MATTE_SHIFT", "");
@@ -132,7 +132,7 @@ std::string ReadMatteSettings(MatteParams &p) {
 double MatteParams::Margin(double dist, double speed) const {
     const double still = dist * std::tan(marginDeg * M_PI / 180);
     const double moving = std::min(speed * motionMs / 1000, dist * std::tan(motionMaxDeg * M_PI / 180));
-    return std::max(minMarginM, still + moving);
+    return marginDeg >= 0 ? std::max(minMarginM, still + moving) : still + moving;
 }
 
 // ------------------------------------------------------------------------------- hands
@@ -465,7 +465,7 @@ void BuildMatte(const std::vector<Hand> &hands, const std::vector<Capsule> &file
             double reach = 0;
             for (int j = 0; j < 21; ++j)
                 reach = std::max(reach, std::acos(std::clamp(u[j].dot(c), -1.0, 1.0)) + std::atan(rr[j] / d[j]));
-            const double r = dist * std::tan(std::min(reach, 1.2)) + m;
+            const double r = std::max(dist * std::tan(std::min(reach, 1.2)) + m, kMinFingerM);
             const V at = head + c * dist;
             out.circles.push_back({{float(at.x), float(at.y), float(at.z)}, float(r)});
             continue;
@@ -482,8 +482,8 @@ void BuildMatte(const std::vector<Hand> &hands, const std::vector<Capsule> &file
                 const double n = d.norm();
                 if (n > 1e-6) e = e - d * (std::min(0.5 * rb, 0.4 * n) / n);
             }
-            out.caps.push_back({{float(a.x), float(a.y), float(a.z)}, {float(e.x), float(e.y), float(e.z)}, float(ra + m),
-                                float(rb + m)});
+            out.caps.push_back({{float(a.x), float(a.y), float(a.z)}, {float(e.x), float(e.y), float(e.z)},
+                                float(std::max(ra + m, kMinFingerM)), float(std::max(rb + m, kMinFingerM))});
         }
         // the palm: a slab through the wrist and the knuckles, widened to the hand's edges
         const V across = (P[17] - P[5]).unit();   // from the index side to the little finger's
@@ -748,7 +748,7 @@ bool ProjectHull(const Panel &p, const Hull &hull, float margin, const double ey
     if (o.n < 3) return false;
     // what's drawn: each corner pushed out along its bisector so the edges move out by `reach`
     // (the margin and the feather), at most 3 times that at a sharp corner
-    const double reach = o.r + kHullFeather + 1;
+    const double reach = std::max(o.r, 0.0f) + kHullFeather + 1;   // a shrunk hull (o.r < 0) is inside its outline
     o.box[0] = o.box[1] = 1e9f, o.box[2] = o.box[3] = -1e9f;
     for (int i = 0; i < o.n; ++i) {
         const float *n1 = o.e[(i + o.n - 1) % o.n], *n2 = o.e[i];

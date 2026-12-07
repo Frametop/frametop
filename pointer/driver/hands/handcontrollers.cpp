@@ -182,7 +182,8 @@ void HandControllers::CheckTyping(double now) {
     VRDriverLog()->Log(line);
 }
 
-// The held aim's trim (heldpose.h) from frametop.conf, when it changes (checked once a second).
+// The held aim's trim (heldpose.h) and whether touches meet (touch.h) from frametop.conf, when it
+// changes (checked once a second).
 void HandControllers::CheckConf(double now) {
     if (now - confAt_ < 1.0) return;
     confAt_ = now;
@@ -194,6 +195,12 @@ void HandControllers::CheckConf(double now) {
     if (mtime == confMtime_ && size == confSize_) return;
     confMtime_ = mtime, confSize_ = size;
     const auto conf = ft_conf::Read(path);
+    const bool meet = ft_conf::Double(conf, "HANDS_TOUCH_MEET", 1) != 0;
+    if (meet != touch_.on) {
+        touch_.on = meet;
+        VRDriverLog()->Log(meet ? "ft_pointer: thumb and finger touches meet on the avatar"
+                                : "ft_pointer: thumb and finger touches as tracked (HANDS_TOUCH_MEET=0)");
+    }
     const PoseTrim t{ft_conf::Double(conf, "HANDS_GAME_TILT", 0),    ft_conf::Double(conf, "HANDS_GAME_TURN", 0),
                      ft_conf::Double(conf, "HANDS_GAME_ROLL", 0),    ft_conf::Double(conf, "HANDS_GAME_FORWARD", 0),
                      ft_conf::Double(conf, "HANDS_GAME_INWARD", 0),  ft_conf::Double(conf, "HANDS_GAME_UP", 0)};
@@ -253,6 +260,9 @@ void HandControllers::ReadHands(double now) {
         const Pose aim = heldAim ? HeldAim(aim_.Held(h.right, head * HeldFrame(h), capture, now, trigger), trim_, h.right)
                                  : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
         s.ctl = ToController(h, head, &aim);
+        double near[4];   // a thumb touching a finger meets it on the avatar too (touch.h)
+        TouchWeights(h, touch_, near);
+        MeetTouches(s.ctl, near, touch_);
         s.seenAt = now;
         s.state.raw = s.ctl.raw;
         s.state.haveBones = true;

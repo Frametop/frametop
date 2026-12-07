@@ -44,7 +44,8 @@ floatd.output_scales = lambda: {"WL-0": 1.0, "WL-1": 2.0, "WL-2": 1.0}
 def daemon():
     d = floatd.Daemon.__new__(floatd.Daemon)  # (no sockets, no KWin)
     d.screens_n, d.gone, d.windows, d.launches, d.tear = 1, set(), {}, [], None
-    d.sub_numbers, d.next_sub, d.prompts, d.last_active = {}, 1, {}, ""
+    d.sub_numbers, d.next_sub = {}, 1
+    d.prompt = floatd.ft_floatprompt.Prompts(d, floatd.log)
     d.slots = [types.SimpleNamespace(index=2, output="WL-1", window=None), types.SimpleNamespace(index=3, output="WL-2", window=None)]
     d.asked, d.commands, d.floated = [], [], []
     d.screens = types.SimpleNamespace(ask=lambda text, quiet=False: d.asked.append(text) or "ok")
@@ -69,7 +70,7 @@ settings.scale = 2.0
 d.floats = {"set": settings}
 d.slots[0].window = settings
 d.on_event({"ev": "activated", "id": "set"})
-check("the floating window made active is remembered", d.last_active, "set")
+check("the floating window made active is remembered", d.prompt.last_active, "set")
 
 # KWin opens it on Settings' output: a dialog over Settings' panel, at its place in pixels
 d.on_event(dict(window("pk", "WL-1", "polkit-kde-authentication-agent-1"), ev="added"))
@@ -78,7 +79,7 @@ check("over Settings' panel, at scale 2", d.asked[-1], "sub 2 1 600 600 1200 500
 d.on_event(dict(window("pk", "WL-1", "polkit-kde-authentication-agent-1", x=4310), ev="geometry"))
 check("it moves: the dialog follows", d.asked[-1], "sub 2 1 620 600 1200 500")
 d.on_event({"ev": "removed", "id": "pk"})
-check("closed: the dialog goes", (d.asked[-1], d.prompts), ("sub 2 1 off", {}))
+check("closed: the dialog goes", (d.asked[-1], d.prompt.owners), ("sub 2 1 off", {}))
 
 # KWin opens it on the hidden screen: moved, centred, onto Settings' output first, then shown there
 d.on_event(dict(window("pk2", "WL-0", "polkit-kde-authentication-agent-1", x=100, y=100), ev="added"))
@@ -94,8 +95,23 @@ check("an SSH passphrase too", d.asked[-1], "sub 2 3 0 0 1200 500")
 
 # no floating window: left alone (the screens' rules place it); any other new window: as before
 d2 = daemon()
-check("no floating window: not taken", d2.prompt_for(dict(window("pk", "WL-0", "polkit-kde-authentication-agent-1"), ev="added")), False)
-check("another app's window isn't a prompt", d.prompt_for(dict(window("app", "WL-1", "dolphin"), ev="added")), False)
-check("nor a transient dialog", floatd.is_prompt(dict(window("t", "WL-1", "dolphin"), transient=True)), False)
+check("no floating window: not taken", d2.prompt.place(dict(window("pk", "WL-0", "polkit-kde-authentication-agent-1"), ev="added"), floatd.output_rects), False)
+check("another app's window isn't a prompt", d.prompt.place(dict(window("app", "WL-1", "dolphin"), ev="added"), floatd.output_rects), False)
+check("nor a transient dialog", floatd.ft_floatprompt.is_prompt(dict(window("t", "WL-1", "dolphin"), transient=True)), False)
+
+# a window on the screens made active since: the prompt is in front of you there already (Fable, 2026-12-07)
+d3 = daemon()
+d3.floats = {"set": settings}
+d3.on_event({"ev": "activated", "id": "set"})
+d3.on_event(dict(window("kate", "WL-0", "kate"), ev="activated"))
+check("a screen window active: left to the screens", d3.prompt.place(dict(window("pk", "WL-0", "polkit-kde-authentication-agent-1"), ev="added"), floatd.output_rects), False)
+d3.on_event({"ev": "activated", "id": "set"})
+d3.on_event(dict(window("dlg", "WL-1", "dolphin"), transient=True, ev="activated"))
+d3.on_event(dict(window("menu", "WL-1", "dolphin"), popup=True, ev="activated"))
+check("its dialogs and popups don't count", d3.prompt.last_active, "set")
+# centred on the spare as KWin has it (kscreen-doctor's scale 1 for a spare makes its rect its size in pixels)
+d3.windows["set"] = dict(window("set", "WL-1", "settings"), outputRect={"x": 4000, "y": 0, "w": 600, "h": 450})
+d3.on_event(dict(window("pk4", "WL-0", "polkit-kde-authentication-agent-1", x=100, y=100), ev="added"))
+check("centred in KWin's rect for the spare", (d3.commands[-1]["x"], d3.commands[-1]["y"]), (4000, 100))
 
 sys.exit(1 if failed else 0)

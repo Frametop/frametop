@@ -85,7 +85,8 @@ import ft_layout  # noqa: E402  (config and layout)
 from ft_layout import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ft_store  # noqa: E402  (conf/, on the path from ft_layout)
 import ft_apps  # noqa: E402  (Launch as Standalone)
-import ft_floatfit  # noqa: E402  (staying fitted to the spare: the rules)
+import ft_floatfit  # noqa: E402  (staying fitted to the spare)
+import ft_floatprompt  # noqa: E402  (password prompts over a floating window)
 import ftipc  # noqa: E402  (questions to the datagram sockets; conf/, on the path from ft_layout)
 from ft_desktopapps import DesktopAppInfo  # noqa: E402  (GioUnix's or Gio's; conf/ too)
 
@@ -271,18 +272,6 @@ def pid_chain(pid):
 
 # Windows a profile doesn't keep: Plasma's own, the login splash.
 SKIP_APPS = ("org.kde.plasmashell", "org.kde.krunner", "org.kde.ksplashqml", "org.kde.polkit-kde-authentication-agent-1")
-# Password prompts from another process (pkexec's polkit agent, an SSH or GPG passphrase): top-level windows
-# with no parent, so one opened from a floating window floated on its own, sized wrong and couldn't be typed
-# in (user, 2026-12-07: "those just sit in front of the display that requested it"). One shows as a dialog
-# over the floating window last active instead, on its output (prompt_for).
-PROMPTS = ("polkit-kde-authentication-agent-1", "org.kde.polkit-kde-authentication-agent-1", "ksshaskpass",
-           "org.kde.ksshaskpass", "pinentry-qt", "pinentry-qt5", "org.gnupg.pinentry-qt")
-
-
-def is_prompt(ev):
-    return ev.get("normal") and (ev.get("cls", "") in PROMPTS or ev.get("app", "") in PROMPTS)
-
-
 # Frametop Settings stays out of profiles, as Display Settings did: profiles are saved from it, so
 # every one would open it (user, 2026-10-28). So do Frametop's other windows (recorders, the
 # tour, its own panels). The settings apps it replaced, which profiles kept (user, 2026-10-28),
@@ -431,11 +420,12 @@ class Float:
         self.steps = 0            # Meta+scroll notches not applied yet (scale_soon)
         self.keeping = 0          # GLib's timer of keep_soon (0: none)
         self.app = ""             # its desktop file name (for its remembered place)
-        self.checking = 0         # GLib's timer of check_soon (0: none)
-        self.fixes = 0            # fixes in a row by check_fit (ft_floatfit.MAX_FIXES)
-        self.restores = []        # when it went back on a spare KWin turned off (restore)
+        self.checking = 0         # GLib's timer of Fitter.soon (0: none)
+        self.fixes = 0            # fixes in a row by Fitter.check (ft_floatfit.MAX_FIXES)
+        self.restores = []        # when it went back on a spare KWin turned off (Fitter.restore)
+        self.last = None          # the last event follow had of it
         self.kwin_scale = None    # its spare's scale as KWin last reported it (the script's outputScale)
-        self.docking = False      # dock sent it to a screen: leaving its spare now is docking (restore)
+        self.docking_until = 0.0  # dock sent it to a screen: leaving its spare until then is docking (Fitter.restore)
         self.placed = None        # its size in pixels as ft-floatd put it on its spare, and until when
         self.placed_until = 0.0   # that holds (ft_floatfit.resized_early)
 
@@ -488,8 +478,8 @@ class Daemon:
         self.waiter = None       # (reply callback, timeout source) while the script waits
         self.screens = Screens(args.control)
         self.sub_numbers = {}    # popup/dialog id -> (window id, number)
-        self.prompts = {}        # password prompt id -> the floating window it shows over (prompt_for)
-        self.last_active = ""    # the floating window KWin made active last
+        self.prompt = ft_floatprompt.Prompts(self, log)  # password prompts over a floating window
+        self.fit = ft_floatfit.Fitter(self, log, lambda *a: kscreen(*a), whole, GLib.timeout_add, GLib.source_remove)
         self.next_sub = 1
         self.launches = []       # Launch: apps we started, waiting for their window
         self.tear = None         # (window id, x, y): torn off its screen by a pull, held there (ft-screens' "tear")
@@ -563,8 +553,6 @@ class Daemon:
             return
         if wid in self.gone:
             return  # an event that came after the window closed (it would bring it back)
-        if kind == "activated" and wid in self.floats:
-            self.last_active = wid
         if kind == "screen-move":
             # (not the window's whole state: kept out of self.windows) ft-screens tears it off on a pull
             self.screens.ask(f"moving {wid} {1 if ev.get('moving') else 0}", quiet=True)
@@ -576,15 +564,18 @@ class Daemon:
                 log(f"{wid[:9]} closed")
                 self.release(self.floats.pop(wid))
             self.drop_sub(wid)
-            self.prompts.pop(wid, None)
+            self.prompt.forget(wid)
             return
         if wid:
             self.windows[wid] = ev
+        if kind == "activated":
+            self.prompt.activated(ev)
+            return
         f = self.floats.get(wid)
         if kind == "reported":
             self.captured(ev.get("token"))
             return
-        if kind == "added" and not f and self.prompt_for(ev):
+        if kind == "added" and not f and self.prompt.place(ev, output_rects):
             return   # (before a launch or a hidden screen could float it on its own)
         if kind == "added" and self.launches and not f:
             launch = self.launched(ev)
@@ -656,13 +647,13 @@ class Daemon:
         wid = ev["id"]
         slot = self.spare_slot(ev.get("output", ""))
         f = self.floats.get(wid)
-        if not f and self.prompt_for(ev):
+        if not f and self.prompt.place(ev, output_rects):
             return
         if f and f.slot is not slot and ev["ev"] == "output":
             # Left its spare: docked (dock sent it), not floating any more. KWin moving it on its own
-            # (its spare turned off and on as the session starts) isn't docking: back onto it (restore).
+            # (its spare turned off and on as the session starts) isn't docking: back onto it (Fitter.restore).
             if slot is None:
-                if self.restore(f, ev):
+                if self.fit.restore(f, ev):
                     return
                 log(f"{wid[:9]} left its floating output")
                 del self.floats[wid]
@@ -838,7 +829,7 @@ class Daemon:
                 f"output.{slot.output}.position.{slot.pos[0]},{slot.pos[1]}")
         self.screens.ask(f"scale {slot.index} {s:g}")
         self.rescaled(slot, s, always=True)
-        self.put_on(f, (w, h))
+        self.fit.put_on(f, (w, h))
         return f
 
     def pose(self, f, c, xa, ya, za):
@@ -877,7 +868,7 @@ class Daemon:
         if ev.get("output") and ev["output"] != slot.output:
             return   # (off its spare, on its way somewhere: seen decides whether it's docked)
         fr, cl, out = ev["frame"], ev["client"], ev["outputRect"]
-        f.frame, f.client = fr, cl
+        f.frame, f.client, f.last = fr, cl, ev
         f.kwin_scale = ev.get("outputScale") or f.kwin_scale
         # KWin sizes a window to its output before it reports it full screen; with a margin, a
         # window that fills its output is going full screen. (Not just after it left full
@@ -886,7 +877,10 @@ class Daemon:
         full = bool(ev.get("fullScreen")) or (fills and time.monotonic() > f.unfull_until)
         f.full = full
         w, h = round(fr["w"] * s), round(fr["h"] * s)
-        if not full and not (f.normal and abs(f.normal[0] - w) <= math.ceil(s) and abs(f.normal[1] - h) <= math.ceil(s)):
+        # KWin fitted it to its spare before the spare had its size: not a size to keep, nor to size the
+        # spare to (Fitter.check puts the window back at the size it was put on at, into the spare as asked)
+        early = not full and not f.resizing and self.fit.early(f, (w, h))
+        if not full and not early and not (f.normal and abs(f.normal[0] - w) <= math.ceil(s) and abs(f.normal[1] - h) <= math.ceil(s)):
             # (Within a logical pixel it's the same size: a size asked for in pixels comes out
             # rounded to whole logical pixels. Keeping it stops scale changes from creeping.)
             if f.normal:
@@ -899,6 +893,11 @@ class Daemon:
             x, y = round((fr["x"] - out["x"]) * s), round((fr["y"] - out["y"]) * s)
             self.set_panel(f, (x, y, w, h), title=round((cl["y"] - fr["y"]) * s))
             return
+        if early:
+            x, y = round((fr["x"] - out["x"]) * s), round((fr["y"] - out["y"]) * s)
+            self.set_panel(f, (x, y, w, h), title=round((cl["y"] - fr["y"]) * s))
+            self.fit.soon(f)
+            return
         self.set_size(slot, f.normal if full and f.normal else (w + 2 * m, h + 2 * m))
         if not full:
             x0, y0 = slot.pos[0] + m / s, slot.pos[1] + m / s
@@ -907,98 +906,7 @@ class Daemon:
                 return  # the next geometry event crops the panel
         x, y = round((fr["x"] - out["x"]) * s), round((fr["y"] - out["y"]) * s)
         self.set_panel(f, (x, y, w, h), title=0 if full else round((cl["y"] - fr["y"]) * s))
-        self.check_soon(f)
-
-    # ------------------------------------------------------------ staying fitted (ft_floatfit)
-
-    def check_soon(self, f):
-        """Check its spare's size and scale once it has stood still (ft_floatfit.SETTLE_MS)."""
-        if f.checking:
-            GLib.source_remove(f.checking)
-
-        def check():
-            f.checking = 0
-            if self.floats.get(f.id) is f:
-                self.check_fit(f)
-            return False
-        f.checking = GLib.timeout_add(ft_floatfit.SETTLE_MS, check)
-
-    def toplevel_size(self, slot):
-        """The spare's size in pixels as ft-screens has it from KWin, or None."""
-        for line in self.screens.ask("toplevels", quiet=True).splitlines()[1:]:
-            words = line.split()
-            if len(words) >= 2 and words[0] == str(slot.index) and "x" in words[1]:
-                w, _, h = words[1].partition("x")
-                if w.isdigit() and h.isdigit():
-                    return int(w), int(h)
-        return None
-
-    def check_fit(self, f):
-        """Its spare as asked: the size ft-floatd asked ft-screens for, and the window's scale in KWin.
-        Off: asked again, at most ft_floatfit.MAX_FIXES times in a row, and logged."""
-        slot = f.slot
-        if f.full or f.resizing or slot.window is not f:
-            return
-        off = ft_floatfit.misfit(slot.size, self.toplevel_size(slot), f.scale, f.kwin_scale)
-        if ft_floatfit.resized_early(f.placed, f.normal, f.placed_until, time.monotonic(), math.ceil(f.scale)):
-            off.append("window")
-        if not off:
-            f.fixes = 0
-            return
-        if f.fixes >= ft_floatfit.MAX_FIXES:
-            if f.fixes == ft_floatfit.MAX_FIXES:
-                log(f"{f.id[:9]} can't fit {slot.output}: its {' and '.join(off)} stays off")
-                f.fixes += 1
-            return
-        f.fixes += 1
-        log(f"{f.id[:9]} {slot.output}'s {' and '.join(off)} isn't as asked ({slot.size}, scale {f.scale:g}; "
-            f"KWin has scale {f.kwin_scale}): asking again")
-        if "scale" in off:
-            slot.kscale = f.kwin_scale or slot.kscale
-            kscreen(f"output.{slot.output}.scale.{f.scale:g}")
-            self.screens.ask(f"scale {slot.index} {f.scale:g}")
-            self.rescaled(slot, f.scale)
-        if "size" in off:
-            want, slot.want = slot.want, None
-            self.set_size(slot, want or slot.size, whole(slot.kscale, f.scale))
-        if "window" in off:
-            m, s = self.margin, f.scale
-            self.command(cmd="geometry", id=f.id, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
-                         w=f.placed[0] / s, h=f.placed[1] / s)
-        self.check_soon(f)
-
-    def put_on(self, f, pixels):
-        """The window onto its spare at pixels (its size), once the spare has its size: KWin fits a
-        window to its output, and placed while the spare was still small Konsole came out 720x480
-        (2026-12-07). check_fit puts it right if it comes out another size anyway."""
-        slot, s, m = f.slot, f.scale, self.margin
-        if getattr(slot, "size", None):
-            self.sized(slot, slot.size)
-        f.placed, f.placed_until = tuple(pixels), time.monotonic() + ft_floatfit.PLACED_SECONDS
-        self.command(cmd="place", id=f.id, output=slot.output, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
-                     w=pixels[0] / s, h=pixels[1] / s, onAllDesktops=True)
-
-    def restore(self, f, ev):
-        """A floating window left its spare without being docked (KWin moved it: the session's start
-        turned the spares off and on, ft_floatfit): the spare on again, as it was, and the window back
-        on it, at its size and scale. False when dock sent it, or it has gone back too often."""
-        now = time.monotonic()
-        if f.docking or not ft_floatfit.may_restore(f.restores, now):
-            return False
-        f.restores = [t for t in f.restores if now - t < ft_floatfit.RESTORE_SECONDS] + [now]
-        slot, s, m = f.slot, f.scale, self.margin
-        # at the size it was put on at, unless the user has sized it since: KWin shrinks a window to its
-        # spare's starting size as it turns the spare off (Konsole to 720x480, 2026-12-07)
-        w, h = f.placed or f.normal or (round(ev["frame"]["w"] * s), round(ev["frame"]["h"] * s))
-        log(f"{f.id[:9]} was moved off {slot.output} without docking: back onto it, {w}x{h} px, scale {s:g}")
-        slot.want = None
-        self.set_size(slot, (w + 2 * m, h + 2 * m), whole(slot.kscale, s))
-        kscreen(f"output.{slot.output}.enable", f"output.{slot.output}.scale.{s:g}",
-                f"output.{slot.output}.position.{slot.pos[0]},{slot.pos[1]}")
-        self.screens.ask(f"scale {slot.index} {s:g}")
-        self.rescaled(slot, s, always=True)
-        self.put_on(f, (w, h))
-        return True
+        self.fit.soon(f)
 
     def scale_soon(self, f, steps):
         """Meta+scroll: notches that come in while a scale change is under way (kscreen-doctor takes a
@@ -1079,7 +987,7 @@ class Daemon:
                     w, h = min(fr["w"], ow or fr["w"]), min(fr["h"], oh or fr["h"])
                     fr = {"x": x0 + max(0, (ow - w) / 2), "y": y0 + max(0, (oh - h) / 2), "w": w, "h": h}
         log(f"{f.id[:9]} back to {output}")
-        f.docking = True
+        self.fit.docked(f)
         self.command(cmd="place", id=f.id, output=output, x=fr["x"], y=fr["y"], w=fr["w"], h=fr["h"],
                      onAllDesktops=bool(saved.get("onAllDesktops")), maximized=maximized)
 
@@ -1495,33 +1403,8 @@ class Daemon:
 
     # ------------------------------------------------------------ popups and dialogs
 
-    def prompt_for(self, ev):
-        """A password prompt (is_prompt) that opened while a floating window was active: shown over that
-        one's panel as its dialog, moved onto its output first (centred) when KWin put it elsewhere. True
-        when it's taken care of; False for anything else, and for one with no floating window to go
-        over (on the screens it's in front of you already)."""
-        wid = ev["id"]
-        owner = self.floats.get(self.prompts.get(wid, ""))
-        if owner is None:
-            if ev["ev"] != "added" or not is_prompt(ev):
-                return False
-            owner = self.floats.get(self.last_active) or max(
-                self.floats.values(), key=lambda o: self.windows.get(o.id, {}).get("activeAt", 0), default=None)
-            if owner is None:
-                return False
-            self.prompts[wid] = owner.id
-            log(f"{wid[:9]} ({ev.get('cls')}) asks for a password: over {owner.id[:9]}'s panel")
-        if ev.get("output") == owner.slot.output:
-            self.sub(dict(ev, parent=owner.id))
-        elif ev["ev"] == "added":
-            x0, y0, w0, h0 = output_rects().get(owner.slot.output, (0, 0, 0, 0))
-            fr = ev["frame"]
-            self.command(cmd="place", id=wid, output=owner.slot.output, x=x0 + max(0, (w0 - fr["w"]) // 2),
-                         y=y0 + max(0, (h0 - fr["h"]) // 2), w=fr["w"], h=fr["h"])
-        return True
-
     def sub(self, ev):
-        parent = self.floats.get(ev.get("parent", "") or self.prompts.get(ev.get("id", ""), ""))
+        parent = self.floats.get(ev.get("parent", "") or self.prompt.owner_of(ev.get("id", "")))
         if parent is None:
             # A popup of a popup: its top-level parent is the floating window.
             known = self.sub_numbers.get(ev.get("parent", ""))

@@ -76,14 +76,16 @@ def ask(text, quiet=False):
 d = floatd.Daemon.__new__(floatd.Daemon)
 d.screens = types.SimpleNamespace(ask=ask)
 d.margin, d.places, d.screens_n, d.pending, d.waiter = 300, {}, 1, [], None
-d.windows, d.gone, d.prompts, d.launches, d.sub_numbers, d.tear = {}, set(), {}, [], {}, None
+d.windows, d.gone, d.launches, d.sub_numbers, d.tear = {}, set(), [], {}, None
+d.prompt = floatd.ft_floatprompt.Prompts(d, floatd.log)
+d.fit = fit.Fitter(d, floatd.log, lambda *a: floatd.kscreen(*a), floatd.whole, timeout_add, glib.source_remove)
 d.primary = lambda: 0
 d.reference = lambda: None
 d.command = lambda **cmd: commands.append(cmd)
 floatd.kscreen = lambda *a: kscreens.append(a) or ""
 floatd.output_scales = lambda: {"WL-0": 1.0}
 floatd.save_places = lambda places: None
-d.slots = [floatd.Slot(k, 1) for k in range(3)]
+d.slots = [floatd.Slot(k, 1) for k in range(5)]
 d.floats = {}
 
 
@@ -141,14 +143,14 @@ f3.kwin_scale = 1.0
 toplevel[slot2.index] = (3313, 2389)
 asks.clear()
 for _ in range(5):
-    d.check_fit(f3)
+    d.fit.check(f3)
 check("size off: asked again three times, then left", len([a for a in asks if a.startswith(f"size {slot2.index} ")]), 3)
 toplevel[slot2.index] = slot2.size
-d.check_fit(f3)
+d.fit.check(f3)
 check("fits: the count starts over", f3.fixes, 0)
 f3.kwin_scale = 1.95
 kscreens.clear()
-d.check_fit(f3)
+d.fit.check(f3)
 check("scale off: KWin told the window's", kscreens[-1], (f"output.{slot2.output}.scale.1",))
 
 # Put on its spare at 1703x969, KWin fits it to the spare before the spare's size took: put back to its size.
@@ -162,7 +164,7 @@ toplevel[slot3.index] = slot3.size
 commands.clear()
 xs, ys = slot3.pos[0] + 300 / 1.55, slot3.pos[1] + 300 / 1.55
 d.follow(f4, window("k4", slot3.output, xs, ys, 720, 480, scale=1.55))
-d.check_fit(f4)
+d.fit.check(f4)
 check("720x480 logical: its size again", [(c["cmd"], round(c["w"] * 1.55), round(c["h"] * 1.55)) for c in commands if c["id"] == "k4"][-1:],
       [("geometry", 1703, 969)])
 # KWin shrinks it as it turns the spare off, then moves it off: back at the size it was put at.
@@ -171,5 +173,35 @@ d.seen(window("k4", "WL-0", 100, 100, 720, 480, ev="output", scale=1.0))
 check("restored at the size it was put at", (round(commands[-1]["w"] * 1.55), round(commands[-1]["h"] * 1.55)), (1703, 969))
 d.request(f"resize {slot3.index} 1200 800")
 check("a resize of the user's: no longer put back", f4.placed, None)
+
+# KWin fits it to the spare before the spare took its size: the spare isn't shrunk to it, nor that size kept
+# (Neon, 2026-12-07: the window was put back at 1703x969 into a spare sized for the early one).
+toplevel.clear()
+kept = []
+d.keep_soon = lambda f: kept.append(f.id)
+slot5 = d.free_slot()
+d.float_window(window("k5", "WL-0", 100, 100, 1099, 625, ev="float-request", scale=1.55), scale=1.55,
+               place=([0, 1, -2], [1, 0, 0], [0, 1, 0], [0, 0, 1]))
+f5, want5 = d.floats["k5"], slot5.want
+x5, y5 = slot5.pos[0] + 300 / 1.55, slot5.pos[1] + 300 / 1.55
+d.follow(f5, window("k5", slot5.output, x5, y5, 1099, 600, scale=1.55))
+check("an early size: the spare keeps its size", slot5.want, want5)
+check("...and the size isn't kept", kept, [])
+toplevel[slot5.index] = slot5.size
+commands.clear()
+d.fit.check(f5)
+check("...the window put back at its size", [(c["cmd"], round(c["w"] * 1.55), round(c["h"] * 1.55)) for c in commands], [("geometry", 1703, 969)])
+for _ in range(3):
+    d.fit.check(f5)
+check("it stays at that size: the app's after three tries", f5.placed, None)
+check("...and the spare follows it", slot5.want, (1703 + 600, 930 + 600))
+
+# dock sent it, but it never left: KWin moving it later isn't docking.
+d.seen(window("k6", d.free_slot().output, 0, 0, 1099, 625, scale=1.55, ev="added"))
+f6 = d.floats["k6"]
+d.fit.docked(f6)
+f6.docking_until -= fit.DOCK_SECONDS + 1
+d.seen(window("k6", "WL-0", 100, 100, 1099, 625, ev="output"))
+check("a dock long ago: put back on its spare", d.floats.get("k6") is f6, True)
 
 sys.exit(1 if failed else 0)

@@ -55,6 +55,7 @@ d.screens, d.places, d.screens_n, d.margin = Screens(), {}, 1, 4
 d.gone, d.windows, d.floats, d.tear = set(), {}, {}, None
 commands = []
 d.command = lambda **kw: commands.append(kw)
+d.fit = types.SimpleNamespace(put_on=lambda f, pixels: None)   # (staying fitted: fit-test.py)
 slot = types.SimpleNamespace(index=4, output="WL-3", kscale=1.0, pos=(9000, 0), window=None, want=None)
 d.free_slot = lambda: slot
 d.set_size = d.rescaled = d.place_panel = lambda *a, **kw: None

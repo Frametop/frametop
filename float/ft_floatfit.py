@@ -6,8 +6,10 @@ them to the screen and ft-floatd took that for docking (the window came back lat
 scale, not its own: user, 2026-12-07: "the konsole is mismatched and not fitted to it's frametop size
 bounds"), and a spare's size asked for at one scale came out at another's. A floating window leaves
 its spare docked only when ft-floatd's dock sent it; KWin moving it is put back (ft_floatd.restore).
-These are the rules for noticing what's off; ft_floatd.py does the asking and the fixing.
+These are the rules for noticing what's off; Fitter does the asking and the fixing, through ft_floatd.py's daemon.
 """
+import math
+import time
 
 SETTLE_MS = 1000      # a floating window's fit is checked once it has stood this long
 MAX_FIXES = 3         # fixes in a row before ft-floatd logs that it can't fit it and stops trying
@@ -42,3 +44,124 @@ def resized_early(placed, got, until, now, slack):
     size asked in pixels comes out rounded to whole logical pixels."""
     return bool(placed and got and now < until and
                 (abs(placed[0] - got[0]) > slack or abs(placed[1] - got[1]) > slack))
+DOCK_SECONDS = 5      # this long after dock sends a window to a screen, its leaving its spare is docking
+
+
+class Fitter:
+    """Keeps each floating window fitted to its spare: checks it once it has stood still and asks again for
+    what's off, puts a window on its spare once the spare has its size, and puts one KWin moved off back.
+    The daemon (d) gives the floating windows (floats), the margin, ft-screens (screens), set_size, sized,
+    rescaled, follow and command; kscreen runs kscreen-doctor and whole is ft_floatd.whole."""
+
+    def __init__(self, d, log, kscreen, whole, timeout_add, source_remove):
+        self.d, self.log, self.kscreen, self.whole = d, log, kscreen, whole
+        self.timeout_add, self.source_remove = timeout_add, source_remove
+
+    def soon(self, f):
+        """Check its spare's size and scale once it has stood still (SETTLE_MS)."""
+        if f.checking:
+            self.source_remove(f.checking)
+
+        def check():
+            f.checking = 0
+            if self.d.floats.get(f.id) is f:
+                self.check(f)
+            return False
+        f.checking = self.timeout_add(SETTLE_MS, check)
+
+    def early(self, f, got=None):
+        """Whether KWin fitted the window to its spare before the spare had its size (resized_early). got: its
+        size in pixels, else its frame's."""
+        if got is None and f.frame:
+            got = (round(f.frame["w"] * f.scale), round(f.frame["h"] * f.scale))
+        return resized_early(f.placed, got, f.placed_until, time.monotonic(), math.ceil(f.scale))
+
+    def toplevel_size(self, slot):
+        """The spare's size in pixels as ft-screens has it from KWin, or None."""
+        for line in self.d.screens.ask("toplevels", quiet=True).splitlines()[1:]:
+            words = line.split()
+            if len(words) >= 2 and words[0] == str(slot.index) and "x" in words[1]:
+                w, _, h = words[1].partition("x")
+                if w.isdigit() and h.isdigit():
+                    return int(w), int(h)
+        return None
+
+    def check(self, f):
+        """Its spare as asked: the size ft-floatd asked ft-screens for, the window's scale in KWin, and the
+        window at the size it was put on at. Off: asked again, at most MAX_FIXES times in a row, and logged."""
+        d, slot = self.d, f.slot
+        if f.full or f.resizing or slot.window is not f:
+            return
+        off = misfit(slot.size, self.toplevel_size(slot), f.scale, f.kwin_scale)
+        if self.early(f):
+            off.append("window")
+        if not off:
+            f.fixes = 0
+            return
+        if f.fixes >= MAX_FIXES:
+            if f.fixes == MAX_FIXES:
+                self.log(f"{f.id[:9]} can't fit {slot.output}: its {' and '.join(off)} stays off")
+                f.fixes += 1
+                if "window" in off and f.last:
+                    f.placed = None        # (the size it came out at is the app's: the spare follows it)
+                    d.follow(f, f.last)
+            return
+        f.fixes += 1
+        self.log(f"{f.id[:9]} {slot.output}'s {' and '.join(off)} isn't as asked ({slot.size}, scale {f.scale:g}; "
+                 f"KWin has scale {f.kwin_scale}): asking again")
+        if "scale" in off:
+            slot.kscale = f.kwin_scale or slot.kscale
+            self.kscreen(f"output.{slot.output}.scale.{f.scale:g}")
+            d.screens.ask(f"scale {slot.index} {f.scale:g}")
+            d.rescaled(slot, f.scale)
+        if "size" in off:
+            want, slot.want = slot.want, None
+            d.set_size(slot, want or slot.size, self.whole(slot.kscale, f.scale))
+        if "window" in off:
+            m, s = d.margin, f.scale
+            want = (f.placed[0] + 2 * m, f.placed[1] + 2 * m)
+            if slot.want != want:   # (shrunk since: KWin would fit the window to it again)
+                slot.want = None
+                d.set_size(slot, want, self.whole(slot.kscale, s))
+                d.sized(slot, slot.size)
+            d.command(cmd="geometry", id=f.id, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
+                      w=f.placed[0] / s, h=f.placed[1] / s)
+        self.soon(f)
+
+    def put_on(self, f, pixels):
+        """The window onto its spare at pixels (its size), once the spare has its size: KWin fits a
+        window to its output, and placed while the spare was still small Konsole came out 720x480
+        (2026-12-07). check puts it right if it comes out another size anyway."""
+        d, slot, s, m = self.d, f.slot, f.scale, self.d.margin
+        if getattr(slot, "size", None):
+            d.sized(slot, slot.size)
+        f.placed, f.placed_until = tuple(pixels), time.monotonic() + PLACED_SECONDS
+        d.command(cmd="place", id=f.id, output=slot.output, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
+                  w=pixels[0] / s, h=pixels[1] / s, onAllDesktops=True)
+        self.soon(f)
+
+    def docked(self, f):
+        """dock sent it to a screen: its leaving its spare for the next DOCK_SECONDS is docking."""
+        f.docking_until = time.monotonic() + DOCK_SECONDS
+
+    def restore(self, f, ev):
+        """A floating window left its spare without being docked (KWin moved it: the session's start turned
+        the spares off and on): the spare on again, as it was, and the window back on it, at its size and
+        scale. False when dock sent it, or it has gone back too often."""
+        now = time.monotonic()
+        if now < f.docking_until or not may_restore(f.restores, now):
+            return False
+        f.restores = [t for t in f.restores if now - t < RESTORE_SECONDS] + [now]
+        d, slot, s, m = self.d, f.slot, f.scale, self.d.margin
+        # at the size it was put on at, unless the user has sized it since: KWin shrinks a window to its
+        # spare's starting size as it turns the spare off (Konsole to 720x480, 2026-12-07)
+        w, h = f.placed or f.normal or (round(ev["frame"]["w"] * s), round(ev["frame"]["h"] * s))
+        self.log(f"{f.id[:9]} was moved off {slot.output} without docking: back onto it, {w}x{h} px, scale {s:g}")
+        slot.want = None
+        d.set_size(slot, (w + 2 * m, h + 2 * m), self.whole(slot.kscale, s))
+        self.kscreen(f"output.{slot.output}.enable", f"output.{slot.output}.scale.{s:g}",
+                     f"output.{slot.output}.position.{slot.pos[0]},{slot.pos[1]}")
+        d.screens.ask(f"scale {slot.index} {s:g}")
+        d.rescaled(slot, s, always=True)
+        self.put_on(f, (w, h))
+        return True

@@ -34,6 +34,9 @@ FOLDER_KEY = "HANDS_QUEST"
 DEFAULT_FOLDER = os.path.join("~", ".local", "share", "frametop-research", "quest3")   # main.cpp's
 CONVERT = os.path.join(REPO, "hands", "quest", "convert.py")
 CONVERT_TIMEOUT = 300   # s; it takes seconds on the Frame
+# convert.py needs numpy: the image's venv has it, the python3 Settings runs as (scripts/in-box puts the
+# host's PATH first) doesn't.
+VENV_PYTHON = "/opt/frametop/venv/bin/python3"
 # What the wearer brings (questhands.h, convert.py) and what convert.py writes from it.
 MODELS = ("1view", "2view", "scale")
 NEEDED = tuple(f"fwdpe_{m}{v}.onnx" for m in MODELS for v in ("", "_int8")) + ("hand_model.json",)
@@ -72,10 +75,11 @@ def npu_serves(roots=None):
 
 
 def convert(path, timeout=CONVERT_TIMEOUT):
-    """Run convert.py on PATH with this Python (the release image's, with numpy on its PYTHONPATH, so no
-    -I). None when it worked, else its last line of output, for the page."""
+    """Run convert.py on PATH with the image's venv Python (this one where there's none). None when it
+    worked, else its last line of output, for the page."""
     try:
-        r = subprocess.run([sys.executable, CONVERT, path], capture_output=True, text=True, timeout=timeout)
+        python = VENV_PYTHON if os.access(VENV_PYTHON, os.X_OK) else sys.executable
+        r = subprocess.run([python, CONVERT, path], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         return str(e)
     if r.returncode == 0:

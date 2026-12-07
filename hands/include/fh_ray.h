@@ -152,7 +152,9 @@ inline V3 TurnYaw(V3 v, double yaw) {
     const double c = std::cos(yaw), s = std::sin(yaw);
     return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
 }
-inline double WrapPi(double a) { return std::remainder(a, 2 * M_PI); }
+// (not std::remainder: SteamOS's glibc lacks the build container's version of it, and the SteamVR
+// driver uses this header: pointer/driver/hands/rayaim.h)
+inline double WrapPi(double a) { return a - 2 * M_PI * std::floor((a + M_PI) / (2 * M_PI)); }
 
 struct Params {
     // body

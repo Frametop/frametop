@@ -5,6 +5,11 @@
 // filtered, steadier while the trigger is held. Until then the aim was the palm's own direction,
 // unfiltered: the noisiest thing tracked, and a pinch tilts it (fh_ray.h, "Hand direction").
 //
+// In a VR game with the dashboard closed (Held) the shoulder goes: the hand's own pose, wrist to
+// knuckles with the thumb's side up, twisting freely as a held controller would (user, 2026-12-06:
+// "disable the shoulder connection and allow full twisting of the hands as if we were holding the 3D
+// motion controls"), One Euro filtered the same way.
+//
 // Everything in SteamVR's raw space, seconds on CLOCK_MONOTONIC (ft-hands' capture times).
 #pragma once
 
@@ -45,6 +50,21 @@ public:
         return {o, skel::Aimed(o - d, o, thumbSide)};
     }
 
+    // A game's controller: the hand's own aim (skel's HandAim, in the room), filtered.
+    Pose Held(int right, const Pose &hand, double t, double now, bool held) {
+        HeldSide &s = held_[right ? 1 : 0];
+        if (!s.have || t - s.t > 0.3) s.fwd.Reset(), s.up.Reset(), s.at.Reset();
+        s.t = t, s.have = true;
+        const fhsmooth::Params turn{held ? p_.holdMinCutoff : p_.minCutoff, p_.beta, p_.dCutoff};
+        s.fwd.Set(turn), s.up.Set(turn), s.at.Set({p_.originMinCutoff, p_.originBeta, p_.dCutoff});
+        s.fwd.Sample(V(Rotate(hand.q, {0, 0, -1})), t, now);
+        s.up.Sample(V(Rotate(hand.q, {0, 1, 0})), t, now);
+        s.at.Sample(V(hand.p), t, now);
+        const fhray::V3 f = s.fwd.At(now), u = s.up.At(now), o = s.at.At(now);
+        const Vec3 at{o.x, o.y, o.z}, fwd{f.x, f.y, f.z};
+        return {at, skel::Aimed(at - fwd, at, {u.x, u.y, u.z})};
+    }
+
 private:
     static fhray::V3 V(Vec3 v) { return {v.x, v.y, v.z}; }
     struct Side {
@@ -53,6 +73,13 @@ private:
         double t = 0;
         bool have = false;
     };
+    struct HeldSide {
+        fhsmooth::Direction fwd, up;
+        fhsmooth::Point3 at;
+        double t = 0;
+        bool have = false;
+    };
+    HeldSide held_[2];
     fhray::Params p_;
     fhray::Body body_{p_};
     Side side_[2];

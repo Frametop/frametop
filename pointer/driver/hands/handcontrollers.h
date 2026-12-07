@@ -63,6 +63,7 @@ private:
     fh::ShmFile hands_;
     uint64_t seq_ = 0;
     TrackerWatch tracker_;
+    bool gameAim_ = false;   // $XDG_RUNTIME_DIR/frametop-hands/game-aim: a game has the view
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
     Other others_[vr::k_unMaxTrackedDeviceCount];

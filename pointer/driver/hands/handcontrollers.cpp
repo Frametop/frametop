@@ -99,6 +99,14 @@ void HandControllers::Connect(Side &s, double now) {
 void HandControllers::CheckGate(double now) {
     if (now - gateAt_ < 0.5) return;
     gateAt_ = now;
+    // A VR game has the view (the input relay: a game runs, the dashboard closed): the hands aim as
+    // held controllers, not along the shoulder's ray (rayaim.h).
+    const bool game = access((fh::RuntimeDir() + "/game-aim").c_str(), F_OK) == 0;
+    if (game != gameAim_) {
+        gameAim_ = game;
+        VRDriverLog()->Log(game ? "ft_pointer: hand controllers aim as held controllers (a VR game has the view)"
+                                : "ft_pointer: hand controllers aim along the hand ray");
+    }
     const bool on = access((fh::RuntimeDir() + "/controllers").c_str(), F_OK) == 0;
     if (on == gate_) return;
     gate_ = on;
@@ -168,7 +176,9 @@ void HandControllers::ReadHands(double now) {
         Side &s = side_[h.right ? 1 : 0];
         const Vec3 knuckles = Apply(head, (h.joint[5].p + h.joint[9].p) * 0.5);
         const Vec3 thumbSide = Rotate(head.q, h.joint[5].p - h.joint[17].p);
-        const Pose aim = aim_.Aim(h.right, knuckles, thumbSide, capture, now, s.state.pressed[int(Btn::Trigger)]);
+        const bool trigger = s.state.pressed[int(Btn::Trigger)];
+        const Pose aim = gameAim_ ? aim_.Held(h.right, head * HandAim(h), capture, now, trigger)
+                                  : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
         s.ctl = ToController(h, head, &aim);
         s.seenAt = now;
         s.state.tracked = true;

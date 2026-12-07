@@ -83,6 +83,12 @@ PARK_PATH = f"/run/user/{os.getuid()}/frametop-hands/park"
 # the hands into SteamVR as controllers whenever hand tracking runs (pointer/driver/hands/
 # handcontrollers.h), and the pointer helper's hand ray then works only Frametop's panels.
 CONTROLLERS_PATH = f"/run/user/{os.getuid()}/frametop-hands/controllers"
+# A VR game runs: ft-handview stops drawing the hands (the game draws its own; user, 2026-12-06,
+# Frametop's drawing with The Light Brigade running hung the GPU until the game lost its device).
+IN_GAME_PATH = f"/run/user/{os.getuid()}/frametop-hands/in-game"
+# ...and the dashboard is closed: the ft_pointer driver aims the hand controllers as held controllers,
+# the hand's own turn, not the shoulder's ray (pointer/driver/hands/rayaim.h).
+GAME_AIM_PATH = f"/run/user/{os.getuid()}/frametop-hands/game-aim"
 # What still works while paused, besides commands ("command:CMD"): the toggle itself, Steam's menu,
 # and dictation (Frametop Voice types into games too).
 PAUSED_ACTIONS = ("pause_toggle", "steam_menu", "dictate", "dictate_hold", "release_keys")
@@ -754,6 +760,7 @@ class GamePause:
         self.controllers = None  # the hand controllers' file, as last applied (None: not yet)
         self.dashboard = False  # the SteamVR dashboard is open (the helper's "vrdash")
         self.parked = None  # hand tracking parked, as last applied (None: not yet)
+        self.game_files = None  # (in-game, game-aim) as last written (None: not yet)
         self.screens_pid = None  # the ft-screens that last said where typing goes (screens_seen)
         self.screens = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK)
         self.worker = Worker(log, self.save)
@@ -873,6 +880,7 @@ class GamePause:
         self.watch.set_touch_feed(on)
         self.update_park()
         self.update_controllers()
+        self.update_game_files()
         if self.paused and kept and not self.worker.keep:
             # Switched off mid-pause: what the pause kept for parking stops now, as the pause
             # would have stopped it.
@@ -882,6 +890,7 @@ class GamePause:
         """From the pointer helper: the dashboard opened or closed ("vrdash 1|0")."""
         self.dashboard = on
         self.update_park()
+        self.update_game_files()
 
     def update_park(self):
         """Hand tracking is parked while Frametop is paused, unless the dashboard is open (hands
@@ -932,6 +941,24 @@ class GamePause:
             self.log(f"hand controllers {'on' if want else 'off'}")
         self.controllers = want
 
+    def update_game_files(self):
+        """IN_GAME_PATH while a VR game runs, GAME_AIM_PATH while it runs with the dashboard closed."""
+        want = (self.game, self.game and not self.dashboard)
+        if want == self.game_files:
+            return
+        try:
+            for path, on in zip((IN_GAME_PATH, GAME_AIM_PATH), want):
+                if on:
+                    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+                    with open(path, "w") as f:
+                        f.write("a VR game runs (the input relay)\n")
+                elif os.path.exists(path):
+                    os.remove(path)
+        except OSError as e:
+            self.log(f"game files: can't write them: {e}")
+            return
+        self.game_files = want
+
     def pause(self, reason, now):
         if self.paused:
             return
@@ -976,6 +1003,7 @@ class GamePause:
             return
         self.game = running
         self.log(f"a VR game {'started' if running else 'ended'}")
+        self.update_game_files()
         if running:
             self.resume_at = None  # the next game came before the resume
             if self.settings["auto"]:

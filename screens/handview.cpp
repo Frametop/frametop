@@ -1,4 +1,4 @@
-// ft-handview: your hands, drawn. In a VR game, SteamVR Home, the dashboard, Frametop's panels
+// ft-handview: your hands, drawn. In SteamVR Home, the dashboard, Frametop's panels
 // over the void, and (HANDS_VIEW_ROOMVIEW=1, the default) with Room View on too, it draws each
 // tracked hand over everything: a 3D hand model posed by the tracked skeleton (handskin.h; which
 // model, HANDS_VIEW_MODEL: handmodels.h's), in one of three looks (HANDS_VIEW_STYLE, handstyle.h):
@@ -33,7 +33,9 @@
 // buffer makes, plus SteamVR's time to photons). A hand holding a
 // controller isn't drawn: the pointer helper's word ("hands <L> <R> <allowed>" on @ft_handview,
 // as on @ft_screens), and while the helper is silent, a hand within 15 cm of its side's controller.
-// The hands draw in games too (it's only a picture; hand input has its own rules).
+// Not in VR games: the input relay's $XDG_RUNTIME_DIR/frametop-hands/in-game says one runs, and the
+// game draws its own hands (user, 2026-12-06: drawing over The Light Brigade hung the GPU, again and
+// again, until the game lost its device).
 //
 // Each hand has an overlay of its own (handmesh.h): a square at the hand, facing the head, side by
 // side, one half per eye. A hand is drawn again for each new hands frame, and once a display frame
@@ -1182,6 +1184,10 @@ int main(int argc, char **argv) {
     }
 
     roomview::Detector room;
+    // A VR game runs (the input relay's word, input/game_pause.py): nothing drawn, the game draws its own
+    // hands (user, 2026-12-06: drawing over The Light Brigade hung the GPU until the game lost its device).
+    const std::string inGamePath = std::string(getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/run/user/" + std::to_string(getuid())) + "/frametop-hands/in-game";
+    bool inGame = false;
     room.SetLog(true);
     roomview::Force force = roomview::Force::Auto;
     if (!roomview::ParseForce(handcut::Setting("HANDS_ROOMVIEW", "auto"), &force))
@@ -1328,7 +1334,10 @@ int main(int argc, char **argv) {
             fromLen = sizeof from;
         }
         // Room View
-        if (now >= nextScene) nextScene = now + 500'000'000, scene = vr::VRApplications()->GetCurrentSceneProcessId() != 0;
+        if (now >= nextScene) {
+            nextScene = now + 500'000'000, scene = vr::VRApplications()->GetCurrentSceneProcessId() != 0;
+            inGame = access(inGamePath.c_str(), F_OK) == 0;
+        }
         if (now >= nextSettings) {
             nextSettings = now + 5'000'000'000;
             vr::EVRSettingsError se;
@@ -1359,7 +1368,7 @@ int main(int argc, char **argv) {
         // when what's drawn now reaches the eyes: the hands are moved ahead to then
         const double photonS = readVsync(now) ? handtiming::Photons(vsync, ready.s + kReadySlackS) : 0.025;
         hands.SetPrediction(true, photonS * 1000);
-        if (!demo && hp.bPoseIsValid && (!roomOn || look.inRoom) && hands.Update(head, now)) {
+        if (!demo && !inGame && hp.bPoseIsValid && (!roomOn || look.inRoom) && hands.Update(head, now)) {
             shown = hands.shown();
             frame = hands.frame();
             if (frame != readFrame) readFrame = frame, stages.Read(hands.captureNs(), hands.publishNs(), now);
@@ -1379,6 +1388,7 @@ int main(int argc, char **argv) {
             const char *why = nullptr;
             if (!ft_pin_allowed()) why = "Steam PIN locked";
             else if (!hp.bPoseIsValid) why = "no head pose";
+            else if (inGame && !demo) why = "VR game";
             else if (roomOn && !demo && !look.inRoom) why = "Room View on";
             else if (demo) why = tracked ? nullptr : "not tracked";
             else if (heard ? g_word.side[si] == 2 : tracked && ControllerAt(si, palm, poses, now))
@@ -1458,7 +1468,7 @@ int main(int argc, char **argv) {
         // meanwhile putting a buffer up as soon as it's drawn; else 20 times a second, and 10 with Room View
         // on (nothing to draw: a hand shows up a little later, for less waking)
         const bool busy = sides[0].visible || sides[1].visible || sides[0].drawing >= 0 || sides[1].drawing >= 0 || flash > 0;
-        const bool idle = roomOn && !demo && !look.inRoom;
+        const bool idle = (roomOn && !look.inRoom || inGame) && !demo;
         const auto at = std::chrono::steady_clock::now();
         auto next = tick + std::chrono::microseconds(busy ? 11111 : idle ? 100000 : 50000);
         if (busy && readVsync(MonoNs()))

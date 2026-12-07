@@ -205,7 +205,7 @@ struct EyeCard {
 struct Panel {
     bool full = false, fit = false, rec = false, pill = false;
     std::string mark;  // pill
-    std::string step, big, action, keys;  // rec
+    std::string step, big, action, keys;  // rec (keys: every panel but the pill)
     bool recOn = false, paused = false;
     double countdown = -1;
     EyeCard eyes[2];
@@ -416,10 +416,18 @@ void Draw(Panel &p) {
     }
     const int titleSize = int(pxPerDeg * (p.full ? 1.5 : 1.1)), textSize = int(pxPerDeg * (p.full ? 1.2 : 0.9));
     Text(p, p.title, titleSize, p.w / 2, int(titleSize * 1.2), faint);
-    Text(p, p.text, textSize, p.w / 2, p.h - int(textSize * 1.3), faint);
+    // The keys line at the very bottom (the way out for someone stuck: the gaze service's), wrapped
+    // to the panel; the text and the note sit over it.
+    const int small = int(pxPerDeg * (p.full ? 0.8 : 0.6));
+    const std::vector<std::string> keys = Wrap(p.keys, small, int(p.w * 0.9));
+    int bottom = p.h;
+    for (size_t i = 0; i < keys.size(); ++i)
+        Text(p, keys[i], small, p.w / 2, p.h - int(small * (1.1 + 1.3 * double(keys.size() - 1 - i))), faint * 0.8);
+    if (!keys.empty()) bottom -= int(small * (1.3 * double(keys.size()) + 0.4));
+    Text(p, p.text, textSize, p.w / 2, bottom - int(textSize * 1.3), faint);
     // Under the full calibration's lowest dots (RING degrees down) and over the text.
-    if (light) Text(p, p.note, textSize, p.w / 2, p.h - int(textSize * 2.8), 0.7, 0.12, 0.05);
-    else Text(p, p.note, textSize, p.w / 2, p.h - int(textSize * 2.8), 1.0, 0.62, 0.3);
+    if (light) Text(p, p.note, textSize, p.w / 2, bottom - int(textSize * 2.8), 0.7, 0.12, 0.05);
+    else Text(p, p.note, textSize, p.w / 2, bottom - int(textSize * 2.8), 1.0, 0.62, 0.3);
     if (p.fit) DrawFit(p, pxPerDeg, textSize, faint);
     if (!p.dotOn || p.state == "off") return;
     double x, y;

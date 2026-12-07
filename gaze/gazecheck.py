@@ -195,6 +195,7 @@ PANEL_RETRY = 10.0
 FULL_RETRY = 10.0      # seconds before an automatic calibration that failed to start tries again
 FIT_TIMEOUT = 300.0    # seconds the fit check stays up
 FIT_EVERY = 0.5        # seconds between its cards' updates (each is a new picture for the panel)
+STUCK = "Stuck? Triple-tap the aux button on the right side of the headset to close this"
 FIT_HINT_WIDTH = 95    # characters a hint line holds in the panel
 COACH_CENTRE = 8.0     # degrees: the fit coach judges only while the gaze stays this near straight ahead
 COACH_LEASE = 5.0      # seconds of ft-eyes asked for at a time, while the fit check is up
@@ -464,6 +465,12 @@ class Checks:
                 pass
         self.panel_proc = None
 
+    def show_panel(self, kind):
+        """Opens the panel as kind, with the way out at its bottom: three presses of the headset
+        button close it (button_tick), for someone whose clicks and pinches it can't take."""
+        self.to_panel(f"show {kind}")
+        self.to_panel(f"keys {STUCK}")
+
     def to_panel(self, command):
         try:
             self.out.sendto(command.encode(), PANEL)
@@ -707,7 +714,7 @@ class Checks:
         off = off_panel(kind, own)
         if off:
             log(f"{kind} check: {len(off)} dots off its panel: {off}")
-        self.to_panel(f"show {kind}")
+        self.show_panel(kind)
         self.show_dot()
         if kind == "quick":
             self.last_quick = now
@@ -730,9 +737,9 @@ class Checks:
         if self.check["coach"]:
             self.check["coach"]["ipd"] = self.panel_ipd()
         self.to_helper("calpanel 1")
-        self.to_panel("show fit")
+        self.show_panel("fit")
         self.to_panel("title Headset fit: adjust the headset while you watch")
-        self.to_panel("text Left click, Enter or pinch: guided check · Right click, Meta+K or headset button ×3: done")
+        self.to_panel("text Left click, Enter or pinch: guided check · Right click or Meta+K: done")
         return "ok"
 
     def new_coach(self):
@@ -867,7 +874,7 @@ class Checks:
             pu["state"], pu["since"] = "moved", now
             log("put-on check: the headset moved since your saved fit: terms "
                 + ", ".join(f"{n} {v:+.1f}" for n, v in r["terms"].items()))
-            self.to_panel("show five")   # wider: the hints don't fit quick's square
+            self.show_panel("five")   # wider: the hints don't fit quick's square
             self.to_panel("title The headset sits differently from your saved fit")
             self.show_dot()
             self.puton_lines(r)
@@ -1052,7 +1059,7 @@ class Checks:
         if c["kind"] == "full":
             self.to_panel(f"bg {ROUND_BG[rnd]}")
             self.to_panel(f"title Gaze calibration: {ROUND_NAMES[rnd]} round, {rnd + 1} of 3")
-            self.to_panel("text Look at the dot, then left click, press Enter or pinch. Right click, Meta+K or headset button ×3: stop")
+            self.to_panel("text Look at the dot, then left click, press Enter or pinch. Right click or Meta+K: stop")
         elif c["kind"] == "five":
             self.to_panel(f"text Look at the dot, then click, Enter or pinch ({c['i'] + 1} of {len(c['dots'])})")
         else:

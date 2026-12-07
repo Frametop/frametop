@@ -561,8 +561,14 @@ fi
 # NPU hand tracking, once hand tracking is in (ft-hands finds ft-npud by itself)
 if [ "$do_npu" = 1 ] && [ "$hands_done" = 1 ]; then
   npu_rc=0
-  "$root/npu/install.sh" install || npu_rc=$?
-  if [ "$npu_rc" = 0 ]; then
+  # The engine in use keeps its model on the NPU: the Quest model's backbone with HANDS_ENGINE=quest
+  # (npu/engine.sh), where a plain install would put Frametop's back and the backbone on the CPU.
+  npu_engine=()
+  mapfile -t npu_engine < <(on_frame "/usr/bin/bash $(printf %q "$FRAME_REPO/npu/engine.sh")") || true
+  "$root/npu/install.sh" install "${npu_engine[@]}" || npu_rc=$?
+  if [ "$npu_rc" = 0 ] && [ "${npu_engine[0]:-}" = --quest ]; then
+    echo "NPU hand tracking: on, with the Quest model's backbone (HANDS_ENGINE=quest; ft-npud)"
+  elif [ "$npu_rc" = 0 ]; then
     echo "NPU hand tracking: on (ft-npud; Frametop Settings' Hands page says when hand tracking uses it)"
   elif [ "$npu_rc" = 3 ]; then
     echo "NPU hand tracking: installed, but ft-npud hasn't started yet; it keeps trying, and hand tracking uses the CPU until it does (journalctl -u ft-npud)"

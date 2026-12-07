@@ -10,7 +10,8 @@
 #                             firmware: DIR/quest_backbone.npz, hands/quest/convert.py's, by default in
 #                             ~/.local/share/frametop-research/quest3) instead of the landmark model, for
 #                             ft-hands' HANDS_ENGINE=quest (npu/quest/tree.sh). Its landmark and palm models
-#                             then run on the CPU. A plain install puts the landmark model back.
+#                             then run on the CPU. A plain install puts the landmark model back; install.sh,
+#                             updating it, passes npu/engine.sh's arguments, so it keeps the engine in use.
 #   npu/install.sh uninstall
 #   npu/install.sh status     what's installed, checked against its MANIFEST (no sudo)
 set -euo pipefail

@@ -1,6 +1,7 @@
 """The install itself: get.sh --release, run on the host in a transient user service, and what
 the window reads back from it. Uninstalling runs the same way (uninstall.sh --yes), in the same
-service, with state.json's "kind" saying which it was.
+service, with state.json's "kind" saying which it was, and so does taking the Quest 3 hand model
+off a Quest (the installed release's hands/quest/extract.sh, kind "quest": quest.py).
 
 The service (UNIT) is what makes the install outlive the window: closing the window, or the
 window dying with a SteamVR restart, leaves it running, and opening the installer again finds it.
@@ -45,6 +46,19 @@ def uninstall_args(flags, dry_run=False):
     """uninstall.sh asking nothing, leaving the installer's cache (this script and its log) alone."""
     return ["/usr/bin/bash", str(host.BIN / "uninstall.sh"), "--yes", "--from-installer",
             *(["--dry-run"] if dry_run else []), *flags]
+
+
+def quest_args(dry_run=False):
+    """The installed release's hands/quest/extract.sh (it needs that release's image: its adb and Python)."""
+    if dry_run:
+        return ["/usr/bin/bash", str(host.BIN / "fake-quest.sh")]
+    return ["/usr/bin/bash", str(host.QUEST_EXTRACT)]
+
+
+def start_quest(askpass, dry_run=False):
+    """Start extract.sh in the same service: it needs sudo (askpass) for its udev rule."""
+    return _launch({"kind": "quest", "version": "", "flags": [], "restart": False}, quest_args(dry_run), False,
+                   askpass, dry_run, "Quest 3 hand model (Frametop Installer)")
 
 
 def start(version, channel, flags, restart, askpass, dry_run=False):

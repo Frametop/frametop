@@ -103,6 +103,13 @@ MODELS = [
     ("mrtk2", "mrtk2", ("left.glb", "right.glb"),
      lambda s: mrtk2_names(s),
      {}),
+    # Ultraleap's GenericHand (Apache-2.0), left only (the right mirrored), as UmeFrame draws it:
+    # each bone named for the joint it starts at, as WebXR's are; its Elbow gives its weights to the wrist
+    ("ultraleap", "ultraleap", ("left.glb", "mirror"),
+     lambda s: finger_names("Wrist", ["thumb_meta", "thumb_a", "thumb_b", "thumb_end"],
+                            ["index", "middle", "ring", "pinky"],
+                            ["{f}_meta", "{f}_a", "{f}_b", "{f}_c", "{f}_end"]),
+     {"Elbow": "wrist"}),
 ]
 
 def read_glb(path):

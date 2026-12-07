@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -263,6 +264,29 @@ class Writer(Base):
         ft_conf.set_value("KEY", "2", path)
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.assertEqual(os.listdir(os.path.dirname(path)), ["frametop.conf"])  # no temp file left
+
+    def test_writes_from_threads_keep_every_key(self):
+        # Frametop Settings writes from worker threads too (input-settings/quest_engine.py): each write's read,
+        # change and rename go one at a time, slowed here so they'd overlap without the lock
+        import threading
+        path = self.conf("")
+        real = ft_conf.write_atomic
+
+        def slow(*a, **k):
+            time.sleep(0.02)
+            return real(*a, **k)
+        ft_conf.write_atomic = slow
+        try:
+            start = threading.Barrier(4)
+            threads = [threading.Thread(target=lambda k=k: (start.wait(), ft_conf.set_value(k, "1", path)))
+                       for k in ("A", "B", "C", "D")]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        finally:
+            ft_conf.write_atomic = real
+        self.assertEqual({k: v for k, v in ft_conf.read(path).items() if k in "ABCD"}, dict.fromkeys("ABCD", "1"))
 
     def test_symlink_kept(self):
         target = self.conf("KEY=1\n")

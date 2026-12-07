@@ -155,6 +155,15 @@ A hand's pinch doesn't tear: hands have no wheel. Only a real KWin move counts, 
 - **Pushing.** Pushed into a screen with the wheel while carried, it docks at once, as if let go there. That works with any carry (title bar, bar, window drag, a torn-off window), not with `carry toggle`.
 - Docking disables the output and hides the panel.
 
+## Staying fitted
+
+A floating window's spare should be the window's size plus the margin, at the window's scale. KWin doesn't always do as asked, so ft-floatd checks and puts it right (`float/ft_floatfit.py` has the rules; user, 2026-12-07: "the konsole is mismatched and not fitted to it's frametop size bounds"):
+
+- **Only a dock docks.** As the session starts, KWin turns the spares off and on again and moves their windows to the screen, and ft-floatd took that for docking: Konsole came back later at the screen's scale, not its own. A floating window leaves its spare docked only when ft-floatd sent it (the dock button, carrying it onto a screen, a profile, desktopless mode's end). One KWin moves goes back on its spare, at its size and scale, with the spare on again. A window moved off more than 3 times in a minute isn't fought: it stays docked.
+- **The scale is KWin's, not kscreen-doctor's.** From KWin 6.6, kscreen-doctor shows 1 for every output's scale. The KWin script reports each window's output scale (`outputScale`), and a window taken over as ft-floatd starts floats at that. A spare's size is asked for again once it's on at its new scale, even when ft-floatd last set it to that scale: a spare keeps its scale while it's off, from before ft-floatd started too (Konsole floated at scale 1 on a spare Dolphin had left at 1.95, and got an output 1.95 times too big).
+- **Put on at its size.** KWin fits a window to its output, and a window put on its spare before the spare had its size came out the spare's starting size (Konsole at 720x480 logical, 2026-12-07). ft-floatd waits for the spare's size before it puts the window on (at most a second), and for 5 s after, a window at another size than it was put at gets that size again. After that, or once the user resizes or rescales it, its size is theirs.
+- **Checked once it settles.** A second after a floating window last moved or changed size, ft-floatd compares the spare's size (ft-screens' `toplevels`) and the window's scale with what it asked for. A difference is asked for again, at most 3 times in a row, and then logged (`can't fit WL-N`).
+
 ## Window drag
 
 Built 2026-11-07 (DEE-345; user: "drag windows by pressing the super key and clicking on them ... without having to actually click the interface"). A modifier held with a mouse button moves or resizes a window from anywhere in it. By default Super with the left button moves and with the right resizes. Frametop Settings' Keyboard page sets the modifier (Super, Alt, or off) and what each of the three buttons does (move, resize, nothing). They're saved in `frametop.conf` (`WINDOW_DRAG_MOD`, `WINDOW_DRAG_LEFT`, `_RIGHT`, `_MIDDLE`) and sent live.

@@ -26,6 +26,17 @@ def check(label, got, want):
         failures.append(label)
 
 
+# ---- vrws.is_frame_controller: Frametop's hand controllers take the Frame's type, and aren't held
+real = {"controller_type": "frame_controller", "root_path": "/user/hand/left", "side": "left",
+        "device_path": "/devices/cv/FAKE1"}
+hand = {"controller_type": "frame_controller", "root_path": "/user/hand/right", "side": "right",
+        "device_path": "/devices/frametop/ft_hand_right"}
+check("a Frame controller counts, a hand controller doesn't",
+      (vrws.is_frame_controller(real), vrws.is_frame_controller(hand)), (True, False))
+check("...nor one with no side, or the 3D mouse",
+      (vrws.is_frame_controller(dict(real, side="")), vrws.is_frame_controller(dict(real, controller_type="ft_pointer"))),
+      (False, False))
+
 # ---- vrws.Hearing
 QUIET, WITHIN, MESSAGES = vrws.QUIET, vrws.BACK_WITHIN, vrws.BACK_MESSAGES
 L, R = "/user/hand/left", "/user/hand/right"

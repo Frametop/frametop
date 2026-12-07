@@ -1,0 +1,97 @@
+// The two hand controllers: what each shows, from ft-hands' skeleton, the finger chords and the
+// button map (pointer/driver/hands/README.md). Runs on vrserver's frame (Provider::RunFrame).
+//
+// A hand controller is in SteamVR while (user, 2026-12-06: "Always on works"):
+//   - hand controllers are on: $XDG_RUNTIME_DIR/frametop-hands/controllers exists (the input
+//     relay writes it while HANDS_CONTROLLERS is on, input/game_pause.py, update_controllers);
+//   - hand tracking runs (tracking.h: parked or stopped, there are no hands to be controllers;
+//     slow to change, since ft-hands' frames come in bursts while it starts);
+//   - no real controller is in that hand (held.h: picked up takes the side, put down gives it
+//     back).
+// A hand on a real keyboard (typinggate.h) is out of range too, with nothing pressed: no laser.
+// A hand lost from view keeps its controller, out of range, with nothing pressed after
+// ChordParams::lost_s. A side connects or goes at most once in kMinFlipS: each moves a hand role.
+// After kFlipsStop role changes they stay as they are until SteamVR restarts.
+#pragma once
+
+#include "../../../hands/include/fh_hands.h"
+#include "../../../hands/include/fh_shm.hpp"
+#include "handdevice.h"
+#include "held.h"
+#include "heldpose.h"
+#include "palmup.h"
+#include "rayaim.h"
+#include "tracking.h"
+#include "typinggate.h"
+
+#include <string>
+#include <sys/types.h>
+
+namespace fthand {
+
+class HandControllers {
+public:
+    HandControllers() : hands_("hands", FH_HANDS_MAGIC, sizeof(fh_hands_t)) {}
+
+    // Adds both devices to SteamVR (from Provider::Init).
+    void Add();
+    void RunFrame();
+
+private:
+    struct Side {
+        Side(bool right) : device(right) {}
+        HandDevice device;
+        ChordTracker chords;
+        Lowered lowered;   // outside a VR game a lowered hand's chords are quiet (chords.h)
+        StickTracker stick;
+        HandState state;
+        HandController ctl;
+        double seenAt = -1e9;       // monotonic seconds of its last frame
+        bool otherHeld = false;     // a real controller of this side is in this hand (held.h)
+        double flippedAt = -1e9;    // when it last connected or went
+        int logged = 0;             // the held chord last logged
+        bool palmUp = false;        // its palm toward the eyes (palmup.h)
+        bool menuChord = false;     // the chord held now began palm up in a game: the Steam button
+        int lastHeld = 0;           // the chord held at the last update
+        bool typing = false;        // typing holds it back (typinggate.h): out of range, nothing pressed
+    };
+
+    void CheckGate(double now);
+    void Connect(Side &s, double now);
+    void CheckMap(double now);
+    void CheckConf(double now);
+    void CheckTyping(double now);
+    void ReadHands(double now);
+    void CheckOtherControllers(double now);
+    void Press(Side &s, int held, bool tapped, const Pose &head, double t);
+
+    // A real controller, as the held check last looked it up (once a second).
+    struct Other {
+        int side = -1;   // -1: not a controller of a side (or not a real one); 2: either side
+        HeldDetector held[2];
+    };
+
+    fh::ShmFile hands_;
+    uint64_t seq_ = 0;
+    TrackerWatch tracker_;
+    bool gameAim_ = false;   // $XDG_RUNTIME_DIR/frametop-hands/game-aim: a game has the view
+    bool inGame_ = false;    // .../in-game: a VR game runs (the dashboard may be open)
+    bool guide_ = false;     // .../pose-guide: the Hands page shows the pose guide (held aim everywhere)
+    TypingGate typing_;      // .../typing: the hands the pointer helper's typing guard holds back
+    PoseTrim trim_;          // frametop.conf's HANDS_GAME_* (heldpose.h)
+    RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
+    bool tracking_ = false, frozen_ = false;
+    Other others_[vr::k_unMaxTrackedDeviceCount];
+    double othersLookedAt_ = -1e9;
+    int opens_ = -1;
+    Side side_[2] = {Side(false), Side(true)};
+    ButtonMap map_ = ParseButtonMap("");
+    bool gate_ = false;
+    double gateAt_ = -1e9, typingAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9;
+    int64_t mapMtime_ = -1;     // ns: a same-second rewrite (a Settings slider's next step) still counts
+    off_t mapSize_ = -1;
+    int64_t confMtime_ = -1;
+    off_t confSize_ = -1;
+};
+
+}  // namespace fthand

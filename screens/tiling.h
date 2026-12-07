@@ -55,6 +55,7 @@ struct Tile {
     double widthM = 1.6, heightM = 0.9;   // its size with its middle at the wall: natural, times its own
     int align = 0;              // its shelf against the column's left edge (-1), right (+1), or as Lean says (0)
     bool row = false;           // starts a shelf, in a super wide display's column (tilewide.h)
+    bool arc = false;           // curved round the arc (the centre display, vrtiles.cpp's ArcTile): as tall as ArcHeight
 };
 
 struct Column {
@@ -154,6 +155,19 @@ inline void CornersOnSphere(double radius, Placed *pl) {
     pl->distM = radius * f, pl->widthM *= f, pl->heightM *= f;
 }
 
+// A panel `widthM` wide and `heightM` tall flat, curved round the arc at `radius` instead (Tile::arc): as
+// long round it as the turn it would take flat, and so narrower than flat, and its height shrinks with it
+// (its picture keeps its shape). Laid out at its flat height, the rows over and under a wide one stood
+// degrees off it (user, 2026-12-06: "the tiled apps have massive gaps from the main display on the rows").
+inline double ArcHeight(double radius, double widthM, double heightM) {
+    return widthM > 0 && radius > 0 ? heightM * radius * 2 * std::atan2(widthM / 2, radius) / widthM : heightM;
+}
+// A tile's size laid out at `radius`, `k` times its own (Stack's, tilefit.h's and the board's).
+inline void SizeAt(const Tile &t, double radius, double k, double *widthM, double *heightM) {
+    *widthM = std::max(0.01, t.widthM) * k, *heightM = std::max(0.01, t.heightM) * k;
+    if (t.arc) *heightM = ArcHeight(radius, *widthM, *heightM);
+}
+
 // A flat panel facing the centre at elevation `elDeg`, `widthM` x `heightM`: the angle round you
 // its corners take. Its corners nearer the pole (its top ones above your eyes, its bottom ones
 // below) are nearest the vertical axis, so they're the widest round you: half of it is
@@ -207,7 +221,7 @@ inline std::vector<Stacked> Stack(const Column &c, const Params &p, double k) {
     for (int i = 0; i < n; ++i) {
         const Tile &t = c.tiles[size_t(i)];
         Stacked &s = out[size_t(i)];
-        s.widthM = std::max(0.01, t.widthM) * k, s.heightM = std::max(0.01, t.heightM) * k;
+        SizeAt(t, p.radius, k, &s.widthM, &s.heightM);
         flat[size_t(i)] = Deg(2 * std::atan2(s.widthM / 2, p.radius));
         widest = std::max(widest, flat[size_t(i)]);
         s.below = i > b;

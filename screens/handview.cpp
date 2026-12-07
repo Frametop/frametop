@@ -1,9 +1,10 @@
-// ft-handview: your hands, drawn. In a VR game, SteamVR Home, the dashboard, Frametop's panels
+// ft-handview: your hands, drawn. In SteamVR Home, the dashboard, Frametop's panels
 // over the void, and (HANDS_VIEW_ROOMVIEW=1, the default) with Room View on too, it draws each
 // tracked hand over everything: a 3D hand model posed by the tracked skeleton (handskin.h; which
-// model, HANDS_VIEW_MODEL: handmodels.h's), in one of two looks (HANDS_VIEW_STYLE): ghost, light and
-// see-through, glowing toward its edges like the Quest's, or solid, a matte light hand lit from
-// above with a soft rim light. With Room View on, ft-screens also cuts a hole for each hand in the
+// model, HANDS_VIEW_MODEL: handmodels.h's), in one of three looks (HANDS_VIEW_STYLE, handstyle.h):
+// ghost, light and see-through, glowing toward its edges, solid, a matte light hand lit from
+// above with a soft rim light, or quest, the Quest's own look: dark grey, outlined, its thumb and
+// index finger turning light blue as they pinch. With Room View on, ft-screens also cuts a hole for each hand in the
 // panels (handcut.h), and the drawn hand floats over the real one. HANDS_VIEW_MODEL=robot draws a
 // robot hand built in code from the skeleton (handrobot.h), capsules the older hand of tubes from
 // the matte's pieces (handmesh.h).
@@ -13,7 +14,8 @@
 //   ft-handview --thumb FILE.png [--res PX]
 //   ft-handview --models
 //
-//   --status S   every S seconds a line to the log: Room View, each hand, renders and their cost
+//   --status S   every S seconds a line to the log: Room View, each hand, renders and their cost, and
+//                the time from the cameras to the eyes, stage by stage (handtiming.h)
 //   --res PX     each eye's half of a hand's buffer, PX square (default 320)
 //   --demo       two slowly opening and turning hands 45 cm ahead of where your head is at the start,
 //                whatever Room View, the tracking or the helper say (trying the look, the cost)
@@ -27,31 +29,37 @@
 //                your avatars folder, handmodels.h; built: drawn from the skeleton in code)
 //
 // The hands come from ft-hands' shared files, as ft-screens reads them (handcut::Hands, in the
-// standing universe, moved ahead to when the frame is on the displays). A hand holding a
+// standing universe), moved ahead to when what's drawn reaches the eyes (handtiming.h: the vsync the
+// buffer makes, plus SteamVR's time to photons). A hand holding a
 // controller isn't drawn: the pointer helper's word ("hands <L> <R> <allowed>" on @ft_handview,
 // as on @ft_screens), and while the helper is silent, a hand within 15 cm of its side's controller.
-// The hands draw in games too (it's only a picture; hand input has its own rules).
+// Not in VR games: the input relay's $XDG_RUNTIME_DIR/frametop-hands/in-game says one runs, and the
+// game draws its own hands (user, 2026-12-06: drawing over The Light Brigade hung the GPU, again and
+// again, until the game lost its device).
 //
 // Each hand has an overlay of its own (handmesh.h): a square at the hand, facing the head, side by
-// side, one half per eye. A hand is drawn again for each new hands frame, and in between (at most
-// every 20 ms) while it moves, with the GPU (EGL on GBM, GLES 2) into buffers SteamVR imports as
+// side, one half per eye. A hand is drawn again for each new hands frame, and once a display frame
+// while it moves (it's predicted on between the tracking's frames), waking just in time for the next
+// frame the compositor composes (handtiming.h), and its buffer goes up as soon as the GPU is done with
+// it. Drawn with the GPU (EGL on GBM, GLES 2) into buffers SteamVR imports as
 // they are (DMA-BUF, IVRIPCResourceManagerClient). Two passes: the body into a scratch buffer
 // (with depth, so only the surface nearest the eye: how squarely it faces the eye, the fade, the
 // light from above, the fingertips), the model's wrist end capped there (kCapFs), then the colour
 // from it into the overlay's buffer: a soft fresnel rim where the surface turns away, the
-// fingertips' glow, and the outline smoothed.
+// fingertips' glow, the outline smoothed, and (quest) an outline drawn round it.
 //
 // Room View: roomview.h. HANDS_ROOMVIEW=auto|on|off in ~/.config/frametop.conf forces it.
-// Settings (~/.config/frametop.conf): HANDS_VIEW_MODEL asset|babylon|mrtk3|godot|mrtk2|robot|capsules
+// Settings (~/.config/frametop.conf): HANDS_VIEW_MODEL ultraleap|asset|babylon|mrtk3|godot|mrtk2|robot|capsules
 // (screens/assets/hands/README.md) or one of your own (handmodels.h: a model ft-model-import put in
-// your avatars folder, by its file's name), HANDS_VIEW_STYLE ghost|solid,
+// your avatars folder, by its file's name), HANDS_VIEW_STYLE ghost|solid|quest,
 // HANDS_VIEW_ROOMVIEW 1|0 (draw with Room View on too), HANDS_VIEW_SMOOTH 1|0 and HANDS_VIEW_HOLD S
 // (handhold.h: each frame blended in, a lost hand held still S seconds (3), a misread jump held off).
 // Commands (datagrams on @ft_handview, replies to the sender):
 //   hands <L> <R> <allowed>   the pointer helper's word: each side hand|controller|off
 //   roomview auto|on|off      force Room View's state (auto: detect it) -> "ok <on|off> (<why>)"
-//   model <name>|robot|capsules  the hand model, style ghost|solid its look, inroom 1|0 drawing with
-//                             Room View on (live, until a restart) -> "ok". model reads your
+//   model <name>|robot|capsules  the hand model, style ghost|solid|quest its look, inroom 1|0 drawing with
+//                             Room View on, girth 0.7-1.6 how thick a model's fingers and palm are
+//                             (live, until a restart) -> "ok". model reads your
 //                             avatars folder again first, so a model just imported is there
 //   models                    reads the folder again -> "ok <every model's name, | between>"
 //   state                     -> "ok <the status line>"
@@ -62,11 +70,14 @@
 //                             standing universe>" (ft-handsctl saves them with a flag)
 #include "../conf/ftsock.h"
 #include "../conf/ft_pinlock.h"
+#include "../conf/vrdevices.h"
 #include "gpuctx.h"
 #include "handcut.h"
 #include "handhold.h"
 #include "handmesh.h"
 #include "handskin.h"
+#include "handstyle.h"
+#include "handtiming.h"
 #include "handmodels.h"
 #include "handrobot.h"
 #include "rendernode.h"
@@ -130,14 +141,16 @@ attribute float back;
 uniform mat4 mvp;
 uniform vec3 eye;
 uniform vec3 tips[5];
+uniform float tipw[5];   // how much each glows (handstyle::Tips)
+uniform float reach;
 varying vec3 vn;
 varying vec3 vv;
 varying float vback;
 varying float vtip;
 float tipness(vec3 p) {
-    float d = 1.0;
-    for (int i = 0; i < 5; ++i) d = min(d, distance(p, tips[i]));
-    return 1.0 - smoothstep(0.003, 0.016, d);
+    float t = 0.0;
+    for (int i = 0; i < 5; ++i) t = max(t, tipw[i] * (1.0 - smoothstep(0.003, reach, distance(p, tips[i]))));
+    return t;
 }
 void main() {
     gl_Position = mvp * vec4(pos, 1.0);
@@ -161,6 +174,8 @@ uniform vec3 eye;
 uniform vec3 wrist;
 uniform vec3 fwd;
 uniform vec3 tips[5];
+uniform float tipw[5];   // how much each glows (handstyle::Tips)
+uniform float reach;
 varying vec3 vn;
 varying vec3 vv;
 varying float vback;
@@ -170,9 +185,9 @@ vec3 apply(float j, vec4 p) {
     return vec3(dot(bones[k], p), dot(bones[k + 1], p), dot(bones[k + 2], p));
 }
 float tipness(vec3 p) {
-    float d = 1.0;
-    for (int i = 0; i < 5; ++i) d = min(d, distance(p, tips[i]));
-    return 1.0 - smoothstep(0.003, 0.016, d);
+    float t = 0.0;
+    for (int i = 0; i < 5; ++i) t = max(t, tipw[i] * (1.0 - smoothstep(0.003, reach, distance(p, tips[i]))));
+    return t;
 }
 void main() {
     vec4 p = vec4(pos * posStep, 1.0), n = vec4(nrm, 0.0);
@@ -297,6 +312,9 @@ uniform float fres;       // how strong the rim (fresnel)
 uniform float rimPow;     // and how tight to the edges
 uniform vec3 glow;        // the rim's colour
 uniform float tip;        // how much the fingertips glow
+uniform vec3 tint;        // and in what colour
+uniform vec4 line;        // the drawn outline's colour and opacity (0: none)
+uniform float lineW;      // and its width, in texels
 varying vec2 uv;
 float hand(vec2 d) { return step(0.25, texture2D(tex, clamp(uv + d * texel, box.xy, box.zw)).a); }
 void main() {
@@ -310,8 +328,18 @@ void main() {
     float rim = fres * pow(1.0 - c.r, rimPow);
     float t = tip * clamp(c.a * 2.0 - 1.0, 0.0, 1.0);
     float edge = clamp(rim + t, 0.0, 1.0);
-    vec3 rgb = mix(base * (1.0 - shade + shade * c.b), glow, edge);
+    vec3 rgb = mix(base * (1.0 - shade + shade * c.b), mix(glow, tint, t / max(rim + t, 1e-4)), edge);
     float alpha = (cov / 10.0) * c.g * mix(body, 0.95, edge);
+    if (line.a > 0.0) {   // how much of a ring lineW out is hand: less than all of it near the outline
+        float inside = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            float a = float(i) * 0.7853982;
+            inside += hand(vec2(cos(a), sin(a)) * lineW);
+        }
+        float o = smoothstep(0.0, 0.25, 1.0 - inside / 8.0);
+        rgb = mix(rgb, mix(line.rgb, tint, t), o);
+        alpha = mix(alpha, (cov / 10.0) * c.g * line.a, o);
+    }
     gl_FragColor = vec4(rgb, alpha);
 })";
 
@@ -390,27 +418,8 @@ struct Output : vroutput::Buffer {
     handmesh::Quad quad;   // what it was drawn for
 };
 
-// A look (HANDS_VIEW_STYLE): the second pass's colours and opacities, and the robot's.
-struct Style {
-    const char *name;
-    float base[3], shade, body, fres, rimPow, glow[3], tip;
-    // the robot (kRobotRimFs): its shells', joints' and accents' colours, each material's opacity
-    // (shell, joint, accent, line), and how much the shells and the joints shine
-    float shell[3], dark[3], accent[3], opacity[4], shine[2];
-};
-// ghost: Quest-like, light and see-through, glowing white toward its edges and at the fingertips;
-// solid: a matte light hand lit from above, with a soft cool rim light, over anything. The robot:
-// ghost, pale see-through shells over darker joints, the accents glowing nearly solid; solid,
-// matte ceramic white shells and dark grey metal joints with cyan accents.
-const Style kStyles[] = {{"ghost", {0.84f, 0.88f, 0.95f}, 0.30f, 0.30f, 0.90f, 2.2f, {1, 1, 1}, 0.30f,
-                          {0.86f, 0.92f, 1}, {0.30f, 0.36f, 0.44f}, {0.35f, 0.90f, 1}, {0.30f, 0.50f, 0.95f, 0.50f}, {0.25f, 0.35f}},
-                         {"solid", {0.82f, 0.83f, 0.86f}, 0.45f, 0.96f, 0.55f, 2.6f, {0.85f, 0.93f, 1}, 0.12f,
-                          {0.93f, 0.94f, 0.95f}, {0.15f, 0.16f, 0.18f}, {0.30f, 0.88f, 1}, {0.97f, 0.98f, 1, 0.97f}, {0.22f, 0.50f}}};
-const Style *FindStyle(const char *name) {
-    for (const Style &s : kStyles)
-        if (!std::strcmp(s.name, name)) return &s;
-    return nullptr;
-}
+// A look (HANDS_VIEW_STYLE): handstyle.h.
+using handstyle::Style;
 
 // The model's wrist end where the fade cuts it (the cap): the cut's middle, its normal (along
 // the hand, toward the fingers), and an ellipse in it: its axes over their radii (1/m). !ok: no cap.
@@ -452,12 +461,12 @@ public:
     bool MakeOutput(Output &o, bool vr = true);
     void FreeOutput(Output &o);
     // Draws the mesh (the capsules' hand) for both eyes into o and fences it; returns at once.
-    // `tips`: the fingertips (they glow). `cut`: the model's wrist end (CutOf), capped.
-    void Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const float tips[15],
-              const Style &st);
+    // `tips`: the fingertips and their glow. `cut`: the model's wrist end (CutOf), capped.
+    void Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3],
+              const handstyle::Tips &tips, const Style &st);
     // ...or the model of that side, posed by `bones`.
     void DrawModel(Output &o, bool right, const handskin::Bones &bones, const handmesh::Quad &q, const double eyes[2][3],
-                   const float tips[15], const struct Cut &cut, const Style &st);
+                   const handstyle::Tips &tips, const struct Cut &cut, const Style &st);
     // ...or the robot, posed by `bones`.
     void DrawRobot(Output &o, const handrobot::Bones &bones, const handmesh::Quad &q, const double eyes[2][3], const Style &st);
     bool Passed(Output &o);
@@ -466,7 +475,7 @@ public:
     void Done();
 
 private:
-    void Body(GLuint prog, const float tips[15]);
+    void Body(GLuint prog, const handstyle::Tips &tips);
     void Eyes(const handmesh::Quad &q, const double eyes[2][3], GLuint prog, GLsizei count);
     void Cap(const handmesh::Quad &q, const double eyes[2][3], const Cut &cut);
     void Rim(Output &o, const handmesh::Quad &q, const Style &st, bool robot = false);
@@ -553,7 +562,7 @@ void Gpu::FreeOutput(Output &o) {
 }
 
 // The body pass's start: the scratch buffer cleared, depth on, `prog` in use.
-void Gpu::Body(GLuint prog, const float tips[15]) {
+void Gpu::Body(GLuint prog, const handstyle::Tips &tips) {
     glBindFramebuffer(GL_FRAMEBUFFER, scratch_);
     glViewport(0, 0, 2 * eye_, eye_);
     glClearColor(0, 0, 0, 0);
@@ -566,7 +575,9 @@ void Gpu::Body(GLuint prog, const float tips[15]) {
     glDisable(GL_CULL_FACE);
     glFrontFace(GL_CW);   // the eye matrices put the top in the first row: counterclockwise turns clockwise
     glUseProgram(prog);
-    glUniform3fv(glGetUniformLocation(prog, "tips"), 5, tips);
+    glUniform3fv(glGetUniformLocation(prog, "tips"), 5, tips.at);
+    glUniform1fv(glGetUniformLocation(prog, "tipw"), 5, tips.weight);
+    glUniform1f(glGetUniformLocation(prog, "reach"), tips.reach);
 }
 
 // Both eyes' halves of the body: `count` indices of what's bound.
@@ -581,8 +592,8 @@ void Gpu::Eyes(const handmesh::Quad &q, const double eyes[2][3], GLuint prog, GL
     }
 }
 
-void Gpu::Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const float tips[15],
-               const Style &st) {
+void Gpu::Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3],
+               const handstyle::Tips &tips, const Style &st) {
     Body(body_, tips);
     glUniform2f(glGetUniformLocation(body_, "fade"), -0.01f, 0.10f);   // gone by handmesh.cpp kFaded
     glUniform1f(glGetUniformLocation(body_, "open"), 0);
@@ -622,7 +633,7 @@ const Gpu::ModelBuf &Gpu::Uploaded(int model) {
 }
 
 void Gpu::DrawModel(Output &o, bool right, const handskin::Bones &bones, const handmesh::Quad &q, const double eyes[2][3],
-                    const float tips[15], const Cut &cut, const Style &st) {
+                    const handstyle::Tips &tips, const Cut &cut, const Style &st) {
     Body(skin_, tips);
     // the model's wrist: its heel fades out toward the tracked wrist, and the short cuff past it
     // isn't drawn (seen end on, with the hand pointing away, it would hide the hand)
@@ -666,8 +677,7 @@ void Gpu::DrawModel(Output &o, bool right, const handskin::Bones &bones, const h
 }
 
 void Gpu::DrawRobot(Output &o, const handrobot::Bones &bones, const handmesh::Quad &q, const double eyes[2][3], const Style &st) {
-    const float none[15] = {};
-    Body(robot_, none);
+    Body(robot_, handstyle::Tips{});   // its shader has no fingertips
     glUniform4fv(glGetUniformLocation(robot_, "segs"), 4 * handrobot::kSegs, &bones.seg[0][0]);
     glBindBuffer(GL_ARRAY_BUFFER, robotVbo_);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, robotIbo_);
@@ -735,6 +745,9 @@ void Gpu::Rim(Output &o, const handmesh::Quad &q, const Style &st, bool robot) {
         glUniform1f(glGetUniformLocation(prog, "body"), st.body);
         glUniform3fv(glGetUniformLocation(prog, "base"), 1, st.base);
         glUniform1f(glGetUniformLocation(prog, "tip"), st.tip);
+        glUniform3fv(glGetUniformLocation(prog, "tint"), 1, st.tint);
+        glUniform4fv(glGetUniformLocation(prog, "line"), 1, st.line);
+        glUniform1f(glGetUniformLocation(prog, "lineW"), st.lineW * eye_ / 320.0f);
     }
     glBindBuffer(GL_ARRAY_BUFFER, quad_);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
@@ -781,6 +794,10 @@ struct Side {
     int draws = 0, busy = 0;
     double cpuMs = 0, worstMs = 0, meshMs = 0, gpuMs = 0;
     int64_t drawnAt = 0;
+    // the buffer being drawn: shown when up (the hand's still to be drawn), its tick, the camera frame it
+    // comes from, and when it was drawn to be seen
+    bool show = false;
+    int64_t tickNs = 0, captureNs = 0, photonNs = 0;
 };
 
 // The pointer helper's word (see the top); older than 3 s it lapses.
@@ -804,9 +821,10 @@ bool ControllerAt(int side, const double palm[3], const vr::TrackedDevicePose_t 
             if (vr::VRSystem()->GetTrackedDeviceClass(i) != vr::TrackedDeviceClass_Controller) continue;
             const auto role = vr::VRSystem()->GetControllerRoleForTrackedDeviceIndex(i);
             if (role != vr::TrackedControllerRole_LeftHand && role != vr::TrackedControllerRole_RightHand) continue;
-            char type[64] = "";
+            char type[64] = "", model[64] = "";
             vr::VRSystem()->GetStringTrackedDeviceProperty(i, vr::Prop_ControllerType_String, type, sizeof type);
-            if (!std::strcmp(type, "ft_pointer")) continue;
+            vr::VRSystem()->GetStringTrackedDeviceProperty(i, vr::Prop_ModelNumber_String, model, sizeof model);
+            if (!ftdev::IsHeld(type, model)) continue;   // our 3D mouse, or a bare hand's (conf/vrdevices.h)
             g_controllers[role == vr::TrackedControllerRole_RightHand].push_back(i);
         }
     }
@@ -840,9 +858,19 @@ constexpr int kCapsules = -1, kRobot = -2;   // Look::model's that aren't handmo
 
 struct Look {
     int model = 0;              // the 3D model (handmodels'), or kCapsules, kRobot
-    const Style *style = &kStyles[0];
+    const Style *style = &handstyle::kStyles[0];
     bool inRoom = true;         // draw with Room View on too
+    double girth = 1.25;        // the models' bones this much thicker than a real hand of the tracked one's build
 };
+
+// HANDS_VIEW_GIRTH, the girth command: 0.7-1.6
+bool ParseGirth(const char *s, double &girth) {
+    char *end = nullptr;
+    const double g = std::strtod(s, &end);
+    if (end == s || *end || !(g >= 0.7 && g <= 1.6)) return false;
+    girth = g;
+    return true;
+}
 
 // The person's own models, read again (handmodels::Scan): what it refused goes to the log.
 void ScanModels() {
@@ -870,13 +898,17 @@ const char *ModelName(int model) { return model == kRobot ? "robot" : model < 0 
 Look ReadLook(std::string &log) {
     Look k;
     ScanModels();
-    const std::string m = handcut::Setting("HANDS_VIEW_MODEL", "asset"), st = handcut::Setting("HANDS_VIEW_STYLE", "ghost"),
-                      r = handcut::Setting("HANDS_VIEW_ROOMVIEW", "1");
+    // the default (avatar/hand_models.py's DEFAULT too), also for a setting naming no model
+    constexpr const char *kDefaultModel = "ultraleap";
+    ParseModel(kDefaultModel, k.model);
+    const std::string m = handcut::Setting("HANDS_VIEW_MODEL", kDefaultModel), st = handcut::Setting("HANDS_VIEW_STYLE", "quest"),
+                      r = handcut::Setting("HANDS_VIEW_ROOMVIEW", "1"), g = handcut::Setting("HANDS_VIEW_GIRTH", "");
     if (!ParseModel(m.c_str(), k.model)) log += "HANDS_VIEW_MODEL=" + m + " (ignored: " + ModelNames() + ") ";
-    if (const Style *f = FindStyle(st.c_str())) k.style = f;
-    else log += "HANDS_VIEW_STYLE=" + st + " (ignored: ghost|solid) ";
+    if (const Style *f = handstyle::Find(st.c_str())) k.style = f;
+    else log += "HANDS_VIEW_STYLE=" + st + " (ignored: " + handstyle::Names() + ") ";
     if (r == "0" || r == "1") k.inRoom = r == "1";
     else log += "HANDS_VIEW_ROOMVIEW=" + r + " (ignored: 1|0) ";
+    if (!g.empty() && !ParseGirth(g.c_str(), k.girth)) log += "HANDS_VIEW_GIRTH=" + g + " (ignored: 0.7-1.6) ";
     return k;
 }
 
@@ -891,7 +923,7 @@ bool Prepare(const Look &look, const handcut::Hand &h, const double headPos[3], 
         return handmesh::Place(mesh, eyes, 0.05, q);
     }
     if (look.model >= 0) {
-        if (!handskin::Pose(look.model, h, bones)) return false;
+        if (!handskin::Pose(look.model, h, bones, handskin::Fullness(look.model, h.right) * look.girth)) return false;
         handskin::Points(h.right, bones, 3, mesh);   // a third of the vertices: the square has a margin
         return handmesh::Place(mesh, eyes, 0.05, q);
     }
@@ -963,6 +995,8 @@ Style Flashed(const Style &st, float f) {
         o.glow[i] += (cyan[i] - o.glow[i]) * f;
         o.shell[i] += (cyan[i] - o.shell[i]) * 0.5f * f;
         o.accent[i] += (1.0f - o.accent[i]) * 0.6f * f;
+        o.tint[i] += (cyan[i] - o.tint[i]) * f;
+        o.line[i] += (cyan[i] - o.line[i]) * f;
     }
     o.body += (1.0f - o.body) * 0.5f * f, o.fres += (1.0f - o.fres) * 0.5f * f, o.tip += (1.0f - o.tip) * f;
     for (float &op : o.opacity) op += (1.0f - op) * 0.5f * f;
@@ -972,9 +1006,7 @@ Style Flashed(const Style &st, float f) {
 void Render(Gpu &gpu, Output &o, const Look &look, const handcut::Hand &h, const handmesh::Mesh &mesh,
             const handskin::Bones &bones, const handrobot::Bones &robot, const handmesh::Quad &q, const double eyes[2][3]) {
     if (look.model == kRobot) return gpu.DrawRobot(o, robot, q, eyes, *look.style);
-    float tips[15];
-    for (int f = 0; f < 5; ++f)
-        for (int i = 0; i < 3; ++i) tips[3 * f + i] = h.p[4 + 4 * f][i];
+    const handstyle::Tips tips = handstyle::TipsFor(*look.style, h.p);
     if (look.model >= 0) gpu.DrawModel(o, h.right, bones, q, eyes, tips, CutOf(mesh, bones), *look.style);
     else gpu.Draw(o, mesh, q, eyes, tips, *look.style);
 }
@@ -1152,6 +1184,10 @@ int main(int argc, char **argv) {
     }
 
     roomview::Detector room;
+    // A VR game runs (the input relay's word, input/game_pause.py): nothing drawn, the game draws its own
+    // hands (user, 2026-12-06: drawing over The Light Brigade hung the GPU until the game lost its device).
+    const std::string inGamePath = std::string(getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/run/user/" + std::to_string(getuid())) + "/frametop-hands/in-game";
+    bool inGame = false;
     room.SetLog(true);
     roomview::Force force = roomview::Force::Auto;
     if (!roomview::ParseForce(handcut::Setting("HANDS_ROOMVIEW", "auto"), &force))
@@ -1189,6 +1225,46 @@ int main(int argc, char **argv) {
     size_t headNext = 0;
     constexpr size_t kHeadPoses = 600;
     int64_t headAt = 0;
+    // the displays' timing (handtiming.h): SteamVR's, its rate and time to photons read every 2 s; how long
+    // a draw takes from its tick to its buffer being up (followed, with some slack); the way there, timed
+    handtiming::Vsync vsync;
+    bool haveVsync = false;
+    int64_t displayAt = INT64_MIN / 2;
+    handtiming::Ready ready;
+    constexpr double kReadySlackS = 0.001;
+    handtiming::Stages stages;
+    uint64_t readFrame = 0;
+    auto readVsync = [&](int64_t at) {
+        if (at - displayAt >= 2'000'000'000) {
+            displayAt = at;
+            vr::ETrackedPropertyError e = vr::TrackedProp_Success;
+            const float hz = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_DisplayFrequency_Float, &e);
+            if (e == vr::TrackedProp_Success && hz >= 30 && hz <= 240) vsync.hz = hz;
+            const float ph = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
+                                                                           vr::Prop_SecondsFromVsyncToPhotons_Float, &e);
+            if (e == vr::TrackedProp_Success && ph >= 0 && ph < 0.05) vsync.toPhotonsS = ph;
+        }
+        float since = 0;
+        uint64_t count = 0;
+        haveVsync = vr::VRSystem()->GetTimeSinceLastVsync(&since, &count) && since >= 0 && since < 1;
+        if (haveVsync) vsync.sinceS = since;
+        return haveVsync;
+    };
+    // a finished buffer goes up, with the square it was drawn for (shown unless the hand went)
+    auto submit = [&](Side &s) {
+        Output &o = s.out[s.drawing];
+        vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(o.quad.size));
+        vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &o.quad.pose);
+        vr::Texture_t tex = {&o.handle, vr::TextureType_SharedTextureHandle, vr::ColorSpace_Gamma};
+        vr::VROverlay()->SetOverlayTexture(s.overlay, &tex);
+        s.before = s.shown, s.shown = s.drawing, s.drawing = -1;
+        const int64_t up = MonoNs();
+        s.gpuMs += (up - s.drawnAt) / 1e6;
+        if (!s.visible && s.show) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
+        // how long the draws take is followed (up fast, down slowly) so they start in time; and when it's seen
+        ready.Add((up - s.tickNs) / 1e9);
+        stages.Up(s.captureNs, s.tickNs, up, s.photonNs, readVsync(up) ? up + int64_t(handtiming::Photons(vsync, 0) * 1e9) : s.photonNs);
+    };
 
     while (!g_stop && (seconds <= 0 || (MonoNs() - start) / 1e9 < seconds)) {
         const auto tick = std::chrono::steady_clock::now();
@@ -1227,10 +1303,12 @@ int main(int argc, char **argv) {
             } else if (!std::strcmp(buf, "models")) {
                 ScanModels();
                 reply = "ok " + ModelNames();
-            } else if (const Style *st = std::sscanf(buf, "style %15s", word) == 1 ? FindStyle(word) : nullptr) {
+            } else if (const Style *st = std::sscanf(buf, "style %15s", word) == 1 ? handstyle::Find(word) : nullptr) {
                 look.style = st, reply = "ok";
             } else if (std::sscanf(buf, "inroom %15s", word) == 1 && (!std::strcmp(word, "1") || !std::strcmp(word, "0"))) {
                 look.inRoom = word[0] == '1', reply = "ok";
+            } else if (std::sscanf(buf, "girth %15s", word) == 1) {
+                reply = ParseGirth(word, look.girth) ? "ok" : "error girth 0.7-1.6";
             } else if (!std::strcmp(buf, "state")) {
                 reply = "ok " + statusLine;
             } else if (!std::strcmp(buf, "flash")) {
@@ -1248,7 +1326,7 @@ int main(int argc, char **argv) {
                         for (int c = 0; c < 4; ++c) len += std::snprintf(line + len, sizeof line - len, " %.5f", p.m.m[r][c]);
                     reply += line;
                 }
-            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style ghost|solid|inroom 1|0|state|flash|poses <S>";
+            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style " + handstyle::Names() + "|inroom 1|0|girth 0.7-1.6|state|flash|poses <S>";
             if (reply == "ok")
                 for (Side &s : sides) s.lastFrame = ~uint64_t(0);   // a new look shows at once
             if (!reply.empty() && fromLen > offsetof(sockaddr_un, sun_path))
@@ -1256,7 +1334,10 @@ int main(int argc, char **argv) {
             fromLen = sizeof from;
         }
         // Room View
-        if (now >= nextScene) nextScene = now + 500'000'000, scene = vr::VRApplications()->GetCurrentSceneProcessId() != 0;
+        if (now >= nextScene) {
+            nextScene = now + 500'000'000, scene = vr::VRApplications()->GetCurrentSceneProcessId() != 0;
+            inGame = access(inGamePath.c_str(), F_OK) == 0;
+        }
         if (now >= nextSettings) {
             nextSettings = now + 5'000'000'000;
             vr::EVRSettingsError se;
@@ -1283,9 +1364,14 @@ int main(int argc, char **argv) {
                 shown = {DemoHand(demoHead, false, t), DemoHand(demoHead, true, t)};
                 frame = uint64_t(t * 30);   // a "hands frame" 30 times a second
             }
-        } else if (hp.bPoseIsValid && (!roomOn || look.inRoom) && hands.Update(head, now)) {
+        }
+        // when what's drawn now reaches the eyes: the hands are moved ahead to then
+        const double photonS = readVsync(now) ? handtiming::Photons(vsync, ready.s + kReadySlackS) : 0.025;
+        hands.SetPrediction(true, photonS * 1000);
+        if (!demo && !inGame && hp.bPoseIsValid && (!roomOn || look.inRoom) && hands.Update(head, now)) {
             shown = hands.shown();
             frame = hands.frame();
+            if (frame != readFrame) readFrame = frame, stages.Read(hands.captureNs(), hands.publishNs(), now);
         }
         double eyes[2][3];
         if (hp.bPoseIsValid) handcut::EyePositions(head, eyes);
@@ -1302,6 +1388,7 @@ int main(int argc, char **argv) {
             const char *why = nullptr;
             if (!ft_pin_allowed()) why = "Steam PIN locked";
             else if (!hp.bPoseIsValid) why = "no head pose";
+            else if (inGame && !demo) why = "VR game";
             else if (roomOn && !demo && !look.inRoom) why = "Room View on";
             else if (demo) why = tracked ? nullptr : "not tracked";
             else if (heard ? g_word.side[si] == 2 : tracked && ControllerAt(si, palm, poses, now))
@@ -1312,33 +1399,25 @@ int main(int argc, char **argv) {
             else h = s.hold.Update(tracked, frame, now, holdK);
             if (!why && !h) why = "not tracked";
             if (h && h != tracked) h->Palm(palm);
-            // a finished buffer goes up, with the square it was drawn for (shown unless the hand went)
-            if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) {
-                Output &o = s.out[s.drawing];
-                vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(o.quad.size));
-                vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &o.quad.pose);
-                vr::Texture_t tex = {&o.handle, vr::TextureType_SharedTextureHandle, vr::ColorSpace_Gamma};
-                vr::VROverlay()->SetOverlayTexture(s.overlay, &tex);
-                s.before = s.shown, s.shown = s.drawing, s.drawing = -1;
-                s.gpuMs += (MonoNs() - s.drawnAt) / 1e6;
-                if (!s.visible && !why) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
-            }
+            s.show = !why;
+            if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) submit(s);
             if (why) {
                 s.why = why;
                 if (s.visible) vr::VROverlay()->HideOverlay(s.overlay), s.visible = false;
                 continue;
             }
             s.why = s.hold.frozen() ? "held" : "shown";
-            // draw on a new hands frame, or every 20 ms while it moves (3 mm or more), and every 15 ms
-            // while a frame blends in; a held hand stays as it was drawn
+            // draw on a new hands frame, and every display frame while it moves (half a millimetre or more:
+            // it's predicted on) or a frame blends in; a held hand stays as it was drawn
             const double moved = std::sqrt((palm[0] - s.lastPalm[0]) * (palm[0] - s.lastPalm[0]) +
                                            (palm[1] - s.lastPalm[1]) * (palm[1] - s.lastPalm[1]) +
                                            (palm[2] - s.lastPalm[2]) * (palm[2] - s.lastPalm[2]));
             // and through a flash, until it's drawn without it again
             const bool flashing = (flash > 0 || s.flash > 0) && now - s.lastDraw >= 20'000'000;
             const bool held = s.hold.frozen();
-            const bool want = (frame != s.lastFrame && !held) || (moved > 0.003 && now - s.lastDraw >= 20'000'000) ||
-                              (s.hold.blending(now) && now - s.lastDraw >= 15'000'000) || !s.visible || flashing;
+            const bool again = now - s.lastDraw >= 5'000'000;   // (not twice for one display frame)
+            const bool want = (frame != s.lastFrame && !held) || (moved > 0.0005 && again) || (s.hold.blending(now) && again) ||
+                              !s.visible || flashing;
             if (!want) continue;
             if (s.drawing >= 0) {   // the GPU is still on the last one
                 s.busy += s.visible;
@@ -1360,6 +1439,7 @@ int main(int argc, char **argv) {
             }
             s.flash = flash;
             s.drawing = pick, s.drawnAt = MonoNs();
+            s.tickNs = now, s.captureNs = demo || held ? 0 : hands.captureNs(), s.photonNs = now + int64_t(photonS * 1e9);
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
             s.lastFrame = frame, s.lastDraw = now;
@@ -1368,7 +1448,7 @@ int main(int argc, char **argv) {
 
         if (now - lastStatus >= int64_t((statusS > 0 ? statusS : 2) * 1e9)) {
             const double dt = (now - lastStatus) / 1e9, cpu1 = CpuSeconds();
-            char line[768];
+            char line[1024];
             int k = std::snprintf(line, sizeof line, "room view %s (%s%s), helper %s; %s, %s; CPU %.1f%%", roomOn ? "on" : "off",
                                   room.why(), roomOn && !look.inRoom ? ": not drawn" : "", heard ? "heard" : "silent",
                                   ModelName(look.model), look.style->name, 100 * (cpu1 - cpu0) / dt);
@@ -1378,16 +1458,29 @@ int main(int argc, char **argv) {
                                    s.name, s.why, s.draws / dt, s.draws ? s.cpuMs / s.draws : 0.0,
                                    s.draws ? s.meshMs / s.draws : 0.0, s.worstMs,
                                    s.draws ? s.gpuMs / s.draws : 0.0, s.busy, s.hold.holds, s.hold.jumps);
+            k += std::snprintf(line + k, sizeof line - k, "; %s", stages.Line().c_str());
             statusLine = line;
             if (statusS > 0) std::printf("%s\n", line);
             for (Side &s : sides) s.draws = s.busy = s.hold.holds = s.hold.jumps = 0, s.cpuMs = s.worstMs = s.meshMs = s.gpuMs = 0;
             lastStatus = now, cpu0 = cpu1;
         }
-        // about the displays' rate while a hand shows; else 20 times a second, and 10 with Room View
+        // once a display frame while a hand shows, just in time for the next frame composed (handtiming.h),
+        // meanwhile putting a buffer up as soon as it's drawn; else 20 times a second, and 10 with Room View
         // on (nothing to draw: a hand shows up a little later, for less waking)
         const bool busy = sides[0].visible || sides[1].visible || sides[0].drawing >= 0 || sides[1].drawing >= 0 || flash > 0;
-        const bool idle = roomOn && !demo && !look.inRoom;
-        std::this_thread::sleep_until(tick + std::chrono::microseconds(busy ? 11111 : idle ? 100000 : 50000));
+        const bool idle = (roomOn && !look.inRoom || inGame) && !demo;
+        const auto at = std::chrono::steady_clock::now();
+        auto next = tick + std::chrono::microseconds(busy ? 11111 : idle ? 100000 : 50000);
+        if (busy && readVsync(MonoNs()))
+            next = at + std::chrono::microseconds(
+                            int64_t(handtiming::Wake(vsync, ready.s + kReadySlackS + handtiming::kWakeEarlyS, 0.002) * 1e6));
+        while (!g_stop && (sides[0].drawing >= 0 || sides[1].drawing >= 0) &&
+               std::chrono::steady_clock::now() + std::chrono::microseconds(500) < next) {
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
+            for (Side &s : sides)
+                if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) submit(s);
+        }
+        std::this_thread::sleep_until(next);
     }
     for (Side &s : sides) {
         vr::VROverlay()->DestroyOverlay(s.overlay);

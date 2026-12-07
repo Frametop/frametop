@@ -39,6 +39,14 @@ public:
     NpuClient &client() { return client_; }
     const NpuHeads &heads() const { return heads_; }
     const std::string &last_error() const { return err_; }
+    // One line for run_dir/npu (main.cpp): "npu" while connected, "parked" while the tracker lets it go,
+    // "waiting" before anything asked it (no hand seen yet), else "cpu " and why it failed. refused: why the
+    // connected daemon's graph is of no use to the engine running (it serves the other model), or null.
+    std::string status(bool parked, const char *refused = nullptr) const {
+        if (parked) return "parked";
+        if (connected()) return refused ? std::string("cpu ft-npud ") + refused : "npu";
+        return err_.empty() ? "waiting" : "cpu " + err_;
+    }
     int failures = 0;
 
 private:

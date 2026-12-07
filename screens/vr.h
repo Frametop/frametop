@@ -93,9 +93,10 @@ bool ft_vr_app_scale_wheel(int index, double dy);
 // "Desktop"), as ft-layout started it (remote.c); NULL for a screen that isn't a remote one.
 const char *ft_remote_host(int index);
 const char *ft_remote_app(int index);
-// The headset went off for good, or back on (remoteaway.h): while away, remote.c starts no
-// stream but a Together room's (ft-layout starts the others again when it's back on).
-void ft_remote_away(bool away);
+// The headset went off for good, or Frametop paused for a VR game (remoteaway.h), and why, as the
+// start command's error says it; NULL when that ends. Meanwhile remote.c starts no stream but a
+// Together room's (ft-layout starts the others again after).
+void ft_remote_hold(const char *why);
 // Gamepad mode's pad for remote screen `index` (remote.c): "pad B LT RT LX LY RX RY" or "pad off".
 void ft_remote_pad(int index, const char *msg);
 // A second ft-screens next to the running desktop (--beside): nothing goes to ft-floatd or

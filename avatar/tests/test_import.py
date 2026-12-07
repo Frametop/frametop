@@ -119,6 +119,19 @@ class ImportTest(ImportCase):
                     self.assertNotIn('scaled', said['left'])
         self.assertIn('ring finger', self.refused('noring.fbx', fixtures.fbx(fixtures.make('mixamo', without=('ring',)))))
 
+    def test_meta_hands(self):
+        """The Quest's hands as Meta's SDKs name them (b_l_wrist, b_l_thumb0..3, b_l_pinky0..3,
+        l_index_finger_tip_marker): thumb0 is a wrist bone, so the thumb's metacarpal is thumb1."""
+        for tips in (True, False):
+            rig = fixtures.make('meta', tips=tips, metacarpals=('little',), thumb_carpal=True)
+            for name, data in (('hands.glb', fixtures.glb(rig)), ('hands.fbx', fixtures.fbx(rig, True))):
+                with self.subTest(tips=tips, file=name):
+                    model, _ = self.imported(name, data)
+                    self.assertEqual(sorted(model.hands), ['left', 'right'])
+                    self.check_joints(model, rig)
+                    for hand in model.hands.values():
+                        self.check_hand(hand)
+
     def test_no_normals_in_the_file(self):
         rig = fixtures.make()
         model, _ = self.imported('bare.glb', fixtures.glb(rig, normals=False))

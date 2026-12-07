@@ -5,7 +5,14 @@
 // lost it's preferable the rendered hand display freeze instead of make impossible movements, spaz
 // out, or vanish until a few seconds have passed". Per side, so:
 // - Interpolation: a new frame blends in from the pose drawn now over about the time since the frame
-//   before (Params::blendMinMs to blendMaxMs), joint by joint, and is drawn in between.
+//   before (Params::blendMinMs to blendMaxMs), joint by joint, and is drawn in between. What blends out
+//   is the jump from the pose drawn to the new frame's, not the pose drawn: the new frame moves on as it
+//   is predicted (handcut::Hands moves it ahead to when it's shown) from the moment it's taken, with
+//   that jump shrinking on top. Blending from the pose drawn held the hand back about a frame's
+//   interval, more the faster it moved. The pose drawn is from the display frame before, so it's
+//   carried on by the hand's velocity to now first (as handcut::Hands carries a frame): otherwise the
+//   jump would hold the whole tick's motion and the hand stand still for a display frame each time
+//   a frame came, and for good when frames come as fast as the display draws.
 // - Freezing: a hand that stops being tracked stays where it was last drawn for holdS, then goes.
 // - Impossible movements: a frame whose palm is further from the last one taken than the hand could have
 //   moved (jumpM, or jumpSpeed m/s over the time since), or turned over (flipDeg) in one frame, isn't
@@ -57,19 +64,20 @@ inline bool Plausible(const handcut::Hand &a, const handcut::Hand &b, double gap
     return c >= std::cos(k.flipDeg * M_PI / 180);
 }
 
-// a + (b - a) t, joint by joint (the side, the ids and the flags are b's)
-inline handcut::Hand Lerp(const handcut::Hand &a, const handcut::Hand &b, double t) {
-    handcut::Hand o = b;
-    const float u = float(std::clamp(t, 0.0, 1.0));
-    auto mix = [u](const float *x, const float *y, float *out, int n) {
-        for (int i = 0; i < n; ++i) out[i] = x[i] + (y[i] - x[i]) * u;
+// h + (from - to) k, joint by joint: H with K of the jump from TO back to FROM still on it (the side, the ids
+// and the flags are h's)
+inline handcut::Hand Offset(const handcut::Hand &h, const handcut::Hand &from, const handcut::Hand &to, double k) {
+    handcut::Hand o = h;
+    const float u = float(std::clamp(k, 0.0, 1.0));
+    auto add = [u](const float *x, const float *a, const float *b, float *out, int n) {
+        for (int i = 0; i < n; ++i) out[i] = x[i] + (a[i] - b[i]) * u;
     };
-    for (int j = 0; j < 21; ++j) mix(a.p[j], b.p[j], o.p[j], 3);
-    mix(a.radius, b.radius, o.radius, 21);
-    mix(a.bone, b.bone, o.bone, 20);
-    mix(a.elbow, b.elbow, o.elbow, 3);
-    mix(a.pinchPoint, b.pinchPoint, o.pinchPoint, 3);
-    mix(a.contact, b.contact, o.contact, 3);
+    for (int j = 0; j < 21; ++j) add(h.p[j], from.p[j], to.p[j], o.p[j], 3);
+    add(h.radius, from.radius, to.radius, o.radius, 21);
+    add(h.bone, from.bone, to.bone, o.bone, 20);
+    add(h.elbow, from.elbow, to.elbow, o.elbow, 3);
+    add(h.pinchPoint, from.pinchPoint, to.pinchPoint, o.pinchPoint, 3);
+    add(h.contact, from.contact, to.contact, o.contact, 3);
     return o;
 }
 
@@ -80,6 +88,8 @@ public:
     const handcut::Hand *Update(const handcut::Hand *hand, uint64_t frame, int64_t nowNs, const Params &k) {
         const bool newFrame = frame != frame_;
         frame_ = frame;
+        sinceS_ = tickNs_ ? std::clamp((nowNs - tickNs_) / 1e9, 0.0, kCarryMaxS) : 0.0;
+        tickNs_ = nowNs;
         if (!hand) {
             pending_ = 0;
             if (!have_) return nullptr;
@@ -103,13 +113,17 @@ public:
             return &shown_;
         }
         const double t = blendMs_ > 0 ? (nowNs - blendNs_) / 1e6 / blendMs_ : 1;
-        shown_ = t >= 1 ? *hand : Lerp(from_, *hand, t);
+        shown_ = t >= 1 ? *hand : Offset(*hand, from_, to_, 1 - t);
         return &shown_;
     }
     // Drop the hand now (Room View, a controller in it, no head pose).
     void Reset() { have_ = false, pending_ = 0, lostNs_ = 0; }
     bool frozen() const { return have_ && (lostNs_ != 0 || pending_ > 0); }
-    bool blending(int64_t nowNs) const { return have_ && !frozen() && nowNs - blendNs_ < int64_t(blendMs_ * 1e6); }
+    // A frame blending in: a jump of half a millimetre or more at some joint still shrinking (a hand
+    // held still blends nothing, so it isn't drawn again for it).
+    bool blending(int64_t nowNs) const {
+        return have_ && !frozen() && nowNs - blendNs_ < int64_t(blendMs_ * 1e6) && Jump(from_, to_) >= 0.0005;
+    }
     int holds = 0, jumps = 0;   // losses held, frames refused as jumps (counters for the status line)
 
 private:
@@ -123,14 +137,37 @@ private:
         return pending_ >= k.confirmFrames || nowNs - pendingNs_ > int64_t(k.confirmMaxS * 1e9);
     }
     void Accept(const handcut::Hand &h, int64_t nowNs, bool snap, const Params &k) {
-        from_ = snap ? h : shown_;
+        from_ = snap ? h : Carried(shown_, sinceS_), to_ = h;
         blendMs_ = snap ? 0 : std::clamp((nowNs - acceptNs_) / 1e6, k.blendMinMs, k.blendMaxMs);
         blendNs_ = acceptNs_ = nowNs;
         last_ = h;
         if (snap) shown_ = h;
         have_ = true, pending_ = 0, lostNs_ = 0;
     }
-    handcut::Hand shown_{}, from_{}, last_{}, candidate_{};   // drawn, blended from, last taken, waiting
+    // The farthest any joint is between two poses.
+    static double Jump(const handcut::Hand &a, const handcut::Hand &b) {
+        double m = 0;
+        for (int j = 0; j < 21; ++j) {
+            const double dx = a.p[j][0] - b.p[j][0], dy = a.p[j][1] - b.p[j][1], dz = a.p[j][2] - b.p[j][2];
+            m = std::max(m, dx * dx + dy * dy + dz * dz);
+        }
+        return std::sqrt(m);
+    }
+    // The pose drawn, moved on `s` seconds by its velocity (that of the hand it was drawn from).
+    static handcut::Hand Carried(const handcut::Hand &h, double s) {
+        handcut::Hand o = h;
+        auto move = [&](float p[3]) {
+            for (int i = 0; i < 3; ++i) p[i] += float(h.v[i] * s);
+        };
+        for (auto &p : o.p) move(p);
+        move(o.elbow), move(o.pinchPoint), move(o.contact);
+        return o;
+    }
+    static constexpr double kCarryMaxS = 0.05;   // a longer gap between ticks isn't carried past this
+    // drawn, drawn when the last frame was taken (carried to then), that frame as it was then, last taken, waiting
+    handcut::Hand shown_{}, from_{}, to_{}, last_{}, candidate_{};
+    int64_t tickNs_ = 0;   // the last Update
+    double sinceS_ = 0;    // since the one before
     bool have_ = false;
     uint64_t frame_ = ~uint64_t(0);
     int pending_ = 0;

@@ -1,4 +1,7 @@
 #include "tracker.h"
+#include "handsmooth.h"
+#include "pointsfit.h"
+#include "questhands.h"
 
 #include <pthread.h>
 #include <sched.h>
@@ -15,13 +18,9 @@ namespace {
 const V3 kShoulders[2] = {{0.17, -0.25, 0.08}, {-0.17, -0.25, 0.08}};
 // landmark pairs across the palm, rigid enough for single-view depth
 const int kPalmPairs[][2] = {{0, 5}, {0, 9}, {0, 13}, {0, 17}, {5, 17}, {5, 13}, {9, 17}, {1, 17}, {1, 5}};
+constexpr int64_t kSmoothGapNs = 300'000'000;   // a hand unseen longer is back after a gap: its filter starts over
 constexpr double kFastSpeed = 0.25;    // m/s
 constexpr double kSearchInterval = 0.2;
-// One Euro filter on the published landmarks: still hands are smoothed hard (tracking
-// noise is a few mm per frame), fast ones barely, so they don't lag.
-constexpr double kMinCutoff = 2.0;     // Hz, a still hand
-constexpr double kBeta = 30.0;         // Hz more per m/s of palm speed
-constexpr double kSpeedCutoff = 1.5;   // Hz, for the palm speed itself
 // With one view, the hand's distance from the camera comes from how big it looks, which
 // is off by 10-30% and wanders ~10% between frames. Its direction is exact. So a hand that
 // was just located keeps its distance, drifting toward the one-view guess by this much a frame.
@@ -501,10 +500,14 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         (images.count(v.cam->name) ? live : waiting).push_back(v);
         (images.count(v.cam->name) ? live : waiting).back().fresh = false;
     }
+    // 0. Meta's model leads the hands it holds (set_quest): their crops come from its own points of the step before.
+    // LED: the hands with Meta's points this step (step 6 adds the ones it takes over)
+    std::set<int> led, quest_ran;
+    if (quest_ && quest_lead_) lead_with_quest(images, t_ns, live, led, quest_ran);
 
     // 1. hand-over: give hands with too few views a crop in other cameras
     for (auto &[id, hand] : hands_) {
-        if (!hand.has_pts) continue;
+        if (!hand.has_pts || led.count(id)) continue;
         std::set<std::string> have;
         for (View &v : live)
             if (v.hand == id) have.insert(v.cam->name);
@@ -533,7 +536,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
 
     // 2. the landmark model on each hand's best views, within budget
     std::map<int, std::vector<View *>> by_hand;
-    for (View &v : live) by_hand[v.hand].push_back(&v);
+    for (View &v : live)
+        if (!led.count(v.hand)) by_hand[v.hand].push_back(&v);
     std::vector<View *> chosen;
     for (auto &[id, vs] : by_hand) {
         std::sort(vs.begin(), vs.end(), [](View *a, View *b) {
@@ -578,6 +582,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
             note("%s %d %s presence %.2f", v->frames > 0 ? "lost" : "miss", v->hand, v->cam->name.c_str(), v->lm.presence);
         }
     }
+    for (View &v : live)   // the led hands' views, set from Meta's points (presence 1)
+        if (led.count(v.hand) && v.fresh) kept.push_back(&v);
     // the same hand twice in one camera: keep the more confident
     std::sort(kept.begin(), kept.end(), [](View *a, View *b) { return a->lm.presence > b->lm.presence; });
     std::vector<View> next;
@@ -833,21 +839,15 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     // 5. which views in different cameras are the same hand
     associate();
 
-    // 6. 3D for every hand seen now; forget hands not seen for a while
-    std::vector<const Hand *> out;
+    // 6. 3D for every hand seen now (the led ones have Meta's); forget hands not seen for a while
+    std::vector<Hand *> seen;
     for (auto it = hands_.begin(); it != hands_.end();) {
         Hand &h = it->second;
         std::vector<View *> vs;
         for (View &v : views_)
             if (v.hand == h.id) vs.push_back(&v);
-        if (!vs.empty() && hand_3d(h, vs, t_ns)) {
-            const V3 palm = (h.pts[0] + h.pts[5] + h.pts[9] + h.pts[13] + h.pts[17]) * 0.2;
-            if (h.last_ns && t_ns > h.last_ns)
-                h.speed += 0.5 * (std::min(norm(palm - h.last_palm) / ((t_ns - h.last_ns) / 1e9), 5.0) - h.speed);
-            h.last_ns = t_ns, h.last_palm = palm, h.seen_ns = t_ns;
-            ++h.frames;
-            smooth(h, t_ns);
-            out.push_back(&h);
+        if (led.count(h.id) || (!vs.empty() && hand_3d(h, vs, t_ns))) {
+            seen.push_back(&h);
             ++it;
         } else if (t_ns - h.seen_ns > (h.frames >= 30 ? int64_t(hold_s_ * 1e9) : 300'000'000)) {
             note("forget %d after %d frames", h.id, h.frames);
@@ -859,6 +859,36 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
             ++it;
         }
     }
+    // Meta's model on the hands it didn't lead this step, all in one run (one NPU request): where it's sure, its
+    // points replace the triangulated ones, and it leads the hand from the next step
+    if (quest_) {
+        std::vector<QuestHands::Hand> batch;
+        for (Hand *h : seen)
+            if (!led.count(h->id) && !quest_ran.count(h->id)) {
+                batch.push_back({h->id, h->right(), {}, false});
+                // kept as the model's filter starts afresh on it, unless the hand is back after a gap (as
+                // Tracker::smooth would start over)
+                if (t_ns - h->smooth_ns <= kSmoothGapNs) batch.back().palm_vel = h->dpalm;
+                std::copy(h->pts, h->pts + 21, batch.back().pts);
+            }
+        if (!batch.empty()) quest_->run(batch, images, cams_, t_ns);
+        for (const QuestHands::Hand &q : batch)
+            if (q.sure) {
+                std::copy(q.pts, q.pts + 21, hands_[q.id].pts), led.insert(q.id);
+                if (q.smoothed) take_quest_smooth(hands_[q.id], q.smooth, q.palm_vel);
+            }
+    }
+    std::vector<const Hand *> out;
+    for (Hand *hp : seen) {
+        Hand &h = *hp;
+        const V3 palm = (h.pts[0] + h.pts[5] + h.pts[9] + h.pts[13] + h.pts[17]) * 0.2;
+        if (h.last_ns && t_ns > h.last_ns)
+            h.speed += 0.5 * (std::min(norm(palm - h.last_palm) / ((t_ns - h.last_ns) / 1e9), 5.0) - h.speed);
+        h.last_ns = t_ns, h.last_palm = palm, h.seen_ns = t_ns;
+        ++h.frames;
+        smooth(h, t_ns);
+        out.push_back(&h);
+    }
     for (auto &[id, h] : hands_) h.side = -1;
     if (pair_sides_ && out.size() == 2) {
         Hand &a = hands_[out[0]->id], &b = hands_[out[1]->id];
@@ -867,11 +897,15 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         if (a.right() == b.right()) note("pair-sides %d %d both %s -> %d is right", a.id, b.id, a.right() ? "R" : "L", e > 0 ? a.id : b.id);
         a.side = e > 0, b.side = e <= 0;
     }
-    // the skeleton fit, after the pairing so it fits the side that's published
+    // the skeleton fit, after the pairing so it fits the side that's published. Not on Meta's points (LED): they
+    // are its own skeleton's already, and Frametop's bone lengths and thumb limits shrank the hand and bent the
+    // thumb (headset test, 2026-12-06)
     for (const Hand *p : out) {
         Hand &h = hands_[p->id];
-        if (skeleton_on_)
+        if (skeleton_on_ && !led.count(h.id))
             skel_.update(h.fit, observation(h, t_ns));
+        else if (led.count(h.id))
+            pointsfit::fill(h.smooth, h.right() ? 1 : -1, t_ns, h.fit);   // its own skeleton, as a record
         else
             h.fit.valid = false;
     }
@@ -967,16 +1001,14 @@ std::vector<Seen> Tracker::exhaustive(const std::map<std::string, Image> &images
 void Tracker::smooth(Hand &h, int64_t t_ns) {
     const double dt = (t_ns - h.smooth_ns) / 1e9;
     h.smooth_ns = t_ns;
-    if (h.frames <= 1 || dt <= 0 || dt > 0.3) {   // new, or back after a gap: start over
+    if (h.quest_smoothed) {   // Meta's model led it, and its own filter smoothed it (track/questfilter.h)
+        h.quest_smoothed = false;
+        return;
+    }
+    if (h.frames <= 1 || dt <= 0 || dt * 1e9 > kSmoothGapNs) {   // new, or back after a gap: start over
         std::copy(h.pts, h.pts + 21, h.smooth);
         h.dpalm = {0, 0, 0};
         return;
     }
-    auto alpha = [dt](double cutoff) { return 1 / (1 + 1 / (2 * M_PI * cutoff * dt)); };
-    auto palm = [](const V3 *p) { return (p[0] + p[5] + p[9] + p[13] + p[17]) * 0.2; };
-    const V3 d = (palm(h.pts) - palm(h.smooth)) * (1 / dt);
-    h.dpalm = h.dpalm + (d - h.dpalm) * alpha(kSpeedCutoff);
-    // one cutoff for the whole hand, from its palm speed, so its shape stays together
-    const double a = alpha(kMinCutoff + kBeta * norm(h.dpalm));
-    for (int i = 0; i < 21; ++i) h.smooth[i] = h.smooth[i] + (h.pts[i] - h.smooth[i]) * a;
+    handsmooth::step(h.smooth, h.dpalm, h.pts, dt);
 }

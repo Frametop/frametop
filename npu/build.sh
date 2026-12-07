@@ -6,6 +6,8 @@
 #             daemon doesn't use the host's python3, so a SteamOS update that moves it (3.12 to 3.14 on
 #             0.5) can't break the service
 #   graphs/   landmarks.npz, the hand model it serves (graphs/hdq.npz, checked by sha256)
+#   quest/    the Quest hand model's server and its DSP kernel (quest/README.md; no model: the wearer brings
+#             their own, npu/quest/tree.sh)
 #   ft-npud.service  the unit, which install.sh fills in and installs
 # In the dev container (the image build runs it in the image: FRAME_IN_BOX=1). Downloads stay in
 # build/dl, so a rebuild fetches nothing. The new tree replaces build/tree only once it's complete.
@@ -60,6 +62,9 @@ rm -rf "$new/python/lib/$pyv/test" "$new/python/lib/$pyv/idlelib" "$new/python/l
 "$py" -I -B -c "import numpy; assert numpy.__version__ == \"2.5.5\", numpy.__version__"
 find "$new" -depth -name __pycache__ -exec rm -rf {} +
 cp graphs/hdq.npz "$new/graphs/landmarks.npz"
+mkdir -p "$new/quest/link"
+cp quest/quest_plan.py quest/quest_serve.py "$new/quest/"
+cp quest/link/link.json quest/link/teacher_link_loader.fjob quest/link/teacher_link.bin "$new/quest/link/"
 cp ft-npud.service "$new/ft-npud.service"
 chmod -R u=rwX,go=rX "$new"
 # the tree, run by its own Python as the daemon runs it: its memory seals (the fcntl of that CPython has no
@@ -68,6 +73,8 @@ chmod -R u=rwX,go=rX "$new"
 import transport; transport.Memory().map.close()
 from framenpu.provenance import verify_kernel; verify_kernel()" "$new/app/npud" "$new/app/framenpu/src" ||
   { echo "npu/build.sh: the tree fails its own Python (above)" >&2; exit 1; }
+"$py" -I -B -c "import sys; sys.path.insert(0, sys.argv[1]); import quest_serve" "$new/quest" ||
+  { echo "npu/build.sh: the Quest server fails to load in the tree (above)" >&2; exit 1; }
 rm -rf build/tree.old
 [ ! -d build/tree ] || mv build/tree build/tree.old
 mv "$new" build/tree

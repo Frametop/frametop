@@ -2,7 +2,9 @@
 # The root half of npu/install.sh: puts the tree npu/build.sh built in place as ft-npud.service's, or takes it out.
 # Run it through npu/install.sh, which builds the tree first and asks for the password (sudo).
 # Everything ft-npud runs is root's and writable by root only (the unit's preflight and the daemon's own audit
-# refuse to start otherwise, app/npud/trust.py): app/, python/, graphs/, the unit, MANIFEST, SOURCE.
+# refuse to start otherwise, app/npud/trust.py): app/, python/, graphs/, quest/, the unit, MANIFEST, SOURCE.
+# A tree that serves the Quest hand model (npu/quest/tree.sh) holds the wearer's own backbone, made from their
+# Quest's firmware, as graphs/quest_backbone.npz: root's and readable by root alone (0600).
 # The tree lives on the home partition, in SteamOS's root-owned offload area (as /var/lib/flatpak does): /var is a
 # small partition that also holds /etc's overlay, too small for two copies. The unit binds it read-only at
 # /var/lib/ft-npud, the path everything else names. A new tree is built beside the live one, checked, then
@@ -37,8 +39,9 @@ PY=/usr/bin/python3
 PYI=("$PY" -I -S -B)    # isolated: no cwd, no PYTHON* variables, no site, nothing written
 CAP=$((1 << 30))        # bytes one pack may stream: more (a loop made after the check) fails the install
 MAXN=50000             # entries the owner's check may walk (a link fan-out or a /sys link): more fails it
-MEMBERS=(app python graphs "$UNIT")
-NEEDED=(app/npud/hnet_serve.py app/npud/trust.py python/bin/python3 graphs/landmarks.npz "$UNIT")
+MEMBERS=(app python graphs quest "$UNIT")
+NEEDED=(app/npud/hnet_serve.py app/npud/trust.py quest/quest_serve.py python/bin/python3 graphs/landmarks.npz "$UNIT")
+QUEST=graphs/quest_backbone.npz   # only in a tree that serves the Quest model
 
 usage() { echo "usage: root.sh install SRC UID | uninstall | status | check UNIT ROOT" >&2; exit 2; }
 fail() { echo "ft-npud: $*" >&2; exit 1; }
@@ -97,10 +100,13 @@ body = argv[5].replace("%%", "%").replace("/var/lib/ft-npud", root)   # systemd 
 exec(compile(body, "ExecStartPre", "exec"), {"__name__": "__main__"})' "$1" "$2"
 }
 
-# what status compares: every entry under the tree (type, mode, owner, link target), every file's hash, the unit's
+# what status compares: every entry under the tree (type, mode, owner, link target), every file's hash, the unit's.
+# The Quest backbone is root's alone (0600), and status runs as the user: it's listed with its owner, mode and size,
+# and its hash is in SOURCE.
 manifest() {    # TREE UNIT
     (cd "$1" && find . -mindepth 1 ! -path ./MANIFEST -printf '%y %m %U:%G %p %l\n' | sort &&
-        find . -mindepth 1 ! -path ./MANIFEST -type f -print0 | sort -z | xargs -0 sha256sum)
+        { [ ! -f "$QUEST" ] || echo "size $(stat -c %s "$QUEST") ./$QUEST"; } &&
+        find . -mindepth 1 ! -path ./MANIFEST ! -path "./$QUEST" -type f -print0 | sort -z | xargs -0 sha256sum) || return
     echo "unit $(sha256sum < "$2" | cut -d' ' -f1)"
 }
 
@@ -176,8 +182,12 @@ install)
     rm -f "$stage/SOURCE" "$stage/MANIFEST"
     printf 'from %s\ngraph sha256 %s\nfor uid %s\ninstalled %s\n' "$SRC" \
         "$(sha256sum < "$stage/graphs/landmarks.npz" | cut -d' ' -f1)" "$USERID" "$(date -u +%FT%TZ)" > "$stage/SOURCE"
+    if [ -f "$stage/$QUEST" ]; then
+        echo "serves the Quest hand model: $QUEST sha256 $(sha256sum < "$stage/$QUEST" | cut -d' ' -f1)" >> "$stage/SOURCE"
+    fi
     chown -R -h root:root "$stage"
     find -P "$stage" -mindepth 1 \( -type d -o -type f \) -exec chmod u=rwX,go=rX {} +    # the stage itself stays 0700
+    [ ! -f "$stage/$QUEST" ] || chmod 0600 "$stage/$QUEST"     # Meta's weights: nobody else reads them
     manifest "$stage" "$stage/$UNIT" > "$stage/MANIFEST"
     preflight "$stage/$UNIT" "$stage"   # also walks every directory above the tree
     chmod 0755 "$stage"

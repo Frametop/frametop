@@ -79,6 +79,7 @@ struct Matte {
     // How much wider than the hand each piece is drawn (metres at the hand), per piece: the
     // capsules have it in their radii already; a hull grows by it on the panel.
     std::vector<float> hullMargin;
+    float opacity = 1;   // MatteParams::opacity
     void clear() { circles.clear(), caps.clear(), hulls.clear(), hullMargin.clear(); }
 };
 
@@ -111,6 +112,10 @@ struct Spots {
     std::vector<Capsule2D> caps;
     std::vector<Hull2D> hulls;
     std::vector<Glow> glows;
+    // How much of the screen a hole takes away (MatteParams::opacity): 1, all of it (only the
+    // real hand there); less leaves that much of the screen over the hand, evenly where pieces
+    // overlap.
+    float opacity = 1;
     bool empty() const { return caps.empty() && hulls.empty() && glows.empty(); }
     void clear() { caps.clear(), hulls.clear(), glows.clear(); }
 };
@@ -165,30 +170,40 @@ struct Shift {
 
 enum class MatteShape {
     Circle,     // a round hole per hand
-    Mesh,       // the hand-shaped matte
+    Mesh,       // the hand-shaped matte: a hole per finger bone, the palm, the web and the forearm
     Capsules,   // ft-hands' capsules
 };
 const char *ShapeName(MatteShape s);
 bool ParseShape(const std::string &name, MatteShape *out);   // circle|mesh|capsules
 
+constexpr double kMarginMinDeg = -3, kMarginMaxDeg = 10;   // HANDS_MATTE_MARGIN's range
+constexpr double kMinFingerM = 0.001;   // a finger's hole is never narrower than this, each side
+constexpr double kOpacityMin = 0.1;     // HANDS_MATTE_OPACITY's range: kOpacityMin-1
+
 struct MatteParams {
-    MatteShape shape = MatteShape::Circle;
+    MatteShape shape = MatteShape::Mesh;
     // Margin around the hand, as an angle seen from the eyes: the probe measured the cutout
     // points 1.8-2.4 degrees (median) off the hand Room View shows with the hand still (p90
     // 4.1-4.5), 2.8-3.1 moving (p90 5.7-6.7); part of that is the video landmark model's own
     // error. A still margin of 1.5 and up to 1.5 more as the hand moves covers the median
-    // spread without making the hand a blob (see hands/cutouts.md).
+    // spread without making the hand a blob (see hands/cutouts.md). Below 0 the holes are
+    // narrower than the hand (each finger's down to kMinFingerM): only the middle of a finger
+    // shows through, if the wearer would rather lose its edges than see the screen's edge
+    // move about. Margin() has no floor then.
     double marginDeg = 1.5;
     double motionMs = 25;     // ...plus how far the hand moves in this long
     double motionMaxDeg = 1.5;   // ...up to this much more
-    double minMarginM = 0.003;
+    double minMarginM = 0.003;   // with marginDeg >= 0
+    // How much the real hand shows through the hole: 1 only it, 0.5 half the hand and half the
+    // screen (Spots::opacity).
+    double opacity = 1;
     std::vector<Shift> shift;    // empty: off
     double Margin(double dist, double speed) const;
 };
 
 // Parses settings from ~/.config/frametop.conf (FT_<NAME> in the environment overrides):
-// HANDS_MATTE (circle|mesh|capsules), HANDS_MATTE_MARGIN (deg), HANDS_MATTE_MOTION (ms),
-// HANDS_MATTE_MOTION_MAX (deg), HANDS_MATTE_SHIFT ("dist:yaw,pitch dist:yaw,pitch ...", deg).
+// HANDS_MATTE (mesh|circle|capsules), HANDS_MATTE_MARGIN (deg, kMarginMinDeg-kMarginMaxDeg), HANDS_MATTE_MOTION (ms),
+// HANDS_MATTE_MOTION_MAX (deg), HANDS_MATTE_OPACITY (kOpacityMin-1), HANDS_MATTE_SHIFT ("dist:yaw,pitch dist:yaw,pitch ...", deg).
 // Returns what it read as "NAME=value" lines, for the log.
 std::string ReadMatteSettings(MatteParams &p);
 // "dist:yaw,pitch ..." -> p.shift. False if it doesn't parse.
@@ -282,6 +297,12 @@ bool Project(const Panel &p, const std::vector<Capsule> &caps, const double eyes
 void EyePositions(const Mat &head, double out[2][3]);
 
 // An output buffer: the dmabuf SteamVR imports (see vr.cpp), stable while it exists.
+// A rectangle of a client buffer, pixels from the top left; w 0: the whole buffer.
+struct Crop {
+    int x = 0, y = 0, w = 0, h = 0;
+    bool operator==(const Crop &o) const { return x == o.x && y == o.y && w == o.w && h == o.h; }
+};
+
 struct Output {
     ft_dmabuf buf{};
     void *bo = nullptr;
@@ -295,6 +316,7 @@ struct Output {
     bool drawn = false;
     Spots spots[2];
     uint64_t wall = 0;            // the stereo wallpaper it was drawn with (Renderer's wallVersion_)
+    Crop crop;                    // the part of the client buffer it shows
 };
 
 // A dot for ft-handtest --probe: centre and radius in pixels of the eye's half, colour.
@@ -329,8 +351,10 @@ public:
     // buffer has, and when only the spots moved, a buffer that holds the same client frame
     // is drawn again only around them. The first call after a pause (no call for 30 ms, about
     // 3 ticks: the panel showed its client buffer meanwhile) waits for its buffer, so a stale
-    // one never shows.
-    const Output *Composite(int panel, const void *key, uint64_t serial, const ft_dmabuf &src, const Spots eyes[2]);
+    // one never shows. With a crop (a floating window's rectangle of its output) the buffer
+    // is that rectangle only, each eye's half crop.w x crop.h, and the spots are in its pixels.
+    const Output *Composite(int panel, const void *key, uint64_t serial, const ft_dmabuf &src, const Spots eyes[2],
+                            Crop crop = {});
     // ft-handtest --probe: a transparent w x h buffer per eye (side by side) with only the
     // dots in it, drawn every call, fenced as Composite's. Returns the newest finished one.
     const Output *Marks(int panel, int w, int h, const std::vector<Mark> eyes[2]);
@@ -355,9 +379,11 @@ private:
     bool MakeOutput(Output &o, int w, int h);
     void FreeOutput(Output &o);
     bool Passed(Output &o, int64_t timeoutNs);
-    void Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], bool partial);
+    void Draw(Output &o, unsigned tex, int w, int h, const Spots eyes[2], bool partial, const Crop &crop, int srcW,
+              int srcH);
     void UploadWallpaper();
     bool ready_ = false;
+    bool minmax_ = false;   // GL_EXT_blend_minmax (Draw's part-opacity cutouts)
     void *gbm_ = nullptr, *dpy_ = nullptr, *ctx_ = nullptr;
     unsigned copyProg_ = 0, cutProg_ = 0, hullProg_ = 0, glowProg_ = 0, markProg_ = 0, vbo_ = 0;
     unsigned keyedProg_ = 0, wallTex_[2] = {0, 0};

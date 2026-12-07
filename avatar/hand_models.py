@@ -20,11 +20,14 @@ MAX_NAME = 31   # modelfile.h's kMaxName
 # What the app calls the models that come with Frametop (screens/assets/hands/README.md).
 TITLES = {
     "asset": "Generic", "babylon": "Babylon", "mrtk3": "Mixed Reality 3", "godot": "Godot XR",
-    "mrtk2": "Mixed Reality 2", "robot": "Robot", "capsules": "Tubes",
+    "mrtk2": "Mixed Reality 2", "ultraleap": "Ultraleap", "robot": "Robot", "capsules": "Tubes",
 }
+# The hand drawn when the settings name none (or one that's gone): ft-handview's default too
+# (screens/handview.cpp), Ultraleap's GenericHand, the one UmeFrame draws.
+DEFAULT = "ultraleap"
 # Shown while ft-handview isn't built (a checkout without screens/build): the models every build has.
 FALLBACK = [(name, "built" if name in ("robot", "capsules") else "bundled") for name in TITLES]
-STYLES = [("ghost", "Ghost (see-through)"), ("solid", "Solid")]
+STYLES = [("ghost", "Ghost (see-through)"), ("solid", "Solid"), ("quest", "Quest (dark, outlined)")]
 SOURCES = "Models (*.vrm *.glb *.gltf *.fbx)"
 
 

@@ -56,6 +56,7 @@ d.screens = types.SimpleNamespace(ask=lambda text, quiet=False:
 d.margin, d.places, d.screens_n, d.pending, d.waiter = 300, {}, 1, [], None
 d.primary = lambda: 0
 d.command = lambda **cmd: None
+d.fit = types.SimpleNamespace(soon=lambda f: None, early=lambda f, got=None: False)   # (staying fitted: fit-test.py)
 floatd.kscreen = lambda *a: None
 saves = []
 floatd.save_places = lambda places: saves.append({k: (v["pixels"], v["scale"], v["mpp"]) for k, v in places.items()})

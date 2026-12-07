@@ -159,6 +159,7 @@
 #include "steampanels.h"
 #include "../frunner/reserve.h"
 #include "../conf/ft_conf.h"
+#include "../conf/vrdevices.h"
 
 #include <drm_fourcc.h>
 #include <openvr.h>
@@ -372,6 +373,7 @@ void WatchStanding(const char *why, bool universe) {
 // Remote displays wait while the headset is off (remoteaway.h).
 remoteaway::Watch g_remoteAway;
 int64_t g_remoteAwayNextMs = 0;   // SteamVR is asked again then (twice a second)
+remoteaway::Hold g_remoteHold = remoteaway::Hold::None;   // what remote displays wait for, as last told
 
 // The screen-jump fix (universefix.h): universe switches, and each universe's kind.
 universefix::Tracker g_universeTrack;
@@ -1393,6 +1395,9 @@ void UpdateVisibility() {
         if (s.glueTo >= 0) continue;   // (with what it's glued to, below)
         bool visible = TileAnchored(i) ? TileShown(s, i, dashUp)
                                        : !g_paused && s.shown && (shared || s.drag != Drag::None || i == PadPanel()) && !s.alone;
+        // Steam paints its window only while its tab shows: out in the room too, it goes with the
+        // dashboard (user, 2026-12-06: "it will remain in place but be black").
+        if (s.steamDash && !dashUp && s.drag == Drag::None) visible = false;
         // A gaze calibration panel's dots sit at 1.5 m (its eyes' vergence is part of the fit), and
         // the compositor draws a nearer panel over them whatever their sort order: every panel
         // steps aside while one is up (user, 2026-11-22: "show in front of other content").
@@ -2650,8 +2655,21 @@ void CropOverlay(vr::VROverlayHandle_t o, const Screen &s, int x, int y, int w, 
     vr::VROverlay()->SetOverlayMouseScale(o, &scale);
 }
 
+// While a floating window's panel shows a cutout buffer, that buffer is the window's crop
+// already: the whole texture, SteamVR's mouse positions in the crop's pixels (ToBuffer adds
+// its corner back).
+void CutBounds(Screen &s) {
+    if (s.cropW <= 0 || s.cropH <= 0) return;
+    const vr::VRTextureBounds_t all = {0, 0, 1, 1};
+    vr::VROverlay()->SetOverlayTextureBounds(s.overlay, &all);
+    vr::HmdVector2_t scale = {float(s.cropW), float(s.cropH)};
+    vr::VROverlay()->SetOverlayMouseScale(s.overlay, &scale);
+    s.mouseX0 = s.cropX, s.mouseY0 = s.cropY, s.mouseH = s.cropH;
+}
+
 void ApplyCrop(Screen &s) {
-    CropOverlay(s.overlay, s, s.cropX, s.cropY, s.cropW, s.cropH);
+    if (s.cutting) CutBounds(s);
+    else CropOverlay(s.overlay, s, s.cropX, s.cropY, s.cropW, s.cropH);
     for (const auto &[k, sub] : s.subs) CropOverlay(sub.overlay, s, sub.x, sub.y, sub.w, sub.h);
 }
 
@@ -2690,6 +2708,9 @@ void DropFloatPanel(Screen &s) {
     s.overlay = s.bar = s.handle = vr::k_ulOverlayHandleInvalid;
     s.visible = s.controlsUp = s.barLit = s.cornerLit = false;
     s.controls = 0;
+    // (a cutout showing went with the overlay: the next panel starts plain, its mouse in the whole buffer)
+    s.cutting = false, s.cutShown = 0;
+    s.mouseX0 = s.mouseY0 = s.mouseH = 0;
     std::fill(std::begin(s.hover), std::end(s.hover), false);
 }
 
@@ -3498,13 +3519,18 @@ void StopCutting(Screen &s) {
     vr::VROverlay()->SetOverlayFlag(s.overlay, vr::VROverlayFlags_IgnoreTextureAlpha, true);
     if (s.plain) SetScreenTexture(s, s.plain);
     s.cutting = false, s.cutShown = 0;
+    if (s.floating) {
+        s.mouseX0 = s.mouseY0 = s.mouseH = 0;
+        CropOverlay(s.overlay, s, s.cropX, s.cropY, s.cropW, s.cropH);
+    }
 }
 
 // Each tick: for each visible screen with a hand in front of it (for either eye), or a glow
 // of hand input on it, draw its client buffer with the hands cut out and the glows on top, and
 // show that; else show the client buffer.
-// Floating windows don't get cutouts yet: their panel and popups show crops of the client
-// buffer (texture bounds), which a side-by-side buffer doesn't match.
+// A floating window's panel shows a crop of its output's buffer (texture bounds), which a side-by-side
+// buffer of the whole output doesn't match: its cutout buffer is that crop only (CutBounds). Its
+// popups stay their own crops of the client buffer, without cutouts.
 
 void UpdateCutouts() {
     Mat head;
@@ -3528,17 +3554,20 @@ void UpdateCutouts() {
         handcut::Spots spots[2];
         Mat p;
         bool cut = false;
-        if ((g_wallpaper || (g_cutouts && haveHead)) && s.visible && !s.floating && s.key && s.width > 0 && ScreenPose(s, &p)) {
-            cut = g_wallpaper;   // a picture per eye, hands or not
+        const bool shows = s.floating ? s.cropW > 0 && s.cropH > 0 && !s.heldFloat : true;
+        if ((g_wallpaper || (g_cutouts && haveHead)) && s.visible && shows && s.key && s.width > 0 && ScreenPose(s, &p)) {
+            cut = g_wallpaper && !s.floating;   // a picture per eye, hands or not (a screen's)
             if (hands)
-                cut = handcut::Project({p, s.metres, s.heightMetres(), s.curve, s.width, s.height}, g_matteNow, eyes, spots) || cut;
+                cut = handcut::Project({p, s.metres, s.heightMetres(), s.curve, PictureW(s), PictureH(s)}, g_matteNow, eyes, spots) ||
+                      cut;
             const auto g = glows.find(i);
-            if (g_cutouts && haveHead && g != glows.end() && !g->second.empty()) {
+            if (g_cutouts && haveHead && !s.floating && g != glows.end() && !g->second.empty()) {
                 spots[0].glows = spots[1].glows = g->second;   // on the surface: the same texture point for both eyes
                 cut = true;
             }
         }
-        const handcut::Output *out = cut && CutterReady() ? g_cutter.Composite(i, s.key, s.frames, s.buf, spots) : nullptr;
+        const handcut::Crop crop = s.floating ? handcut::Crop{s.cropX, s.cropY, s.cropW, s.cropH} : handcut::Crop{};
+        const handcut::Output *out = cut && CutterReady() ? g_cutter.Composite(i, s.key, s.frames, s.buf, spots, crop) : nullptr;
         const vr::SharedTextureHandle_t h = out ? ImportCutout(out) : 0;
         if (!h) {
             StopCutting(s);
@@ -3548,6 +3577,7 @@ void UpdateCutouts() {
             vr::VROverlay()->SetOverlayFlag(s.overlay, vr::VROverlayFlags_IgnoreTextureAlpha, false);
             vr::VROverlay()->SetOverlayFlag(s.overlay, vr::VROverlayFlags_SideBySide_Parallel, true);
             s.cutting = true;
+            if (s.floating) CutBounds(s);
         }
         if (h != s.cutShown) SetScreenTexture(s, h), s.cutShown = h;   // the same buffer stays: no new frame for SteamVR
     }
@@ -4850,6 +4880,23 @@ int OurPointer(uint32_t d) {
         ours[d] = std::strcmp(type, "ft_pointer") ? -1 : 1, lookedMs[d] = NowMs();
     }
     return int(ours[d]);
+}
+// One of Frametop's hand controllers (pointer/driver/hands, conf/vrdevices.h), while Frametop's own
+// hand input runs (the pointer helper's "hands" word, allowed). Their SteamVR laser works SteamVR's
+// panels and Frametop's hand ray works ours then (user, 2026-12-06: "Split by panel"), so PollOverlay
+// drops their events on ours: one pinch would click twice. Without Frametop's hand input (no
+// POINTER_HANDS, or paused for a game) their laser works ours too. Looked up every 10 s.
+bool DropHandLaser(uint32_t d) {
+    if (NowMs() - g_handsWord.atMs >= 3000 || !g_handsWord.allowed) return false;
+    if (d >= vr::k_unMaxTrackedDeviceCount || vr::VRSystem()->GetTrackedDeviceClass(d) != vr::TrackedDeviceClass_Controller) return false;
+    static int8_t hand[vr::k_unMaxTrackedDeviceCount] = {};
+    static int64_t lookedMs[vr::k_unMaxTrackedDeviceCount] = {};
+    if (!hand[d] || NowMs() - lookedMs[d] > 10000) {
+        char model[64] = "";
+        vr::VRSystem()->GetStringTrackedDeviceProperty(d, vr::Prop_ModelNumber_String, model, sizeof model);
+        hand[d] = ftdev::IsFrametopHand(model) ? 1 : -1, lookedMs[d] = NowMs();
+    }
+    return hand[d] > 0;
 }
 // ft_pointer while a hand ray is up (the pointer helper's "ray", every second).
 bool HandRay(uint32_t d) {
@@ -6897,10 +6944,22 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         const auto level = vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd);
         const bool standby = level == vr::k_EDeviceActivityLevel_Standby;
         const bool idle = standby || level == vr::k_EDeviceActivityLevel_Idle || level == vr::k_EDeviceActivityLevel_Idle_Timeout;
-        if (const auto away = g_remoteAway.Tick(now, idle, standby)) {
-            std::printf("headset %s: remote displays %s\n", *away ? "off" : "back on", *away ? "wait" : "start again");
-            ft_remote_away(*away);
-            RunLayout({"remote", "away", *away ? "on" : "off"});
+        if (const auto away = g_remoteAway.Tick(now, idle, standby))
+            std::printf("headset %s\n", *away ? "off" : "back on");
+        // (paused for a VR game too: remoteaway.h)
+        const remoteaway::Hold hold = remoteaway::HoldFor(g_remoteAway.Away(), g_paused);
+        if (hold != g_remoteHold) {
+            using remoteaway::Hold;
+            std::printf("remote displays %s\n", hold == Hold::None ? "start again"
+                                                 : hold == Hold::Game ? "wait: paused for a VR game"
+                                                                      : "wait: the headset is off");
+            ft_remote_hold(hold == Hold::None   ? nullptr
+                           : hold == Hold::Game ? "Frametop is paused for a VR game: it starts when Frametop resumes"
+                                                : "the headset is off: it starts when the headset is back on");
+            if (const char *words = remoteaway::LayoutWords(g_remoteHold, hold))
+                RunLayout(std::string(words) == "on game" ? std::vector<std::string>{"remote", "away", "on", "game"}
+                                                          : std::vector<std::string>{"remote", "away", words});
+            g_remoteHold = hold;
         }
     }
     {
@@ -6939,7 +6998,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             if (ev.eventType == vr::VREvent_MouseButtonDown || ev.eventType == vr::VREvent_ScrollDiscrete ||
                 ev.eventType == vr::VREvent_ScrollSmooth || g_press.buttons)
                 s.useMs = NowMs();
-            auto at = [&] { s.ToBuffer(ev.data.mouse.x, ev.data.mouse.y, &e.x, &e.y); };
+            auto at = [&] { s.ToBuffer(ev.data.mouse.x, ev.data.mouse.y, &e.x, &e.y, sub); };
             switch (ev.eventType) {
                 case vr::VREvent_MouseMove:
                     // KWin's pointer stays where the title bar was pressed (or a torn-off window was: KWin's had its release)
@@ -7431,10 +7490,13 @@ void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char 
                  handcut::ParseShape(arg, &shape))
             g_matte.shape = shape;
         else if (const int got = std::sscanf(cmd, "cutouts margin %lf %lf %lf", &ms, &a, &b);
-                 !std::strcmp(word, "margin") && got >= 1 && ms >= 0 && ms <= 10) {
+                 !std::strcmp(word, "margin") && got >= 1 && ms >= handcut::kMarginMinDeg && ms <= handcut::kMarginMaxDeg) {
             g_matte.marginDeg = ms;
             if (got >= 2) g_matte.motionMs = std::clamp(a, 0.0, 200.0);
             if (got >= 3) g_matte.motionMaxDeg = std::clamp(b, 0.0, 10.0);
+        } else if (!std::strcmp(word, "opacity") && std::sscanf(cmd, "cutouts opacity %lf", &a) == 1 &&
+                   a >= handcut::kOpacityMin && a <= 1) {
+            g_matte.opacity = a;
         } else if (!std::strcmp(word, "shift")) {
             const char *spec = cmd + std::strlen("cutouts shift");
             while (*spec == ' ') ++spec;
@@ -7447,8 +7509,8 @@ void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char 
             g_roomView.Update(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(),
                               g_sceneApp, g_constructRoomView);
         } else if (std::strcmp(word, "state") != 0)
-            return (void)std::snprintf(reply, size, "error cutouts on|off|state|predict on|off|lead <ms>|matte circle|mesh|capsules|"
-                                                    "margin <deg> [ms [deg]]|shift off|<spec>|roomview auto|on|off");
+            return (void)std::snprintf(reply, size, "error cutouts on|off|state|predict on|off|lead <ms>|matte mesh|circle|capsules|"
+                                                    "margin <deg -3..10> [ms [deg]]|opacity <0.1..1>|shift off|<spec>|roomview auto|on|off");
         // Composite's counts since the last state, per second.
         static auto since = Clock::now();
         const double dt = std::max(1e-3, std::chrono::duration<double>(Clock::now() - since).count());
@@ -7457,13 +7519,14 @@ void CutoutsCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char 
         const int calls = c.draws + c.same + c.busy;
         std::snprintf(reply, size,
                       "ok %s %s %.2f ms, predict %s lead %.0f ms; per s: %.1f draws (%.1f partial), %.1f same, %.1f busy, "
-                      "%.1f waits; CPU %.2f ms avg %.2f worst; matte %s margin %.2f deg + %.0f ms (max %.2f), shift %s; "
+                      "%.1f waits; CPU %.2f ms avg %.2f worst; matte %s margin %.2f deg + %.0f ms (max %.2f), opacity %.2f, "
+                      "shift %s; "
                       "room view %s (%s%s)",
                       g_cutouts ? "on" : "off", g_cutterState > 0 ? "ready" : g_cutterState < 0 ? "unavailable" : "idle",
                       g_cutter.lastMs(), g_hands.predicting() ? "on" : "off", g_hands.leadMs(), c.draws / dt,
                       c.partial / dt, c.same / dt, c.busy / dt, c.waits / dt, calls ? c.cpuMs / calls : 0.0, c.worstMs,
                       handcut::ShapeName(g_matte.shape), g_matte.marginDeg, g_matte.motionMs, g_matte.motionMaxDeg,
-                      g_matte.shift.empty() ? "off" : "on", g_roomView.on() ? "on" : "off", g_roomView.why(),
+                      g_matte.opacity, g_matte.shift.empty() ? "off" : "on", g_roomView.on() ? "on" : "off", g_roomView.why(),
                       g_roomView.on() ? "" : ": no cutouts");
         return;
     }

@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -41,6 +42,7 @@ struct Hand {
     int id = 0;
     V3 pts[21]{};               // as measured this frame; the tracker steers crops by these
     V3 smooth[21]{};            // filtered (One Euro, see Tracker::smooth): publish these
+    bool quest_smoothed = false;   // this step's smooth and dpalm are Meta's model's filter's (track/questfilter.h)
     bool has_pts = false;
     double residual = -1;       // rms ray distance of the triangulation (m), the landmarks' median; -1: one view
     double res_pt[21]{};        // each landmark's (-1: one view)
@@ -103,6 +105,8 @@ struct Seen {
     int tile = -1;          // exhaustive(): the search tile whose palm gave this crop
 };
 
+class QuestHands;
+
 class Tracker {
 public:
     // max_views: the cameras a hand's landmarks run in a step at most
@@ -116,6 +120,11 @@ public:
     // The fastest rate interval() asks for (30 by default; XRService's 60 and 120 Hz SLAM modes allow more).
     void set_max_hz(double hz) { max_hz_ = std::clamp(hz, 10.0, 120.0); }
     double max_hz() const { return max_hz_; }
+    // Research only (track/questhands.h): Meta's Quest hand model sets each hand's points after triangulation.
+    // With lead (HANDS_ENGINE=quest), a hand it was sure of keeps being tracked by it alone (track/trackerquest.cpp):
+    // its next crops come from its own points, the landmark model doesn't run on the hand, and its views follow
+    // Meta's points, until the model is unsure and the landmark model takes the hand back.
+    void set_quest(QuestHands *q, bool lead = false) { quest_ = q, quest_lead_ = q && lead; }
     Stats stats;
     size_t views() const { return views_.size(); }
     std::vector<Seen> views_now() const;   // the views this step updated
@@ -204,6 +213,9 @@ public:
     // One view's 3D hand: each landmark along its ray, as far as how big the palm looks says
     // for a hand `scale` times the model's (Hand::scale). False if the palm is degenerate.
     static bool single_view(const Camera &cam, const Landmarks &lm, double scale, V3 out[21]);
+    // LM's world landmarks from 3D points PTS (Meta's, for a hand the Quest model leads): about their centre, at a
+    // hand `scale` times the model's. The pinch, grip and curl tests read only distances between them.
+    static void world_from_points(const V3 pts[21], double scale, Landmarks &lm);
     // Cameras a and b's images were under each other's names (the side cameras, track/sides.h):
     // each view moves to the other camera (its crop is in the image's pixels, so it keeps
     // following its hand), and every hand's 3D starts over from its views at the next step.
@@ -225,6 +237,13 @@ private:
         double size, rotation, weight, credit = 0;
     };
     void run_landmarks(const std::map<std::string, Image> &images, std::vector<View *> &views);
+    // set_quest's lead: the held hands through Meta's model; LED gets those it was sure of (their pts and views set
+    // from its points), RAN every hand it ran on
+    void lead_with_quest(const std::map<std::string, Image> &images, int64_t t_ns, std::vector<View> &live,
+                         std::set<int> &led, std::set<int> &ran);
+    bool follow_quest(Hand &hand, const V3 pts[21], const std::map<std::string, Image> &images, std::vector<View> &live);
+    // a led hand's points and palm velocity from the model's own filter (QuestHands::Hand::smooth), this step
+    static void take_quest_smooth(Hand &hand, const V3 smooth[21], V3 palm_vel);
     bool hand_3d(Hand &hand, std::vector<View *> views, int64_t t_ns);
     double pair_cost(const View &a, const View &b) const;
     double size_misfit(const std::vector<const View *> &views, const V3 *pts) const;
@@ -263,6 +282,8 @@ private:
     std::vector<std::string> *trace_ = nullptr;
     void note(const char *fmt, ...) const __attribute__((format(printf, 2, 3)));
     bool skeleton_on_ = true;
+    QuestHands *quest_ = nullptr;
+    bool quest_lead_ = false;
     skel::Skeleton skel_;
     bool user_scale_on_ = false;
     profile::Running prior_scale_[2];  // left, right (loaded prior; read-only during a run)

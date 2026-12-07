@@ -203,7 +203,7 @@ def items(root, env=os.environ):
         P("eyegrab-late-test", "gaze/tracker/tests/eyegrab-late-test.c", cc="gcc",
           flags="-std=gnu11 -Wall -Wextra -Wno-unused-function -Werror -pthread"),
     ]
-    for name in ("trackwatch", "levelpin", "dashanchor", "tiling", "dashtiles", "tilewide", "tilecurve", "centreglow", "barside", "appscale", "panelmenu", "menulayout",
+    for name in ("trackwatch", "levelpin", "dashanchor", "tiling", "dashtiles", "tilewide", "tilecurve", "tilelift", "centreglow", "barside", "appscale", "panelmenu", "menulayout",
                  # palm Quick Access (quickaccess.h): where a tip or laser lands, the pokes and the pinch's drag;
                  # its tiles (palmtiles.h, labelfit.h); and its readouts (sysstats.h, battery.h)
                  "quickaccess", "palmtiles", "sysstats", "battery"):
@@ -251,6 +251,7 @@ def items(root, env=os.environ):
           "hands/track/separate.cpp", flags=f"{CXX2} -Wno-unused-parameter -Wno-psabi"),
         P("profile-test", "hands/tests/profile_test.cpp", "hands/track/profile.cpp", "hands/track/skeleton.cpp",
           "hands/track/trust.cpp", "hands/track/separate.cpp", flags=f"{CXX2} -Wno-unused-parameter -Wno-psabi"),
+        single("hands/tests/pubgate_test.cpp", CXX2, out="pubgate-test"),
         single("hands/tests/shm_test.cpp", CXX2, out="shm-test"),
         P("calibfile-test", "hands/tests/calibfile_test.cpp", "hands/track/calibfile.cpp",
           flags=f"{CXX2} -Wno-unused-parameter"),
@@ -259,6 +260,7 @@ def items(root, env=os.environ):
         # when ft-hands parks and its pidfile, and its ft-npud client against a fake daemon (no model runtime)
         P("park-test", "hands/tests/park_test.cpp", "hands/track/park.cpp", "hands/track/pidfile.cpp",
           flags=f"{CXX2} -Wno-unused-parameter"),
+        P("npuheads-test", "hands/tests/npuheads_test.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter"),
         P("npuclient-test", "hands/tests/npuclient_test.cpp", "hands/track/npuclient.cpp", "hands/track/npuserver.cpp",
           "hands/track/npusession.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter", libs="-lpthread"),
     ]
@@ -272,11 +274,12 @@ def items(root, env=os.environ):
         out.append(Skip("power/ft-powerd.cpp (compiles): SKIPPED: no power/build/include/openvr.h "
                         "(power/build.sh fetches it)"))
     if has("hands/build/ncnn/install/lib/libncnn.a"):
-        make = ("make", "-s", "-C", "hands", "build/sides-test", "build/pinch-test", "build/flagbuf-test")
+        make = ("make", "-s", "-C", "hands", "build/sides-test", "build/pinch-test", "build/flagbuf-test",
+                "build/questgeom-test", "build/questfilter-test", "build/questhands-test")
         out += [Check(f"hands/tests/{n}_test.cpp", (f"hands/build/{n}-test",), prep=make, watch=("hands",))
-                for n in ("sides", "pinch", "flagbuf")]
+                for n in ("sides", "pinch", "flagbuf", "questgeom", "questfilter", "questhands")]
     else:
-        out.append(Skip("hands/tests/{sides,pinch,flagbuf}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
+        out.append(Skip("hands/tests/{sides,pinch,flagbuf,questgeom,questfilter,questhands}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
                         "(hands/build.sh)"))
     # ft-gaze's eye-server.mmap layout detection: the pinned OpenVR header gaze/build.sh fetches (no download
     # in a test), and an OpenVR API library to link (OPENVR_LIB in the image)

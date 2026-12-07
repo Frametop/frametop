@@ -21,6 +21,12 @@ int main() {
           ArcWidth(1.6, 2, 2) < 1.6 && ArcWidth(1.6, 2, 2) > 1.5);
     check("arc: the same span round the arc", near(ArcWidth(1.6, 2, 4) / 4, 2 * std::atan2(0.8, 2)));
     check("arc: no distance: as it is", near(ArcWidth(1.6, 0, 3), 1.6));
+    // a resize let go round the arc: the flat width that gives it, so letting go where it was changes nothing
+    check("flat: ArcWidth undone", near(FlatWidth(ArcWidth(6.6, 2.4, 3.9), 2.4, 3.9), 6.6, 1e-9));
+    check("flat: narrower round the arc, narrower flat", FlatWidth(ArcWidth(6.6, 2.4, 3.9) * 0.8, 2.4, 3.9) < 6.6);
+    check("flat: past the limit, held there", std::isfinite(FlatWidth(100, 2.4, 3.9)) &&
+                                                  near(FlatWidth(100, 2.4, 3.9), FlatWidth(50, 2.4, 3.9)));
+    check("flat: no distance: as it is", near(FlatWidth(5, 0, 3.9), 5));
     check("band: about 1.3 degrees, within bounds", near(Band(2), 0.044) && near(Band(0.1), 0.02) && near(Band(10), 0.08));
     const int w = 64, h = 40, mx = 8, my = 6;
     const std::vector<uint8_t> px = Texture(w, h, mx, my, kHotPeak);

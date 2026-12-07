@@ -25,6 +25,9 @@ ExecStart=/var/lib/ft-npud/python/bin/python3 -I -B /var/lib/ft-npud/app/npud/hn
     --graph /var/lib/ft-npud/graphs/landmarks.npz \
     --cpus 2-4 --uid @UID@ --dir /run/ft-npud --require-root-owned
 CPUAffinity=2-4
+# never swapped out: a page fault mid-job can miss the DSP's 40 ms completion window, which leaves the DSP
+# needing a reboot (the framenpu project's ABI notes). Seen 2026-12-06 with swap nearly full.
+MemorySwapMax=0
 RuntimeDirectory=ft-npud
 RuntimeDirectoryMode=0755
 KillSignal=SIGTERM

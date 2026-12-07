@@ -1290,6 +1290,7 @@ Item {
                         }
                     }
                     Ft.Hint { visible: tileLayout.expanded && backend.dashTiles.atBar; text: "Locked to Steam's bar. Turn off Align with Steam bar above to adjust." }
+                    Ft.Hint { visible: tileLayout.expanded && !backend.dashTiles.atBar; text: "Moves the whole wall up or down: the center display stays upright, level with the floor, at any height." }
                     RowLayout {
                         visible: tileLayout.expanded
                         Kirigami.FormData.label: "Panel scale:"

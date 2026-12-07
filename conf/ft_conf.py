@@ -22,6 +22,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 
 PATH = os.path.expanduser("~/.config/frametop.conf")
 
@@ -210,6 +211,11 @@ def _comment(line):
     return re.sub(r"[\r\0]", "", m.group(0)).lstrip() if m else ""
 
 
+# set_value's read, change and rename, one at a time in this process: Frametop Settings writes from its worker
+# threads too (input-settings/quest_engine.py), and two overlapping writes would drop one of the keys
+_SET_LOCK = threading.Lock()
+
+
 def set_value(key, value, path=None):
     """Set KEY=value in frametop.conf (or path), keeping its comment and every other line. The
     last line that sets KEY (even one bash can't read) is the one changed, as it's the one that
@@ -219,6 +225,11 @@ def set_value(key, value, path=None):
         raise ValueError(f"not a setting name: {key!r}")
     text = quote(value)
     path = os.path.realpath(path or PATH)
+    with _SET_LOCK:
+        _set_line(path, key, text)
+
+
+def _set_line(path, key, text):
     try:
         with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
             lines = f.read().split("\n")

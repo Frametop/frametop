@@ -12,6 +12,7 @@
 #include "overlaytex.h"
 #include "tilecurve.h"
 #include "tilekeep.h"
+#include "tilelift.h"
 #include "tiling.h"
 
 #include <algorithm>
@@ -76,14 +77,24 @@ double g_tileHeightCurveM = 0;            // DASH_TILE_HEIGHT_CURVE_M: the rows'
 double g_tileSideM = 0;                   // the sides' radius now (ApplyWall; 0: one arc)
 tiling::Eyes g_tileEyes;                  // the gaps' and the desk's width (the wall and the desk line: Wall's)
 double g_tileFit = 0;                     // DASH_TILE_FIT: 1, the tiles fitted by size with no columns (tilefit.h)
+// The wall as set stands upright at any height (tilelift.h): the group frame this far over your eyes.
+double g_tileLiftM = 0;
 void ApplyWall() {
-    const Wall &w = g_tileWallAtBar || g_tileWallKeepBar ? g_tileWallBar : g_tileWallSet;
+    const bool set = !(g_tileWallAtBar || g_tileWallKeepBar);
+    const Wall &w = set ? g_tileWallSet : g_tileWallBar;
     g_tileEyes.radius = w.radius, g_tileEyes.deskDeg = w.deskDeg;
     const double back = BackFor(w.radius), moved = back - g_tiles.params.backM;
     // (the arc's centre moved along the group's +Z: your eyes stay where they were; Regroup sets the frame anew)
     if (g_tileGroupSet && moved != 0)
         for (int r = 0; r < 3; ++r) g_tileGroupRel.m[r][3] += float(g_tileGroupRel.m[r][2] * moved);
     tiling::FromEyes(g_tileEyes, back, &g_tiles.params);
+    // (the centre display level, by the last layout's place for it: RetileDash lays out again if that moved)
+    tilelift::Level lift{g_tiles.params.deskDeg, 0};
+    if (set) lift = tilelift::For(g_tileEyes, back, tilelift::CentreAbove(g_tiles.Last(), g_tiles.WallCentre()));
+    g_tiles.params.deskDeg = lift.deskDeg;
+    if (g_tileGroupSet && lift.upM != g_tileLiftM)   // (up the group's +Y, as the arc's centre moves above)
+        for (int r = 0; r < 3; ++r) g_tileGroupRel.m[r][3] += float(g_tileGroupRel.m[r][1] * (lift.upM - g_tileLiftM));
+    g_tileLiftM = lift.upM;
     g_tiles.params.fit = g_tileFit >= 0.5;
     g_tileSideM = !(g_tileCentreCurveM > 0) ? 0 : g_tileCurveM > 0 ? g_tileCurveM : w.radius + kFocusBackM;
 }
@@ -172,6 +183,7 @@ namespace {
 // ones are on their way (SendStretch), so the strip makes room for the size let go at, not the old one.
 int TilePxW(const Screen &s) { return s.stretchW > 0 ? s.stretchW : PictureW(s); }
 int TilePxH(const Screen &s) { return s.stretchW > 0 ? s.stretchH : PictureH(s); }
+bool ArcTile(int i);   // (below)
 dashtiles::Info TileInfo(int id) {
     dashtiles::Info info;
     const auto it = g_screens.find(id);
@@ -181,6 +193,7 @@ dashtiles::Info TileInfo(int id) {
     at.radius = g_tileEyes.radius;   // (as big as it was with the wall round your eyes: the arc's centre is further)
     const double mpp = tiling::MetresPerPx(at);
     if (pw > 0 && ph > 0) info.widthM = pw * mpp, info.heightM = ph * mpp;
+    info.arc = ArcTile(id);   // (as tall as it shows round the arc: tiling::ArcHeight)
     return info;
 }
 // A tile being dragged: the others stay as they are under it (no gap filled, nothing settled) till
@@ -264,7 +277,11 @@ void RetileDash() {
     ApplyWall();
     FlattenTiles();
     if (!g_tileGroupSet || !Dash().Framed()) return;
-    const auto &l = g_tiles.Arrange(TileInfo);
+    const double desk = g_tiles.params.deskDeg;
+    g_tiles.Arrange(TileInfo);
+    ApplyWall();   // (the wall as set: level round the centre display as it is now, tilelift.h)
+    if (std::fabs(g_tiles.params.deskDeg - desk) > 1e-3) g_tiles.Arrange(TileInfo);
+    const auto &l = g_tiles.Last();
     const tilecurve::Wall wall = TileWall();
     for (const tiling::Placed &p : l.tiles) {
         auto it = g_screens.find(p.id);
@@ -332,7 +349,8 @@ bool Regroup(bool atHead = false) {
     g_tileWallBarKnown = g_tileWallBarKnown || g_tileWallAtBar;
     g_tileWallKeepBar = atHead && g_tileAtBar && g_tileWallBarKnown;
     ApplyWall();
-    for (int r = 0; r < 3; ++r) g[r][3] += g[r][2] * g_tiles.params.backM;   // (the arc's centre behind your eyes: its +Z)
+    // (the arc's centre behind your eyes, its +Z, and up or down with the wall as set: tilelift.h)
+    for (int r = 0; r < 3; ++r) g[r][3] += g[r][2] * g_tiles.params.backM + g[r][1] * g_tileLiftM;
     double barAz = 0;
     PlaceSteamMenu(g, &barAz);
     const int steam = SteamDashIndex();
@@ -353,10 +371,10 @@ bool Regroup(bool atHead = false) {
     // (the facing in the room, 0 its -Z, right positive; the bar from there)
     std::printf("dashboard tiles: round the head at %.2f %.2f %.2f, facing %.0f degrees; Steam's bar %.0f degrees "
                 "round, %.2f m wide; the wall %.2f m away %s%s, the desk %.0f degrees up, the tallest column to %.0f, "
-                "the strip %.0f..%.0f\n",
+                "the strip %.0f..%.0f, its centre %+.2f m over your eyes\n",
                 h[0], h[1], h[2], tiling::Deg(std::atan2(-g[0][2], g[2][2])), barAz, DashWidth(),
                 g_tiles.params.radius, g_tileWallAtBar ? "(at Steam's bar)" : g_tileWallKeepBar ? "(as at Steam's bar)" : "(as set)",
-                g_tileSteamOverBar ? ", Steam's page over the bar" : "", l.el0, l.el1, l.az0, l.az1);
+                g_tileSteamOverBar ? ", Steam's page over the bar" : "", l.el0, l.el1, l.az0, l.az1, g_tileLiftM);
     return true;
 }
 // The dashboard opened with you still where the tiles were put by hand or last brought round you, or
@@ -683,7 +701,11 @@ void TileResized(Screen &s, int i) {
     if (!p || p->widthM <= 0 || p->heightM <= 0) return;
     if (s.floating || IsWindowPanel(s))
         std::printf("%s: resized to %dx%d px on the grid, its scale kept\n", TileLabel(i).c_str(), TilePxW(s), TilePxH(s));
-    else g_tiles.Resized(i, std::sqrt(s.metres / p->widthM * s.heightMetres() / p->heightM) / tilecurve::Fit(TileWall(), *p));
+    else if (ArcTile(i)) {   // (round the arc it's wider than its cell: RetileDash's ArcWidth, the picture's shape kept)
+        const double k = centreglow::FlatWidth(s.metres, p->distM, g_tiles.params.radius) / p->widthM;
+        std::printf("%s: resized round the arc to %.2f m, %.3f times its tile\n", TileLabel(i).c_str(), s.metres, k);
+        g_tiles.Resized(i, k);
+    } else g_tiles.Resized(i, std::sqrt(s.metres / p->widthM * s.heightMetres() / p->heightM) / tilecurve::Fit(TileWall(), *p));
     if (g_tileBatch > 0) {
         g_tileBatchDirty = true;
         return;

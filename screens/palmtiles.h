@@ -144,6 +144,27 @@ inline bool WorksPaused(const std::string &action) {
     return action.rfind("run:", 0) == 0 || action.rfind("command:", 0) == 0;
 }
 
+// Paused for a VR game, the first page offers the way back: Resume Frametop (the relay's pause_toggle,
+// which keeps Frametop on until that game ends) next to Steam Menu, in place of a tile that would only
+// dim, if the page is full and has one.
+constexpr const char *kResume = "pause_toggle";
+constexpr const char *kResumeLabel = "Resume Frametop";
+inline Menu WhilePaused(Menu m) {
+    std::vector<Entry> &page = m.first;
+    if (std::any_of(page.begin(), page.end(), [](const Entry &e) { return e.action == kResume; })) return m;
+    size_t at = 0;
+    for (size_t i = 0; i < page.size(); ++i)
+        if (page[i].action == kSteamMenu) at = i + 1;
+    if (int(page.size()) >= kMax) {
+        auto idle = std::find_if(page.rbegin(), page.rend(), [](const Entry &e) { return !WorksPaused(e.action); });
+        if (idle == page.rend()) return m;
+        page.erase(std::next(idle).base());
+        at = std::min(at, page.size());
+    }
+    page.insert(page.begin() + long(at), {kResume, kResumeLabel});
+    return m;
+}
+
 // A screens toggle by its own name says which it would do, and needs no light for it.
 inline bool SaysScreens(const Entry &e) {
     return e.action == "screens_toggle" && (e.label == "Hide Screens" || e.label == "Show Screens");

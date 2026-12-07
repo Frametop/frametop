@@ -24,6 +24,10 @@ SCHEMES = {
     'unreal': (lambda s: f'hand_{s[0]}', lambda s: f'lowerarm_{s[0]}',
                lambda s, f, k: f'{ {"little": "pinky"}.get(f, f) }_{"metacarpal" if k == 0 else "0%d" % k}_{s[0]}'),
     'opaque': (lambda s: f'bone_{s}_h', lambda s: f'bone_{s}_f', lambda s, f, k: f'bone_{s}_{FINGERS.index(f)}{k}'),
+    # Meta's hands (the Quest's: OVRSkeleton's names): the thumb numbered from its carpal, thumb0
+    'meta': (lambda s: f'b_{s[0]}_wrist', lambda s: f'b_{s[0]}_forearm_stub',
+             lambda s, f, k: (f'{s[0]}_{ {"little": "pinky"}.get(f, f) }_finger_tip_marker' if k == 4 else
+                              f'b_{s[0]}_{ {"little": "pinky"}.get(f, f) }{k}')),
 }
 
 
@@ -77,9 +81,11 @@ def humanoid_name(side, finger, k):
 
 
 def make(scheme='unity', sides=('left', 'right'), metacarpals=False, tips=False, scale=1.0, dense=False,
-         without=(), finger_bones=3, palm_bones=False):
+         without=(), finger_bones=3, palm_bones=False, thumb_carpal=False):
     """A rig. without: fingers left out. finger_bones: how many each finger but the thumb has (3 as
-    people's do). palm_bones: a bone named "palm" between the hand and each finger (Rigify's)."""
+    people's do). palm_bones: a bone named "palm" between the hand and each finger (Rigify's).
+    metacarpals: True, or the fingers that have one. thumb_carpal: a thumb bone numbered 0 between
+    the hand and the thumb's metacarpal (Meta's thumb0), moving the thumb's base."""
     hand_name, fore_name, bone_name = SCHEMES[scheme]
     rig = Rig()
     S = scale
@@ -111,7 +117,10 @@ def make(scheme='unity', sides=('left', 'right'), metacarpals=False, tips=False,
             parent = hand
             if palm_bones and finger != 'thumb':
                 parent = rig.node(f'palm.0{f}.{side[0].upper()}', hand, at(0.03, 0, z))
-            if metacarpals and finger != 'thumb':
+            if thumb_carpal and finger == 'thumb':
+                parent = rig.node(bone_name(side, finger, 0), parent, at(0.008, 0, z))
+                rig.tube(parent, at(0.008, 0, z), at(xs[0], 0, z), 0.008 * S, **tube)
+            if finger != 'thumb' and (metacarpals is True or (metacarpals and finger in metacarpals)):
                 parent = rig.node(bone_name(side, finger, 0), parent, at(0.0225, 0, z))
                 joints[5 * f] = at(0.0225, 0, z)
             elif finger != 'thumb':

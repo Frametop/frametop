@@ -51,6 +51,8 @@ function info(w) {
     return {
         id: String(w.internalId), pid: w.pid, cls: String(w.resourceClass), app: String(w.desktopFileName),
         caption: String(w.caption), output: o ? o.name : "", outputRect: o ? rect(o.geometry) : null,
+        // (kscreen-doctor shows 1 for every output from KWin 6.6; its outputs have devicePixelRatio, not scale)
+        outputScale: o ? (o.devicePixelRatio || o.scale || 0) : 0,
         frame: rect(w.frameGeometry), client: rect(w.clientGeometry), popup: w.popupWindow,
         transient: w.transient, parent: w.transientFor ? String(w.transientFor.internalId) : "",
         normal: w.normalWindow, dialog: w.dialog, fullScreen: w.fullScreen, minimized: w.minimized,
@@ -345,13 +347,17 @@ workspace.windowRemoved.connect(w => {
 });
 workspace.windowActivated.connect(w => {
     if (w) activeAt[String(w.internalId)] = Date.now();
-    if (w && isSpare(w.output)) send({ev: "activated", id: String(w.internalId)});
+    if (w) report("activated", w);   // (any window: a password prompt goes over a floating one only if it was active)
 });
 takeLayout();
 workspace.windowList().forEach(w => {
     watch(w);
     settle(w);
 });
+if (workspace.activeWindow) {   // (ft-floatd just started: which window is active, before any is activated again)
+    activeAt[String(workspace.activeWindow.internalId)] = Date.now();
+    report("activated", workspace.activeWindow);
+}
 
 // Keep-below means "floating" in the Frametop desktop. The title bar's float button (Frametop's
 // window decoration, decoration/) is the Keep Below button, so setting the flag on a window on

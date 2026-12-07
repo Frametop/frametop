@@ -23,8 +23,10 @@ CACHE = HOME / ".cache" / "frametop-installer"
 BIN = CACHE / "bin"
 PKG = Path(__file__).resolve().parent
 DATA = PKG.parent                       # installer/ in the repo, /app/share/frametop-installer in the app
-HOST_FILES = ("helper.py", "askpass", "run-install.sh", "fake-install.sh", "debug-report.sh", "debug-lib.sh",
-             "debug-features.sh", "debug-mask.py")
+CURRENT = HOME / ".local/share/frametop/releases/current"   # the installed release
+QUEST_EXTRACT = CURRENT / "hands/quest/extract.sh"
+HOST_FILES = ("helper.py", "askpass", "run-install.sh", "fake-install.sh", "fake-quest.sh", "debug-report.sh",
+              "debug-lib.sh", "debug-features.sh", "debug-mask.py")
 
 
 def _script(name):
@@ -102,8 +104,7 @@ def stage():
 
 def installed():
     """(version, channel) of the Frametop release installed now, or ("", "")."""
-    out = text(["sed", "-n", "s/^VERSION=//p;s/^CHANNEL=//p",
-                str(HOME / ".local/share/frametop/releases/current/.frametop-release")])
+    out = text(["sed", "-n", "s/^VERSION=//p;s/^CHANNEL=//p", str(CURRENT / ".frametop-release")])
     lines = out.splitlines()
     return (lines[0] if lines else "", lines[1] if len(lines) > 1 else "")
 
@@ -122,6 +123,12 @@ def has_camera_module():
 def has_hand_recorder():
     """Is the Hand Recorder in the app menu (hands/rec/install.sh's entry)? Its box starts ticked then."""
     code, _, _ = run(["test", "-e", str(HOME / ".local/share/applications/frametop-handrec.desktop")], timeout=10)
+    return code == 0
+
+
+def has_quest_extract():
+    """Does the installed release take the Quest 3 hand model off a Quest (hands/quest/extract.sh)?"""
+    code, _, _ = run(["test", "-f", str(QUEST_EXTRACT)], timeout=10)
     return code == 0
 
 

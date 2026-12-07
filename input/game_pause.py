@@ -10,7 +10,8 @@ Paused:
     copying, the models stay loaded), and it unparks while the dashboard is open, so the hands work
     there during the game. Without hand interaction the park still holds ft-cutouts' tracker,
     which pausing doesn't stop. With HANDS_MODE=always it keeps running, unparked: the hands show
-    in the game (hands/handsmode.py).
+    in the game (hands/handsmode.py), and with hand controllers on (HANDS_CONTROLLERS, on by
+    default) the game gets them as Frame controllers (pointer/driver/hands/README.md).
   - The desktop, by "pause_desktop": "hide" (the default) hides every screen and floating window
     and slows the desktop down ("pause on" to ft-screens: KWin gets one frame callback a second
     instead of 90, so it and the apps on it hardly draw), and remote desktop stops if it runs
@@ -78,6 +79,16 @@ UNITS = ("frametop-gaze.service", "frametop-hands.service", "frametop-camd.servi
 # also holds ft-cutouts' tracker, whose transient units aren't in UNITS.
 HAND_UNITS = ("frametop-hands.service", "frametop-camd.service")
 PARK_PATH = f"/run/user/{os.getuid()}/frametop-hands/park"
+# There while hand controllers are on (HANDS_CONTROLLERS, on by default): the ft_pointer driver puts
+# the hands into SteamVR as controllers whenever hand tracking runs (pointer/driver/hands/
+# handcontrollers.h), and the pointer helper's hand ray then works only Frametop's panels.
+CONTROLLERS_PATH = f"/run/user/{os.getuid()}/frametop-hands/controllers"
+# A VR game runs: ft-handview stops drawing the hands (the game draws its own; user, 2026-12-06,
+# Frametop's drawing with The Light Brigade running hung the GPU until the game lost its device).
+IN_GAME_PATH = f"/run/user/{os.getuid()}/frametop-hands/in-game"
+# ...and the dashboard is closed: the ft_pointer driver aims the hand controllers as held controllers,
+# the hand's own turn, not the shoulder's ray (pointer/driver/hands/rayaim.h).
+GAME_AIM_PATH = f"/run/user/{os.getuid()}/frametop-hands/game-aim"
 # What still works while paused, besides commands ("command:CMD"): the toggle itself, Steam's menu,
 # and dictation (Frametop Voice types into games too).
 PAUSED_ACTIONS = ("pause_toggle", "steam_menu", "dictate", "dictate_hold", "release_keys")
@@ -745,8 +756,11 @@ class GamePause:
         self.settings = settings_of({}, buttons)
         self.hands = False  # hand interaction is on (set_hands)
         self.hands_always = False  # HANDS_MODE=always: hand tracking runs through games (set_hands)
+        self.hand_controllers = False  # HANDS_CONTROLLERS: the hands are SteamVR's controllers (set_hands)
+        self.controllers = None  # the hand controllers' file, as last applied (None: not yet)
         self.dashboard = False  # the SteamVR dashboard is open (the helper's "vrdash")
         self.parked = None  # hand tracking parked, as last applied (None: not yet)
+        self.game_files = None  # (in-game, game-aim) as last written (None: not yet)
         self.screens_pid = None  # the ft-screens that last said where typing goes (screens_seen)
         self.screens = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK)
         self.worker = Worker(log, self.save)
@@ -852,16 +866,21 @@ class GamePause:
         """Gamepad mode (vrpad.py): read the controllers as a pad, and say it to the relay."""
         self.watch.set_pad(on)
 
-    def set_hands(self, on, always=False, with_desktop=False):
+    def set_hands(self, on, always=False, with_desktop=False, controllers=False):
         """Hand interaction (POINTER_HANDS=1): feed the helper who holds a controller, and park hand
         tracking for games instead of stopping it. always (HANDS_MODE=always): neither.
-        with_desktop (HANDS_MODE=frametop): a resume starts hand tracking only with the desktop."""
-        self.hands, self.hands_always = on, always
+        with_desktop (HANDS_MODE=frametop): a resume starts hand tracking only with the desktop.
+        controllers (HANDS_CONTROLLERS, on by default): the hands are SteamVR's controllers
+        whenever hand tracking runs, and it runs through games as with always: a game's play
+        space setup comes after the game starts, and the hands are its controllers there."""
+        self.hands, self.hands_always, self.hand_controllers = on, always, controllers
         kept = self.worker.keep
-        self.worker.keep = HAND_UNITS if on or always else ()
+        self.worker.keep = HAND_UNITS if on or always or controllers else ()
         self.worker.hands_with_desktop = with_desktop
         self.watch.set_touch_feed(on)
         self.update_park()
+        self.update_controllers()
+        self.update_game_files()
         if self.paused and kept and not self.worker.keep:
             # Switched off mid-pause: what the pause kept for parking stops now, as the pause
             # would have stopped it.
@@ -871,14 +890,15 @@ class GamePause:
         """From the pointer helper: the dashboard opened or closed ("vrdash 1|0")."""
         self.dashboard = on
         self.update_park()
+        self.update_game_files()
 
     def update_park(self):
         """Hand tracking is parked while Frametop is paused, unless the dashboard is open (hands
-        work there during a game) or HANDS_MODE=always. With hand interaction that's what keeps
+        work there during a game), HANDS_MODE=always or hand controllers are on. With hand interaction that's what keeps
         the hand units from the game; without it the pause stops them, and the park holds
         ft-cutouts' tracker, which the pause doesn't stop and whose cutouts show through the
         screens a pause hides."""
-        want = self.paused and not self.hands_always and not self.dashboard
+        want = self.paused and not self.hands_always and not self.hand_controllers and not self.dashboard
         if want == self.parked:
             return
         try:
@@ -897,6 +917,47 @@ class GamePause:
             self.log(f"hand tracking {'parked' if want else 'unparked'}"
                      f"{' (the dashboard is open)' if not want and self.paused else ''}")
         self.parked = want
+
+    def update_controllers(self):
+        """The hands are SteamVR's controllers whenever hand tracking runs, with hand controllers on
+        (user, 2026-12-06: "Always on works"): the desktop, the dashboard, SteamVR's room setup and
+        games alike. CONTROLLERS_PATH says so to the ft_pointer driver, which reads it twice a
+        second and connects each hand while ft-hands tracks and no other controller is in it, and
+        to the pointer helper, whose own hand ray then works only Frametop's panels."""
+        want = self.hand_controllers
+        if want == self.controllers:
+            return
+        try:
+            if want:
+                os.makedirs(os.path.dirname(CONTROLLERS_PATH), mode=0o700, exist_ok=True)
+                with open(CONTROLLERS_PATH, "w") as f:
+                    f.write("hand controllers on: HANDS_CONTROLLERS (the input relay)\n")
+            elif os.path.exists(CONTROLLERS_PATH):
+                os.remove(CONTROLLERS_PATH)
+        except OSError as e:
+            self.log(f"hand controllers: can't turn them {'on' if want else 'off'}: {e}")
+            return
+        if self.controllers is not None or want:
+            self.log(f"hand controllers {'on' if want else 'off'}")
+        self.controllers = want
+
+    def update_game_files(self):
+        """IN_GAME_PATH while a VR game runs, GAME_AIM_PATH while it runs with the dashboard closed."""
+        want = (self.game, self.game and not self.dashboard)
+        if want == self.game_files:
+            return
+        try:
+            for path, on in zip((IN_GAME_PATH, GAME_AIM_PATH), want):
+                if on:
+                    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+                    with open(path, "w") as f:
+                        f.write("a VR game runs (the input relay)\n")
+                elif os.path.exists(path):
+                    os.remove(path)
+        except OSError as e:
+            self.log(f"game files: can't write them: {e}")
+            return
+        self.game_files = want
 
     def pause(self, reason, now):
         if self.paused:
@@ -942,6 +1003,7 @@ class GamePause:
             return
         self.game = running
         self.log(f"a VR game {'started' if running else 'ended'}")
+        self.update_game_files()
         if running:
             self.resume_at = None  # the next game came before the resume
             if self.settings["auto"]:

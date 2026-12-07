@@ -143,6 +143,32 @@ static void float_outs() {
     CHECK(!h.parse(reinterpret_cast<const uint8_t *>(hdr), sizeof hdr, err));   // shape words must be 0
 }
 
+// version 4 (a backbone's features, the Quest model's): the header alone, with the feature shape and id
+static void backbone() {
+    uint32_t hdr[12] = {0x484E5446u, 4u, 0x62132155u, 60u, 4u, 4u, 0x04030201u, 0x08070605u, 0, 0, 0, 96u};
+    NpuHeads h;
+    std::string err;
+    CHECK(NpuHeads::file_bytes(hdr) == 48);
+    CHECK(h.parse(reinterpret_cast<const uint8_t *>(hdr), sizeof hdr, err));
+    CHECK(h.backbone && !h.float_outs && !h.two_view && h.graph_id == 0x62132155u && h.crop == 96);
+    CHECK(h.feat_c == 60 && h.feat_h == 4 && h.feat_w == 4 && h.out_bytes() == 4 * 960);
+    CHECK(h.backbone_id == 0x0807060504030201ull);
+    std::vector<uint8_t> longer(sizeof hdr + 4, 0);
+    std::memcpy(longer.data(), hdr, sizeof hdr);
+    CHECK(!h.parse(longer.data(), longer.size(), err));   // only the header
+    hdr[9] = 1;
+    CHECK(!h.parse(reinterpret_cast<const uint8_t *>(hdr), sizeof hdr, err));   // words 8..10 must be 0
+    hdr[9] = 0, hdr[11] = 448;
+    CHECK(!h.parse(reinterpret_cast<const uint8_t *>(hdr), sizeof hdr, err));   // bigger than a crop slot
+    hdr[11] = 96, hdr[3] = 0;
+    CHECK(!h.parse(reinterpret_cast<const uint8_t *>(hdr), sizeof hdr, err));
+    // a version 3 file after it resets every version 4 field
+    uint32_t v3[12] = {0x484E5446u, 3u, 1u, 21u, 0, 0, 0, 0, 0, 0, 0, 224u};
+    hdr[3] = 60;
+    CHECK(h.parse(reinterpret_cast<const uint8_t *>(hdr), sizeof hdr, err));
+    CHECK(h.parse(reinterpret_cast<const uint8_t *>(v3), sizeof v3, err) && !h.backbone && h.out_bytes() == 4 * 128);
+}
+
 static void fixture(const char *path) {
     std::ifstream f(path, std::ios::binary);
     std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -181,6 +207,7 @@ int main(int argc, char **argv) {
     peaked();
     two_view();
     float_outs();
+    backbone();
     if (argc > 1) fixture(argv[1]);
     std::printf(failures ? "npuheads: %d failures\n" : "npuheads: ok\n", failures);
     return failures != 0;

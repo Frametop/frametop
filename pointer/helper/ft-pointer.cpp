@@ -530,7 +530,8 @@
 // For it the overlay list (see OverlayList) runs while hands are allowed, and goes to ft-screens
 // whenever it changes and every 5 s: "steamvr <seq> <part> <parts> key...", in parts under 400 bytes
 // (ft-screens reads 512-byte datagrams), without ours (frametop.*), POINTER_IGNORE's, or keys with
-// spaces.
+// spaces; while the hands are SteamVR's controllers (UmeFrame's, or Frametop's: SteamVRHands) the
+// list is empty, as the hand controllers' own laser works those panels.
 //
 // Commands (datagrams on @ft_pointer_helper): show, hide [toggle|idle|pause] (why: see "Gaze owns
 // the pointer"), recenter, move <dyaw> <dpitch>, follow on|off|toggle (head follow, until the next
@@ -593,6 +594,7 @@
 
 #include "../../conf/ft_conf.h"
 #include "../../conf/ftsock.h"
+#include "../../conf/vrdevices.h"
 #include "../../conf/vrscene.h"
 #include "../../hands/include/fh_events.h"
 #include "../../hands/include/fh_verdicts.h"
@@ -608,6 +610,7 @@
 #include "handsin.h"
 #include "kbray.h"
 #include "mousehas.h"
+#include "poseguide.h"
 #include "twohand.h"
 #include "rayowner.h"
 #include "typing.h"
@@ -1128,7 +1131,9 @@ struct KeyPress {
 
 // Controllers, looked at once a second: type (ours is left out), side from the role hint, charging.
 struct DeviceInfo {
-    bool controller = false, ours = false, charging = false;
+    // bareHand: a tracked hand as a controller, UmeFrame's or Frametop's (conf/vrdevices.h), no
+    // controller anyone holds
+    bool controller = false, ours = false, bareHand = false, charging = false;
     int hint = 0;
 };
 
@@ -1200,6 +1205,20 @@ struct Pointer {
     double headDeadzone = 0.5, keyTap = 0.25;  // POINTER_HEAD_DEADZONE, POINTER_KEY_TAP (keyboard clicks, see the top)
     // Hands (see the top): POINTER_HANDS, POINTER_PINCH_GAIN, POINTER_PINCH_DEADZONE, POINTER_GRIP_GAIN.
     bool handsOn = false;
+    // The hands are SteamVR's controllers, with SteamVR's own laser for its own panels: UmeFrame's
+    // (HANDS_SOURCE=umeframe, hands/README.md, "UmeFrame"), or Frametop's (the input relay's
+    // controllers file, pointer/driver/hands/README.md). The hands work only Frametop's panels here
+    // then: a hand ray hits only our overlays, and ft-screens gets no SteamVR panels to touch (see
+    // "Touch"); ft-screens drops the hand controllers' laser on ours (user, 2026-12-06: "Split by
+    // panel"). SteamVRHands() is either.
+    bool umeframeHands = false, handControllers = false;
+    bool SteamVRHands() const { return umeframeHands || handControllers; }
+    // Over a VR game Frametop is paused, and SteamVR's dashboard (Steam's menu) is all there is to point
+    // at: the hand controllers' own lasers work it, and our hand ray took SteamVR's laser from them (its
+    // claim is a button press on our device), so most pinches went nowhere (user, 2026-12-06: "when we
+    // open the Steam menu, we can't interact with it with just our hand tracked lasers"). No hand ray and
+    // no hand gestures here then.
+    bool LeftToControllers() const { return SteamVRHands() && inGame && framePaused; }
     // POINTER_GAZE_PINCH: in gaze mode, a hand with no ray up clicks at the gaze (see "Gaze pinch").
     // HANDS_NEAR=on: ft-screens' direct touch without POINTER_HANDS, so the handoff runs and its
     // "hands" word goes out for it (handsTrack) while the pointer takes no gestures (see "Hands").
@@ -1209,10 +1228,11 @@ struct Pointer {
     // most accidental clicks were these ("no ray up: a press where the pointer is", a dozen in 2 minutes,
     // on a remote display the pointer was last on); a pinch with no laser only wakes the pointer.
     bool pinchNoRay = false;
-    // POINTER_RAY_BEAM (0): a hand's ray shows only its dot (the beam starts just short of it, as the eye's
-    // does; user 2026-10-11, SteamVR's beam width is one setting for every laser and can't change live). 1:
-    // the whole beam from the hand.
-    bool rayBeam = false;
+    // POINTER_RAY_BEAM (1): a hand's beam starts just ahead of its knuckles, a few inches past the palm (user,
+    // 2026-12-06: gaze and the 3D mouse keep theirs by the panel, a hand's is to be seen and to reach close
+    // things). 0: only its dot (the beam starts just short of it, as the eye's
+    // does; user 2026-10-11, SteamVR's beam width is one setting for every laser and can't change live).
+    bool rayBeam = true;
     // Typing in gaze mode (user, 2026-10-11: "the laser is still turned on while I am typing ... with the dot
     // close it is massive"): a key within POINTER_TYPING_HIDE (1.5 s) and nothing held hides the gaze dot,
     // and the laser starts at the point (SteamVR's hit dot shrinks to nothing); the next look after it shows it.
@@ -1285,6 +1305,7 @@ struct Pointer {
     vr::EVRInitError err = vr::VRInitError_None;
     vr::IVRSystem *sys = nullptr;
     vr::IVROverlay *overlay = nullptr;
+    poseguide::PoseGuide poseGuide;  // the Hands page's arrows on the hand controllers (poseguide.h)
     vr::VROverlayHandle_t cursor = vr::k_ulOverlayHandleInvalid;
     const int texSize = 64;
     std::vector<uint8_t> tex;
@@ -1492,6 +1513,10 @@ struct Pointer {
     // Gaze mode outside games, and its dot (see the top): lastMove/lastHeld/pulseAt.
     bool inGame = false, gazeAwake = false, gameSent = false;
     bool inLink = false, linkSent = false;  // Steam Link's client is the scene app (DEE-346)
+    // the relay's word that the hands are SteamVR's controllers (handControllers)
+    const std::string controllersPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/controllers";
+    // the hands typing holds back, for the hand controllers' SteamVR laser (pointer/driver/hands/typinggate.h)
+    const std::string typingPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/typing";
     bool mouseHasSent = false;  // "mousehas" as the relay last heard it (mousehas.h)
     Clock::time_point mouseHasAt{};
     Clock::time_point inGameAt{}, gazeAwakeAt{}, gameSentAt{};
@@ -1537,9 +1562,11 @@ struct Pointer {
         const bool wantGaze = ConfDouble(conf, "POINTER_GAZE", 0) != 0;
         if (wantGaze != gazeConf) gazeOn = gazeConf = wantGaze;
         handsOn = ConfDouble(conf, "POINTER_HANDS", 0) != 0;
+        const auto hs = conf.find("HANDS_SOURCE");
+        umeframeHands = hs != conf.end() && hs->second == "umeframe";
         gazePinchOn = ConfDouble(conf, "POINTER_GAZE_PINCH", 1) != 0;
         pinchNoRay = ConfDouble(conf, "POINTER_PINCH_NO_RAY", 0) != 0;
-        rayBeam = ConfDouble(conf, "POINTER_RAY_BEAM", 0) != 0;
+        rayBeam = ConfDouble(conf, "POINTER_RAY_BEAM", 1) != 0;
         gazeChord = ConfDouble(conf, "POINTER_GAZE_CHORD", 0) != 0;
         gazeRightDrag = std::clamp(ConfDouble(conf, "POINTER_GAZE_RIGHT_DRAG", 0), 0.0, 5.0);
         gazeTwoHand = ConfDouble(conf, "POINTER_GAZE_TWO_HAND", 1) != 0;
@@ -2617,6 +2644,7 @@ struct Pointer {
     bool PointerInput(const char *buf), HandCommand(const char *buf), TouchCommand(const char *buf),
         SettingCommand(const char *buf), PanelCommand(const char *buf);
     void NoteMouseInput(const char *buf), ButtonCommand(const char *buf), reply(const std::string &msg);
+    void RefreshDevices();
     std::vector<handoff::Controller> Controllers();
     bool ArbitrateHands(), FingerAtOverlay(const hin::RoomHand &hand), mayPoint(int s, const bool typingSide[2]);
     void TypingHands(bool newHands, bool live), DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]),
@@ -2712,6 +2740,7 @@ bool Pointer::Tick() {
     RayDrive();
     HeadFollow();
     RefreshOverlays();
+    poseGuide.Tick(overlay, sys);
     PosePointer();
     HeldPresses();
     if (!Events()) return false;
@@ -2764,6 +2793,11 @@ void Pointer::GazeAwake() {
         const ftscene::Kind kind = ftscene::Classify();
         inLink = kind == ftscene::Kind::Link;
         inGame = ftscene::GivesWay(kind, inLink && ftscene::PcGame());
+        const bool controllers = access(controllersPath.c_str(), F_OK) == 0;
+        if (controllers != handControllers)
+            std::printf("the hands %s SteamVR's controllers (the relay): a hand ray works %s\n",
+                        controllers ? "are" : "are no longer", controllers ? "only Frametop's panels" : "every panel");
+        handControllers = controllers;
     }
     // Hand gestures in the last two minutes keep it the same way.
     const bool handsRecent = handsOn && handUsed != Clock::time_point{} && t - handUsed < std::chrono::minutes(2);
@@ -3247,6 +3281,7 @@ void Pointer::OverlaysAndRole() {
         // ours, not ignored, nor keys with spaces (the reader splits on them)
         std::vector<std::string> parts(1);
         for (const std::string &key : overlays.Keys()) {
+            if (SteamVRHands()) break;   // (an empty list: the hand controllers' own laser works them)
             if (key.rfind("frametop.", 0) == 0 || Ignored(ignore, key) || key.find(' ') != std::string::npos || key.size() > 200) continue;
             if (parts.back().size() + key.size() > 400) parts.emplace_back();
             parts.back() += " " + key;
@@ -3310,9 +3345,10 @@ void Pointer::LastUsedWins() {
     // side turns controller (see "Handoff" at the top), so a controller in the other hand
     // doesn't take it.
     if (active && hold.src == Src::None && raySide < 0 && fr.tnow - lastMouse > std::chrono::milliseconds(500)) {
+        RefreshDevices();   // (a bare hand moving is no controller picked up)
         for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
             if (i == ours || !fr.all[i].bPoseIsValid || fr.all[i].eTrackingResult != vr::TrackingResult_Running_OK ||
-                sys->GetTrackedDeviceClass(i) != vr::TrackedDeviceClass_Controller) {
+                sys->GetTrackedDeviceClass(i) != vr::TrackedDeviceClass_Controller || devices[i].bareHand) {
                 movingSince[i] = {};
                 continue;
             }
@@ -3424,25 +3460,32 @@ void Pointer::Handoff() {
     PickRayOwner(typingSide);
 }
 
-// The controllers in use for the handoff: SteamVR's (not ours), their side, tracking and motion.
-std::vector<handoff::Controller> Pointer::Controllers() {
-    if (fr.tnow - devicesAt > std::chrono::seconds(1)) {
-        devicesAt = fr.tnow;
-        for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
-            DeviceInfo &d = devices[i];
-            d.controller = sys->GetTrackedDeviceClass(i) == vr::TrackedDeviceClass_Controller;
-            if (!d.controller) continue;
-            char type[64] = "";
-            sys->GetStringTrackedDeviceProperty(i, vr::Prop_ControllerType_String, type, sizeof type);
-            d.ours = std::strcmp(type, "ft_pointer") == 0;
-            d.hint = sys->GetInt32TrackedDeviceProperty(i, vr::Prop_ControllerRoleHint_Int32);
-            d.charging = sys->GetBoolTrackedDeviceProperty(i, vr::Prop_DeviceIsCharging_Bool);
-        }
+// What each device is (DeviceInfo), looked up again once a second.
+void Pointer::RefreshDevices() {
+    if (fr.tnow - devicesAt <= std::chrono::seconds(1)) return;
+    devicesAt = fr.tnow;
+    for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+        DeviceInfo &d = devices[i];
+        d.controller = sys->GetTrackedDeviceClass(i) == vr::TrackedDeviceClass_Controller;
+        if (!d.controller) continue;
+        char type[64] = "", model[64] = "";
+        sys->GetStringTrackedDeviceProperty(i, vr::Prop_ControllerType_String, type, sizeof type);
+        sys->GetStringTrackedDeviceProperty(i, vr::Prop_ModelNumber_String, model, sizeof model);
+        d.ours = ftdev::IsPointer(type);
+        d.bareHand = ftdev::IsBareHand(type, model);
+        d.hint = sys->GetInt32TrackedDeviceProperty(i, vr::Prop_ControllerRoleHint_Int32);
+        d.charging = sys->GetBoolTrackedDeviceProperty(i, vr::Prop_DeviceIsCharging_Bool);
     }
+}
+
+// The controllers in use for the handoff: SteamVR's (not ours, and not the bare hands', UmeFrame's or
+// Frametop's, which are hands: conf/vrdevices.h), their side, tracking and motion.
+std::vector<handoff::Controller> Pointer::Controllers() {
+    RefreshDevices();
     std::vector<handoff::Controller> ctls;
     for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
         const DeviceInfo &d = devices[i];
-        if (!d.controller || d.ours || i == ours) continue;
+        if (!d.controller || d.ours || d.bareHand || i == ours) continue;
         const auto role = sys->GetControllerRoleForTrackedDeviceIndex(i);
         // its hand role; one our device holds (POINTER_ROLE=left|right) leaves it with its hint
         const int r = role == vr::TrackedControllerRole_LeftHand || role == vr::TrackedControllerRole_RightHand
@@ -3572,6 +3615,13 @@ void Pointer::SendTypingAndRays(const bool typingSide[2]) {
         if (typingMsg != typingSent && debug) std::printf("%s\n", typingMsg.c_str());
         typingSent = typingMsg, typingSentAt = fr.tnow;
         SendTo(out, FT_SOCK_SCREENS, typingMsg);   // no pokes, near grabs or "grab that" by those hands
+        // and to the hand controllers: those hands out of range, so no SteamVR laser (typinggate.h). Its
+        // time is its freshness: rewritten every second, whole (written aside, then renamed over).
+        const std::string tmp = typingPath + ".new";
+        if (FILE *f = std::fopen(tmp.c_str(), "w")) {
+            std::fprintf(f, "%s\n", typingMsg.c_str());
+            if (std::fclose(f) == 0) std::rename(tmp.c_str(), typingPath.c_str());
+        }
     }
     // Which hands' rays are up: our laser on a panel is a hand pointing at it only then (else it's
     // the mouse's or the gaze's), for ft-screens' "no grab-that glow under a laser".
@@ -3651,10 +3701,11 @@ bool Pointer::FingerAtOverlay(const hin::RoomHand &hand) {
     return false;
 }
 
-// Side s's hand ray may point: hands on and allowed, the side the hand's, not typing, the mouse idle 1 s.
+// Side s's hand ray may point: hands on and allowed (not left to the hand controllers), the side the hand's,
+// not typing, the mouse idle 1 s.
 bool Pointer::mayPoint(int s, const bool typingSide[2]) {
     const bool mouseIdle = fr.tnow - lastMouse >= std::chrono::seconds(1);
-    return handsOn && gazehand::RayAllowed(rayOn, gazeOn, gazeHandRay) && handsAllowed && mouseIdle &&
+    return handsOn && gazehand::RayAllowed(rayOn, gazeOn, gazeHandRay) && handsAllowed && !LeftToControllers() && mouseIdle &&
            arbiter.State(s) == handoff::Owner::Hand && !typingSide[s];
 }
 
@@ -3897,8 +3948,9 @@ void Pointer::HandFrame() {
             for (int s = 0; s < 2; ++s) seenBegins[k][s] = slots[k][s].begins, seenEnds[k][s] = slots[k][s].ends;
         handBaseline = true, handOpens = handFile.opens;
     }
-    // Not over a VR game (unless the dashboard is up), and not with the headset off.
-    const bool allowed = handsAllowed;
+    // Not over a VR game (unless the dashboard is up, and the hands aren't SteamVR's controllers), and
+    // not with the headset off.
+    const bool allowed = handsAllowed && !LeftToControllers();
     // ft-screens tells which hands are near its panels; while it does (a report within 2 s), a
     // gesture waits for its report on the begin's frame (60 ms at most), and one near is left to it.
     const bool screensNear = fr.tnow - nearAt < std::chrono::seconds(2);
@@ -3956,7 +4008,9 @@ void Pointer::GestureEdges(const fh_pinch_t *const slots[3], bool allowed, bool 
                 continue;
             }
             if (!allowed) {
-                if (k != 1) pinchLog(s, k, "ignored (hands not allowed: a VR game, or the headset off)");
+                if (k != 1)
+                    pinchLog(s, k, LeftToControllers() ? "left to the hand controller (SteamVR's menu over a VR game)"
+                                                       : "ignored (hands not allowed: a VR game, or the headset off)");
                 continue;
             }
             // The other hand's pinch while a ray's press carries something: a two-hand turn (twohand.h).
@@ -4335,7 +4389,7 @@ void Pointer::RefreshOverlays() {
         for (vr::TrackedDeviceIndex_t i = 0; ours == vr::k_unTrackedDeviceIndexInvalid && i < vr::k_unMaxTrackedDeviceCount; ++i) {
             char type[64] = "";
             sys->GetStringTrackedDeviceProperty(i, vr::Prop_ControllerType_String, type, sizeof type);
-            if (std::strcmp(type, "ft_pointer") == 0) ours = i;
+            if (ftdev::IsPointer(type)) ours = i;
         }
     }
 
@@ -4476,6 +4530,7 @@ Hit Pointer::nearest(Vec3 from, Vec3 d) {
     Hit h;
     for (const auto &[key, handle] : handles) {
         if (!visible[key] || key == kSystemUi) continue;   // (its plane is a floor: see the top)
+        if (SteamVRHands() && raySide >= 0 && key.rfind("frametop.", 0) != 0) continue;   // (see SteamVRHands)
         if (sceneGraph[key]) {
             // Plane test: overlay origin and its +Z normal, within sceneRadius of the origin.
             vr::ETrackingUniverseOrigin uo;

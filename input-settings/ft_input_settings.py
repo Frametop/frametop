@@ -35,11 +35,12 @@ to the input relay over its control socket (@frametop_relay):
     which follows new versions, or a version), each with notes and benchmarks, downloaded on use.
   - Hands: when hand tracking runs (HANDS_MODE: with the Frametop desktop, always with SteamVR,
     or off; hands/handsmode.py on the host starts and stops its services), the hand cutouts'
-    margin (HANDS_MATTE_MARGIN, sent live to ft-screens: "cutouts margin DEG"), and three hand
+    finger width (HANDS_MATTE_MARGIN, sent live to ft-screens: "cutouts margin DEG"), and three hand
     inputs, each on its own (handsmode.METHODS): clicks at the gaze (POINTER_HANDS,
     POINTER_GAZE_PINCH), the hand ray with gaze off (POINTER_HAND_RAY), and direct touch on
     Frametop's panels (HANDS_NEAR, sent live to ft-screens: "handinput on|off"), and the hand
     models (HANDS_MODEL, from hands/models.json: latest, a version, or stock MediaPipe), the same way.
+    Its engine (quest_engine.py, HANDS_ENGINE) is Frametop's models or the wearer's own Quest 3 model.
     Its 60 fps switch (hands/handsrate.py on the host) puts the tracking cameras in their no-dark
     mode, which stops the controllers, and has ft-hands track every frame. Its Runs on choice
     (hands/handsnpu.py on the host, HANDS_NPU) is the NPU, with the CPU where its service isn't,
@@ -114,6 +115,8 @@ import ft_commands  # noqa: E402  (your commands: standard library only)
 import input_commands  # noqa: E402  (the Commands page's logic)
 import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
 import remote_keys  # noqa: E402  (the Remote display keys page)
+import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
+import quest_engine  # noqa: E402  (the Hands page's engine: Frametop's model or the wearer's Quest 3 model)
 import desktop_layout  # noqa: E402  (the desktop's keyboard layout, in its kxkbrc)
 import catalog as model_catalog  # noqa: E402
 # How the pickers tag each entry: by status, and builtins by what they are.
@@ -207,7 +210,7 @@ HAND_INTERACTIONS = [
      "With eye tracking on: pinch thumb, index, and middle fingers together, then move your hand to scroll where you're looking."),
     ("POINTER_GAZE_CHORD", False, "1", "Eye tracking + hands", "Hold both mouse buttons with two hands",
      "With eye tracking on: pinching with both hands holds left and right mouse buttons together."),
-    ("POINTER_RAY_BEAM", False, "1", "Hand pointer ray", "Show full laser beam",
+    ("POINTER_RAY_BEAM", True, "1", "Hand pointer ray", "Show full laser beam",
      "Shows the full beam extending from your hand instead of just the cursor dot."),
     ("POINTER_RAY_READY", True, "6", "Hand pointer ray", "Show ray only when ready to pinch",
      "Only shows the hand ray once your thumb and index finger come within 6 cm of each other."),
@@ -554,6 +557,10 @@ class Backend(QObject):
             capture=self.capture_combo, cancel=self.cancel_combo_capture, bindings=key_bindings,
             name=self.comboName, label=action_label, sendable=lambda combo: is_keys(KEYS + combo),
             say=self.message.emit, parent=self)
+        self._quest_engine = quest_engine.QuestEngine(
+            read_conf=read_conf, write_conf=write_conf_value, restart=self._restart_hands,
+            say=self.message.emit, move_npu=lambda engine, path: quest_engine.move_npu(engine, path, host),
+            parent=self)
         self.mappingsChanged.connect(self._remote_keys.refresh)
         self._combo_mods = set()
         self._combo_tap = None  # a modifier pressed alone, nothing since: released, it's a tap
@@ -590,6 +597,9 @@ class Backend(QObject):
         self.rewatch = QTimer(interval=50000, timeout=lambda: self._send("watch 60"))
         self.rewatch.start()
         self.reload_timer = QTimer(singleShot=True, interval=400, timeout=lambda: self._send("reload"))
+        self._hand_buttons = hand_buttons.HandButtons(
+            read_conf=read_conf, write_conf=write_conf_value, reload=self.reload_timer.start,
+            say=self.message.emit, parent=self)
         # The driver only changes with a SteamVR restart, so a rare check is enough. The first one
         # waits a moment for the helper's vrstatus answer, which tells us SteamVR is up.
         self.driver_timer = QTimer(interval=30 * 60 * 1000, timeout=self._check_driver)
@@ -1632,6 +1642,24 @@ class Backend(QObject):
         """The Remote display keys page's object (remote_keys.py)."""
         return self._remote_keys
 
+    @Property(QObject, constant=True)
+    def handButtons(self):
+        """The Hands page's Hand buttons (hand_buttons.py)."""
+        return self._hand_buttons
+
+    @Property(QObject, constant=True)
+    def questEngine(self):
+        """The Hands page's Hand tracking engine (quest_engine.py)."""
+        return self._quest_engine
+
+    def _restart_hands(self):
+        """Restart hand tracking if it runs, so it reads its settings again; whether it runs now."""
+        r = host("systemctl", "--user", "try-restart", "frametop-hands.service")
+        running = r.returncode == 0 and host("systemctl", "--user", "is-active", "--quiet",
+                                             "frametop-hands.service").returncode == 0
+        self.handsChanged.emit()
+        return running
+
     def capture_combo(self, then, dropped=None):
         """Take the next key combination pressed on any keyboard, as the relay would read it
         (a lone modifier's tap too), and call then(combo). One capture at a time: an earlier
@@ -2160,10 +2188,38 @@ class Backend(QObject):
 
     @Slot(bool)
     def setHandsCutouts(self, on):
-        """HANDS_CUTOUTS, and to ft-screens now: a hole per hand in Frametop's panels, so Room View
-        shows the real hands through them (off, the default since 920d16e: only the drawn hands)."""
+        """HANDS_CUTOUTS, and to ft-screens now: a hole per finger (and the palm) in Frametop's panels,
+        so Room View shows the real hands through them (off, the default since 920d16e: only the drawn
+        hands; setHandsMatte picks a bubble per hand instead)."""
         write_conf_value("HANDS_CUTOUTS", "1" if on else "0")
         self._send("cutouts on" if on else "cutouts off", SCREENS)
+        self.handsChanged.emit()
+
+    @Property(str, notify=handsChanged)
+    def handsMatte(self):
+        return handsmode.matte_of(read_conf())
+
+    @Slot(str)
+    def setHandsMatte(self, shape):
+        """HANDS_MATTE, and to ft-screens now: mesh, a hole per finger, the palm and the wrist; circle,
+        a round bubble around each whole hand."""
+        if shape not in handsmode.MATTES:
+            return
+        write_conf_value("HANDS_MATTE", shape)
+        self._send(f"cutouts matte {shape}", SCREENS)
+        self.handsChanged.emit()
+
+    @Property(float, notify=handsChanged)
+    def handsOpacity(self):
+        return handsmode.opacity_of(read_conf())
+
+    @Slot(float)
+    def setHandsOpacity(self, value):
+        """HANDS_MATTE_OPACITY, and to ft-screens now: how much the real hand shows through its hole
+        (1 only the hand; less leaves that much of the screen over it)."""
+        value = format(round(min(max(value, handsmode.OPACITY_MIN), 1.0), 2), "g")
+        write_conf_value("HANDS_MATTE_OPACITY", value)
+        self._send(f"cutouts opacity {value}", SCREENS)
         self.handsChanged.emit()
 
     @Property(float, notify=handsChanged)
@@ -2173,8 +2229,10 @@ class Backend(QObject):
     @Slot(float)
     def setHandsMargin(self, value):
         """HANDS_MATTE_MARGIN, and to ft-screens now (only the still margin: its motion part stays).
-        Without the desktop running it takes it when it starts."""
-        value = format(round(min(max(value, 0.0), 10.0), 2), "g")
+        Below 0 the fingers' holes are narrower than the fingers. Without the desktop running it
+        takes it when it starts."""
+        lo, hi = handsmode.MARGIN_LIMITS
+        value = format(round(min(max(value, lo), hi), 2), "g")
         write_conf_value("HANDS_MATTE_MARGIN", value)
         self._send(f"cutouts margin {value}", SCREENS)
         self.handsChanged.emit()
@@ -2388,12 +2446,9 @@ class Backend(QObject):
                     model_catalog.fetch(kind, target, progress=lambda t: self._busy(kind, t + "…"))
             if kind == "hands":
                 write_conf_value("HANDS_MODEL", name)
-                r = host("systemctl", "--user", "try-restart", "frametop-hands.service")
-                running = r.returncode == 0 and host("systemctl", "--user", "is-active", "--quiet",
-                                                     "frametop-hands.service").returncode == 0
+                running = self._restart_hands()
                 self.message.emit(f"Hand model: {e['title']}" + (", hand tracking restarted" if running
                                                                   else " (used when hand tracking starts)"), False)
-                self.handsChanged.emit()
             elif name == "steamvr":
                 self._set_gaze("GAZE_TRACKER", "steam", "Eye tracker: SteamVR's")
             else:

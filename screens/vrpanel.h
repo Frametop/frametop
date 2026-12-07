@@ -183,6 +183,9 @@ struct Screen {
     vr::SharedTextureHandle_t plain = 0;  // that buffer's SteamVR import
     uint64_t frames = 0;          // client frames presented (a cutout buffer's "serial")
     bool cutting = false;         // showing a cutout buffer (side by side) instead
+    // A floating window's cutout buffer is its crop only (vr.cpp CutBounds): SteamVR's mouse
+    // positions are then in the crop, mouseX0, mouseY0 its corner in the buffer, mouseH its height.
+    int mouseX0 = 0, mouseY0 = 0, mouseH = 0;
     vr::SharedTextureHandle_t cutShown = 0;  // ...this one
     double chrome = 0.3;          // the bar's width; the other controls follow it (ChromeSize)
     barside::Side barSide = barside::Side::Bottom;   // the edge its bar and buttons are on (vrbarside.cpp)
@@ -268,7 +271,12 @@ struct Screen {
     }
     // Buffer pixels from OpenVR's mouse position on the panel (its origin is bottom left).
     // A cropped panel too: SteamVR gives the position in the whole texture, not the crop.
-    void ToBuffer(double mx, double my, double *x, double *y) const { *x = mx, *y = height - my; }
+    // whole: a floating window's popup, a crop of the whole buffer even while the panel shows a
+    // cutout buffer (CropOverlay), so not in the cutout's terms (mouseX0, mouseY0, mouseH).
+    void ToBuffer(double mx, double my, double *x, double *y, bool whole = false) const {
+        if (whole) *x = mx, *y = height - my;
+        else *x = mouseX0 + mx, *y = mouseY0 + (mouseH > 0 ? mouseH : height) - my;
+    }
     std::array<vr::VROverlayHandle_t, kControls> Controls() const { return {bar, handle}; }
     std::array<vr::VROverlayHandle_t, kControls + 1> All() const { return {overlay, bar, handle}; }
     // One of KWin's outputs: a desktop screen (not a floating window's, a remote display or an app's).
@@ -356,6 +364,7 @@ uint32_t ButtonBit(uint32_t linuxButton);
 uint32_t LinuxButton(uint32_t vrButton);
 bool FromLaser(const vr::VREvent_t &ev);
 int OurPointer(uint32_t d);
+bool DropHandLaser(uint32_t d);   // one of Frametop's hand controllers, while our hand input runs (its laser stays off our panels)
 bool ModCarry(Screen &s, int index, vr::TrackedDeviceIndex_t dev, uint32_t button, double x, double y);
 bool CarryScroll(const vr::VREvent_t &ev);
 bool CarryClick(const vr::VREvent_t &ev);

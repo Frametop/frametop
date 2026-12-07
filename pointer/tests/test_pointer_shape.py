@@ -38,7 +38,7 @@ SETTINGS = [
     ("POINTER_HANDS", 0, "on"),
     ("POINTER_GAZE_PINCH", 1, "on"),
     ("POINTER_PINCH_NO_RAY", 0, "on"),
-    ("POINTER_RAY_BEAM", 0, "on"),
+    ("POINTER_RAY_BEAM", 1, "on"),
     ("POINTER_GAZE_CHORD", 0, "on"),
     ("POINTER_GAZE_RIGHT_DRAG", 0, (0.0, 5.0)),
     ("POINTER_GAZE_TWO_HAND", 1, "on"),
@@ -97,7 +97,7 @@ SETTINGS = [
 SCALED = {"POINTER_RAY_THREE_WAIT": 1000, "POINTER_RAY_READY": 100, "POINTER_RAY_READY_HIDE": 100,
           "POINTER_RAY_RAISED": 100, "POINTER_RAY_FORWARD": 100}
 # Settings read as text (conf.find), in their order.
-TEXT = ["POINTER_GAZE_DOT", "HANDS_NEAR", "POINTER_DESK_MODEL", "POINTER_GAZE_MOUSE", "POINTER_GAZE_MOUSE_MOVE",
+TEXT = ["POINTER_GAZE_DOT", "HANDS_SOURCE", "HANDS_NEAR", "POINTER_DESK_MODEL", "POINTER_GAZE_MOUSE", "POINTER_GAZE_MOUSE_MOVE",
         "POINTER_ROLE", "POINTER_IGNORE"]
 
 SECTIONS = ["HeadsetOff", "GazeAwake", "RelayCommands", "ReadFrame", "ClaimAndTouch", "OverlaysAndRole",

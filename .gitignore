@@ -18,3 +18,7 @@ frametop-report-*.txt
 screens/handasset.cpp
 # eye net versions picked in Input Settings (models/catalog.py downloads them; CC BY-NC 4.0)
 gaze/tracker/models/
+
+# a worktree's links to its main checkout's testbench venv and build: one machine's
+testbench/.venv
+testbench/build

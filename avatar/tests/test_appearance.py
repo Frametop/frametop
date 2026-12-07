@@ -10,6 +10,7 @@ temp ones, and nothing is sent to the real ft-handview or the real mirror, or st
   python3 avatar/tests/test_appearance.py
 """
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -40,7 +41,7 @@ FAKE = textwrap.dedent('''\
     args = sys.argv[1:]
     folder = os.environ.get("FT_AVATARS_DIR", "")
     if "--models" in args:
-        print("asset\\tbundled\\nbabylon\\tbundled")
+        print("asset\\tbundled\\nbabylon\\tbundled\\ngodot\\tbundled\\nultraleap\\tbundled")
         for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
             if f.endswith(".ftmodel"):
                 print(f[:-8] + "\\town")
@@ -165,16 +166,16 @@ class Page(unittest.TestCase):
         return [m["name"] for m in self.b.models]
 
     def test_models_and_their_pictures(self):
-        self.assertEqual(self.b.model, "asset")
+        self.assertEqual(self.b.model, "ultraleap")
         self.assertIn("robot", self.names())   # before ft-handview has answered: the ones every build has
         self.b.refresh()
         self.settle()
-        self.assertEqual(self.names(), ["asset", "babylon", "robot", "capsules"])
+        self.assertEqual(self.names(), ["asset", "babylon", "godot", "ultraleap", "robot", "capsules"])
         for m in self.b.models:
             self.assertTrue(m["thumb"].startswith("file://"), m)
-            self.assertEqual(m["current"], m["name"] == "asset")
+            self.assertEqual(m["current"], m["name"] == "ultraleap")
         drawn = len([c for c in self.ran if "--thumb" in c])
-        self.assertEqual(drawn, 4)
+        self.assertEqual(drawn, 6)
         self.b.refresh()   # pictures are kept: none drawn again
         self.settle()
         self.assertEqual(len([c for c in self.ran if "--thumb" in c]), drawn)
@@ -194,10 +195,19 @@ class Page(unittest.TestCase):
         self.assertEqual(self.sent[1:], ["style solid", "inroom 0"])
         self.assertEqual((self.b.style, self.b.inRoom), ("solid", False))
         self.assertIn("HANDS_VIEW_ROOMVIEW=0", self.conf.read_text())
+        self.b.setStyle("quest")
+        self.assertEqual((self.sent[-1], self.b.style), ("style quest", "quest"))
+        self.assertIn("HANDS_VIEW_STYLE=quest", self.conf.read_text())
 
-    def test_a_setting_that_names_no_model_shows_the_generic_hand(self):
+    def test_the_looks_are_ft_handviews(self):
+        """The page offers the looks ft-handview has (screens/handstyle.h's kStyles), in its order."""
+        header = (Path(__file__).resolve().parents[2] / "screens/handstyle.h").read_text()
+        table = header[header.index("kStyles[] = {"):header.index("};", header.index("kStyles[] = {"))]
+        self.assertEqual([s for s, _ in hand_models.STYLES], re.findall(r'^    \{"(\w+)"', table, re.M))
+
+    def test_a_setting_that_names_no_model_shows_the_default_hand(self):
         self.conf.write_text("HANDS_VIEW_MODEL=gone\nHANDS_VIEW_STYLE=odd\n")
-        self.assertEqual((self.b.model, self.b.style, self.b.inRoom), ("asset", "ghost", True))
+        self.assertEqual((self.b.model, self.b.style, self.b.inRoom), ("ultraleap", "quest", True))
 
     def test_import(self):
         self.b.refresh()
@@ -210,7 +220,7 @@ class Page(unittest.TestCase):
         self.assertEqual(self.b.busy, "")
         self.assertEqual(self.said, [("Imported My Avatar (right hand 100 triangles, mirrored from the left)", False)])
         self.assertTrue((self.folder / "my-avatar.ftmodel").exists())
-        self.assertEqual(self.names(), ["asset", "babylon", "my-avatar", "robot", "capsules"])
+        self.assertEqual(self.names(), ["asset", "babylon", "godot", "ultraleap", "my-avatar", "robot", "capsules"])
         self.assertEqual((self.b.model, self.sent), ("my-avatar", ["model my-avatar"]))
         mine = next(m for m in self.b.models if m["name"] == "my-avatar")
         self.assertTrue(mine["own"] and mine["current"] and mine["thumb"])
@@ -230,7 +240,7 @@ class Page(unittest.TestCase):
         self.b.importFile(str(bad), False)
         self.settle()
         self.assertEqual(self.said, [("Couldn't import bad.glb: no hands were found: the ring finger has 2 bones: 3 to 5 are read", True)])
-        self.assertEqual((self.b.model, self.sent, self.b.busy), ("asset", [], ""))
+        self.assertEqual((self.b.model, self.sent, self.b.busy), ("ultraleap", [], ""))
 
     def test_remove(self):
         source = Path(self.tmp.name) / "glove.glb"
@@ -242,8 +252,8 @@ class Page(unittest.TestCase):
         self.b.remove("glove")
         self.settle()
         self.assertFalse((self.folder / "glove.ftmodel").exists())
-        self.assertEqual(self.names(), ["asset", "babylon", "robot", "capsules"])
-        self.assertEqual((self.b.model, self.sent[-1]), ("asset", "model asset"))
+        self.assertEqual(self.names(), ["asset", "babylon", "godot", "ultraleap", "robot", "capsules"])
+        self.assertEqual((self.b.model, self.sent[-1]), ("ultraleap", "model ultraleap"))
         self.assertEqual([f for f in os.listdir(self.cache) if f.startswith("glove-")], [])
 
     def test_your_avatars_and_their_pictures(self):
@@ -364,7 +374,7 @@ class Page(unittest.TestCase):
         self.b.remove("fox")
         self.settle()
         self.assertEqual((self.b.avatars, self.b.avatar, self.b.mirror, self.told), ([], "", False, ["quit"]))
-        self.assertEqual((self.b.model, self.sent[-1]), ("asset", "model asset"))
+        self.assertEqual((self.b.model, self.sent[-1]), ("ultraleap", "model ultraleap"))
         self.assertFalse((self.folder / "fox.ftmodel").exists())
         self.assertNotIn("AVATAR_MODEL=fox", self.conf.read_text())
 

@@ -1,7 +1,8 @@
 // Offline tests for ft-handview's CPU side: Room View's detector (roomview.h) against a fake
 // shared state, the rendered hand's mesh and square (handmesh.cpp), the hand model's posing
 // (handskin.cpp) for the bundled models and a person's own (handmodels.cpp), the robot hand's
-// (handrobot.cpp), and the drawn hand between and past the tracking's frames (handhold.h). No
+// (handrobot.cpp), the drawn hand between and past the tracking's frames (handhold.h), and when it
+// reaches the eyes (handtiming.h), and the looks' fingertip glow (handstyle.h). No
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
@@ -11,6 +12,8 @@
 #include "../handhold.h"
 #include "../handrobot.h"
 #include "../handskin.h"
+#include "../handstyle.h"
+#include "../handtiming.h"
 #include "../roomview.h"
 
 #include <sys/stat.h>
@@ -273,6 +276,10 @@ void TestModels() {
 
 void TestSkin(int model) {
     for (bool right : {false, true}) {
+        // how much the model's fingers want thickening: measured on the mesh, within bounds, once
+        const double full = handskin::Fullness(model, right);
+        CHECK(full >= 0.85 && full <= 1.4);
+        CHECK(handskin::Fullness(model, right) == full);
         // the model's own pose: every matrix the identity, every vertex where it was
         handskin::Bones b;
         const handcut::Hand bind = handskin::BindHand(model, right);
@@ -313,6 +320,71 @@ void TestSkin(int model) {
             off = std::max(off, double(std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])));
         }
         CHECK(off < 1e-3);
+        NEAR(b.width, 1.2, 1e-3);
+
+        // a broader hand: the bind pose stretched 20% across the palm (index to little knuckle)
+        // and nothing along it. The skin widens with it, palm and fingers, and keeps its length.
+        {
+            const float *w0 = bind.p[0], *ix = bind.p[5], *lt = bind.p[17], *md = bind.p[9];
+            double ac[3] = {lt[0] - ix[0], lt[1] - ix[1], lt[2] - ix[2]}, fw[3] = {md[0] - w0[0], md[1] - w0[1], md[2] - w0[2]};
+            const double ff = fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2];
+            const double af = (ac[0] * fw[0] + ac[1] * fw[1] + ac[2] * fw[2]) / ff;
+            for (int i = 0; i < 3; ++i) ac[i] -= af * fw[i];   // square to the palm's length
+            const double an = std::sqrt(ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2]);
+            for (double &c : ac) c /= an;
+            auto Across = [&](const float p[3]) {
+                return (p[0] - w0[0]) * ac[0] + (p[1] - w0[1]) * ac[1] + (p[2] - w0[2]) * ac[2];
+            };
+            handcut::Hand broad = bind;
+            for (auto &p : broad.p) {
+                const double a = Across(p);
+                for (int i = 0; i < 3; ++i) p[i] += float(0.2 * a * ac[i]);
+            }
+            CHECK(handskin::Pose(model, broad, b));
+            CHECK(b.width > 1.15 * b.scale && b.width < 1.25 * b.scale);
+            CHECK(b.scale > 0.97 && b.scale < 1.1);
+            // each finger's own girth, not just its knuckle moved over: its first bone's matrix
+            // stretches across the palm about 20% (a skinny model's fingers fill out)
+            for (int j : {7, 12, 17, 22}) {
+                const float *m = b.m[j];
+                double v[3];
+                for (int r = 0; r < 3; ++r) v[r] = m[r * 4] * ac[0] + m[r * 4 + 1] * ac[1] + m[r * 4 + 2] * ac[2];
+                const double grew = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                CHECK(grew > 1.12 && grew < 1.25);
+            }
+            // thickened to taste: every bone 1.3 times as thick round its axis, along it the same,
+            // and every joint where it was
+            const handasset::Hand &mh = handmodels::Hand(model, right);
+            handskin::Bones t;
+            CHECK(handskin::Pose(model, broad, t, 1.3));
+            for (int j = 0; j < handskin::kJoints; ++j) {
+                // across the model's bone: square to it (toward its next joint) in the bind pose
+                const float *b0 = mh.bind[j], *b1 = mh.bind[j < 24 ? j + 1 : j];
+                double d[3] = {b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]}, x[3];
+                const double dn = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-12;
+                const double along = (ac[0] * d[0] + ac[1] * d[1] + ac[2] * d[2]) / (dn * dn);
+                for (int i = 0; i < 3; ++i) x[i] = ac[i] - along * d[i];
+                double a[3], c[3];
+                for (int r = 0; r < 3; ++r) {
+                    a[r] = b.m[j][r * 4] * x[0] + b.m[j][r * 4 + 1] * x[1] + b.m[j][r * 4 + 2] * x[2];
+                    c[r] = t.m[j][r * 4] * x[0] + t.m[j][r * 4 + 1] * x[1] + t.m[j][r * 4 + 2] * x[2];
+                }
+                const double before = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+                const double after = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+                if (j == 7 || j == 12 || j == 17 || j == 22) NEAR(after / before, 1.3, 1e-3);   // across the finger
+                float p[3], q[3], o[3];
+                for (int i = 0; i < 3; ++i) p[i] = mh.bind[j][i];
+                for (int r = 0; r < 3; ++r) {
+                    q[r] = b.m[j][r * 4 + 3], o[r] = t.m[j][r * 4 + 3];
+                    for (int i = 0; i < 3; ++i) q[r] += b.m[j][r * 4 + i] * p[i], o[r] += t.m[j][r * 4 + i] * p[i];
+                }
+                CHECK(std::hypot(q[0] - o[0], q[1] - o[1], q[2] - o[2]) < 1e-5);   // the joint stays put
+            }
+            // out of range: held to 2.5, not refused
+            handskin::Bones most;
+            CHECK(handskin::Pose(model, broad, t, 9) && handskin::Pose(model, broad, most, 2.5));
+            CHECK(!std::memcmp(t.m, most.m, sizeof t.m));
+        }
 
         // the index finger bent 60 degrees at its middle joint (MediaPipe 6): its last two bones
         // (the model's index intermediate, distal and tip joints, 7-9) turn that much, nothing else
@@ -586,6 +658,40 @@ double PalmX(const handcut::Hand *h) {
     return p[0];
 }
 
+// A hand moving steadily, its every frame predicted exactly to when it's drawn: the drawn hand is
+// where the hand is on every display frame, whether frames come slower than the display or as fast
+// (it never stands still for a frame and catches up after), and between frames it moves with them.
+void TestHoldMoving() {
+    const int64_t ms = 1'000'000;
+    struct Rates { double trackHz, displayHz; };
+    for (const Rates r : {Rates{30, 90}, Rates{60, 90}, Rates{60, 72}, Rates{60, 60}, Rates{90, 90}, Rates{60, 120}}) {
+        handhold::Params k;
+        handhold::Side s;
+        const double speed = 1.0;   // m/s along x
+        const int64_t start = 1000 * ms;
+        double worst = 0;
+        int still = 0;
+        double lastX = 0;
+        for (int tick = 0; tick < int(r.displayHz); ++tick) {
+            const int64_t now = start + int64_t(tick * 1e9 / r.displayHz);
+            const uint64_t frame = 1 + uint64_t((now - start) / 1e9 * r.trackHz + 1e-6);
+            handcut::Hand h = HeldHand(speed * (now - start) / 1e9);
+            h.v[0] = float(speed);
+            const handcut::Hand *d = s.Update(&h, frame, now, k);
+            if (!d || tick < 10) {
+                if (d) lastX = PalmX(d);
+                continue;
+            }
+            worst = std::max(worst, std::fabs(PalmX(d) - PalmX(&h)));
+            still += PalmX(d) - lastX < 1e-4;
+            lastX = PalmX(d);
+        }
+        const bool ok = worst < 1e-3 && still == 0;
+        if (!ok) std::printf("  %.0f Hz tracking, %.0f Hz display: %.1f mm behind at worst, %d frames standing still\n", r.trackHz, r.displayHz, worst * 1e3, still);
+        CHECK(ok);
+    }
+}
+
 void TestHold() {
     handhold::Params k;
     handhold::Side s;
@@ -610,11 +716,27 @@ void TestHold() {
     NEAR(PalmX(d), PalmX(&b), 1e-6);
     CHECK(!s.blending(t + 40 * ms));
     t += 40 * ms;
-    // one misread frame 60 cm off: not drawn; the next one back on the track is
-    handcut::Hand wild = HeldHand(0.64), c = HeldHand(0.05);
+    // a frame taken while the hand moves on as it's predicted (the same frame, further each tick): the drawn
+    // hand moves with it from the start, only the jump to it shrinking
+    handcut::Hand m = HeldHand(0.06);
+    t += 33 * ms, ++frame;
+    d = s.Update(&m, frame, t, k);
+    const double jump = PalmX(d) - PalmX(&m);   // where it was drawn, against the new frame
+    NEAR(jump, PalmX(&b) - PalmX(&m), 1e-6);
+    for (int i = 1; i <= 3; ++i) {
+        const handcut::Hand ahead = HeldHand(0.06 + 0.005 * i);   // 5 mm a tick
+        const double u = 8.0 * i / k.blendMaxMs;   // the blend: the 73 ms since the last frame taken, at most 70
+        d = s.Update(&ahead, frame, t + 8 * i * ms, k);
+        NEAR(PalmX(d) - PalmX(&ahead), jump * (1 - u), 1e-5);
+    }
+    d = s.Update(&m, frame, t + 70 * ms, k);
+    NEAR(PalmX(d), PalmX(&m), 1e-6);
+    t += 70 * ms;
+    // one misread frame 80 cm off: not drawn; the next one back on the track is
+    handcut::Hand wild = HeldHand(0.86), c = HeldHand(0.07);
     t += 33 * ms, ++frame;
     d = s.Update(&wild, frame, t, k);
-    NEAR(PalmX(d), PalmX(&b), 1e-6);
+    NEAR(PalmX(d), PalmX(&m), 1e-6);
     CHECK(s.frozen() && s.jumps == 1);
     t += 33 * ms, ++frame;
     s.Update(&c, frame, t, k);
@@ -758,9 +880,104 @@ void TestOwnModels() {
     CHECK(handmodels::Folder() == "/home/me/.local/share/frametop/avatars");
 }
 
+// When a drawn hand is seen and when to wake to draw it (handtiming.h), and the stages' line.
+// The draws' time, followed: one stall moves it a step, not the stall's length, and it's back
+// within a vsync's worth of draws; draws that stay slower are followed within a few.
+void TestReady() {
+    handtiming::Ready r;
+    r.Add(0.2);   // a 200 ms hitch
+    CHECK(r.s <= 0.004 + handtiming::Ready::kStepS + 1e-12);
+    for (int i = 0; i < 30; ++i) r.Add(0.004);
+    CHECK(r.s < 0.0047);
+    for (int i = 0; i < 12; ++i) r.Add(0.010);   // the GPU busy with a game: 10 ms a draw from now on
+    CHECK(r.s > 0.0097);
+    const double before = r.s;
+    r.Add(NAN), r.Add(-1);
+    CHECK(r.s == before);
+    // a still hand blends nothing: not drawn again for it
+    handhold::Params k;
+    handhold::Side side;
+    const int64_t ms = 1'000'000;
+    handcut::Hand h = HeldHand(0.1);
+    side.Update(&h, 1, 1000 * ms, k), side.Update(&h, 2, 1033 * ms, k), side.Update(&h, 3, 1066 * ms, k);
+    CHECK(!side.blending(1070 * ms));
+}
+
+void TestTiming() {
+    const handtiming::Vsync v{0.002, 90, 0.010};   // 2 ms after a vsync, 11.1 ms frames, 10 ms to photons
+    const double period = 1 / 90.0;
+    // up 4 ms from now (and 3 ms to compose): the next vsync, 9.1 ms away
+    NEAR(handtiming::NextVsync(v, 0.004), period - 0.002, 1e-9);
+    NEAR(handtiming::Photons(v, 0.004), period - 0.002 + 0.010, 1e-9);
+    // up 7 ms from now misses it: the one after
+    NEAR(handtiming::NextVsync(v, 0.007), 2 * period - 0.002, 1e-9);
+    // the latest start that makes a vsync: up 3 ms before it
+    const double w = handtiming::Wake(v, 0.004, 0.002);
+    NEAR(w + 0.004 + handtiming::kComposeS, period - 0.002, 1e-9);
+    // not sooner than asked: the frame after
+    NEAR(handtiming::Wake(v, 0.004, w + 0.001), w + period, 1e-9);
+    // a draw that takes longer than a frame starts in time for a later vsync, never in the past
+    CHECK(handtiming::Wake(v, 0.030, 0.002) >= 0.002);
+    // woken kWakeEarlyS sooner, a tick that starts up to that much late still draws for that vsync
+    const double w2 = handtiming::Wake(v, 0.004 + handtiming::kWakeEarlyS, 0.002);
+    const handtiming::Vsync then{v.sinceS + w2 + 0.001, 90, 0.010};
+    NEAR(w2 + 0.001 + handtiming::NextVsync(then, 0.004), w2 + 0.004 + handtiming::kWakeEarlyS + handtiming::kComposeS, 1e-9);
+
+    handtiming::Stages st;
+    const int64_t ms = 1'000'000;
+    st.Read(100 * ms, 112 * ms, 113 * ms);
+    st.Up(100 * ms, 114 * ms, 118 * ms, 130 * ms, 130 * ms);
+    st.Up(100 * ms, 125 * ms, 129 * ms, 130 * ms, 141 * ms);   // up too late for the vsync it was drawn for
+    st.Up(100 * ms, 125 * ms, 129 * ms, 152 * ms, 141 * ms);   // drawn for the vsync after the one it made
+    const std::string line = st.Line();
+    CHECK(line.find("tracking 12.0/12.0, read 1.0/1.0, drawn 4.0/4.0, photons 12.0/12.0, glass to glass 41.0/41.0") == 0);
+    CHECK(line.find("1 late, 1 early") != std::string::npos);
+    CHECK(st.Line().find("tracking -, read -") == 0);   // it started over
+}
+
+// The looks: every fingertip glows in ghost and solid; in quest only the thumb and index finger,
+// and only as they close into a pinch with the index finger out, not in a fist.
+void TestStyles() {
+    CHECK(handstyle::Names() == "ghost|solid|quest");
+    CHECK(handstyle::Find("quest") && !handstyle::Find("Quest") && !handstyle::Find(""));
+    const double at[3] = {0.1, -0.2, -0.4}, palm[3] = {-0.3, 0.2, 1}, up[3] = {0.2, 1, -0.2};
+    const handstyle::Style &ghost = *handstyle::Find("ghost"), &quest = *handstyle::Find("quest");
+    float glow[3] = {};   // quest's thumb glow in the open hand, the fist and the pinch
+    const char *poses[3] = {"open", "fist", "pinch"};
+    for (int k = 0; k < 3; ++k)
+        for (int right = 0; right < 2; ++right) {
+            handcut::Hand h;
+            CHECK(handskin::DemoPose(poses[k], right, at, palm, up, 0, h));
+            const handstyle::Tips g = handstyle::TipsFor(ghost, h.p), q = handstyle::TipsFor(quest, h.p);
+            for (int f = 0; f < 5; ++f) {
+                CHECK(g.weight[f] == 1.0f);
+                if (f > 1) CHECK(q.weight[f] == 0.0f);
+                for (int i = 0; i < 3; ++i) CHECK(q.at[3 * f + i] == h.p[4 + 4 * f][i]);
+            }
+            CHECK(q.weight[0] == q.weight[1] && g.reach == 0.016f);
+            glow[k] = q.weight[0];
+        }
+    NEAR(glow[0], 0, 1e-6);
+    NEAR(glow[1], 0, 1e-6);
+    CHECK(glow[2] > 0.9f);
+    // a pinch closing: none apart, all of it shut; a hand that isn't numbers doesn't glow
+    handcut::Hand h;
+    CHECK(handskin::DemoPose("pinch", true, at, palm, up, 0, h));
+    float apart[21][3];
+    std::memcpy(apart, h.p, sizeof apart);
+    for (int i = 0; i < 3; ++i) apart[4][i] = apart[8][i] + (i == 0 ? handstyle::kPinchOpen : 0);
+    NEAR(handstyle::TipsFor(quest, apart).weight[0], 0, 1e-6);
+    apart[4][0] = NAN;
+    NEAR(handstyle::TipsFor(quest, apart).weight[0], 0, 1e-6);
+}
+
 int main() {
+    TestStyles();
     TestRoomView();
     TestHold();
+    TestHoldMoving();
+    TestTiming();
+    TestReady();
     TestRobot();
     TestMesh();
     TestModels();
@@ -769,6 +986,11 @@ int main() {
         TestSkin(model);
         if (g_fail > before) std::printf("  (model %s)\n", handasset::kModel[model].name);
     }
+    // the slimmer-fingered models are thickened more than Godot's, the fullest (finger widths over
+    // their knuckles' spacing, measured 2026-12-06: godot 0.87, asset 0.78, mrtk2 0.71)
+    for (const char *slim : {"asset", "mrtk2", "babylon"})
+        for (bool right : {false, true})
+            CHECK(handskin::Fullness(handmodels::Find(slim), right) > handskin::Fullness(handmodels::Find("godot"), right) + 0.05);
     TestOwnModels();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

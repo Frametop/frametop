@@ -1613,6 +1613,17 @@ Item {
                     text: "Eye tracking pointer is experimental. Look at what you want to click, then nudge with your mouse "
                           + "or pinch to fine-tune if needed — each small correction teaches eye tracking to become more accurate."
                 }
+                Kirigami.InlineMessage {
+                    objectName: "gazeControllersNote"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    visible: true
+                    type: Kirigami.MessageType.Warning
+                    // (gaze/tripletap.py: on the gaze service's panel one press clicks, three quick presses close it)
+                    text: "Eye tracking and its calibration use hand tracking or a keyboard and mouse. If you only have "
+                          + "controllers, press the aux button on the right side of the headset once to click. If you "
+                          + "get stuck on the calibration screen, triple-tap the aux button to close it."
+                }
                 Controls.Switch {
                     Kirigami.FormData.label: "Eye-tracking pointer:"
                     text: backend.gazeMode < 0 ? "Pointer service not running" : "Move pointer where you look"
@@ -1918,7 +1929,6 @@ Item {
             property var npu: backend.handsNpu
             // The 60 fps switch turns on only where hand tracking runs; on, it can always be turned off.
             readonly property bool rateUsable: !!st.installed && backend.handsMode !== "off"
-            readonly property var range: backend.handsMarginRange
             // What runs, and why it can't: asked on the host, while this page is open.
             Timer {
                 running: true
@@ -1957,40 +1967,11 @@ Item {
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                     }
-                    Controls.Switch {
+                    // The switch, the hole's shape, its opacity and how far past the hand it reaches: HandCutouts.qml.
+                    HandCutouts {
                         Kirigami.FormData.label: "Real-hand passthrough:"
-                        text: "Show your real hands in front of screens"
-                        checked: backend.handsCutouts
-                        onToggled: backend.setHandsCutouts(checked)
-                    }
-                    Ft.Hint { text: "Reveals your real hands via camera passthrough whenever they pass in front of a virtual screen." }
-                    RowLayout {
-                        Kirigami.FormData.label: "Passthrough margin:"
-                        enabled: backend.handsCutouts
-                        Controls.Label { text: "smaller"; opacity: 0.7 }
-                        Controls.Slider {
-                            id: marginSlider
-                            from: hpage.range.min
-                            to: hpage.range.max
-                            stepSize: hpage.range.step
-                            snapMode: Controls.Slider.SnapAlways
-                            value: backend.handsMargin
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 12
-                            onMoved: backend.setHandsMargin(value)
-                        }
-                        Controls.Label { text: "bigger"; opacity: 0.7 }
-                        Controls.Label {
-                            text: marginSlider.value.toFixed(2) + "°"
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 3
-                        }
-                        Controls.ToolButton {
-                            icon.name: "edit-undo"
-                            display: Controls.AbstractButton.IconOnly
-                            text: "Default (" + hpage.range.default + "°)"
-                            Controls.ToolTip.text: text
-                            Controls.ToolTip.visible: hovered
-                            onClicked: { marginSlider.value = hpage.range.default; backend.setHandsMargin(hpage.range.default) }
-                        }
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
+                        backend: root.backend
                     }
 
                     // Where the landmark model runs (hands/handsnpu.py, HANDS_NPU): the NPU through its
@@ -2087,14 +2068,47 @@ Item {
                               : "It needs hand tracking, which isn't installed.")
                     }
 
+                    // Frametop's models or the wearer's own Quest 3 model (HANDS_ENGINE): QuestEngine.qml.
+                    // First: it decides whether the hand model below is picked at all.
+                    Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand tracking engine" }
+                    QuestEngine {
+                        Kirigami.FormData.label: "Engine:"
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
+                        engine: backend.questEngine
+                        frametopModel: backend.handModels.running || ""
+                        Component.onCompleted: backend.questEngine.refresh()
+                    }
+
                     // Which hand models ft-hands runs (HANDS_MODEL): latest, a version, or stock MediaPipe.
+                    // With the Quest engine, folded to one greyed line saying which one still finds the hands
+                    // (user, 2026-12-07: "collapse and grey out ... expand and be selectable when you select
+                    // frametops model again").
                     Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand model" }
-                    ModelPicker {
+                    ColumnLayout {
+                        id: handModelBox
+                        readonly property bool quest: ((backend.questEngine || {}).view || {}).engine === "quest"
                         Kirigami.FormData.label: "Model:"
                         Kirigami.FormData.labelAlignment: Qt.AlignTop
-                        kind: "hands"
-                        view: backend.handModels
-                        Component.onCompleted: backend.reloadModels()
+                        spacing: Kirigami.Units.smallSpacing
+                        Ft.Disclosure {
+                            objectName: "handModelFolded"
+                            visible: handModelBox.quest
+                            enabled: false
+                            expanded: false
+                            title: "Frametop's model"
+                            summary: (backend.handModels.running || "–") + ", only finding the hands for the Quest model"
+                        }
+                        Ft.Hint {
+                            visible: handModelBox.quest
+                            text: "Pick Frametop's model under Hand tracking engine to choose a hand model again."
+                        }
+                        ModelPicker {
+                            objectName: "handModelPicker"
+                            visible: !handModelBox.quest
+                            kind: "hands"
+                            view: backend.handModels
+                            Component.onCompleted: backend.reloadModels()
+                        }
                     }
 
                     // Three ways the hands work the desktop, each on its own (handsmode.METHODS).
@@ -2145,6 +2159,16 @@ Item {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.fillWidth: true
                     Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                }
+
+                // The hands as Frame controllers in VR games, and which chord presses which button:
+                // HandButtons.qml (hand_buttons.py).
+                HandButtons {
+                    view: root.backend.handButtons
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    Layout.topMargin: Kirigami.Units.largeSpacing
                 }
             }
 

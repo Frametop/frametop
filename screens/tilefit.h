@@ -46,7 +46,8 @@ inline tiling::Layout FitAt(const std::vector<tiling::Column> &cols, const tilin
     for (size_t c = 0; c < cols.size(); ++c)
         for (size_t r = 0; r < cols[c].tiles.size(); ++r) {
             const tiling::Tile &t = cols[c].tiles[r];
-            const double w = std::max(0.01, t.widthM) * k, h = std::max(0.01, t.heightM) * k;
+            double w, h;
+            tiling::SizeAt(t, p.radius, k, &w, &h);
             items.push_back({int(c), int(r), w, h, tiling::Deg(2 * std::atan2(h / 2, p.radius))});
         }
     std::stable_sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.widthM * a.heightM > b.widthM * b.heightM; });

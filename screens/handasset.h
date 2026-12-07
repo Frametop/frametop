@@ -26,7 +26,7 @@ struct Model {
     Hand hands[2];      // left, right
 };
 
-constexpr int kModels = 5;
+constexpr int kModels = 6;
 extern const Model kModel[kModels];
 
 }  // namespace handasset

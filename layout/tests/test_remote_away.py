@@ -85,6 +85,14 @@ class Away(unittest.TestCase):
         self.assertEqual(self.layout(), before, "they stay connected: off is the user's")
         self.assertIn("pc-edp: stopped while the headset is off", self.said)
 
+    def test_a_game_stops_them_and_keeps_the_monitors(self):
+        before = self.layout()
+        self.m.remote_command(["away", "on", "game"])
+        self.assertEqual(self.screens.asked, ["remotes", "remote 101 stop", "remote 103 stop", "remote 104 stop"])
+        self.assertEqual(self.put_back, [], "still in the headset: the PCs' monitors stay as the panels have them")
+        self.assertEqual(self.layout(), before)
+        self.assertIn("pc-edp: stopped while Frametop is paused for a VR game", self.said)
+
     def test_away_with_no_desktop_still_puts_the_monitors_back(self):
         def gone():
             raise self.m.NoAnswer("ft-screens isn't running")
@@ -137,8 +145,9 @@ class Away(unittest.TestCase):
         self.assertEqual(events, ["monitors back", "plans sent"])
 
     def test_anything_else_is_the_usage(self):
-        with self.assertRaisesRegex(RuntimeError, "remote away on\\|off"):
-            self.m.remote_command(["away"])
+        for args in (["away"], ["away", "off", "game"], ["away", "on", "now"]):
+            with self.assertRaisesRegex(RuntimeError, "remote away on \\[game\\]\\|off"):
+                self.m.remote_command(args)
 
 
 if __name__ == "__main__":

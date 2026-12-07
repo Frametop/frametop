@@ -33,8 +33,9 @@ directions: look at each one.
   fit     the headset fit check (on "fitcheck", Check headset fit on the Eye tracking page): live, a
           card per eye (tracked or lost, the tracker's signal, how much of the last 10 s it was
           seen) and hints, from the gaze probe's Headset fit (gaze/fitcheck.py), while you
-          adjust the headset. A left click, Enter, a pinch or Meta+J runs its guided check (dots, then looks
-          down, up, left and right); a right click or Meta+K closes it, as does FIT_TIMEOUT.
+          adjust the headset. A left click, Enter, a pinch, Meta+J or a press of the headset button runs its guided check (dots, then looks
+          down, up, left and right); a right click, Meta+K or three presses of the headset button closes it, as
+          does FIT_TIMEOUT.
           With our tracker installed, its first hint line is the fit coach's (gaze/fitcoach.py):
           where the headset sits, from where ft-eyes sees each pupil and glint (ft-eyes "fit",
           run for the check whichever tracker is in use). It's judged only while you look
@@ -81,7 +82,8 @@ the dot), and the gaze held still up to then is taken (ACCEPT_SPREAD). They wait
 it takes, up to CLICK_IDLE. A dot not taken says why in the panel's note line (reject_reason:
 gazecal.steady_samples' drop counts for SteamVR's tracker, ft-eyes' reply for ours), as does a
 click with nothing taken after ACCEPT_WAIT, and a failed calibration names its most common
-reason there and in the status. A right click or Meta+K ("calquit") closes the panel. A press
+reason there and in the status. A right click or Meta+K ("calquit") closes the panel. The headset's own button on its right side
+does both for controllers only (gaze/tripletap.py): one press clicks, three quick presses close it. A press
 mapped to gaze precision or gaze drag counts as the left click (pointer/helper/calpanel.h);
 Enter is the input relay's ("calkey 1" to the helper while the panel is up), and a pinch the
 helper's own, read from ft-hands whether or not hand interaction is on. The
@@ -143,6 +145,7 @@ import fitcoach
 import fitpill
 import oneeye
 import putonpill
+import tripletap
 from fitcheck import MIN_REGION, FitCheck, wrap
 from gazecal import DEFAULT_MODEL, EYE_LOST, FUSION, STATE, Fusion, save_calibration, steady_samples
 
@@ -192,6 +195,7 @@ PANEL_RETRY = 10.0
 FULL_RETRY = 10.0      # seconds before an automatic calibration that failed to start tries again
 FIT_TIMEOUT = 300.0    # seconds the fit check stays up
 FIT_EVERY = 0.5        # seconds between its cards' updates (each is a new picture for the panel)
+STUCK = "Aux button (right side of the headset): press once to click · stuck? Triple-tap it to close"
 FIT_HINT_WIDTH = 95    # characters a hint line holds in the panel
 COACH_CENTRE = 8.0     # degrees: the fit coach judges only while the gaze stays this near straight ahead
 COACH_LEASE = 5.0      # seconds of ft-eyes asked for at a time, while the fit check is up
@@ -383,6 +387,7 @@ class Checks:
         self.pill = fitpill.Pill()
         self.puton = None        # (putonpill.PutOnPill, its coach) just after the headset went on
         self.pill_at = 0.0           # last read
+        self.button = tripletap.Watcher(log)   # the headset button while a panel is up: a press clicks, three close
         if SCREENS_HIDDEN.exists():
             # An ft-gazed before this one died during a full calibration, with the screens
             # hidden: nothing else shows them (ft-screens' hide has no lease). One that isn't
@@ -459,6 +464,12 @@ class Checks:
             except ProcessLookupError:
                 pass
         self.panel_proc = None
+
+    def show_panel(self, kind):
+        """Opens the panel as kind, with the way out at its bottom: three presses of the headset
+        button close it (button_tick), for someone whose clicks and pinches it can't take."""
+        self.to_panel(f"show {kind}")
+        self.to_panel(f"keys {STUCK}")
 
     def to_panel(self, command):
         try:
@@ -703,7 +714,7 @@ class Checks:
         off = off_panel(kind, own)
         if off:
             log(f"{kind} check: {len(off)} dots off its panel: {off}")
-        self.to_panel(f"show {kind}")
+        self.show_panel(kind)
         self.show_dot()
         if kind == "quick":
             self.last_quick = now
@@ -726,7 +737,7 @@ class Checks:
         if self.check["coach"]:
             self.check["coach"]["ipd"] = self.panel_ipd()
         self.to_helper("calpanel 1")
-        self.to_panel("show fit")
+        self.show_panel("fit")
         self.to_panel("title Headset fit: adjust the headset while you watch")
         self.to_panel("text Left click, Enter or pinch: guided check · Right click or Meta+K: done")
         return "ok"
@@ -863,7 +874,7 @@ class Checks:
             pu["state"], pu["since"] = "moved", now
             log("put-on check: the headset moved since your saved fit: terms "
                 + ", ".join(f"{n} {v:+.1f}" for n, v in r["terms"].items()))
-            self.to_panel("show five")   # wider: the hints don't fit quick's square
+            self.show_panel("five")   # wider: the hints don't fit quick's square
             self.to_panel("title The headset sits differently from your saved fit")
             self.show_dot()
             self.puton_lines(r)
@@ -1519,7 +1530,24 @@ class Checks:
             if self.gaze_on and self.can_run() and not self.check:
                 self.start("five", "the quick check didn't fix it")
 
+    def button_tick(self):
+        """The headset button is read only while a check's panel is up: one press clicks (calaccept),
+        three quick presses close it (calquit), for someone with controllers only, whose presses the
+        panel can't take."""
+        if not self.check:
+            self.button.stop()
+            return
+        self.button.start()
+        gesture = self.button.gesture()
+        if gesture == "close":
+            log("three presses of the headset button: closing the panel")
+            self.quit()
+        elif gesture == "click":
+            log("headset button: a click")
+            self.command(["calaccept"])
+
     def tick(self):
+        self.button_tick()
         c = self.check
         now = time.monotonic()
         if not c:
@@ -1623,4 +1651,5 @@ class Checks:
 
     def stop(self):
         self.close("the gaze service is stopping")
+        self.button.stop()
         self.stop_panel()

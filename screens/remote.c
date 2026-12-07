@@ -340,9 +340,10 @@ void ft_remote_shutdown(void) {
 
 bool ft_remote_is(int index) { return find(index) != NULL; }
 
-// The headset is off (vr.cpp, remoteaway.h): a display's stream doesn't start until it's back on.
-static bool g_away;
-void ft_remote_away(bool away) { g_away = away; }
+// The headset is off, or Frametop is paused for a VR game (vr.cpp, remoteaway.h): a display's stream
+// doesn't start until that ends. Why, as the start command's error says it; NULL: they start.
+static const char *g_hold;
+void ft_remote_hold(const char *why) { g_hold = why; }
 
 const char *ft_remote_host(int index) {
     const struct remote *r = find(index);
@@ -482,8 +483,9 @@ void ft_remote_tick(void) {
             kill(r->pid, SIGKILL);
             r->quit_at = 0;
         }
+        // (none starts again while they wait, but a room's panel: ft_remote_hold)
         if (r->used && r->restart_at && (int32_t)(t - r->restart_at) >= 0 && r->pid == 0 && r->fd < 0 &&
-            !host_busy(r) && !start_stream(r))
+            (!g_hold || is_peer(r)) && !host_busy(r) && !start_stream(r))
             schedule_restart(r);
         if (!r->used || r->fd < 0) continue;
         const enum ft_attention a = ft_vr_screen_attention(r->index);
@@ -594,7 +596,7 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
     if (strcmp(word, "start") != 0 && !peer) return snprintf(reply, size, "error remote <N> start|peer|stop|info|scale"), true;
     if (!g_vr) return snprintf(reply, size, "error no SteamVR (--no-vr)"), true;
     // (a room's panel still starts: the others in the room go on, and it carries no PC's sound)
-    if (g_away && !peer) return snprintf(reply, size, "error the headset is off: it starts when the headset is back on"), true;
+    if (g_hold && !peer) return snprintf(reply, size, "error %s", g_hold), true;
     struct remote c = {0};
     int label_at = 0, panel = -1;
     bool restored = false;  // its panel is back where it was before a stop (vr.cpp, Parked)

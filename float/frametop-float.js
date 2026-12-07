@@ -51,6 +51,7 @@ function info(w) {
     return {
         id: String(w.internalId), pid: w.pid, cls: String(w.resourceClass), app: String(w.desktopFileName),
         caption: String(w.caption), output: o ? o.name : "", outputRect: o ? rect(o.geometry) : null,
+        outputScale: o ? o.scale : 0,   // (kscreen-doctor shows 1 for every output from KWin 6.6)
         frame: rect(w.frameGeometry), client: rect(w.clientGeometry), popup: w.popupWindow,
         transient: w.transient, parent: w.transientFor ? String(w.transientFor.internalId) : "",
         normal: w.normalWindow, dialog: w.dialog, fullScreen: w.fullScreen, minimized: w.minimized,

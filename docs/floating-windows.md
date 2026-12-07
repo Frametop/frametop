@@ -155,6 +155,14 @@ A hand's pinch doesn't tear: hands have no wheel. Only a real KWin move counts, 
 - **Pushing.** Pushed into a screen with the wheel while carried, it docks at once, as if let go there. That works with any carry (title bar, bar, window drag, a torn-off window), not with `carry toggle`.
 - Docking disables the output and hides the panel.
 
+## Staying fitted
+
+A floating window's spare should be the window's size plus the margin, at the window's scale. KWin doesn't always do as asked, so ft-floatd checks and puts it right (`float/ft_floatfit.py` has the rules; user, 2026-12-07: "the konsole is mismatched and not fitted to it's frametop size bounds"):
+
+- **A spare turned off isn't a dock.** As the session starts, KWin turned the spares off and on again and moved their windows to the screen, and ft-floatd took that for docking: Konsole came back later at the screen's scale, not its own. A window that leaves its spare while the spare is off goes back on it, at its size and scale, with the spare on again. A window that leaves a spare that's still on was docked. A spare that goes off more than 3 times in a minute isn't fought: its window stays docked.
+- **The scale is KWin's, not kscreen-doctor's.** From KWin 6.6, kscreen-doctor shows 1 for every output's scale. The KWin script reports each window's output scale (`outputScale`), and a window taken over as ft-floatd starts floats at that. A spare's size is asked for again once it's on at its new scale, even when ft-floatd last set it to that scale: a spare keeps its scale while it's off, from before ft-floatd started too (Konsole floated at scale 1 on a spare Dolphin had left at 1.95, and got an output 1.95 times too big).
+- **Checked once it settles.** A second after a floating window last moved or changed size, ft-floatd compares the spare's size (ft-screens' `toplevels`) and the window's scale with what it asked for. A difference is asked for again, at most 3 times in a row, and then logged (`can't fit WL-N`).
+
 ## Window drag
 
 Built 2026-11-07 (DEE-345; user: "drag windows by pressing the super key and clicking on them ... without having to actually click the interface"). A modifier held with a mouse button moves or resizes a window from anywhere in it. By default Super with the left button moves and with the right resizes. Frametop Settings' Keyboard page sets the modifier (Super, Alt, or off) and what each of the three buttons does (move, resize, nothing). They're saved in `frametop.conf` (`WINDOW_DRAG_MOD`, `WINDOW_DRAG_LEFT`, `_RIGHT`, `_MIDDLE`) and sent live.

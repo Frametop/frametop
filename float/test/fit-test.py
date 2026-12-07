@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""ft-floatd keeps a floating window fitted to its spare (ft_floatfit.py, docs/floating-windows.md,
+"Staying fitted"): a window KWin moves off a spare it turned off goes back on it instead of docking;
+a window taken over floats at the scale KWin reports, not kscreen-doctor's 1; a spare is sized again
+at the new scale even when ft-floatd thinks it had that scale; and a spare whose size or scale isn't
+as asked is asked again, a few times. D-Bus and GLib are stand-ins; KWin and ft-screens are fakes.
+
+  float/test/fit-test.py
+"""
+import importlib.util
+import os
+import sys
+import types
+from unittest import mock
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+timers = {}
+
+
+def timeout_add(ms, fn):
+    timers[len(timers) + 1000] = fn
+    return len(timers) + 999
+
+
+glib = types.SimpleNamespace(idle_add=mock.MagicMock(), timeout_add=timeout_add, timeout_add_seconds=mock.MagicMock(),
+                             source_remove=lambda n: timers.pop(n, None), io_add_watch=mock.MagicMock())
+repository = types.SimpleNamespace(GLib=glib, Gio=mock.MagicMock())
+for name, module in {"dbus": mock.MagicMock(), "dbus.mainloop": mock.MagicMock(),
+                     "dbus.mainloop.glib": mock.MagicMock(), "dbus.service": mock.MagicMock(),
+                     "gi": types.SimpleNamespace(repository=repository), "gi.repository": repository}.items():
+    sys.modules[name] = module
+sys.path.insert(0, os.path.dirname(HERE))
+spec = importlib.util.spec_from_file_location("ft_floatd", os.path.join(HERE, "..", "ft_floatd.py"))
+floatd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(floatd)
+fit = floatd.ft_floatfit
+
+failed = 0
+
+
+def check(what, got, want):
+    global failed
+    ok = got == want
+    failed += not ok
+    print(f"{'ok  ' if ok else 'FAIL'}  {what}" + ("" if ok else f": got {got!r}, want {want!r}"))
+
+
+# ---- the rules
+check("a spare turned off: evacuated", fit.evacuated({"WL-1": {"enabled": False}}, "WL-1"), True)
+check("a spare gone from KWin's list: evacuated", fit.evacuated({}, "WL-1"), True)
+check("a spare still on: docked", fit.evacuated({"WL-1": {"enabled": True}}, "WL-1"), False)
+check("as asked: fits", fit.misfit((2306, 1570), (2306, 1570), 1.55, 1.55), [])
+check("not known yet: fits", fit.misfit((2306, 1570), None, 1.55, None), [])
+check("the size off", fit.misfit((1700, 1226), (3313, 2389), 1.0, 1.0), ["size"])
+check("the scale off", fit.misfit((1700, 1226), (1700, 1226), 1.55, 1.0), ["scale"])
+check("three back in a minute, then no more", [fit.may_restore([0, 10, 20][:n], 30) for n in range(4)],
+      [True, True, True, False])
+check("...and again after a minute", fit.may_restore([0, 10, 20], 75), True)
+
+# ---- the daemon, faked
+asks, commands, kscreens = [], [], []
+states = {"WL-0": {"enabled": True}, "WL-1": {"enabled": True}, "WL-2": {"enabled": True}}
+toplevel = {}
+
+
+def ask(text, quiet=False):
+    asks.append(text)
+    if text == "toplevels":
+        return "ok %d\n" % len(toplevel) + "".join(f"{i} {w}x{h} 5 x\n" for i, (w, h) in toplevel.items())
+    if text == "screens":
+        return "ok 1 1:2150x1080:1.659"
+    if text.startswith("get "):
+        return "ok 0 1 -2 1 0 0 0 1 0 0 0 1 1 1 0 none"
+    return "ok"
+
+
+d = floatd.Daemon.__new__(floatd.Daemon)
+d.screens = types.SimpleNamespace(ask=ask)
+d.margin, d.places, d.screens_n, d.pending, d.waiter = 300, {}, 1, [], None
+d.windows, d.gone, d.prompts, d.launches, d.sub_numbers, d.tear = {}, set(), {}, [], {}, None
+d.primary = lambda: 0
+d.reference = lambda: None
+d.command = lambda **cmd: commands.append(cmd)
+floatd.kscreen = lambda *a: kscreens.append(a) or ""
+floatd.output_states = lambda: states
+floatd.output_scales = lambda: {"WL-0": 1.0}
+floatd.save_places = lambda places: None
+d.slots = [floatd.Slot(k, 1) for k in range(3)]
+d.floats = {}
+
+
+def window(wid, output, x, y, w, h, scale=1.0, ev="geometry"):
+    o = {"WL-0": (0, 0, 2150, 1080)}.get(output) or next((s.pos + (w + 600, h + 600)) for s in d.slots if s.output == output)
+    return {"ev": ev, "id": wid, "output": output, "outputScale": scale, "normal": True, "cls": "org.kde.konsole",
+            "app": "org.kde.konsole", "outputRect": {"x": o[0], "y": o[1], "w": o[2], "h": o[3]},
+            "frame": {"x": x, "y": y, "w": w, "h": h}, "client": {"x": x, "y": y + 30, "w": w, "h": h - 30}}
+
+
+# Taken over as ft-floatd starts: at KWin's scale, 1.55 (kscreen-doctor would say 1).
+slot = d.slots[0]
+x0, y0 = slot.pos[0] + 300 / 1.55, slot.pos[1] + 300 / 1.55
+d.seen(window("k", "WL-1", x0, y0, 1099, 625, scale=1.55, ev="added"))
+f = d.floats.get("k")
+check("taken over", f is not None and f.slot is slot, True)
+check("...at the scale KWin reports", (f.scale, slot.kscale), (1.55, 1.55))
+
+# KWin turns the spare off (the session's start) and moves the window to the screen: back on the spare.
+states["WL-1"] = {"enabled": False}
+commands.clear()
+d.follow(f, window("k", "WL-0", 100, 100, 1099, 625))
+check("a geometry event off its spare changes nothing", (f.frame["x"], commands), (x0, []))
+d.seen(window("k", "WL-0", 100, 100, 1099, 625, ev="output"))
+check("evacuated: still floating", d.floats.get("k") is f and slot.window is f, True)
+check("...the spare on again at its scale", any(f"output.{slot.output}.enable" in a and f"output.{slot.output}.scale.1.55" in a
+                                                for a in kscreens), True)
+check("...and the window back on it", commands[-1]["cmd"] == "place" and commands[-1]["output"] == slot.output, True)
+check("...at its size in pixels", (round(commands[-1]["w"] * 1.55), round(commands[-1]["h"] * 1.55)), (1703, 969))
+for _ in range(2):
+    d.seen(window("k", "WL-0", 100, 100, 1099, 625, ev="output"))
+d.seen(window("k", "WL-0", 100, 100, 1099, 625, ev="output"))
+check("a fourth time in a minute: it stays docked", "k" in d.floats, False)
+
+# Docked with the spare still on: docked.
+states["WL-1"] = {"enabled": True}
+d.seen(window("k2", "WL-1", x0, y0, 1099, 625, scale=1.55, ev="added"))
+f2 = d.floats["k2"]
+d.seen(window("k2", "WL-0", 100, 100, 1099, 625, ev="output"))
+check("docked: not floating", "k2" in d.floats, False)
+
+# Floated at scale 1 onto a spare ft-floatd thinks is at 1 (it was at 1.95 before it started): its size is asked
+# again once it's on at 1, so KWin doesn't keep the old scale's (Konsole on WL-2 at 3313x2389, 2026-12-07).
+slot2 = d.free_slot()
+slot2.kscale = 1.0
+asks.clear()
+d.float_window(window("k3", "WL-0", 100, 100, 1099, 625, ev="float-request"), place=([0, 1, -2], [1, 0, 0], [0, 1, 0], [0, 0, 1]))
+sizes = [a for a in asks if a.startswith(f"size {slot2.index} ")]
+check("the spare's size asked again after it's on", len(sizes), 2)
+check("...in scale 1's terms", sizes[-1], f"size {slot2.index} 1699 1225")
+
+# The fit check: the size KWin has isn't the one asked: asked again, three times, then logged.
+f3 = d.floats["k3"]
+f3.kwin_scale = 1.0
+toplevel[slot2.index] = (3313, 2389)
+asks.clear()
+for _ in range(5):
+    d.check_fit(f3)
+check("size off: asked again three times, then left", len([a for a in asks if a.startswith(f"size {slot2.index} ")]), 3)
+toplevel[slot2.index] = slot2.size
+d.check_fit(f3)
+check("fits: the count starts over", f3.fixes, 0)
+f3.kwin_scale = 1.95
+kscreens.clear()
+d.check_fit(f3)
+check("scale off: KWin told the window's", kscreens[-1], (f"output.{slot2.output}.scale.1",))
+
+sys.exit(1 if failed else 0)

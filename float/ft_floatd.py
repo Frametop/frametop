@@ -85,6 +85,7 @@ import ft_layout  # noqa: E402  (config and layout)
 from ft_layout import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ft_store  # noqa: E402  (conf/, on the path from ft_layout)
 import ft_apps  # noqa: E402  (Launch as Standalone)
+import ft_floatfit  # noqa: E402  (staying fitted to the spare: the rules)
 import ftipc  # noqa: E402  (questions to the datagram sockets; conf/, on the path from ft_layout)
 from ft_desktopapps import DesktopAppInfo  # noqa: E402  (GioUnix's or Gio's; conf/ too)
 
@@ -196,6 +197,16 @@ def output_scales():
         data = {}
     shown = {o["name"]: float(o.get("scale", 1)) for o in data.get("outputs", []) if o.get("name")}
     return {**shown, **ft_layout.kwin_scales()}
+
+
+def output_states():
+    """Each output's state in KWin as kscreen-doctor shows it: {name: {"enabled"}}. Not its scale:
+    from KWin 6.6 kscreen-doctor shows 1 for every one (the script's "outputScale" is a window's)."""
+    try:
+        data = json.loads(kscreen("-j") or "{}")
+    except ValueError:
+        return {}
+    return {o["name"]: {"enabled": bool(o.get("enabled"))} for o in data.get("outputs", []) if o.get("name")}
 
 
 def facing_axes(pt, eye):
@@ -430,6 +441,10 @@ class Float:
         self.steps = 0            # Meta+scroll notches not applied yet (scale_soon)
         self.keeping = 0          # GLib's timer of keep_soon (0: none)
         self.app = ""             # its desktop file name (for its remembered place)
+        self.checking = 0         # GLib's timer of check_soon (0: none)
+        self.fixes = 0            # fixes in a row by check_fit (ft_floatfit.MAX_FIXES)
+        self.restores = []        # when it went back on a spare KWin turned off (restore)
+        self.kwin_scale = None    # its spare's scale as KWin last reported it (the script's outputScale)
 
 
 class Slot:
@@ -651,8 +666,11 @@ class Daemon:
         if not f and self.prompt_for(ev):
             return
         if f and f.slot is not slot and ev["ev"] == "output":
-            # Left its spare (KWin moved it, or docking): it's not floating any more.
+            # Left its spare (KWin moved it, or docking): it's not floating any more. Unless KWin moved
+            # it because its spare went off (ft_floatfit.evacuated): back onto it (restore).
             if slot is None:
+                if self.restore(f, ev):
+                    return
                 log(f"{wid[:9]} left its floating output")
                 del self.floats[wid]
                 self.release(f)
@@ -672,7 +690,9 @@ class Daemon:
             f.app = desktop_name(ev.get("app", ""), ev.get("cls", "")) or ev.get("app", "")
             slot.window = f
             self.floats[wid] = f
-            f.scale = slot.kscale = output_scales().get(slot.output, 1.0)
+            # at the scale KWin has it at (not kscreen-doctor's, 1 from KWin 6.6: it floated on at 1 then,
+            # in an output sized for its old scale; user, 2026-12-07, Konsole "not fitted")
+            f.scale = slot.kscale = ev.get("outputScale") or 1.0
             # Its panel's density as it is (follow below sets the panel again).
             g, px = self.panel_get(slot.index), round(ev["frame"]["w"] * f.scale)
             if g and g["metres"] > 0 and px > 0:
@@ -795,7 +815,8 @@ class Daemon:
         self.floats[wid] = f
         scales = output_scales()
         f.scale = scale or scales.get(ev["output"], 1.0)
-        slot.kscale = scales.get(slot.output, slot.kscale)
+        # (slot.kscale: the spare's scale as ft-floatd last set it. Not kscreen-doctor's, 1 from KWin 6.6
+        # whatever it is; one set before ft-floatd started is unknown, hence the size asked again below.)
         # (the float key and the title bar button too: at the density the app last floated at)
         f.mpp = mpp or self.app_mpp(f.app, ev["output"])
         fr, s, m = ev["frame"], f.scale, self.margin
@@ -823,7 +844,7 @@ class Daemon:
         kscreen(f"output.{slot.output}.enable", f"output.{slot.output}.scale.{s:g}",
                 f"output.{slot.output}.position.{slot.pos[0]},{slot.pos[1]}")
         self.screens.ask(f"scale {slot.index} {s:g}")
-        self.rescaled(slot, s)
+        self.rescaled(slot, s, always=True)
         self.command(cmd="place", id=wid, output=slot.output, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
                      w=fr["w"], h=fr["h"], onAllDesktops=True)
         return f
@@ -861,8 +882,11 @@ class Daemon:
         output its size plus the margin. Full screen: no margin, and the output keeps the
         window's size from before, so the window fills its own panel."""
         slot, s = f.slot, f.scale
+        if ev.get("output") and ev["output"] != slot.output:
+            return   # (off its spare, on its way somewhere: seen decides whether it's docked)
         fr, cl, out = ev["frame"], ev["client"], ev["outputRect"]
         f.frame, f.client = fr, cl
+        f.kwin_scale = ev.get("outputScale") or f.kwin_scale
         # KWin sizes a window to its output before it reports it full screen; with a margin, a
         # window that fills its output is going full screen. (Not just after it left full
         # screen: then it fills the output until the output grows back.)
@@ -891,6 +915,80 @@ class Daemon:
                 return  # the next geometry event crops the panel
         x, y = round((fr["x"] - out["x"]) * s), round((fr["y"] - out["y"]) * s)
         self.set_panel(f, (x, y, w, h), title=0 if full else round((cl["y"] - fr["y"]) * s))
+        self.check_soon(f)
+
+    # ------------------------------------------------------------ staying fitted (ft_floatfit)
+
+    def check_soon(self, f):
+        """Check its spare's size and scale once it has stood still (ft_floatfit.SETTLE_MS)."""
+        if f.checking:
+            GLib.source_remove(f.checking)
+
+        def check():
+            f.checking = 0
+            if self.floats.get(f.id) is f:
+                self.check_fit(f)
+            return False
+        f.checking = GLib.timeout_add(ft_floatfit.SETTLE_MS, check)
+
+    def toplevel_size(self, slot):
+        """The spare's size in pixels as ft-screens has it from KWin, or None."""
+        for line in self.screens.ask("toplevels", quiet=True).splitlines()[1:]:
+            words = line.split()
+            if len(words) >= 2 and words[0] == str(slot.index) and "x" in words[1]:
+                w, _, h = words[1].partition("x")
+                if w.isdigit() and h.isdigit():
+                    return int(w), int(h)
+        return None
+
+    def check_fit(self, f):
+        """Its spare as asked: the size ft-floatd asked ft-screens for, and the window's scale in KWin.
+        Off: asked again, at most ft_floatfit.MAX_FIXES times in a row, and logged."""
+        slot = f.slot
+        if f.full or f.resizing or slot.window is not f:
+            return
+        off = ft_floatfit.misfit(slot.size, self.toplevel_size(slot), f.scale, f.kwin_scale)
+        if not off:
+            f.fixes = 0
+            return
+        if f.fixes >= ft_floatfit.MAX_FIXES:
+            if f.fixes == ft_floatfit.MAX_FIXES:
+                log(f"{f.id[:9]} can't fit {slot.output}: its {' and '.join(off)} stays off")
+                f.fixes += 1
+            return
+        f.fixes += 1
+        log(f"{f.id[:9]} {slot.output}'s {' and '.join(off)} isn't as asked ({slot.size}, scale {f.scale:g}; "
+            f"KWin has scale {f.kwin_scale}): asking again")
+        if "scale" in off:
+            slot.kscale = f.kwin_scale or slot.kscale
+            kscreen(f"output.{slot.output}.scale.{f.scale:g}")
+            self.screens.ask(f"scale {slot.index} {f.scale:g}")
+            self.rescaled(slot, f.scale)
+        if "size" in off:
+            want, slot.want = slot.want, None
+            self.set_size(slot, want or slot.size, whole(slot.kscale, f.scale))
+        self.check_soon(f)
+
+    def restore(self, f, ev):
+        """KWin moved a floating window off its spare because the spare went off (the session's start
+        turned the spares off and on: ft_floatfit): the spare on again, as it was, and the window back
+        on it, at its size. False when it was docked, or has gone back too often."""
+        now = time.monotonic()
+        if not ft_floatfit.evacuated(output_states(), f.slot.output) or not ft_floatfit.may_restore(f.restores, now):
+            return False
+        f.restores = [t for t in f.restores if now - t < ft_floatfit.RESTORE_SECONDS] + [now]
+        slot, s, m = f.slot, f.scale, self.margin
+        w, h = f.normal or (round(ev["frame"]["w"] * s), round(ev["frame"]["h"] * s))
+        log(f"{f.id[:9]} was moved off {slot.output} as KWin turned it off: back onto it, {w}x{h} px, scale {s:g}")
+        slot.want = None
+        self.set_size(slot, (w + 2 * m, h + 2 * m), whole(slot.kscale, s))
+        kscreen(f"output.{slot.output}.enable", f"output.{slot.output}.scale.{s:g}",
+                f"output.{slot.output}.position.{slot.pos[0]},{slot.pos[1]}")
+        self.screens.ask(f"scale {slot.index} {s:g}")
+        self.rescaled(slot, s, always=True)
+        self.command(cmd="place", id=f.id, output=slot.output, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
+                     w=w / s, h=h / s, onAllDesktops=True)
+        return True
 
     def scale_soon(self, f, steps):
         """Meta+scroll: notches that come in while a scale change is under way (kscreen-doctor takes a
@@ -943,10 +1041,11 @@ class Daemon:
         self.command(cmd="geometry", id=f.id, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s, w=w / s, h=h / s)
         self.keep_soon(f)
 
-    def rescaled(self, slot, s):
+    def rescaled(self, slot, s, always=False):
         """KWin has the spare at scale s now: ask for its size again in the new scale's terms,
-        or the next configure (any size, or KWin's own) would make it the old size times s."""
-        if s == slot.kscale:
+        or the next configure (any size, or KWin's own) would make it the old size times s.
+        always: even if s is its scale as last set (it may have had another before ft-floatd started)."""
+        if s == slot.kscale and not always:
             return
         slot.kscale = s
         want, slot.want = slot.size, None
@@ -1023,6 +1122,9 @@ class Daemon:
     def release(self, f):
         """Its window left: hide the panel and turn the spare off."""
         self.remember(f)
+        if f.checking:
+            GLib.source_remove(f.checking)
+            f.checking = 0
         slot = f.slot
         if slot.window is f:
             slot.window = None

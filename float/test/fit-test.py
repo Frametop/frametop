@@ -53,6 +53,9 @@ check("the scale off", fit.misfit((1700, 1226), (1700, 1226), 1.55, 1.0), ["scal
 check("three back in a minute, then no more", [fit.may_restore([0, 10, 20][:n], 30) for n in range(4)],
       [True, True, True, False])
 check("...and again after a minute", fit.may_restore([0, 10, 20], 75), True)
+check("put at 1703x969, KWin made it 1116x744: off", fit.resized_early((1703, 969), (1116, 744), 5, 1, 2), True)
+check("...within a logical pixel: not", fit.resized_early((1703, 969), (1704, 968), 5, 1, 2), False)
+check("...after PLACED_SECONDS: the user's", fit.resized_early((1703, 969), (1116, 744), 5, 6, 2), False)
 
 # ---- the daemon, faked
 asks, commands, kscreens = [], [], []
@@ -147,5 +150,22 @@ f3.kwin_scale = 1.95
 kscreens.clear()
 d.check_fit(f3)
 check("scale off: KWin told the window's", kscreens[-1], (f"output.{slot2.output}.scale.1",))
+
+# Put on its spare at 1703x969, KWin fits it to the spare before the spare's size took: put back to its size.
+toplevel.clear()
+slot3 = d.free_slot()
+d.float_window(window("k4", "WL-0", 100, 100, 1099, 625, ev="float-request", scale=1.55), scale=1.55,
+               place=([0, 1, -2], [1, 0, 0], [0, 1, 0], [0, 0, 1]))
+f4 = d.floats["k4"]
+check("put on at its size", f4.placed, (1703, 969))
+toplevel[slot3.index] = slot3.size
+commands.clear()
+xs, ys = slot3.pos[0] + 300 / 1.55, slot3.pos[1] + 300 / 1.55
+d.follow(f4, window("k4", slot3.output, xs, ys, 720, 480, scale=1.55))
+d.check_fit(f4)
+check("720x480 logical: its size again", [(c["cmd"], round(c["w"] * 1.55), round(c["h"] * 1.55)) for c in commands if c["id"] == "k4"][-1:],
+      [("geometry", 1703, 969)])
+d.request(f"resize {slot3.index} 1200 800")
+check("a resize of the user's: no longer put back", f4.placed, None)
 
 sys.exit(1 if failed else 0)

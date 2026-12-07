@@ -14,6 +14,7 @@ MAX_FIXES = 3         # fixes in a row before ft-floatd logs that it can't fit i
 MAX_RESTORES = 3      # times a window KWin moved off its spare goes back on it, per RESTORE_SECONDS
 RESTORE_SECONDS = 60
 SCALE_SLACK = 0.01
+PLACED_SECONDS = 5    # this long after ft-floatd puts a window on its spare, its size is the one put
 
 
 def misfit(want_size, got_size, want_scale, got_scale):
@@ -32,3 +33,12 @@ def may_restore(times, now):
     before). A spare that keeps going off isn't fought: after MAX_RESTORES in RESTORE_SECONDS the
     window stays where KWin put it, docked."""
     return sum(1 for t in times if now - t < RESTORE_SECONDS) < MAX_RESTORES
+
+
+def resized_early(placed, got, until, now, slack):
+    """Whether a window just put on its spare isn't at the size it was put at (placed, pixels) but at
+    another (got): KWin fits a window to its output, and a spare not yet at its size made Konsole
+    720x480 (2026-12-07). Only until `until`: after that a size is the user's or the app's. slack: a
+    size asked in pixels comes out rounded to whole logical pixels."""
+    return bool(placed and got and now < until and
+                (abs(placed[0] - got[0]) > slack or abs(placed[1] - got[1]) > slack))

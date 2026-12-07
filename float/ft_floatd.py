@@ -436,6 +436,8 @@ class Float:
         self.restores = []        # when it went back on a spare KWin turned off (restore)
         self.kwin_scale = None    # its spare's scale as KWin last reported it (the script's outputScale)
         self.docking = False      # dock sent it to a screen: leaving its spare now is docking (restore)
+        self.placed = None        # its size in pixels as ft-floatd put it on its spare, and until when
+        self.placed_until = 0.0   # that holds (ft_floatfit.resized_early)
 
 
 class Slot:
@@ -627,7 +629,7 @@ class Daemon:
             f.move_from = ev["frame"]
             self.screens.ask(f"carry {f.slot.index}", quiet=True)
         elif kind == "move-start" and f and ev.get("resize"):
-            f.resizing = True
+            f.resizing, f.placed = True, None
         elif kind == "move-end" and f and f.resizing:
             f.resizing = False
             self.follow(f, ev)
@@ -836,8 +838,7 @@ class Daemon:
                 f"output.{slot.output}.position.{slot.pos[0]},{slot.pos[1]}")
         self.screens.ask(f"scale {slot.index} {s:g}")
         self.rescaled(slot, s, always=True)
-        self.command(cmd="place", id=wid, output=slot.output, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
-                     w=fr["w"], h=fr["h"], onAllDesktops=True)
+        self.put_on(f, (w, h))
         return f
 
     def pose(self, f, c, xa, ya, za):
@@ -939,6 +940,8 @@ class Daemon:
         if f.full or f.resizing or slot.window is not f:
             return
         off = ft_floatfit.misfit(slot.size, self.toplevel_size(slot), f.scale, f.kwin_scale)
+        if ft_floatfit.resized_early(f.placed, f.normal, f.placed_until, time.monotonic(), math.ceil(f.scale)):
+            off.append("window")
         if not off:
             f.fixes = 0
             return
@@ -958,7 +961,22 @@ class Daemon:
         if "size" in off:
             want, slot.want = slot.want, None
             self.set_size(slot, want or slot.size, whole(slot.kscale, f.scale))
+        if "window" in off:
+            m, s = self.margin, f.scale
+            self.command(cmd="geometry", id=f.id, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
+                         w=f.placed[0] / s, h=f.placed[1] / s)
         self.check_soon(f)
+
+    def put_on(self, f, pixels):
+        """The window onto its spare at pixels (its size), once the spare has its size: KWin fits a
+        window to its output, and placed while the spare was still small Konsole came out 720x480
+        (2026-12-07). check_fit puts it right if it comes out another size anyway."""
+        slot, s, m = f.slot, f.scale, self.margin
+        if getattr(slot, "size", None):
+            self.sized(slot, slot.size)
+        f.placed, f.placed_until = tuple(pixels), time.monotonic() + ft_floatfit.PLACED_SECONDS
+        self.command(cmd="place", id=f.id, output=slot.output, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
+                     w=pixels[0] / s, h=pixels[1] / s, onAllDesktops=True)
 
     def restore(self, f, ev):
         """A floating window left its spare without being docked (KWin moved it: the session's start
@@ -977,8 +995,7 @@ class Daemon:
                 f"output.{slot.output}.position.{slot.pos[0]},{slot.pos[1]}")
         self.screens.ask(f"scale {slot.index} {s:g}")
         self.rescaled(slot, s, always=True)
-        self.command(cmd="place", id=f.id, output=slot.output, x=slot.pos[0] + m / s, y=slot.pos[1] + m / s,
-                     w=w / s, h=h / s, onAllDesktops=True)
+        self.put_on(f, (w, h))
         return True
 
     def scale_soon(self, f, steps):
@@ -1018,7 +1035,7 @@ class Daemon:
         w, h = f.normal or (round(f.frame["w"] * f.scale), round(f.frame["h"] * f.scale))
         slot, m = f.slot, self.margin
         log(f"{f.id[:9]} scale {f.scale:g} -> {s:g}")
-        f.scale = s
+        f.scale, f.placed = s, None
         # The output's size in pixels must suit the new scale before KWin draws at it (see whole).
         k = whole(slot.kscale, s)
         if slot.size[0] % k or slot.size[1] % k:
@@ -1635,6 +1652,7 @@ class Daemon:
                 self.redensity(f, int(rest[1]))
             elif cmd == "resize" and len(rest) == 3 and f.frame:
                 w, h = max(320, int(rest[1])), max(200, int(rest[2]))
+                f.placed = None   # (a size of the user's now, not the one it was put on its spare at)
                 if (w, h) != (round(f.frame["w"] * f.scale), round(f.frame["h"] * f.scale)):
                     self.hold(f.slot)  # (no change, no new crop: nothing to hold for)
                 self.command(cmd="geometry", id=f.id, x=f.frame["x"], y=f.frame["y"], w=w / f.scale, h=h / f.scale)

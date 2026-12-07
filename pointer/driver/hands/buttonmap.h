@@ -91,6 +91,7 @@ struct ButtonMap {
 // For logs: "index+middle", "fist", "none".
 inline std::string ChordName(int chord) {
     if (chord == kFist) return "fist";
+    if (chord & kFist) return "fist+" + ChordName(chord & ~kFist);
     std::string out;
     const char *names[4] = {"index", "middle", "ring", "little"};
     for (int f = 0; f < 4; ++f)

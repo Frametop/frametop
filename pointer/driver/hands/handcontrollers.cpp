@@ -177,7 +177,9 @@ void HandControllers::ReadHands(double now) {
         const Vec3 knuckles = Apply(head, (h.joint[5].p + h.joint[9].p) * 0.5);
         const Vec3 thumbSide = Rotate(head.q, h.joint[5].p - h.joint[17].p);
         const bool trigger = s.state.pressed[int(Btn::Trigger)];
-        const Pose aim = gameAim_ ? aim_.Held(h.right, head * HandAim(h), capture, now, trigger)
+        // in a game: the controller placed so its grip pose is the hand's (skeleton.h, HandGrip)
+        const Pose aim = gameAim_ ? aim_.Held(h.right, head * HandGrip(h), capture, now, trigger) * Inverse(GripOffset()) *
+                                        TipOffset(h.right)
                                   : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
         s.ctl = ToController(h, head, &aim);
         s.seenAt = now;
@@ -185,6 +187,7 @@ void HandControllers::ReadHands(double now) {
         s.state.raw = s.ctl.raw;
         s.state.haveBones = true;
         std::memcpy(s.state.bones, s.ctl.bones, sizeof s.state.bones);
+        s.chords.SetGunGrip(gameAim_);
         const int held = s.chords.Update(SampleOf(h.joint, capture));
         Press(s, held, s.chords.Tapped(), head, capture);
     }
@@ -193,7 +196,9 @@ void HandControllers::ReadHands(double now) {
 // The buttons a held chord presses, and the drag stick.
 void HandControllers::Press(Side &s, int held, bool tapped, const Pose &head, double t) {
     const bool right = &s == &side_[1];
-    const Btn b = map_.For(right, held);
+    // a gun grip's trigger comes on top of the fist (chords.h): each presses its own button
+    const int extra = held & kFist ? held & ~kFist : 0;
+    const Btn b = map_.For(right, extra ? kFist : held);
     const bool stick = b == Btn::Stick;
     if (held != s.logged && gate_) {
         // Each chord as it closes, and what it pressed: what a game was given (pointer/driver/hands/README.md).
@@ -208,6 +213,7 @@ void HandControllers::Press(Side &s, int held, bool tapped, const Pose &head, do
     if (stick && tapped) s.stick.Tap();
     std::memset(s.state.pressed, 0, sizeof s.state.pressed);
     if (b != Btn::None && !stick) s.state.pressed[int(b)] = true;
+    if (const Btn e = extra ? map_.For(right, extra) : Btn::None; e != Btn::None && e != Btn::Stick) s.state.pressed[int(e)] = true;
     if (s.stick.Click()) s.state.pressed[int(Btn::Thumbstick)] = true;
     s.state.stickX = s.stick.X(), s.state.stickY = s.stick.Y(), s.state.stickTouched = s.stick.Touched();
 }

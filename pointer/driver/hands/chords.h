@@ -14,6 +14,13 @@
 // can't grow is pressed at once. A chord is held until every finger lets go, whatever happens in
 // between; a tap shorter than the wait is pressed for one update and released at the next.
 // A hand that's lost for lost_s lets go of everything.
+//
+// Gun grip (SetGunGrip, in VR games: user, 2026-12-06, "grab a gun with a fist, then put your index
+// finger and thumb out, and then tap them to ... shoot"): the fist is the middle, ring and little
+// fingers alone, so the index and thumb may stay out, and while it's held the index meeting the thumb
+// adds the index chord (the trigger) to it: Held() is kFist | kIndex then. The index counts only
+// straightened (its curl past fist_begin: in a full fist it's curled and the thumb lies on it), and
+// only once it has been off the thumb since the fist closed.
 #pragma once
 
 #include "pose.h"
@@ -58,6 +65,7 @@ public:
 
     // The chords that are mapped (masks): a contact waits only while it could grow into one.
     void SetMapped(std::vector<int> mapped) { mapped_ = std::move(mapped); }
+    void SetGunGrip(bool on) { gun_ = on; }
 
     // Feed a frame; returns the chord held now (0 for none).
     int Update(const HandSample &s) {
@@ -77,8 +85,14 @@ public:
         contacts_ = touching;
         double mean = 0;
         bool allIn = true;
-        for (double c : s.curl) mean += c / 4, allIn = allIn && c < p_.fist_begin;
+        const int first = gun_ ? 1 : 0;   // the gun grip leaves the index out
+        for (int f = first; f < 4; ++f) mean += s.curl[f] / (4 - first), allIn = allIn && s.curl[f] < p_.fist_begin;
         fist_ = fist_ ? mean <= p_.fist_end : allIn;
+        // the gun grip's trigger: a straightened index on the thumb, once it has been off it
+        const bool indexOn = (contacts_ & kIndex) && s.curl[0] >= p_.fist_begin;
+        if (!(gun_ && fist_)) trigger_ = false, triggerArmed_ = false;
+        else if (!indexOn) trigger_ = false, triggerArmed_ = true;
+        else if (triggerArmed_) trigger_ = true;
         const int now = fist_ ? kFist : contacts_;
 
         switch (state_) {
@@ -111,9 +125,12 @@ public:
         return Held();
     }
 
-    int Held() const { return state_ == kHeld || state_ == kTap ? mask_ : 0; }
+    int Held() const {
+        const int held = state_ == kHeld || state_ == kTap ? mask_ : 0;
+        return held == kFist && trigger_ ? held | kIndex : held;
+    }
     bool Tapped() const { return state_ == kTap; }   // the chord held now is a tap's one update
-    void Reset() { state_ = kIdle, mask_ = 0, contacts_ = 0, fist_ = false, armed_ = true; }
+    void Reset() { state_ = kIdle, mask_ = 0, contacts_ = 0, fist_ = false, armed_ = true, trigger_ = triggerArmed_ = false; }
 
 private:
     enum State { kIdle, kSettling, kHeld, kTap };
@@ -133,6 +150,7 @@ private:
     State state_ = kIdle;
     int mask_ = 0, contacts_ = 0;
     bool fist_ = false, armed_ = true;
+    bool gun_ = false, trigger_ = false, triggerArmed_ = false;
     double since_ = 0, lastSeen_ = -1e9;
 };
 

@@ -39,7 +39,7 @@ Each hand is a device of its own, `ft_hand_left` or `ft_hand_right` (`handdevice
 
 - `Prop_ControllerType_String` is `frame_controller`, with the Frame's input profile. Games bind it as they bind the Frame's controllers, and SteamVR's remapping of Touch, Index and other controllers' bindings to the Frame (`frame_controller_remapping.json`) applies to it too.
 - Its render model, `{ft_pointer}/rendermodels/ft_hand_{left,right}`, is invisible, with the Frame model's pose components (`tip`, `openxr_aim`, `openxr_grip`, `handgrip` and so on) copied from SteamVR's `frame_controller` driver. A game that aims from `tip` aims along the hand.
-- The pose is the hand's aim (`skeleton.h`, `HandAim`): from the wrist through the index and middle knuckles, the thumb's side up, with the Frame model's `tip` offset taken back off. A game's laser starts at the knuckles and points where the fingers do.
+- The pose: outside games, the aim is Frametop's hand ray (`rayaim.h`), with the Frame model's `tip` offset taken back off, so a laser starts just ahead of the knuckles; in games, the grip pose is the hand's (below, "The pose in games").
 - The skeleton (`/input/skeleton/{left,right}`, full tracking) has SteamVR's 31 bones from ft-hands' 21 joints (`/run/user/UID/frametop-hands/hands`, version 2, `HANDS_SKELETON`). The joints are posed with the head where it was when the cameras took the frame. The metacarpals, which ft-hands doesn't fit, sit a fifth of the way from the wrist to each knuckle.
 - Its role hint is its hand, always (UmeFrame found a hand device hinted opt-out stuck with no clicks at all). `Prop_ControllerHandSelectionPriority_Int32` is 1000 while it's connected, above any controller's, and -1000 while a real controller has the hand.
 
@@ -72,6 +72,12 @@ left.index+middle = none
 - `primary`, `secondary` and `menu` name the button where SteamVR puts a Touch or Index controller's A/X, B/Y and menu on each side of a Frame controller. The left Frame controller has a d-pad where the right has letters, and SteamVR's remapping sends X to the d-pad's down and Y to its other three directions.
 - A line without a side is for both hands. A later line for a chord replaces an earlier one. Each hand has one stick: a later `stick` line takes it from another chord. A fist can't be the stick.
 - Lines that don't parse are logged to SteamVR's log (`ft_pointer: hand-buttons.conf line N: ...`) and skipped.
+
+In a VR game with the dashboard closed, the fist is a gun grip (user, 2026-12-06): it needs only the middle, ring and little fingers curled, so you can hold grip with the index and thumb out, and tapping the straightened index to the thumb presses the trigger on top of the grip. A full fist, with the thumb lying on the curled index, is still the grip alone. Outside games a fist is all four fingers, as before.
+
+### The pose in games
+
+In a VR game with the dashboard closed (the input relay's `$XDG_RUNTIME_DIR/frametop-hands/game-aim`), each hand controller is placed so the Frame controller's `openxr_grip` pose lies on the hand's own OpenXR grip pose (`skeleton.h`, `HandGrip`): at the palm, `-Z` where the fingers point, twisting with the wrist. Games anchor their hands and what they hold to the grip, so the game's hands follow the wrists. Elsewhere (Frametop, the dashboard, SteamVR's menus) the aim is Frametop's shoulder-to-knuckles hand ray (`rayaim.h`). Both are One Euro filtered.
 
 The stick (`StickTracker`) measures how far the hand has moved since the chord closed, on the level plane the head faced then: 1 cm is the dead zone and 5 cm is full deflection. A hold shorter than 0.3 s that moved less than 1.5 cm clicks the stick instead.
 

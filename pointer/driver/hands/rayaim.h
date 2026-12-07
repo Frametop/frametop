@@ -5,8 +5,8 @@
 // filtered, steadier while the trigger is held. Until then the aim was the palm's own direction,
 // unfiltered: the noisiest thing tracked, and a pinch tilts it (fh_ray.h, "Hand direction").
 //
-// In a VR game with the dashboard closed (Held) the shoulder goes: the hand's own pose, wrist to
-// knuckles with the thumb's side up, twisting freely as a held controller would (user, 2026-12-06:
+// In a VR game with the dashboard closed (Held) the shoulder goes: the hand's own grip pose
+// (skeleton.h, HandGrip), twisting freely as a held controller would (user, 2026-12-06:
 // "disable the shoulder connection and allow full twisting of the hands as if we were holding the 3D
 // motion controls"), One Euro filtered the same way.
 //
@@ -50,7 +50,7 @@ public:
         return {o, skel::Aimed(o - d, o, thumbSide)};
     }
 
-    // A game's controller: the hand's own aim (skel's HandAim, in the room), filtered.
+    // A game's controller: the hand's own grip pose (in the room), filtered.
     Pose Held(int right, const Pose &hand, double t, double now, bool held) {
         HeldSide &s = held_[right ? 1 : 0];
         if (!s.have || t - s.t > 0.3) s.fwd.Reset(), s.up.Reset(), s.at.Reset();

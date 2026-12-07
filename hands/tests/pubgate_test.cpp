@@ -4,6 +4,8 @@
 // are left out, and a hand comes back once it has settled.
 #include "../track/pubgate.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -160,6 +162,61 @@ void LogsOnceWhenLeftOutAndBack() {
     CHECK(g.log.size() == 1 && g.log[0].find("back after") != std::string::npos);
 }
 
+// A real swing and a head turn are kept (council, 2026-12-07: jump_m alone dropped them): the palm
+// accelerating across the ray from the head. Minimum-jerk moves, as a hand makes them.
+double MinJerk(double u) {
+    u = std::clamp(u, 0.0, 1.0);
+    return u * u * u * (10 - 15 * u + 6 * u * u);
+}
+
+// The move starting at every phase of ft-hands' rate (tracker.cpp: the next frame 1/30 s on while the hand
+// moves faster than 0.25 m/s, else 2/30 s): from rest the move's first frame comes 2/30 s on.
+template <class F>
+bool KeptThroughout(F at, double seconds) {
+    for (double phase = 0; phase < 2.0 / 30; phase += 0.004) {
+        PubGate g;
+        FakeHand h;
+        double t = 0, dt = 2.0 / 30;
+        V3 last = at(-1);
+        while (t < 1.0 + phase + seconds + 0.3) {
+            const V3 p = at(t - 1.0 - phase);
+            h.at(p);
+            if (!step(g, int64_t(t * 1e9), {&h}, h) && t > 0.5) return false;
+            dt = norm(p - last) / dt > 0.25 ? 1.0 / 30 : 2.0 / 30;
+            last = p, t += dt;
+        }
+    }
+    return true;
+}
+
+void FastRealMotionIsKept() {
+    // a swing 0.60 m sideways in 0.25 s (peak 4.5 m/s, 55 m/s^2)
+    CHECK(KeptThroughout([](double s) { V3 p = kFront; p[0] += 0.60 * MinJerk(s / 0.25); return p; }, 0.25));
+    // the hand still, the head turning 90 deg in 0.30 s (peak 560 deg/s): the palm sweeps around the head
+    CHECK(KeptThroughout([](double s) {
+        const double y = 3.14159265 / 2 * MinJerk(s / 0.30);
+        return V3{0.5 * std::sin(y), -0.25, -0.5 * std::cos(y)};
+    }, 0.30));
+}
+
+void NotANumberIsLeftOutAndForgotten() {
+    PubGate g;
+    FakeHand h;
+    int64_t t = 0;
+    for (int i = 0; i < 5; ++i) h.at(kFront), step(g, t += kFrame, {&h}, h);
+    CHECK(step(g, t += kFrame, {&h}, h));
+    h.at({NAN, 0, 0});
+    CHECK(!step(g, t += kFrame, {&h}, h));
+    h.at(kFront), h.scale = NAN;
+    CHECK(!step(g, t += kFrame, {&h}, h));
+    h.scale = 1.0;   // a number again, where it was: no jump from the NaN, back once settled
+    for (int i = 0; i < 4; ++i) step(g, t += kFrame, {&h}, h);
+    CHECK(step(g, t += kFrame, {&h}, h));
+    bool teleport = false;
+    for (const std::string &l : g.log) teleport |= l.find("teleport") != std::string::npos;
+    CHECK(!teleport);
+}
+
 }  // namespace
 
 int main() {
@@ -171,6 +228,8 @@ int main() {
     FitPointsAreJudgedWhenValid();
     GoneHandStartsOver();
     LogsOnceWhenLeftOutAndBack();
+    FastRealMotionIsKept();
+    NotANumberIsLeftOutAndForgotten();
     if (failures) {
         std::printf("pubgate_test: %d failure(s)\n", failures);
         return 1;

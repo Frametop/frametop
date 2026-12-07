@@ -9,9 +9,13 @@
 // A hand is left out:
 //   new          until it has been tracked confirm_s and two cameras have seen it (one view's depth is a
 //                guess, and a ghost rarely gets that far);
-//   teleport     its palm this frame is more than jump_m from where its own motion put it (the last palm
-//                moved on by its velocity), within max_gap_s of the frame before: a real hand moving fast
-//                moves smoothly, a misplaced one jumps;
+//   teleport     its palm this frame is off where its own motion put it (the last palm moved on by its
+//                velocity), within max_gap_s of the frame before, by more than jump_m plus what an
+//                acceleration could have added in that time: depth_accel along the ray from the head (where
+//                one view's depth goes wrong), across_accel across it (a swing, or a head turn sweeping
+//                the head frame past the hand: council, 2026-12-07, a plain jump_m dropped those). A real
+//                hand moving fast moves smoothly, a misplaced one jumps;
+//   lost         its palm or size isn't a number;
 //   unreachable  its palm more than reach_max_m from the head, or nearer than reach_min_m;
 //   misfit       its size (Hand::scale) outside [scale_min, scale_max] of the model's average hand;
 // and after a teleport, unreachable or misfit frame it stays out until settle_s of frames with none.
@@ -32,6 +36,7 @@
 struct PubGateParams {
     double confirm_s = 0.10;
     double jump_m = 0.10, max_gap_s = 0.15;
+    double depth_accel = 40, across_accel = 200;   // m/s^2 (teleport)
     double reach_max_m = 1.0, reach_min_m = 0.10;
     double scale_min = 0.75, scale_max = 1.30;
     double settle_s = 0.15;
@@ -54,21 +59,30 @@ public:
             const V3 palm = Palm(*h);
             std::string why;
             const double reach = norm(palm);
-            if (reach > p_.reach_max_m || reach < p_.reach_min_m) {
+            const bool lost = !std::isfinite(reach) || !std::isfinite(h->scale);
+            // (each check passes only on a number in range: a NaN fails them all)
+            if (lost) {
+                why = "lost: not a number";
+            } else if (!(reach <= p_.reach_max_m && reach >= p_.reach_min_m)) {
                 why = Say("unreachable: %.2f m from the head", reach);
-            } else if (h->scale < p_.scale_min || h->scale > p_.scale_max) {
+            } else if (!(h->scale >= p_.scale_min && h->scale <= p_.scale_max)) {
                 why = Say("misfit: hand size x%.2f", h->scale);
             } else if (s.seen && t - s.last_t <= p_.max_gap_s) {
-                const V3 expected = s.palm + s.vel * (t - s.last_t);
-                const double off = norm(palm - expected);
-                if (off > p_.jump_m) why = Say("teleport: %.2f m off its course", off);
+                const double dt = t - s.last_t;
+                const V3 off = palm - (s.palm + s.vel * dt);
+                const V3 ray = reach > 1e-6 ? palm * (1.0 / reach) : V3{0, 0, -1};
+                const double depth = dot(off, ray), along = std::fabs(depth), across = norm(off - ray * depth);
+                if (!(along <= p_.jump_m + 0.5 * p_.depth_accel * dt * dt))
+                    why = Say("teleport: %.2f m off its course along its ray", along);
+                else if (!(across <= p_.jump_m + 0.5 * p_.across_accel * dt * dt))
+                    why = Say("teleport: %.2f m off its course", across);
             }
             // its velocity from frames that weren't a jump (a jump's would carry the next frame off too)
             if (s.seen && why.empty() && t - s.last_t > 1e-4 && t - s.last_t <= p_.max_gap_s)
                 s.vel = s.vel * 0.5 + (palm - s.palm) * (0.5 / (t - s.last_t));
             else if (!why.empty() || !s.seen || t - s.last_t > p_.max_gap_s)
                 s.vel = {0, 0, 0};
-            s.palm = palm, s.last_t = t, s.seen = true;
+            if (!lost) s.palm = palm, s.last_t = t, s.seen = true;   // (else the next frame is judged from the last number)
             if (!why.empty()) s.bad_t = t, s.why = why;
             if (h->nviews >= 2) s.stereo = true;
 

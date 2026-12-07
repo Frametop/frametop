@@ -373,6 +373,7 @@ void WatchStanding(const char *why, bool universe) {
 // Remote displays wait while the headset is off (remoteaway.h).
 remoteaway::Watch g_remoteAway;
 int64_t g_remoteAwayNextMs = 0;   // SteamVR is asked again then (twice a second)
+remoteaway::Hold g_remoteHold = remoteaway::Hold::None;   // what remote displays wait for, as last told
 
 // The screen-jump fix (universefix.h): universe switches, and each universe's kind.
 universefix::Tracker g_universeTrack;
@@ -6918,10 +6919,22 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         const auto level = vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd);
         const bool standby = level == vr::k_EDeviceActivityLevel_Standby;
         const bool idle = standby || level == vr::k_EDeviceActivityLevel_Idle || level == vr::k_EDeviceActivityLevel_Idle_Timeout;
-        if (const auto away = g_remoteAway.Tick(now, idle, standby)) {
-            std::printf("headset %s: remote displays %s\n", *away ? "off" : "back on", *away ? "wait" : "start again");
-            ft_remote_away(*away);
-            RunLayout({"remote", "away", *away ? "on" : "off"});
+        if (const auto away = g_remoteAway.Tick(now, idle, standby))
+            std::printf("headset %s\n", *away ? "off" : "back on");
+        // (paused for a VR game too: remoteaway.h)
+        const remoteaway::Hold hold = remoteaway::HoldFor(g_remoteAway.Away(), g_paused);
+        if (hold != g_remoteHold) {
+            using remoteaway::Hold;
+            std::printf("remote displays %s\n", hold == Hold::None ? "start again"
+                                                 : hold == Hold::Game ? "wait: paused for a VR game"
+                                                                      : "wait: the headset is off");
+            ft_remote_hold(hold == Hold::None   ? nullptr
+                           : hold == Hold::Game ? "Frametop is paused for a VR game: it starts when Frametop resumes"
+                                                : "the headset is off: it starts when the headset is back on");
+            if (const char *words = remoteaway::LayoutWords(g_remoteHold, hold))
+                RunLayout(std::string(words) == "on game" ? std::vector<std::string>{"remote", "away", "on", "game"}
+                                                          : std::vector<std::string>{"remote", "away", words});
+            g_remoteHold = hold;
         }
     }
     {

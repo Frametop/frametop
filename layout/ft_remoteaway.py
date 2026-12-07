@@ -1,5 +1,5 @@
-"""Remote displays wait while the headset is off (docs/remote-displays.md, "While the headset is
-off").
+"""Remote displays wait while the headset is off, or Frametop is paused for a VR game
+(docs/remote-displays.md, "While the headset is off").
 
 ft-screens watches SteamVR (screens/remoteaway.h) and runs `ft-layout remote away on` once the
 headset has been off for ten seconds (or SteamVR says standby), and `remote away off` when it's
@@ -11,6 +11,11 @@ plans go out again and the streams start, each panel where it was.
 The panels stay connected in the layout throughout: `off` is the user's. ft-screens itself
 starts no display's stream while the headset is off, so one connected or applied meanwhile
 waits too, and starts here.
+
+Paused for a VR game, ft-screens runs `remote away on game`: the streams stop the same way (their
+GPU work beside a game's faulted the GPU until the game crashed, 2026-12-06), but the PCs' monitors
+stay as the panels have them, since the wearer is still in the headset and back soon. Frametop
+resuming runs `remote away off`.
 
 L is ft_layout (its layout, its socket to ft-screens, its stream helpers), passed in.
 """
@@ -30,9 +35,11 @@ def connected(L, layout):
     return [(n, h, d) for n, h, d in L.remote_displays(layout) if not d.get("off")]
 
 
-def away(L):
+def away(L, game=False):
     """The headset came off: the connected displays' streams stop (their panels come back where
-    they were), and the PCs' monitors go back as they were."""
+    they were), and the PCs' monitors go back as they were. game: paused for a VR game, the
+    streams stop and the monitors stay."""
+    why = "Frametop is paused for a VR game" if game else "the headset is off"
     on = connected(L, L.load_layout())
     try:
         sock = L.screens_socket()
@@ -40,9 +47,11 @@ def away(L):
         for n, _, d in on:
             if n in running:
                 sock.ask(f"remote {n} stop")
-                L.log(f"{d['id']}: stopped while the headset is off")
+                L.log(f"{d['id']}: stopped while {why}")
     except RuntimeError as e:
         L.log(f"not stopped now: {e}")
+    if game:
+        return
     ft_hostmonitors.put_back_all([h for _, h, d in on if ft_hostmonitors.monitor_of(d)], L.log)
 
 
@@ -76,9 +85,9 @@ def back(L):
 
 
 def command(L, args):
-    """ft-layout remote away on|off."""
-    if args not in (["on"], ["off"]):
-        raise RuntimeError("remote away on|off")
+    """ft-layout remote away on [game]|off."""
+    if args not in (["on"], ["on", "game"], ["off"]):
+        raise RuntimeError("remote away on [game]|off")
     with open(LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return away(L) if args == ["on"] else back(L)
+        return back(L) if args == ["off"] else away(L, game=args == ["on", "game"])

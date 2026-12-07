@@ -2,6 +2,7 @@
 #include "../remoteaway.h"
 
 #include <cstdio>
+#include <string>
 
 static int failed = 0;
 
@@ -34,6 +35,18 @@ int main() {
         Watch w;
         check("off at the start: away at once", w.Tick(500, true, false) == away);
         check("on: back", w.Tick(900, false, false) == back);
+    }
+    {
+        using remoteaway::Hold;
+        using remoteaway::HoldFor;
+        using remoteaway::LayoutWords;
+        auto is = [](const char *a, const char *b) { return a && b ? std::string(a) == b : a == b; };
+        check("off wins over a game", HoldFor(true, true) == Hold::Away && HoldFor(false, true) == Hold::Game);
+        check("a game stops the streams, monitors kept", is(LayoutWords(Hold::None, Hold::Game), "on game"));
+        check("off: the monitors go back too", is(LayoutWords(Hold::Game, Hold::Away), "on") && is(LayoutWords(Hold::None, Hold::Away), "on"));
+        check("back on mid-game: still stopped", LayoutWords(Hold::Away, Hold::Game) == nullptr);
+        check("resumed: they start", is(LayoutWords(Hold::Game, Hold::None), "off") && is(LayoutWords(Hold::Away, Hold::None), "off"));
+        check("no change, no words", LayoutWords(Hold::Game, Hold::Game) == nullptr);
     }
     return failed != 0;
 }

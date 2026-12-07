@@ -150,9 +150,10 @@ Usage (on the Frame host; Frametop Settings calls it too):
                                      the others in their panel's mode (Frametop's Vibepollo)
   ft-layout remote connect ID...     start their streams again (and keep them on)
   ft-layout remote disconnect ID...  stop their streams and panels until connected again
-  ft-layout remote away on|off       the headset went off, or back on (ft-screens runs it): the
-                                     connected displays' streams stop and the PCs' monitors go
-                                     back as they were, or the streams start again
+  ft-layout remote away on [game]|off  the headset went off (game: Frametop paused for a VR game),
+                                     or back on (ft-screens runs it): the connected displays'
+                                     streams stop and the PCs' monitors go back as they were (not
+                                     for a game), or the streams start again
   ft-layout remote remove ID         stops it and unpairs its client (the host stays), unless
                                      another panel of the host uses that client
   ft-layout remote cancel-pin        ends a remote add --pin that waits for its PIN (ft_pinpair)

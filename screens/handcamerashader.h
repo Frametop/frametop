@@ -153,7 +153,9 @@ vec4 at(vec2 d) { return texture2D(tex, clamp(uv + d * texel, box.xy, box.zw)); 
 float in_core(vec2 d) { return texture2D(core, clamp(uv + d * texel, box.xy, box.zw)).r; }
 void main() {
     vec4 c = texture2D(tex, uv);
-    if (c.a < 0.25) discard;
+    // clear, not discarded: over panels (Gpu::Rim) the output holds the panels' mask, opaque black,
+    // and only this pass's own pixels replace it
+    if (c.a < 0.25) { gl_FragColor = vec4(0.0); return; }
     float cov = 2.0;
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;

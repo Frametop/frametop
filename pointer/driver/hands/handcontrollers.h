@@ -8,7 +8,8 @@
 //     slow to change, since ft-hands' frames come in bursts while it starts);
 //   - no real controller is in that hand (held.h: picked up takes the side, put down gives it
 //     back).
-// A hand on a real keyboard (typinggate.h) is out of range too, with nothing pressed: no laser.
+// A hand on a real keyboard, or one Frametop's pointer quiets (typinggate.h), is out of range too,
+// with nothing pressed: no laser.
 // A hand lost from view keeps its controller, out of range, with nothing pressed after
 // ChordParams::lost_s. A side connects or goes at most once in kMinFlipS: each moves a hand role.
 // After kFlipsStop role changes they stay as they are until SteamVR restarts.
@@ -53,7 +54,7 @@ private:
         bool palmUp = false;        // its palm toward the eyes (palmup.h)
         bool menuChord = false;     // the chord held now began palm up in a game: the Steam button
         int lastHeld = 0;           // the chord held at the last update
-        bool typing = false;        // typing holds it back (typinggate.h): out of range, nothing pressed
+        bool typing = false;        // typing holds it back, or the pointer quiets it (typinggate.h): out of range, nothing pressed
     };
 
     void CheckGate(double now);
@@ -77,7 +78,7 @@ private:
     bool gameAim_ = false;   // $XDG_RUNTIME_DIR/frametop-hands/game-aim: a game has the view
     bool inGame_ = false;    // .../in-game: a VR game runs (the dashboard may be open)
     bool guide_ = false;     // .../pose-guide: the Hands page shows the pose guide (held aim everywhere)
-    TypingGate typing_;      // .../typing: the hands the pointer helper's typing guard holds back
+    TypingGate typing_;      // .../typing: the hands the pointer helper's typing guard holds back or quiets
     PoseTrim trim_;          // frametop.conf's HANDS_GAME_* (heldpose.h)
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;

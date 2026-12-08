@@ -74,7 +74,8 @@
 // the hands it leads smoothed in its own terms, track/questfilter.h; 0: as the landmark model's), HANDS_QUEST_ONE_VIEW
 // (0; 1: each hand one view a step, its two best cameras in turn, QuestSettings::one_view). HANDS_ENGINE=quest:
 // that model also leads the hands it's sure of (Tracker::set_quest), its folder ~/.local/share/frametop-research/
-// quest3 unless HANDS_QUEST names one. Its backbone runs on the NPU when ft-npud serves it (npu/install.sh install
+// quest3 unless HANDS_QUEST names one, and only its hands are published; HANDS_QUEST_FALLBACK=1 also publishes the
+// ones it doesn't have, from Frametop's models (Tracker::set_quest_fallback). Its backbone runs on the NPU when ft-npud serves it (npu/install.sh install
 // --quest, track/questfeatures.h), else the whole model on the CPU.
 //
 // Flags (track/flagbuf.h; HANDS_FLAG_BUFFER, default 1): ft-hands keeps the last HANDS_FLAG_SECONDS
@@ -710,7 +711,12 @@ int main(int argc, char **argv) {
     Tracker tracker(used, nets, pool);
     PubGate gate;   // hands it can't place with confidence go no further (track/pubgate.h)
     tracker.set_quest(quest.get(), quest_engine);
-    if (quest_engine) std::printf("engine: quest%s\n", quest ? " (Meta's model leads the hands it holds)" : " (no model: frametop's)");
+    const bool quest_fallback = setting("HANDS_QUEST_FALLBACK") == "1";
+    tracker.set_quest_fallback(quest_fallback);
+    if (quest_engine)
+        std::printf("engine: quest%s\n", !quest           ? " (no model: frametop's)"
+                                         : quest_fallback ? " (Meta's model leads the hands it holds, frametop's the rest)"
+                                                          : " (Meta's model leads the hands it holds, and only those are published)");
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);
         if (quest && quest->has_heads())
@@ -1392,7 +1398,8 @@ int main(int argc, char **argv) {
             }
         }
 
-        const auto hands = gate.filter(tracker.step(images, int64_t(tmin)), int64_t(tmin));
+        // the gate sees every hand, held back or not (Tracker::published)
+        const auto hands = tracker.published(gate.filter(tracker.step(images, int64_t(tmin)), int64_t(tmin)));
         for (const std::string &line : gate.log) std::printf("gate: %s\n", line.c_str());
         gate.log.clear();
         const uint64_t capture = uint64_t(int64_t(tmin) - raw_off);   // CLOCK_MONOTONIC
@@ -1505,9 +1512,9 @@ int main(int argc, char **argv) {
             passed_by = 0;
             if (s.sets)
                 std::printf("        sets with a hand: left %2.0f%% right %2.0f%% both %2.0f%%  views lost %d, handoff misses %d, "
-                            "dups %d, splits %d  hands new %d merged %d forgotten %d%s\n",
+                            "dups %d, splits %d  hands new %d merged %d forgotten %d, held back %d%s\n",
                             100.0 * left_sets / s.sets, 100.0 * right_sets / s.sets, 100.0 * both_sets / s.sets, s.lost,
-                            s.handoff_miss, s.dups, s.splits, s.created, s.merged, s.forgotten,
+                            s.handoff_miss, s.dups, s.splits, s.created, s.merged, s.forgotten, s.held_back,
                             !rec ? "" : ("  recorded " + std::to_string(rec->written()) + " dropped " +
                                          std::to_string(rec->dropped())).c_str());
             if (!follow.empty() && !follow_in_step)

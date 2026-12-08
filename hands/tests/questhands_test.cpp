@@ -1,4 +1,5 @@
-// keep_points (track/questhands.h): the grace period a hand Meta's model leads gets through doubtful runs.
+// keep_points (track/questhands.h): the grace period a hand Meta's model leads gets through doubtful runs; and
+// publish_hand: while the model leads, only its hands are published.
 //   build/questhands-test
 #include "../track/questhands.h"
 
@@ -30,6 +31,12 @@ int main() {
         CHECK(!keep_points(false, true, false, 2, doubted), "a hand it didn't lead (a takeover's first run)");
         CHECK(!keep_points(false, true, true, 0, doubted), "grace 0: unsure is unsure");
         CHECK(keep_points(true, true, false, 2, doubted), "a sure run is used whether or not it led");
+    }
+    {   // publish_hand: Frametop's own hands while the model leads only with the fallback
+        CHECK(publish_hand(true, true, false), "a hand the model has goes out");
+        CHECK(!publish_hand(true, false, false), "one it let go of (or hasn't taken yet) is held back");
+        CHECK(publish_hand(true, false, true), "HANDS_QUEST_FALLBACK=1 publishes it from Frametop's models");
+        CHECK(publish_hand(false, false, false), "HANDS_ENGINE=frametop: every hand goes out");
     }
     if (failures) return std::printf("%d failures\n", failures), 1;
     std::printf("questhands: ok\n");

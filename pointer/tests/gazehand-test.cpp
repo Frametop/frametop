@@ -465,6 +465,72 @@ void TestSpread() {
     CHECK(h.Spread(2.0, 2.3) < 0, "no gaze then: none to judge");
 }
 
+// The nudge goes by the slide across the view, not the direction from the eye (live, 2026-12-07): a
+// pinch begun with the hand low beside you (level with the eyes, 40 cm below them) that reached 30 cm
+// forward swung the pointer 16 deg; across the view it slid 3 cm left and 4 cm up, so barely a nudge.
+void TestSlideIgnoresAReach() {
+    const double eye[3] = {0, 1.6, 0}, right[3] = {1, 0, 0};
+    const double p0[3] = {-0.247, 1.6 - 0.406, 0.019}, p1[3] = {-0.280, 1.6 - 0.368, -0.287};
+    double sy0, sp0, sy1, sp1;
+    CHECK(Slide(p0, eye, right, sy0, sp0) && Slide(p1, eye, right, sy1, sp1), "a slide");
+    const double slid = std::hypot(sy1 - sy0, sp1 - sp0);
+    const double cm = slid * M_PI / 180 * kSlideReach * 100;
+    CHECK(std::fabs(cm - std::hypot(3.3, 3.8)) < 0.05, "the slide is the move across: %.2f cm", cm);
+    CHECK(sy1 > sy0 && sp1 > sp0, "left is yaw +, up is pitch +: %.2f %.2f", sy1 - sy0, sp1 - sp0);
+    // the angles from the eye turned about 50 deg; the slide about 6
+    const double ay0 = std::atan2(-p0[0], -(p0[2])) * 180 / M_PI, ay1 = std::atan2(-p1[0], -(p1[2])) * 180 / M_PI;
+    CHECK(std::fabs(ay1 - ay0) > 45 && slid < 7, "angle %.1f deg, slide %.1f deg", std::fabs(ay1 - ay0), slid);
+    Pinch p;
+    p.Begin(Params(), 0, 10, 0, ay0, -58, sy0, sp0, false, 0.08);
+    for (int i = 1; i <= 30; ++i) {   // the reach, at 30 Hz
+        const double f = i / 30.0;
+        const double q[3] = {p0[0] + f * (p1[0] - p0[0]), p0[1] + f * (p1[1] - p0[1]), p0[2] + f * (p1[2] - p0[2])};
+        double sy, sp;
+        Slide(q, eye, right, sy, sp);
+        p.Hand(ay0 + f * (ay1 - ay0), -58 + f * 17, sy, sp);
+    }
+    CHECK(p.Moved() < 1.0, "a reach forward barely nudges: %.2f deg", p.Moved());
+    // looking 30 deg to the right: across is along that right, made level
+    const double r2[3] = {std::cos(M_PI / 6), 0.2, std::sin(M_PI / 6)};
+    const double a[3] = {0, 1.2, -0.4}, b[3] = {0 + 0.05 * r2[0], 1.2, -0.4 + 0.05 * r2[2]};
+    CHECK(Slide(a, eye, r2, sy0, sp0) && Slide(b, eye, r2, sy1, sp1), "a slide");
+    CHECK(std::fabs((sy0 - sy1) * M_PI / 180 * kSlideReach - 0.05 * std::hypot(r2[0], r2[2])) < 1e-3 && std::fabs(sp1 - sp0) < 1e-9,
+          "5 cm along the right is right: %.4f", (sy0 - sy1) * M_PI / 180 * kSlideReach);
+    const double up[3] = {0, 1, 0};
+    CHECK(!Slide(a, eye, up, sy0, sp0), "no level right: no slide");
+}
+
+// The mouse during a pinch adds to the hand's nudge (live, 2026-12-07: the hand's next step put the
+// pointer back), before and after the nudge engages; a pinch the mouse nudged only clicks.
+void TestMouseAddsToTheNudge() {
+    Params prm;
+    Pinch p;
+    p.Begin(prm, 0, 30, 5, 0, 0, 0, 0, false, 0.08);
+    p.Shift(-2, 1);   // the mouse, the hand still
+    CHECK(p.Yaw() == 28 && p.Pitch() == 6 && p.State() == Pinch::Phase::Nudge, "the mouse moved it: %.2f %.2f", p.Yaw(), p.Pitch());
+    p.Hand(0.5, 0, 0.5, 0);   // the hand inside the dead zone: stays
+    CHECK(p.Yaw() == 28 && p.Pitch() == 6, "kept: %.2f %.2f", p.Yaw(), p.Pitch());
+    CHECK(!p.Promote(1.0), "a pinch the mouse nudged never becomes a press");
+    p.Hand(4.5, 0, 4.5, 0);   // engages, from where the mouse put it
+    p.Hand(14.5, 0, 14.5, 0);
+    CHECK(std::fabs(p.Yaw() - (28 + prm.gain * 10)) < 1e-9 && p.Pitch() == 6, "the hand from there: %.3f", p.Yaw());
+    p.Shift(-1, 0);   // the mouse again, engaged
+    p.Hand(14.5, 0, 14.5, 0);
+    CHECK(std::fabs(p.Yaw() - (27 + prm.gain * 10)) < 1e-9, "the hand doesn't undo it: %.3f", p.Yaw());
+    p.Hand(24.5, 0, 24.5, 0);
+    CHECK(std::fabs(p.Yaw() - (27 + prm.gain * 20)) < 1e-9, "and goes on from there: %.3f", p.Yaw());
+    CHECK(std::fabs(p.Moved() - (std::hypot(2, 1) + 1 + prm.gain * 20)) < 1e-9, "moved counts both: %.3f", p.Moved());
+    // once pressed (a drag), the mouse adds to the drag
+    Pinch d;
+    d.Begin(prm, 0, 0, 0, 0, 0, false, 0.08);
+    CHECK(d.Promote(prm.hold), "pressed");
+    d.Hand(1, 0);  // engages the drag
+    d.Shift(0, 2);
+    d.Hand(4, 0);
+    CHECK(std::fabs(d.Yaw() - 3) < 1e-9 && std::fabs(d.Pitch() - 2) < 1e-9 && d.Moved() == 0 && std::fabs(d.Dragged() - 5) < 1e-9,
+          "the drag and the mouse: %.2f %.2f (dragged %.2f)", d.Yaw(), d.Pitch(), d.Dragged());
+}
+
 int main() {
     TestLockTakesTheLookBeforeThePinch();
     TestSpread();
@@ -472,6 +538,8 @@ int main() {
     TestTapClicksAtTheLock();
     TestDriftUnderTheDeadZone();
     TestNudgePastTheDeadZone();
+    TestSlideIgnoresAReach();
+    TestMouseAddsToTheNudge();
     TestGainAndDeadZoneSettings();
     TestHoldStillBecomesAPress();
     TestControlPressesSooner();

@@ -53,6 +53,7 @@ The settings, in `~/.config/frametop.conf`:
 - `HANDS_QUEST_INT8` (`1`): `0` runs the float files when the whole model runs on the CPU.
 - `HANDS_QUEST_THREADS` (`2`): the CPU threads for the whole model. The heads always run on one.
 - `HANDS_QUEST_FILTER` (`1`): the hands the model leads are smoothed in its own terms (below). `0` smooths them as Frametop's own hands.
+- `HANDS_QUEST_FALLBACK` (`0`): `1` also publishes the hands the model doesn't have, tracked by Frametop's models (How it tracks).
 - `HANDS_QUEST_ONE_VIEW` (`0`): `1` gives each hand one view a step, its two best cameras in turn, with the 1-view head. It halves the NPU's work but loses too much (What it costs).
 - `HANDS_QUEST_ORT`: a `libonnxruntime.so` to use instead of the one the release image already has (Frametop's voice brings it).
 
@@ -66,6 +67,8 @@ Each step, a hand the model was sure of at its last run is the model's alone:
 4. When the model's hand-existence score and its own uncertainty say it's sure, the hand takes its points, and its views in this step's cameras are set from them. Neither the landmark model nor the triangulation runs on it. Frametop's skeleton fit leaves its points as they are (fitting Meta's points to Frametop's skeleton shrank the hand and bent the thumb), and the pinch, grip and curl tests read Meta's points as its views' world landmarks.
 
 A hand the model leads keeps its points through two doubtful runs in a row (the hand-existence score passed, only the uncertainty didn't): handing it back costs a landmark-model step on the CPU, about 6 ms, and the model often takes it again a step later. After that, or when the model says the hand is gone, Frametop's palm finder and landmark model take it back, and the model is tried on it again from their points. The 10-second log line says how many unsure runs were used. Hands are found by Frametop's models either way.
+
+Only the model's hands are published. A hand Frametop's models are tracking for it, one it let go of or hasn't taken yet, goes no further than ft-hands until the model is sure of it, and the 10-second log line counts those frames as held back. Hands held together are why (2026-12-07): the model lets go of them, and then Frametop's palm finder can merge the two palms into one box, and its duplicate test drops a view whose palm is within half a hand of another's in the same camera. A missing hand is the smaller harm: what it holds stays held for `HANDS_HOLD_LOST_MS`. `HANDS_QUEST_FALLBACK=1` publishes them as before.
 
 ### Smoothing
 

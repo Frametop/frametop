@@ -35,7 +35,6 @@ void Push(Mesh &m, const V &p, const V &n) {
 
 constexpr int kAround = 10;   // a capsule's segments around its axis
 constexpr int kCap = 3;       // ...and along each round end
-constexpr float kFaded = 0.11f;   // metres behind the wrist: the forearm has faded out by then (handview.cpp)
 
 }  // namespace
 
@@ -107,12 +106,12 @@ void AddHull(const std::vector<std::array<float, 3>> &pts, Mesh &out) {
             }
 }
 
-void Build(const handcut::Hand &h, const double headPos[3], Mesh &out) {
+void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub) {
     out.clear();
     handcut::MatteParams p;
     p.shape = handcut::MatteShape::Mesh;
     p.marginDeg = p.motionMaxDeg = p.minMarginM = 0;
-    p.forearm = true;
+    p.forearm = stub > 0;
     handcut::Matte matte;
     handcut::BuildMatte({h}, {}, headPos, p, matte);
     // the palm's pieces fill the gaps between the fingers' first bones and the knuckles: a
@@ -125,25 +124,27 @@ void Build(const handcut::Hand &h, const double headPos[3], Mesh &out) {
     for (const handcut::Capsule &c : matte.caps) AddCapsule(c, out);
     for (const handcut::Hull &hull : matte.hulls) AddHull(hull.v, out);
     // how far behind the wrist each point is, along the hand; the forearm's stub ends just past
-    // where it has faded out (the matte's goes on to 18 cm), so its square isn't bigger than that
+    // where it has faded out (the matte's goes on to 18 cm), so its square isn't bigger than that.
+    // With no stub the palm's own pieces go a centimetre or so behind the wrist: left as they are
     const V wrist(h.p[0]), fwd = (V(h.p[9]) - wrist).unit();
     const double f[3] = {fwd.x, fwd.y, fwd.z};
     for (Vertex &v : out.v) {
         v.back = float(-(V(v.p) - wrist).dot(fwd));
-        if (v.back <= kFaded) continue;
-        for (int i = 0; i < 3; ++i) v.p[i] += float(f[i] * (v.back - kFaded));
-        v.back = kFaded;
+        if (stub <= 0 || v.back <= stub) continue;
+        for (int i = 0; i < 3; ++i) v.p[i] += float(f[i] * (v.back - stub));
+        v.back = stub;
     }
 }
 
-bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out) {
+bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, double grow) {
     if (m.v.empty()) return false;
     const V e0(eyes[0][0], eyes[0][1], eyes[0][2]), e1(eyes[1][0], eyes[1][1], eyes[1][2]);
     const V head = (e0 + e1) * 0.5;
     V lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
     for (const Vertex &v : m.v) {
-        lo = V(std::min(lo.x, double(v.p[0])), std::min(lo.y, double(v.p[1])), std::min(lo.z, double(v.p[2])));
-        hi = V(std::max(hi.x, double(v.p[0])), std::max(hi.y, double(v.p[1])), std::max(hi.z, double(v.p[2])));
+        const V p = V(v.p) + V(v.n) * grow;
+        lo = V(std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z));
+        hi = V(std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z));
     }
     const V c = (lo + hi) * 0.5;
     const double dist = (head - c).norm();
@@ -159,7 +160,7 @@ bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out) {
         const double ez = (e - c).dot(z);
         if (ez < 0.08) return false;
         for (const Vertex &v : m.v) {
-            const V d = V(v.p) - e;
+            const V d = V(v.p) + V(v.n) * grow - e;
             const double dz = d.dot(z);        // negative: away from the eye, toward the square
             if (dz > -0.04) continue;          // at or behind the eye: clipped when drawn
             const V q = e + d * (-ez / dz) - c;

@@ -1,8 +1,10 @@
 // The camera hands (HANDS_VIEW_MODEL=camera): your real hands, from the headset's own tracking
 // cameras, drawn where the tracked hand is. ft-handview's GPU part is in handview.cpp and its shaders
 // in handcamerashader.h; this is what it needs from the cameras: ft-camd's ring (hands/camd/fhring.h),
-// which ring camera is which calibrated one, which two cameras see a hand best, the room -> camera
-// transform for the head pose the hand was seen with, and the frames it draws from (Feed).
+// which ring camera is which calibrated one, how well a camera sees a hand and which of its rows
+// the hand takes, and the room -> camera transform for the head pose the hand was seen with.
+// handcameraedge.h judges how far past the tracked hand to draw, and handcamerafeed.h takes the
+// frames a hand is drawn from.
 //
 // How the picture is made: the hand's surface (handmesh::Build, from the tracked skeleton, a little
 // fatter: Params::grow) is drawn for each eye, and each point of it takes its colour from the camera
@@ -10,7 +12,9 @@
 // then through the camera's fisheye (Kannala-Brandt) calibration into its image. So the picture is
 // the camera's own, reprojected at the hand's real depth for each eye. Its edge: the IR light makes
 // the hand much brighter than the room behind it, so pixels much darker than the palm are cut away
-// (Params::key), and the hand's own outline shows rather than a band of room round it.
+// (Params::key), and the hand's own outline shows rather than a band of room round it. It ends at
+// the wrist, with the palm (Params::wrist fades it out there): the forearm's stub the drawn hands
+// have points at a guessed elbow, and its picture broke up as the hand moved (user, 2026-12-08).
 //
 // No GPU or SteamVR calls here (tests/handview_test.cpp).
 #pragma once
@@ -45,6 +49,8 @@ using handcut::Mat;
 // How the camera hands look; the live commands (handview.cpp's `camera ...`) change them.
 struct Params {
     float grow = 0.016f;    // m the surface is drawn past the tracked hand: the key decides the outline
+    float tight = 0.005f;   // ...and with something as bright as the hand right behind it (handcameraedge.h)
+    float wrist[2] = {0.005f, 0.03f};   // the wrist's end: fading out from [0] to [1] m behind the wrist joint
     float edge = 0.06f;     // how far in from the silhouette the soft edge reaches (by facing, 0..1)
     bool key = true;        // cut away what's much darker than the palm
     float keyLo = 0.5f, keyHi = 0.72f;   // ... the key ramps from lo to hi times the palm's brightness
@@ -181,23 +187,47 @@ struct Cam {
     double usable = 0;  // radius (px) of the image circle the picture is taken within
 };
 
+// A room point in c's picture (`head`: the head's pose when it was taken), and how many pixels a
+// metre across the view is there.
+struct Spot {
+    double x = 0, y = 0, perM = 0;
+    bool ok = false;   // in front of the lens
+};
+inline Spot See(const Cam &c, const Mat &head, const float p[3]) {
+    Spot s;
+    const V3 hp = RoomToHead(head, p);
+    double depth = 0;
+    const V2 uv = c.cal.project(hp, &depth);
+    if (depth <= 0.02) return s;
+    const double d[3] = {hp[0] - c.cal.origin[0], hp[1] - c.cal.origin[1], hp[2] - c.cal.origin[2]};
+    s.x = uv[0], s.y = uv[1], s.ok = true;
+    s.perM = c.cal.fy / std::max(0.05, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+    return s;
+}
+inline bool Usable(const Cam &c, const Spot &s) { return s.ok && std::hypot(s.x - c.cal.cx, s.y - c.cal.cy) <= c.usable; }
+
 // How well `c` sees the hand (bigger is better; < 0: it doesn't): at least 15 of its 21 points
-// inside the image circle, less for the palm away from the middle. Rows *y0..*y1 cover the points,
-// with a margin (what to copy from the ring).
-inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, int *y0, int *y1) {
+// inside the image circle, less for the palm away from the middle. Rows *y0..*y1 hold what's drawn
+// of it (what to copy from the ring): the surface reaches `reach` m past each point's own radius,
+// and `back` m more behind the wrist. Only those rows are this frame's, so what's drawn must stay
+// inside them: a fixed margin of rows didn't cover a hand near the lens, and its edge showed an
+// older frame's pixels while it moved.
+inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float reach, float back, int *y0, int *y1) {
     int inside = 0;
     double lo = 1e9, hi = -1e9, palmOff = 90;
     for (int j = 0; j < 21; ++j) {
-        double depth;
-        const V2 uv = c.cal.project(RoomToHead(head, h.p[j]), &depth);
-        if (depth <= 0.02 || std::hypot(uv[0] - c.cal.cx, uv[1] - c.cal.cy) > c.usable) continue;
+        const Spot s = See(c, head, h.p[j]);
+        if (!Usable(c, s)) continue;
         ++inside;
-        lo = std::min(lo, uv[1]), hi = std::max(hi, uv[1]);
-        if (j == 9) palmOff = c.cal.off_axis(uv);
+        // the palm's slab is 26 mm to a side at the wrist; its other pieces 12 mm thick. Half as much
+        // again: toward the picture's edge the fisheye spreads a length over more pixels than perM
+        const double r = j == 0 ? 0.026 + back : std::max(h.radius[j], 0.012f);
+        const double pad = std::min(1.5 * (r + reach) * s.perM + 3, 400.0);
+        lo = std::min(lo, s.y - pad), hi = std::max(hi, s.y + pad);
+        if (j == 9) palmOff = c.cal.off_axis({s.x, s.y});
     }
     if (inside < 15) return -1;
-    constexpr int kMargin = 60;
-    *y0 = std::clamp(int(lo) - kMargin, 0, c.cal.height), *y1 = std::clamp(int(hi) + kMargin, 0, c.cal.height);
+    *y0 = std::clamp(int(std::floor(lo)), 0, c.cal.height), *y1 = std::clamp(int(std::ceil(hi)) + 1, 0, c.cal.height);
     if (*y1 <= *y0) return -1;
     return inside - palmOff / 10;
 }
@@ -228,6 +258,9 @@ inline bool Command(const char *s, Params &p) {
     float a = 0, b = 0, c = 0;
     char word[16];
     if (std::sscanf(s, "grow %f", &a) == 1) return p.grow = std::clamp(a, 0.f, 30.f) / 1000, true;
+    if (std::sscanf(s, "tight %f", &a) == 1) return p.tight = std::clamp(a, 0.f, 30.f) / 1000, true;
+    if (std::sscanf(s, "wrist %f %f", &a, &b) == 2)
+        return p.wrist[0] = std::clamp(a, -50.f, 100.f) / 1000, p.wrist[1] = std::clamp(b / 1000, p.wrist[0] + 0.002f, 0.11f), true;
     if (!std::strcmp(s, "key off")) return p.key = false, true;
     if (std::sscanf(s, "key %f %f", &a, &b) == 2) return p.key = true, p.keyLo = std::clamp(a, 0.f, 2.f), p.keyHi = std::max(b, p.keyLo + 0.01f), true;
     if (std::sscanf(s, "gain %15s", word) == 1 && !std::strcmp(word, "auto")) return p.gain = 0, true;
@@ -245,95 +278,8 @@ struct Use {
     unsigned tex = 0;      // its texture (a GLuint)
     float to[16] = {};   // room -> camera (handcamera::RoomToCamera), GL order
     float f[4] = {}, k[4] = {}, s[4] = {};
+    float rows[2] = {};  // the rows of it that are this frame's: [0] up to [1]
     float gain = 1, palm = 0.5f;
-};
-
-// The camera hands' inputs: the calibrated cameras (read once), ft-camd's ring of their frames, which
-// ring camera each is (ft-hands' sides.json, read again every 2 s), a texture per camera, and the look
-// (the camera command). `Gpu` is ft-handview's GPU part: CamTexture(w, h) makes a grey texture and
-// Upload(tex, w, y0, y1, rows) puts rows of a frame into it. A template, so this file makes no GPU
-// call of its own and the tests can hand it a stand-in.
-struct Feed {
-    Params params;
-    Ring ring;
-    std::vector<Cam> cams;
-    std::vector<unsigned> tex;
-    int primary[2] = {-1, -1};   // each side's camera last drawn from
-    bool loaded = false, failed = false;
-    int64_t namesAt = INT64_MIN / 2;
-    std::vector<uint8_t> rows;
-    const char *why = "no camera ring (ft-camd)";
-
-    // Ready to draw: the calibration, the ring and its names.
-    template <class Gpu>
-    bool Ready(Gpu &gpu, int64_t now) {
-        if (!loaded && !failed) {
-            std::map<std::string, Camera> cal;
-            std::string err;
-            if (!load_calibration(cal, err)) {
-                std::fprintf(stderr, "handview: camera hands: no calibration (%s)\n", err.c_str());
-                failed = true, why = "no camera calibration";
-                return false;
-            }
-            for (const char *n : {"slam_left", "slam_right", "upper_left", "upper_right"}) {
-                if (!cal.count(n)) continue;
-                Cam c;
-                c.name = n, c.cal = cal[n];
-                c.usable = 0.47 * std::min(c.cal.width, c.cal.height);
-                cams.push_back(c);
-                tex.push_back(gpu.CamTexture(c.cal.width, c.cal.height));
-            }
-            loaded = true;
-        }
-        if (failed) return false;
-        if (!ring.Check()) return why = "no camera ring (ft-camd)", namesAt = INT64_MIN / 2, false;
-        if (now - namesAt >= 2'000'000'000) {
-            namesAt = now;
-            const auto names = RingNames(ReadFile(RunDir() + "/sides.json"));
-            for (Cam &c : cams) {
-                const auto it = names.find(c.name);
-                c.ring = it == names.end() ? -1 : ring.Find(it->second);
-            }
-        }
-        return true;
-    }
-
-    // The two cameras that see h best (seen with the head at `head`), their frames taken nearest
-    // captureNs (CLOCK_MONOTONIC; rawOff = RAW - MONOTONIC) uploaded: false if no camera has it.
-    template <class Gpu>
-    bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[2]) {
-        int best[2] = {-1, -1}, span[4][2] = {};
-        double score[2] = {-1, -1};
-        for (int ci = 0; ci < int(cams.size()) && ci < 4; ++ci) {
-            if (cams[ci].ring < 0) continue;
-            double sc = Score(cams[ci], h, head, &span[ci][0], &span[ci][1]);
-            if (sc < 0) continue;
-            if (ci == primary[side]) sc += 2;   // stay with the camera it had unless another is clearly better
-            if (sc > score[0]) best[1] = best[0], score[1] = score[0], best[0] = ci, score[0] = sc;
-            else if (sc > score[1]) best[1] = ci, score[1] = sc;
-        }
-        for (int k = 0; k < 2; ++k) {
-            use[k] = Use{};
-            if (best[k] < 0) continue;
-            const Cam &c = cams[best[k]];
-            const int y0 = span[best[k]][0], y1 = span[best[k]][1];
-            int64_t at = 0;
-            if (!ring.Read(c.ring, captureNs, rawOff, y0, y1, rows, &at)) continue;
-            gpu.Upload(tex[best[k]], c.cal.width, y0, y1, rows.data());
-            Use &u = use[k];
-            u.ok = true, u.tex = tex[best[k]];
-            RoomToCamera(c.cal, head, u.to);
-            u.f[0] = float(c.cal.fx), u.f[1] = float(c.cal.fy), u.f[2] = float(c.cal.cx), u.f[3] = float(c.cal.cy);
-            for (int i = 0; i < 4; ++i) u.k[i] = float(c.cal.k[i]);
-            u.s[0] = float(c.cal.width), u.s[1] = float(c.cal.height), u.s[2] = float(c.usable);
-            u.palm = PalmBrightness(c, h, head, rows, y0);
-            u.gain = Gain(params, u.palm);
-        }
-        if (!use[0].ok && use[1].ok) std::swap(use[0], use[1]), std::swap(best[0], best[1]);
-        if (!use[0].ok) return why = "no camera frame", false;
-        primary[side] = best[0];
-        return true;
-    }
 };
 
 }  // namespace handcamera

@@ -8,6 +8,7 @@
 //
 // Build and run: the justfile's test-c.
 #include "../handcamera.h"
+#include "../handcameraedge.h"
 #include "../handgloves.h"
 #include "../handmesh.h"
 #include "../../avatar/modelfile.h"
@@ -156,6 +157,17 @@ void TestMesh() {
     for (const handmesh::Vertex &v : m.v) maxBack = std::max(maxBack, v.back), minBack = std::min(minBack, v.back);
     NEAR(maxBack, 0.11, 1e-4);  // the forearm's stub, to where it has faded out
     CHECK(minBack < -0.15);     // the fingertips
+    // ...ending sooner, or none of it: the palm's pieces end the hand at the wrist (the camera hands)
+    handmesh::Mesh cut;
+    handmesh::Build(h, head, cut, 0.03f);
+    maxBack = -1;
+    for (const handmesh::Vertex &v : cut.v) maxBack = std::max(maxBack, v.back);
+    NEAR(maxBack, 0.03, 1e-4);
+    handmesh::Build(h, head, cut, 0);
+    CHECK(cut.v.size() > 500 && cut.v.size() < m.v.size());
+    maxBack = -1;
+    for (const handmesh::Vertex &v : cut.v) maxBack = std::max(maxBack, v.back);
+    CHECK(maxBack > 0.005 && maxBack < 0.02);   // the wrist's ball and the slab's end
 
     // its square: at the hand, facing the head, holding what each eye sees of it
     const double eyes[2][3] = {{-0.032, 0, 0}, {0.032, 0, 0}};
@@ -163,6 +175,10 @@ void TestMesh() {
     CHECK(handmesh::Place(m, eyes, 0.04, q));
     NEAR(q.distance, std::sqrt(0.1 * 0.1 + 0.2 * 0.2 + 0.45 * 0.45), 0.08);
     CHECK(q.size > 0.15 && q.size < 0.45);
+    // drawn fatter, the square holds that too: 2 cm more each side (and its margin)
+    handmesh::Quad fat;
+    CHECK(handmesh::Place(m, eyes, 0.04, fat, 0.02));
+    CHECK(fat.size > q.size + 0.035 && fat.size < q.size + 0.06);
     const double toHead[3] = {-q.pose.m[0][3], -q.pose.m[1][3], -q.pose.m[2][3]};
     const double n = std::sqrt(toHead[0] * toHead[0] + toHead[1] * toHead[1] + toHead[2] * toHead[2]);
     NEAR((q.pose.m[0][2] * toHead[0] + q.pose.m[1][2] * toHead[1] + q.pose.m[2][2] * toHead[2]) / n, 1, 1e-3);   // +z to the head
@@ -992,7 +1008,139 @@ void TestCamera() {
     CHECK(handcamera::Gain(p, 0.0f) == 4.0f && handcamera::Gain(p, 1.0f) == 0.62f);
     CHECK(handcamera::Command("tint 1 0.5 3", p) && p.tint[1] == 0.5f && p.tint[2] == 2.0f);
     CHECK(handcamera::Command("edge 0.2", p) && p.edge == 0.2f && handcamera::Command("bright 0.5", p) && p.bright == 0.5f);
+    CHECK(handcamera::Command("tight 3", p) && std::fabs(p.tight - 0.003f) < 1e-6);
+    CHECK(handcamera::Command("wrist 0 25", p) && p.wrist[0] == 0 && std::fabs(p.wrist[1] - 0.025f) < 1e-6);
+    CHECK(handcamera::Command("wrist 30 10", p) && p.wrist[1] > p.wrist[0]);   // it ends after it starts fading
+    CHECK(handcamera::Command("wrist 40 900", p) && std::fabs(p.wrist[1] - 0.11f) < 1e-6);   // 11 cm at most
+    CHECK(!handcamera::Command("wrist 10", p) && !handcamera::Command("tight", p));
     CHECK(!handcamera::Command("colour on", p) && !handcamera::Command("grow", p) && !handcamera::Command("", p));
+}
+
+// A camera looking straight ahead from the head (640x480, a mild fisheye), the head at the room's origin.
+handcamera::Cam AheadCamera() {
+    handcamera::Cam c;
+    c.name = "test", c.ring = 0;
+    c.cal.width = 640, c.cal.height = 480, c.cal.fx = 270, c.cal.fy = 271, c.cal.cx = 318, c.cal.cy = 242;
+    c.cal.k[0] = 0.05, c.cal.k[1] = -0.01;
+    const double R[3][3] = {{1, 0, 0}, {0, -1, 0}, {0, 0, -1}};   // image x right, y down, the lens along -z
+    std::memcpy(c.cal.R, R, sizeof R);
+    c.cal.origin = {0, 0, 0};
+    c.usable = 0.47 * 480;
+    return c;
+}
+
+handcut::Mat NoTurn() {
+    handcut::Mat m{};
+    m.m[0][0] = m.m[1][1] = m.m[2][2] = 1;
+    return m;
+}
+
+// The camera's picture (all its rows): `room` everywhere, and each hand's bones painted `skin`, 2 mm
+// fatter than the hand's radii.
+std::vector<uint8_t> Picture(const handcamera::Cam &c, const std::vector<handcut::Hand> &hands, uint8_t room, uint8_t skin) {
+    std::vector<uint8_t> px(size_t(c.cal.width) * c.cal.height, room);
+    const handcut::Mat head = NoTurn();
+    for (const handcut::Hand &h : hands)
+        for (const auto &b : handcamera::edge::kBone) {
+            const handcamera::Spot a = handcamera::See(c, head, h.p[b[0]]), e = handcamera::See(c, head, h.p[b[1]]);
+            const handcamera::edge::Seg seg{a.x, a.y, e.x, e.y, 0.010 * std::max(a.perM, e.perM)};
+            const int x0 = std::max(0, int(std::min(a.x, e.x) - seg.r) - 1), x1 = std::min(c.cal.width - 1, int(std::max(a.x, e.x) + seg.r) + 1);
+            const int y0 = std::max(0, int(std::min(a.y, e.y) - seg.r) - 1), y1 = std::min(c.cal.height - 1, int(std::max(a.y, e.y) + seg.r) + 1);
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x)
+                    if (handcamera::edge::Dist(seg, x, y) <= seg.r) px[size_t(y) * c.cal.width + x] = skin;
+        }
+    return px;
+}
+
+void TestCameraRows() {
+    // the rows taken of a camera's frame hold everything drawn of the hand: its surface, as fat as
+    // it's drawn, to where the wrist ends. Near the lens, far, and off to the side.
+    const handcamera::Cam c = AheadCamera();
+    const handcut::Mat head = NoTurn();
+    const double headPos[3] = {0, 0, 0};
+    const float grow = 0.016f, back = 0.03f;
+    const double at[][3] = {{0, -0.1, 0.4}, {0.02, -0.08, 0.16}, {-0.2, -0.05, 0.3}, {0.1, 0.1, 0.6}};
+    int taller = 0, last = 0;
+    for (const auto &a : at) {
+        const handcut::Hand h = OpenHand(a[0], a[1], a[2]);
+        int y0 = -1, y1 = -1;
+        CHECK(handcamera::Score(c, h, head, grow, back, &y0, &y1) > 0);
+        CHECK(y0 >= 0 && y1 <= c.cal.height && y1 > y0);
+        handmesh::Mesh m;
+        handmesh::Build(h, headPos, m, 0);
+        bool held = !m.v.empty();
+        double top = 1e9, bottom = -1e9;
+        for (const handmesh::Vertex &v : m.v) {
+            const float p[3] = {v.p[0] + v.n[0] * grow, v.p[1] + v.n[1] * grow, v.p[2] + v.n[2] * grow};
+            const handcamera::Spot s = handcamera::See(c, head, p);
+            if (!handcamera::Usable(c, s)) continue;   // outside the picture: the shader draws nothing from it
+            top = std::min(top, s.y), bottom = std::max(bottom, s.y);
+            held &= s.y >= y0 && s.y <= y1 - 1;
+        }
+        CHECK(held);
+        // ...without taking the whole frame for a hand in the middle of it
+        if (y0 > 0 && y1 < c.cal.height) CHECK(y1 - y0 < 2.2 * (bottom - top) + 12);
+        if (&a == &at[1]) taller = y1 - y0;
+        if (&a == &at[3]) last = y1 - y0;
+    }
+    CHECK(taller > 2 * last);   // a hand near the lens takes more rows
+    // a hand behind the camera, or mostly out of the picture: not this camera's
+    int y0 = 0, y1 = 0;
+    CHECK(handcamera::Score(c, OpenHand(0, 0, -0.4), head, grow, back, &y0, &y1) < 0);
+    CHECK(handcamera::Score(c, OpenHand(0.9, 0, 0.3), head, grow, back, &y0, &y1) < 0);
+}
+
+void TestCameraEdge() {
+    const handcamera::Cam c = AheadCamera();
+    const handcut::Mat head = NoTurn();
+    handcamera::Params p;
+    const uint8_t skin = 180;
+    const float palm = skin / 255.f;
+    NEAR(handcamera::Key(p, palm, palm), 1, 1e-6);
+    NEAR(handcamera::Key(p, palm * p.keyLo, palm), 0, 1e-6);
+    CHECK(handcamera::Key(p, palm * 0.6f, palm) > 0.05f && handcamera::Key(p, palm * 0.6f, palm) < 0.95f);
+
+    const handcut::Hand h = OpenHand(0, -0.1, 0.4);
+    // a dark room behind the hand: nothing kept round the fingertips, and the surface drawn at its fattest
+    std::vector<uint8_t> px = Picture(c, {h}, 25, skin);
+    float kept = handcamera::Background(c, h, nullptr, head, px, 0, palm, p);
+    NEAR(kept, 0, 1e-6);
+    NEAR(handcamera::Grow(p, kept), p.grow, 1e-7);
+    // a desk as bright as the hand: all of it kept, and the surface drawn tight
+    px = Picture(c, {h}, skin, skin);
+    kept = handcamera::Background(c, h, nullptr, head, px, 0, palm, p);
+    NEAR(kept, 1, 1e-6);
+    NEAR(handcamera::Grow(p, kept), p.tight, 1e-7);
+    // in between, in between; and the fatter it's allowed tight, the fatter
+    CHECK(handcamera::Grow(p, 0.3f) < p.grow && handcamera::Grow(p, 0.3f) > p.tight);
+    CHECK(handcamera::Grow(p, 0.2f) > handcamera::Grow(p, 0.4f));
+    handcamera::Params loose = p;
+    loose.tight = 0.03f;   // more than grow: never tighter
+    NEAR(handcamera::Grow(loose, 1), loose.grow, 1e-7);
+
+    // the same from part of the frame: rows 120 on (the hand's own rows)
+    const std::vector<uint8_t> part(px.begin() + 120 * c.cal.width, px.end());
+    NEAR(handcamera::Background(c, h, nullptr, head, part, 120, palm, p), 1, 1e-6);
+    // rows that miss the fingertips: nothing to probe
+    const std::vector<uint8_t> low(px.begin() + 300 * c.cal.width, px.end());
+    CHECK(handcamera::Background(c, h, nullptr, head, low, 300, palm, p) < 0);
+
+    // the other hand across the fingertips, a dark room behind both: bright round the fingertips, but
+    // it's a hand, so it isn't counted as what's behind
+    handcut::Hand across = OpenHand(0, 0.02, 0.4);
+    across.right = !h.right;
+    px = Picture(c, {h, across}, 25, skin);
+    CHECK(handcamera::Background(c, h, nullptr, head, px, 0, palm, p) > 0.3f);
+    const float both = handcamera::Background(c, h, &across, head, px, 0, palm, p);
+    CHECK(both < 0.05f);   // (few probes left, or none: no answer)
+
+    // a fist: the fingertips at the palm, every probe on the hand: no answer
+    handcut::Hand fist = h;
+    for (int f = 0; f < 5; ++f)
+        for (int i = 0; i < 3; ++i) fist.p[4 + 4 * f][i] = (h.p[0][i] + h.p[9][i]) / 2;
+    px = Picture(c, {fist}, skin, skin);
+    CHECK(handcamera::Background(c, fist, nullptr, head, px, 0, palm, p) < 0);
 }
 
 void TestStyles() {
@@ -1133,6 +1281,8 @@ int main() {
     TestStyles();
     TestGloves();
     TestCamera();
+    TestCameraRows();
+    TestCameraEdge();
     TestRoomView();
     TestHold();
     TestHoldMoving();

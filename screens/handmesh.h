@@ -30,8 +30,12 @@ struct Mesh {
     void clear() { v.clear(), idx.clear(); }
 };
 
-// The hand's surface, true size (the matte with no margin).
-void Build(const handcut::Hand &h, const double headPos[3], Mesh &out);
+// How far behind the wrist the forearm's stub goes (m): it has faded out by then (handview.cpp).
+constexpr float kStub = 0.11f;
+
+// The hand's surface, true size (the matte with no margin), the forearm's stub ending `stub` m
+// behind the wrist. 0: no stub, the surface ends with the palm at the wrist.
+void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub = kStub);
 // A convex hull's triangles, flat shaded (BuildMatte's convex pieces). Adds to out.
 void AddHull(const std::vector<std::array<float, 3>> &pts, Mesh &out);
 // A tapered capsule (round ends of radius ra at a, rb at b). Adds to out.
@@ -45,9 +49,10 @@ struct Quad {
 };
 
 // The square through the hand's centre, facing the middle of the eyes, just big enough for
-// what either eye sees of the mesh on it (plus `margin` of the size each side). False when the
-// hand is too close to the eyes to draw (within 8 cm) or nothing's left.
-bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out);
+// what either eye sees of the mesh on it (plus `margin` of the size each side), the mesh drawn
+// `grow` m fatter (each point moved out along its normal). False when the hand is too close to the
+// eyes to draw (within 8 cm) or nothing's left.
+bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, double grow = 0);
 
 // The eye's projection for drawing onto the square: room -> clip space, the square filling
 // the viewport, its top at the top of the buffer (the first row). GL order (column-major).

@@ -66,7 +66,8 @@
 //                             avatars folder again first, so a model just imported is there
 //   models                    reads the folder again -> "ok <every model's name, | between>"
 //   state                     -> "ok <the status line>"
-//   camera grow <mm>|key <lo> <hi>|key off|gain <x>|gain auto|bright <0-1>|edge <0-1>|tint <r> <g> <b>
+//   camera grow <mm>|tight <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|gain <x>|gain auto|
+//          bright <0-1>|edge <0-1>|tint <r> <g> <b>
 //                             the camera hands' look, live (handcamera::Params) -> "ok"
 //   flash                     both drawn hands pulse cyan for half a second: a flag was taken
 //                             (`ft-handsctl flag`, hands/README.md) -> "ok <hands shown>"
@@ -77,7 +78,7 @@
 #include "../conf/ft_pinlock.h"
 #include "../conf/vrdevices.h"
 #include "gpuctx.h"
-#include "handcamera.h"
+#include "handcamerafeed.h"
 #include "handcamerashader.h"
 #include "handcut.h"
 #include "handgloves.h"
@@ -477,8 +478,9 @@ public:
     void DrawModel(Output &o, bool right, const handskin::Bones &bones, const handmesh::Quad &q, const double eyes[2][3],
                    const handstyle::Tips &tips, const struct Cut &cut, const Style &st, const float p[21][3]);
     // ...or the camera hand: `m` (handmesh::Build) coloured from the cameras `use` (one or two).
+    // (`grow`: how far past the tracked hand it's drawn, m)
     void DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[2],
-                    const handcamera::Params &p);
+                    const handcamera::Params &p, float grow);
     // A grey camera texture of w x h, and rows y0..y1 of a frame into it.
     GLuint CamTexture(int w, int h);
     void Upload(GLuint tex, int w, int y0, int y1, const uint8_t *rows);
@@ -618,7 +620,7 @@ void Gpu::Eyes(const handmesh::Quad &q, const double eyes[2][3], GLuint prog, GL
 void Gpu::Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3],
                const handstyle::Tips &tips, const Style &st) {
     Body(body_, tips);
-    glUniform2f(glGetUniformLocation(body_, "fade"), -0.01f, 0.10f);   // gone by handmesh.cpp kFaded
+    glUniform2f(glGetUniformLocation(body_, "fade"), -0.01f, 0.10f);   // gone by handmesh.h kStub
     glUniform1f(glGetUniformLocation(body_, "open"), 0);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.v.size() * sizeof(handmesh::Vertex)), m.v.data(), GL_STREAM_DRAW);
@@ -735,7 +737,7 @@ void Gpu::Upload(GLuint tex, int w, int y0, int y1, const uint8_t *rows) {
 }
 
 void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[2],
-                     const handcamera::Params &p) {
+                     const handcamera::Params &p, float grow) {
     Body(camera_, handstyle::Tips{});
     const handcamera::Use &a = use[0], &b = use[1].ok ? use[1] : use[0];
     auto U = [&](const char *n) { return glGetUniformLocation(camera_, n); };
@@ -753,11 +755,12 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glUniform4fv(U("kB"), 1, b.k);
     glUniform4f(U("sA"), a.s[0], a.s[1], a.s[2], a.ok ? 1.f : 0.f);
     glUniform4f(U("sB"), b.s[0], b.s[1], b.s[2], use[1].ok ? 1.f : 0.f);
+    glUniform4f(U("rows"), a.rows[0], a.rows[1], b.rows[0], b.rows[1]);
     glUniform4f(U("look"), a.gain, b.gain, p.edge, p.key ? 1.f : 0.f);
     glUniform4f(U("keyp"), p.keyLo, p.keyHi, a.palm, b.palm);
     glUniform3fv(U("tint"), 1, p.tint);
-    glUniform2f(U("fade"), 0.04f, 0.09f);   // the forearm, faded out 4 to 9 cm behind the wrist
-    glUniform1f(U("grow"), p.grow);
+    glUniform2f(U("fade"), p.wrist[0], p.wrist[1]);
+    glUniform1f(U("grow"), grow);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.v.size() * sizeof(handmesh::Vertex)), m.v.data(), GL_STREAM_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
@@ -1028,8 +1031,7 @@ bool Prepare(const Look &look, const handcut::Hand &h, const double headPos[3], 
         return handmesh::Place(mesh, eyes, 0.05, q);
     }
     handmesh::Build(h, headPos, mesh);
-    // the camera hands: the surface drawn grown (handcamera::Params::grow), so a wider margin
-    return handmesh::Place(mesh, eyes, look.model == kCamera ? 0.08 : 0.04, q);
+    return handmesh::Place(mesh, eyes, 0.04, q);
 }
 
 struct V {
@@ -1420,7 +1422,9 @@ int main(int argc, char **argv) {
                 reply = std::string("ok ") + std::to_string(int(sides[0].visible) + int(sides[1].visible));
             } else if (!std::strncmp(buf, "camera ", 7)) {
                 reply = handcamera::Command(buf + 7, camHands.params)
-                            ? "ok" : "error camera grow <mm>|key <lo> <hi>|key off|gain <x>|gain auto|bright <0-1>|edge <0-1>|tint <r> <g> <b>";
+                            ? "ok"
+                            : "error camera grow <mm>|tight <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|gain <x>|gain auto|"
+                              "bright <0-1>|edge <0-1>|tint <r> <g> <b>";
             } else if (double secs = 0; std::sscanf(buf, "poses %lf", &secs) == 1) {
                 reply = "ok";
                 const int64_t since = now - int64_t(std::clamp(secs, 0.0, 20.0) * 1e9);
@@ -1542,17 +1546,22 @@ int main(int argc, char **argv) {
                 timespec raw;
                 clock_gettime(CLOCK_MONOTONIC_RAW, &raw);
                 const int64_t rawOff = int64_t(raw.tv_sec) * 1'000'000'000 + raw.tv_nsec - MonoNs();
-                if (!camHands.Ready(gpu, now) || !camHands.Take(gpu, si, *h, capHead, hands.captureNs(), rawOff, use)) {
+                const handcut::Hand *other = nullptr;
+                for (const handcut::Hand &c : shown)
+                    if (c.right != bool(si)) other = &c;
+                if (!camHands.Ready(gpu, now) || !camHands.Take(gpu, si, *h, other, capHead, hands.captureNs(), rawOff, use)) {
                     s.why = camHands.why;
                     if (s.visible) vr::VROverlay()->HideOverlay(s.overlay), s.visible = false;
                     s.lastFrame = frame;
                     continue;
                 }
-                if (!Prepare(look, *h, capPos, eyes, mesh, bones, robot, q)) continue;
+                // the surface ends with the palm at the wrist, and its square holds it as fat as it's drawn
+                handmesh::Build(*h, capPos, mesh, 0);
+                if (!handmesh::Place(mesh, eyes, 0.04, q, camHands.grow[si])) continue;
                 s.meshMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 int pick = 0;
                 while (pick == s.shown || pick == s.before) ++pick;
-                gpu.DrawCamera(s.out[pick], mesh, q, eyes, use, camHands.params);
+                gpu.DrawCamera(s.out[pick], mesh, q, eyes, use, camHands.params, camHands.grow[si]);
                 s.flash = 0;
                 s.drawing = pick, s.drawnAt = MonoNs();
                 s.tickNs = now, s.captureNs = hands.captureNs(), s.photonNs = now + int64_t(photonS * 1e9);
@@ -1595,6 +1604,11 @@ int main(int argc, char **argv) {
                                    s.name, s.why, s.draws / dt, s.draws ? s.cpuMs / s.draws : 0.0,
                                    s.draws ? s.meshMs / s.draws : 0.0, s.worstMs,
                                    s.draws ? s.gpuMs / s.draws : 0.0, s.busy, s.hold.holds, s.hold.jumps);
+            if (look.model == kCamera)   // how bright it is round each hand's fingertips, and how far past the hand that draws
+                k += std::snprintf(line + k, sizeof line - k, "; camera hands: behind left %.2f (drawn %.0f mm past), right %.2f (%.0f mm), "
+                                   "%d frames without a picture", camHands.behind[0], camHands.grow[0] * 1000, camHands.behind[1],
+                                   camHands.grow[1] * 1000, camHands.missed);
+            camHands.missed = 0;
             k += std::snprintf(line + k, sizeof line - k, "; %s", stages.Line().c_str());
             statusLine = line;
             if (statusS > 0) std::printf("%s\n", line);

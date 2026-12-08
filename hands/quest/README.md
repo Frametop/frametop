@@ -40,6 +40,12 @@ scripts/in-box /opt/frametop/venv/bin/python hands/quest/convert.py ~/.local/sha
 
 It checks every op of the backbone and stops with what differs when a model isn't the one it was written for. Run it again after replacing the model files.
 
+A source install (`get.sh` without `--release`, a clone in `~/frametop`) has no image venv. There the Hands page and extract.sh take the first Python with numpy that the install's own builds made: NPU hand tracking's CPython (`npu/build/tree/python/bin/python3`, which `npu/build.sh` builds), then Frametop Voice's `voice/build/venv`, then our eye tracker's `gaze/tracker/build/venv`. Each writes the same files as the image's Python. With none of them, both stop and say so. ft-hands takes its ONNX Runtime from Voice's `voice/build/venv` in its own tree when the image has none, so on a source install without Voice, set `HANDS_QUEST_ORT` to a `libonnxruntime.so`. By hand:
+
+```
+npu/build/tree/python/bin/python3 hands/quest/convert.py ~/.local/share/frametop-research/quest3
+```
+
 ## Switching it on
 
 Frametop Settings' Hands page does it under Hand tracking engine ([input-settings/quest_engine.py](../../input-settings/quest_engine.py)): it lists the files still missing from the folder, picking "Meta's Quest 3 model" runs convert.py when the files are new and sets `HANDS_ENGINE=quest`, and picking "Frametop's model" sets `HANDS_ENGINE=frametop`. Moving the backbone to the NPU needs the password, so the page shows the `npu/install.sh` command for a terminal. By hand:

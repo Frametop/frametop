@@ -43,8 +43,14 @@ CONVERT = os.path.join(REPO, "hands", "quest", "convert.py")
 CONVERT_TIMEOUT = 300   # s; it takes seconds on the Frame
 NPU_TIMEOUT = 300       # s: the password prompt, then root.sh (about 10 s)
 # convert.py needs numpy: the image's venv has it, the python3 Settings runs as (scripts/in-box puts the
-# host's PATH first) doesn't.
+# host's PATH first) doesn't. A source install has no image venv: its Pythons with numpy are the ones its
+# builds made, in SOURCE_PYTHONS' order (hands/quest/extract.sh picks from the same list).
 VENV_PYTHON = "/opt/frametop/venv/bin/python3"
+SOURCE_PYTHONS = ("npu/build/tree/python/bin/python3",   # NPU hand tracking's own CPython (npu/build.sh)
+                  "voice/build/venv/bin/python3",        # Frametop Voice's
+                  "gaze/tracker/build/venv/bin/python3")  # our eye tracker's
+NO_NUMPY = ("this Frametop has no Python with numpy for convert.py. On a source install, "
+            "npu/build.sh builds one (or install the prebuilt release: get.sh --release)")
 # What the wearer brings (questhands.h, convert.py) and what convert.py writes from it.
 MODELS = ("1view", "2view", "scale")
 NEEDED = tuple(f"fwdpe_{m}{v}.onnx" for m in MODELS for v in ("", "_int8")) + ("hand_model.json",)
@@ -82,11 +88,22 @@ def npu_serves(roots=None):
     return ""
 
 
+def numpy_python(root=REPO, venv=VENV_PYTHON):
+    """A Python with numpy, for convert.py: the image's venv, else a source install's (SOURCE_PYTHONS), or
+    None."""
+    for python in (venv, *(os.path.join(root, p) for p in SOURCE_PYTHONS)):
+        if os.access(python, os.X_OK):
+            return python
+    return None
+
+
 def convert(path, timeout=CONVERT_TIMEOUT):
-    """Run convert.py on PATH with the image's venv Python (this one where there's none). None when it
-    worked, else its last line of output, for the page."""
+    """Run convert.py on PATH with a Python that has numpy (numpy_python). None when it worked, else why
+    not (its last line of output), for the page."""
+    python = numpy_python()
+    if python is None:
+        return NO_NUMPY
     try:
-        python = VENV_PYTHON if os.access(VENV_PYTHON, os.X_OK) else sys.executable
         r = subprocess.run([python, CONVERT, path], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         return str(e)

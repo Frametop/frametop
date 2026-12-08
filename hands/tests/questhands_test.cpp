@@ -1,9 +1,14 @@
 // keep_points (track/questhands.h): the grace period a hand Meta's model leads gets through doubtful runs; and
-// publish_hand: while the model leads, only its hands are published.
+// publish_hand: while the model leads, only its hands are published; and source_runtime: a source install's
+// ONNX Runtime, Frametop Voice's build/venv in ft-hands' own tree.
 //   build/questhands-test
 #include "../track/questhands.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 static int failures = 0;
 #define CHECK(c, ...)                                                                \
@@ -37,6 +42,26 @@ int main() {
         CHECK(!publish_hand(true, false, false), "one it let go of (or hasn't taken yet) is held back");
         CHECK(publish_hand(true, false, true), "HANDS_QUEST_FALLBACK=1 publishes it from Frametop's models");
         CHECK(publish_hand(false, false, false), "HANDS_ENGINE=frametop: every hand goes out");
+    }
+    {   // source_runtime: the Voice venv's libonnxruntime.so in the tree ft-hands was built in, through a symlink too
+        namespace fs = std::filesystem;
+        char tmpl[] = "/tmp/questhands-test-XXXXXX";
+        const fs::path tree = mkdtemp(tmpl) ? fs::path(tmpl) : fs::path();
+        CHECK(!tree.empty(), "a temporary tree");
+        const fs::path exe = tree / "hands" / "build" / "ft-hands";
+        const fs::path lib = tree / "voice/build/venv/lib/python3.14/site-packages/sherpa_onnx/lib/libonnxruntime.so";
+        fs::create_directories(exe.parent_path());
+        std::ofstream(exe.string()) << "";
+        CHECK(QuestHands::source_runtime(exe.string()).empty(), "no Voice built: none");
+        fs::create_directories(lib.parent_path());
+        std::ofstream(lib.string()) << "";
+        CHECK(QuestHands::source_runtime(exe.string()) == lib.string(), "Voice's: %s",
+              QuestHands::source_runtime(exe.string()).c_str());
+        fs::create_symlink(exe, tree / "link");
+        CHECK(QuestHands::source_runtime((tree / "link").string()) == lib.string(), "found through a symlink to ft-hands");
+        CHECK(QuestHands::source_runtime((tree / "voice").string()).empty(), "not ft-hands: none");
+        CHECK(QuestHands::source_runtime((tree / "nothing").string()).empty(), "no such file: none");
+        fs::remove_all(tree);
     }
     if (failures) return std::printf("%d failures\n", failures), 1;
     std::printf("questhands: ok\n");

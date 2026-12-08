@@ -337,6 +337,8 @@ bool keep_points(bool sure, bool exists, bool held, int grace, int &doubted) {
     return false;
 }
 
+bool publish_hand(bool lead, bool led, bool fallback) { return !lead || led || fallback; }
+
 // Meta's sizing head on a two-view job's views: one sample; the skeleton follows their median.
 void QuestHands::measure_size(const Job &job) {
     OrtModel &net = job.features ? scale_head_ : scale_net_;

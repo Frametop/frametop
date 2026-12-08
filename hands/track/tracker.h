@@ -87,6 +87,7 @@ struct Stats {
     int lost = 0;         // a tracked view's landmarks fell below min presence
     int handoff_miss = 0; // a view projected from the hand's 3D (new camera or retry) found no hand
     int dups = 0;         // the same hand twice in one camera
+    int held_back = 0;    // hand frames not published: the Quest model leads and didn't have them (publish_hand)
     int splits = 0;       // a hand's views disagreed in 3D and were split
     int created = 0, merged = 0, forgotten = 0;   // merged: views re-paired across cameras
     // diagnostics: on stereo frames, each view's single-view palm distance / the stereo one
@@ -125,6 +126,9 @@ public:
     // its next crops come from its own points, the landmark model doesn't run on the hand, and its views follow
     // Meta's points, until the model is unsure and the landmark model takes the hand back.
     void set_quest(QuestHands *q, bool lead = false) { quest_ = q, quest_lead_ = q && lead; }
+    // With lead: also publish the hands the model doesn't have, from Frametop's models (HANDS_QUEST_FALLBACK=1).
+    // Off, step() returns only the model's hands (questhands.h's publish_hand).
+    void set_quest_fallback(bool on) { quest_fallback_ = on; }
     Stats stats;
     size_t views() const { return views_.size(); }
     std::vector<Seen> views_now() const;   // the views this step updated
@@ -283,7 +287,7 @@ private:
     void note(const char *fmt, ...) const __attribute__((format(printf, 2, 3)));
     bool skeleton_on_ = true;
     QuestHands *quest_ = nullptr;
-    bool quest_lead_ = false;
+    bool quest_lead_ = false, quest_fallback_ = false;
     skel::Skeleton skel_;
     bool user_scale_on_ = false;
     profile::Running prior_scale_[2];  // left, right (loaded prior; read-only during a run)

@@ -32,6 +32,8 @@
 //             hands it holds, as ft-hands' HANDS_ENGINE=quest (with --npu, its backbone through ft-npud when it serves
 //             it, as live). --quest-filter 0|1: its own filter on the hands it leads (1, track/questfilter.h; as
 //             HANDS_QUEST_FILTER). --quest-one-view: each hand one view a step (as HANDS_QUEST_ONE_VIEW=1).
+//             --quest-fallback: with --quest-lead, also the hands it doesn't have, from Frametop's models (as
+//             HANDS_QUEST_FALLBACK=1; otherwise only its hands come out, as live).
 //             --quest-runs FILE: each run whose points were used, as the model gave them, for
 //             ft-questtune (track/questtune.cpp has the format).
 // --npu DIR: landmarks from the NPU student through ft-npud in DIR (/run/ft-npud; track/npulandmarks.h), the
@@ -185,7 +187,7 @@ int main(int argc, char **argv) {
     std::string quest_dir;   // --quest
     bool quest_int8 = true;
     int quest_threads = 2;
-    bool quest_lead = false, quest_filter = true, quest_one_view = false;
+    bool quest_lead = false, quest_filter = true, quest_one_view = false, quest_fallback = false;
     std::string quest_runs;
     double reacquire = 0;
     int reacquire_tiles = 2;
@@ -248,6 +250,7 @@ int main(int argc, char **argv) {
         else if (a == "--quest-lead") quest_lead = true;
         else if (a == "--quest-filter" && more) quest_filter = std::string(argv[++i]) != "0";
         else if (a == "--quest-one-view") quest_one_view = true;
+        else if (a == "--quest-fallback") quest_fallback = true;
         else if (a == "--quest-runs" && more) quest_runs = argv[++i];
         else if (a == "--reacquire" && more) reacquire = std::atof(argv[++i]);
         else if (a == "--reacquire-tiles" && more) reacquire_tiles = std::atoi(argv[++i]);
@@ -388,6 +391,7 @@ int main(int argc, char **argv) {
     // after the NPU backends and the Quest model it points at, so it goes first on the way out
     Tracker tracker(used, nets, pool, max_views);
     tracker.set_quest(quest.get(), quest_lead);
+    tracker.set_quest_fallback(quest_fallback);
     tracker.set_hand_budget(hand_budget);
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);

@@ -51,6 +51,13 @@ struct QuestSettings {
 // for the model to take it again a step later. A hand the model says is gone is handed back at once.
 bool keep_points(bool sure, bool exists, bool held, int grace, int &doubted);
 
+// Whether the tracker publishes a hand this step. LEAD: HANDS_ENGINE=quest (Tracker::set_quest's lead); LED: the
+// model has the hand's points this step; FALLBACK: HANDS_QUEST_FALLBACK=1. While the model leads, a hand it doesn't
+// have is still tracked by Frametop's models, which find hands for it and hand them over, but goes no further:
+// Frametop's landmark model on a hand the model let go of merged or dropped hands held together, where a missing
+// hand is less harm than a wrong one (a held grab outlasts it, HANDS_HOLD_LOST_MS). FALLBACK publishes it as before.
+bool publish_hand(bool lead, bool led, bool fallback);
+
 class QuestHands {
 public:
     // The ONNX Runtime the release's image already has (Frametop's voice, through sherpa-onnx), or "".

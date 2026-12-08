@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests for taking the Quest 3 hand model off a Quest (hands/quest/extract.py) and the pieces it builds with:
 msgpackmini.py (msgpack without the package), onnxwrite.py (ONNX without the package) and umeframe.py (the
-pinned decoders). No Quest, no adb, no network and no Meta files: adb, the download and the build are fakes.
+pinned decoders), and reading a firmware export instead (fwexport.py). No Quest, no adb, no network and no Meta
+files: adb, the export, the download and the build are fakes.
 
   python3 hands/tests/test_quest_extract.py
 """
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import zipfile
 from contextlib import redirect_stdout
 
 import numpy as np
@@ -21,6 +23,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'quest'))
 import extract  # noqa: E402
+import fwexport  # noqa: E402
 import msgpackmini  # noqa: E402
 import onnxpb  # noqa: E402
 import umeframe  # noqa: E402
@@ -118,6 +121,111 @@ class FetchTest(unittest.TestCase):
             raise OSError('no network')
         with tempfile.TemporaryDirectory() as d, self.assertRaises(umeframe.FetchError):
             umeframe.fetch(d, opener)
+
+
+WANTED = {'DPEV32MG.ptez': 'dpe/DPEV32MG.ptez', 'defaultProfile.msgpack': 'common/defaultProfile.msgpack'}
+
+
+def write_zip(path, entries):
+    with zipfile.ZipFile(path, 'w') as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+
+
+def write_tree(root, entries):
+    for name, data in entries.items():
+        os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True)
+        with open(os.path.join(root, name), 'wb') as f:
+            f.write(data)
+
+
+class FwExportTest(unittest.TestCase):
+    """An export as the shared ones are laid out: runtime/ with dpe/, common/ and the other models beside them."""
+    ENTRIES = {'runtime/dpe/DPEV32MG.ptez': b'v32', 'runtime/dpe/DPEV31MG.ptez': b'v31',
+               'runtime/common/defaultProfile.msgpack': b'profile', 'runtime/common/defaultfbx_L.msgpack': b'L'}
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = self.dir.name
+        self.out = os.path.join(self.root, 'out')
+        os.mkdir(self.out)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def taken(self):
+        found = {}
+        for n in sorted(os.listdir(self.out)):
+            with open(os.path.join(self.out, n), 'rb') as f:
+                found[n] = f.read()
+            self.assertEqual(os.stat(os.path.join(self.out, n)).st_mode & 0o777, 0o600)
+        return found
+
+    def test_from_a_zip(self):
+        src = os.path.join(self.root, 'runtime.zip')
+        write_zip(src, self.ENTRIES)
+        fwexport.take(src, self.out, WANTED)
+        self.assertEqual(self.taken(), {'DPEV32MG.ptez': b'v32', 'defaultProfile.msgpack': b'profile'})
+
+    def test_from_the_folder_or_one_holding_it(self):
+        write_tree(os.path.join(self.root, 'export'), self.ENTRIES)
+        for src in ('export', 'export/runtime'):
+            for n in os.listdir(self.out):
+                os.unlink(os.path.join(self.out, n))
+            fwexport.take(os.path.join(self.root, src), self.out, WANTED)
+            self.assertEqual(self.taken(), {'DPEV32MG.ptez': b'v32', 'defaultProfile.msgpack': b'profile'}, src)
+
+    def test_the_two_files_alone(self):
+        write_tree(os.path.join(self.root, 'loose'), {'DPEV32MG.ptez': b'v32', 'defaultProfile.msgpack': b'p'})
+        fwexport.take(os.path.join(self.root, 'loose'), self.out, WANTED)
+        self.assertEqual(self.taken(), {'DPEV32MG.ptez': b'v32', 'defaultProfile.msgpack': b'p'})
+
+    def test_its_place_beats_a_stray_copy(self):
+        src = os.path.join(self.root, 'x.zip')
+        write_zip(src, dict(self.ENTRIES, **{'backup/DPEV32MG.ptez': b'stray'}))
+        fwexport.take(src, self.out, WANTED)
+        self.assertEqual(self.taken()['DPEV32MG.ptez'], b'v32')
+
+    def test_two_in_their_place_stop_it(self):
+        src = os.path.join(self.root, 'x.zip')
+        write_zip(src, dict(self.ENTRIES, **{'old/runtime/dpe/DPEV32MG.ptez': b'other'}))
+        with self.assertRaisesRegex(fwexport.ExportError, 'more than one DPEV32MG.ptez'):
+            fwexport.take(src, self.out, WANTED)
+
+    def test_a_missing_file_says_which(self):
+        src = os.path.join(self.root, 'x.zip')
+        write_zip(src, {'runtime/dpe/DPEV32MG.ptez': b'v32'})
+        with self.assertRaisesRegex(fwexport.ExportError, 'no common/defaultProfile.msgpack'):
+            fwexport.take(src, self.out, WANTED)
+
+    def test_not_an_export(self):
+        other = os.path.join(self.root, 'notes.txt')
+        with open(other, 'w') as f:
+            f.write('hi')
+        with self.assertRaisesRegex(fwexport.ExportError, "isn't a .zip or a folder"):
+            fwexport.take(other, self.out, WANTED)
+        with self.assertRaisesRegex(fwexport.ExportError, 'is not there'):
+            fwexport.take(os.path.join(self.root, 'gone.zip'), self.out, WANTED)
+
+    def test_a_file_too_big_isnt_copied(self):
+        src = os.path.join(self.root, 'x.zip')
+        write_zip(src, self.ENTRIES)
+        write_tree(os.path.join(self.root, 'export'), self.ENTRIES)
+        with unittest.mock.patch.object(fwexport, 'MAX_BYTES', 2):
+            for path in (src, os.path.join(self.root, 'export')):
+                with self.assertRaisesRegex(fwexport.ExportError, 'bigger than'):
+                    fwexport.take(path, self.out, WANTED)
+        self.assertEqual(self.taken(), {})
+
+    def test_entry_paths_never_name_the_file_written(self):
+        src = os.path.join(self.root, 'x.zip')
+        write_zip(src, {'../../dpe/DPEV32MG.ptez': b'v32', '/abs/common/defaultProfile.msgpack': b'p'})
+        fwexport.take(src, self.out, WANTED)
+        self.assertEqual(sorted(os.listdir(self.out)), sorted(WANTED))
+        self.assertEqual(sorted(os.listdir(self.root)), ['out', 'x.zip'])
+
+    def test_extract_asks_for_the_runtime_folders_places(self):
+        self.assertEqual({n: r[len(extract.RUNTIME) + 1:] for n, (r, _) in extract.INPUTS.items()}, WANTED)
 
 
 class FakeAdb:
@@ -303,6 +411,38 @@ class ExtractTest(unittest.TestCase):
         with self.assertRaises(extract.Stop):
             self.run_extract(adb)
         self.assertFalse(os.path.exists(self.dest))
+        self.assertEqual(self.leftovers(), [])
+
+    def export(self, files=None):
+        src = os.path.join(self.root, 'runtime.zip')
+        write_zip(src, {f'runtime/{WANTED[n]}': d for n, d in (files or self.inputs).items()})
+        return src
+
+    def test_builds_from_an_export_with_no_quest(self):
+        def no_adb(argv, timeout):
+            self.fail(f'adb ran: {argv}')
+        (model, build), said = self.run_extract(no_adb, export=self.export())
+        self.assertEqual((model, build), (extract.EXPORT_MODEL, ''))
+        self.assertEqual(self.seen, self.inputs)
+        self.assertEqual(sorted(os.listdir(self.dest)), sorted([*extract.OUTPUTS, *extract.SPLIT]))
+        self.assertEqual([s['step'] for s in said if 'step' in s], [k for k, _ in extract.EXPORT_STEPS])
+        self.assertEqual(said[0]['of'], len(extract.EXPORT_STEPS))
+        self.assertEqual(self.leftovers(), [])
+        self.assertTrue(os.path.isfile(os.path.join(self.root, 'runtime.zip')))   # (the export, untouched)
+
+    def test_an_export_of_other_firmware_stops_before_anything_is_built(self):
+        src = self.export(dict(self.inputs, **{'DPEV32MG.ptez': b'another firmware'}))
+        with self.assertRaises(extract.Stop) as e:
+            self.run_extract(None, export=src, build_fn=lambda *a: self.fail('built'))
+        self.assertEqual(e.exception.code, extract.EXIT_FIRMWARE)
+        self.assertIn("the export's hand model", str(e.exception))
+        self.assertFalse(os.path.exists(self.dest))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_export_missing_a_file_says_so(self):
+        src = self.export({'DPEV32MG.ptez': self.inputs['DPEV32MG.ptez']})
+        with self.assertRaisesRegex(extract.Stop, 'defaultProfile.msgpack'):
+            self.run_extract(None, export=src)
         self.assertEqual(self.leftovers(), [])
 
     def test_out_folder(self):

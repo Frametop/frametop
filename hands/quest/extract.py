@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""extract.py [--out DIR] [--wait S]: takes Meta's hand model off the user's own Quest 3, plugged into the Frame
-by USB with USB debugging on, and builds the files ft-hands' Quest engine loads (HANDS_ENGINE=quest) in DIR
+"""extract.py [--out DIR] [--wait S] [--export PATH]: takes Meta's hand model off the user's own Quest 3, plugged
+into the Frame by USB with USB debugging on (or out of a firmware export of one, --export: fwexport.py), and builds the files ft-hands' Quest engine loads (HANDS_ENGINE=quest) in DIR
 (~/.local/share/frametop-research/quest3 by default, or frametop.conf's HANDS_QUEST).
 
 Research only (hands/quest/README.md). extract.sh runs it in the release image, after it lets the user's adb
@@ -11,6 +11,9 @@ reach the Quest (usb-access.sh). Each step prints one line, `quest: {json}`, for
   {"need": "usb-host"}                             the Frame took the device's end of the cable (exit 4)
   {"done": DIR, "quest": MODEL, "build": BUILD}    the model is in DIR (exit 0)
   {"error": TEXT}                                  it stopped (exit 1; 3: firmware it wasn't checked with; 5: no Quest)
+
+With --export there's no Quest and no adb: the "read" step takes the same two files out of PATH, a .zip or folder
+of the Quest 3's hand tracking runtime folder, and the steps after it are the same.
 
 Only two files leave the Quest: the hand pose model (DPEV32MG.ptez) and the generic hand (defaultProfile.msgpack),
 both checked by sha256 against the Quest 3 firmware Frametop was checked on. UmeFrame's decoders (umeframe.py)
@@ -35,6 +38,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conf'))
 import build  # noqa: E402
 import convert  # noqa: E402
+import fwexport  # noqa: E402
 import umeframe  # noqa: E402
 
 DEFAULT_OUT = '~/.local/share/frametop-research/quest3'   # ft-hands' (main.cpp) and Frametop Settings'
@@ -61,9 +65,11 @@ SPLIT = ('quest_backbone.npz', 'quest_backbone.id', 'fwdpe_1view_head.onnx', 'fw
          'fwdpe_scale_head.onnx')
 ADB_PORT = '5041'      # a server of its own, so stopping it leaves any other adb alone
 NO_DEVICE_ROLE_S = 20  # s with no Quest before checking whether the Frame took the device's end
-STEPS = (('usb', 'Waiting for the Quest 3'), ('pull', 'Copying the hand model off the Quest 3'),
-         ('fetch', "Downloading UmeFrame's decoders"), ('build', 'Building the model files'),
-         ('split', 'Splitting the model for the NPU'), ('install', 'Putting the model in place'))
+BUILD_STEPS = (('fetch', "Downloading UmeFrame's decoders"), ('build', 'Building the model files'),
+               ('split', 'Splitting the model for the NPU'), ('install', 'Putting the model in place'))
+STEPS = (('usb', 'Waiting for the Quest 3'), ('pull', 'Copying the hand model off the Quest 3'), *BUILD_STEPS)
+EXPORT_STEPS = (('read', 'Reading the firmware export'), *BUILD_STEPS)
+EXPORT_MODEL = 'Quest 3 firmware export'   # the done line's "quest" for --export (no headset to ask)
 EXIT_FIRMWARE, EXIT_HOST, EXIT_NO_QUEST = 3, 4, 5
 
 
@@ -77,9 +83,9 @@ def say(**what):
     print('quest: ' + json.dumps(what), flush=True)
 
 
-def step(key):
-    n = [k for k, _ in STEPS].index(key) + 1
-    say(step=key, n=n, of=len(STEPS), say=STEPS[n - 1][1])
+def step(key, steps=STEPS):
+    n = [k for k, _ in steps].index(key) + 1
+    say(step=key, n=n, of=len(steps), say=steps[n - 1][1])
 
 
 def sha256(path):
@@ -199,13 +205,28 @@ def pull(adb, serial, dest):
     """Copies INPUTS off the Quest into dest and checks them. Returns (model, build)."""
     model = adb.getprop(serial, 'ro.product.model')
     build_id = adb.getprop(serial, 'ro.build.version.incremental')
-    for name, (remote, want) in INPUTS.items():
-        local = os.path.join(dest, name)
-        adb.pull(serial, remote, local)
-        if sha256(local) != want:
-            raise Stop(f"this {model or 'headset'}'s hand model ({name}, firmware {build_id or '?'}) isn't the one "
-                       'Frametop was checked with, so it stops here. A newer Frametop may know it.', EXIT_FIRMWARE)
+    for name, (remote, _) in INPUTS.items():
+        adb.pull(serial, remote, os.path.join(dest, name))
+    check_inputs(dest, f"this {model or 'headset'}'s", f"firmware {build_id or '?'}")
     return model, build_id
+
+
+def read_export(src, dest):
+    """Takes INPUTS out of the firmware export SRC (fwexport.py) into dest and checks them."""
+    try:
+        fwexport.take(src, dest, {name: remote[len(RUNTIME) + 1:] for name, (remote, _) in INPUTS.items()})
+    except fwexport.ExportError as e:
+        raise Stop(str(e)) from None
+    except OSError as e:
+        raise Stop(f"couldn't read the firmware export: {e}") from None
+    check_inputs(dest, "the export's", 'its firmware')
+
+
+def check_inputs(dest, whose, which):
+    for name, (_, want) in INPUTS.items():
+        if sha256(os.path.join(dest, name)) != want:
+            raise Stop(f"{whose} hand model ({name}, {which}) isn't the one Frametop was checked with, so it stops "
+                       'here. A newer Frametop may know it.', EXIT_FIRMWARE)
 
 
 def check_outputs(out):
@@ -235,8 +256,9 @@ def out_folder(arg, read_conf=None):
 
 
 def extract(dest, wait, adb_run=None, fetch=umeframe.fetch, build_fn=build.build, convert_fn=convert.convert,
-            device_role=frame_is_device):
-    """The whole run. Returns (model, build). Everything but dest's new files is gone when it returns or raises."""
+            device_role=frame_is_device, export=None):
+    """The whole run, from a Quest or (EXPORT, a path) a firmware export. Returns (model, build). Everything but
+    dest's new files is gone when it returns or raises."""
     parent = os.path.dirname(os.path.abspath(dest))
     os.makedirs(parent, mode=0o700, exist_ok=True)
     work = tempfile.mkdtemp(prefix='.quest3-extract-', dir=parent)   # 0700, on dest's filesystem (the renames)
@@ -245,24 +267,30 @@ def extract(dest, wait, adb_run=None, fetch=umeframe.fetch, build_fn=build.build
         home, firmware, out = (os.path.join(work, d) for d in ('adb', 'firmware', 'out'))
         for d in (home, firmware):
             os.mkdir(d, 0o700)
-        adb = Adb(home, adb_run)
-        step('usb')
-        serial = wait_for_quest(adb, wait, device_role=device_role)
-        step('pull')
-        model, build_id = pull(adb, serial, firmware)
-        adb.stop()
-        adb = None
-        step('fetch')
+        steps = EXPORT_STEPS if export else STEPS
+        if export:
+            step('read', steps)
+            read_export(export, firmware)
+            model, build_id = EXPORT_MODEL, ''
+        else:
+            adb = Adb(home, adb_run)
+            step('usb')
+            serial = wait_for_quest(adb, wait, device_role=device_role)
+            step('pull')
+            model, build_id = pull(adb, serial, firmware)
+            adb.stop()
+            adb = None
+        step('fetch', steps)
         try:
             tools = fetch(os.path.join(work, 'tools'))
         except umeframe.FetchError as e:
             raise Stop(str(e)) from None
-        step('build')
+        step('build', steps)
         build_fn(tools, firmware, out)
         check_outputs(out)
-        step('split')
+        step('split', steps)
         convert_fn(out)
-        step('install')
+        step('install', steps)
         install(out, dest)
         return model, build_id
     finally:
@@ -275,10 +303,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     ap.add_argument('--out', help=f'the model folder (default: HANDS_QUEST, else {DEFAULT_OUT})')
     ap.add_argument('--wait', type=float, default=600, help='seconds to wait for the Quest (600)')
+    ap.add_argument('--export', metavar='PATH',
+                    help="a Quest 3 firmware export (a .zip or folder of its hand tracking runtime folder) to read "
+                         'instead of a Quest')
     args = ap.parse_args(argv)
     dest = out_folder(args.out)
     try:
-        model, build_id = extract(dest, args.wait)
+        model, build_id = extract(dest, args.wait, export=args.export and os.path.abspath(args.export))
     except Stop as e:
         say(error=str(e))
         return e.code

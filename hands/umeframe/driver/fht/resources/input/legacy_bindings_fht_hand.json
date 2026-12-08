@@ -1,0 +1,131 @@
+{
+  "action_manifest_version": 0,
+  "controller_type": "fht_hand",
+  "description": "UmeFrame: pinch = trigger, fist = grip, for games that don't use SteamVR Input",
+  "name": "FHT hand: legacy",
+  "bindings": {
+    "/actions/legacy": {
+      "poses": [
+        {
+          "output": "/actions/legacy/in/Left_Pose",
+          "path": "/user/hand/left/pose/raw"
+        },
+        {
+          "output": "/actions/legacy/in/Right_Pose",
+          "path": "/user/hand/right/pose/raw"
+        }
+      ],
+      "haptics": [],
+      "sources": [
+        {
+          "path": "/user/hand/left/input/index_pinch",
+          "mode": "trigger",
+          "inputs": {
+            "pull": {
+              "output": "/actions/legacy/in/left_axis1_value"
+            },
+            "click": {
+              "output": "/actions/legacy/in/left_axis1_press"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/index_pinch",
+          "mode": "trigger",
+          "inputs": {
+            "pull": {
+              "output": "/actions/legacy/in/right_axis1_value"
+            },
+            "click": {
+              "output": "/actions/legacy/in/right_axis1_press"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/legacy/in/left_grip_press"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/legacy/in/right_grip_press"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/middle_pinch",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/legacy/in/left_applicationmenu_press"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/ring_pinch",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/legacy/in/left_a_press"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/swipe",
+          "mode": "joystick",
+          "inputs": {
+            "position": {
+              "output": "/actions/legacy/in/left_axis0_value"
+            },
+            "click": {
+              "output": "/actions/legacy/in/left_axis0_press"
+            },
+            "touch": {
+              "output": "/actions/legacy/in/left_axis0_touch"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/middle_pinch",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/legacy/in/right_applicationmenu_press"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/ring_pinch",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/legacy/in/right_a_press"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/swipe",
+          "mode": "joystick",
+          "inputs": {
+            "position": {
+              "output": "/actions/legacy/in/right_axis0_value"
+            },
+            "click": {
+              "output": "/actions/legacy/in/right_axis0_press"
+            },
+            "touch": {
+              "output": "/actions/legacy/in/right_axis0_touch"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

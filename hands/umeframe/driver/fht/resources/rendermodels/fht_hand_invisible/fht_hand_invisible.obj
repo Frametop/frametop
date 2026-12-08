@@ -1,0 +1,11 @@
+# UmeFrame: effectively invisible model for hand-tracked devices (games draw hands from the skeleton)
+mtllib fht_hand_invisible.mtl
+v 0 0 0
+v 0.0001 0 0
+v 0 0.0001 0
+vt 0 0
+vt 1 0
+vt 0 1
+vn 0 0 1
+usemtl fht_hand_invisible
+f 1/1/1 2/2/1 3/3/1

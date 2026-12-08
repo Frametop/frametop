@@ -1,0 +1,4 @@
+newmtl fht_hand_invisible
+Ka 0 0 0
+Kd 0 0 0
+map_Kd fht_hand_invisible.png

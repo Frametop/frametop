@@ -1,0 +1,251 @@
+# UmeFrame: SteamVR driver settings (the same driver runs on the PC and on the Frame).
+#   PC:    %LOCALAPPDATA%\FrameHandTracking\driver.txt (Linux: ~/.config/frame-hand-tracking/driver.txt)
+#   Frame: ~/.config/frame-hand-tracking/driver.txt
+# Not the tracker's handtracking.conf. Changes apply within a second unless noted. Every setting is optional: leave
+# a line out (or delete it) to get the default shown. Settings the driver doesn't know are logged ("... does nothing").
+
+# =====================================================================================================================
+#  Everyday settings
+# =====================================================================================================================
+
+# 1 = on. 0 = this driver is off. Read when SteamVR starts: after changing it, restart SteamVR.
+enabled = 1
+
+# Where this driver runs: auto (the Frame if it's an arm64 Linux device, else a PC), frame or pc. Only for odd setups
+# (vrserver.txt says which it picked: "running on ..."). Read when SteamVR starts.
+runs_on = auto
+
+# The hand model drawn in the dashboard and SteamVR Home (swapped live). Default: invisible, as games draw their own
+# hands from the finger tracking. Any SteamVR render model name works, e.g.
+# {indexcontroller}valve_controller_knu_1_0_left. render_model_left / _right set one hand only.
+render_model = {fht}fht_hand_invisible
+# render_model_left  = ...
+# render_model_right = ...
+
+# Scroll acceleration for held swipes: the scroll starts at swipe_accel_start (0-1 of full speed) and reaches full
+# speed over swipe_accel_s seconds. 0 = always full speed. Try 1.5 and 0.4.
+swipe_accel_s = 0
+swipe_accel_start = 0.4
+
+# =====================================================================================================================
+#  Advanced settings
+#  The defaults are tuned; you shouldn't need these. Each says what it's for in case something needs fixing.
+# =====================================================================================================================
+
+# --- Connection ------------------------------------------------------------------------------------------------------
+# UDP port the hand packets arrive on (SteamVR restart)
+port = 27870
+# Treat hands as lost if no packet arrives for this long (ms)
+stale_ms = 200
+# Head poses to fht-trackerd (on the Frame: room-space tracking; on the PC: also announces this PC to the Frame
+# every 2 s, so the Frame finds it by itself). 0 = off.
+head_pose_port = 27871
+# Attach hands to where the head was when the cameras saw them (only used if the hands don't arrive in room space)
+head_pose_at_capture = 1
+# The Frame places the hands in the room itself (the PC shares its tracking space). false = attach them here.
+use_room_space_hands = true
+# PC only: the Frame's camera-to-packet time, which the PC can't measure itself ("latency:" in the tracker's log).
+assumed_frame_latency_ms = 40
+
+# --- Input profile (SteamVR restart) ----------------------------------------------------------------------------------
+# plain    = the hands' own bindings (dashboard, The Lab). Games without fht_hand bindings get no hand input.
+# remapped = the same plus remapping of games' Index / Touch / generic / Frame controller bindings, so those games get
+#            the hands and fingers too (standalone games on the Frame, like VRChat, only have Frame controller ones).
+# Default: remapped on both machines.
+# input_profile = remapped
+
+# --- Dashboard gesture ----------------------------------------------------------------------------------------------
+# Send the tracker's dashboard gesture as the system button. Over Steam Link both drivers get it and each SteamVR
+# toggles its own dashboard; once they disagree, every gesture opens one and closes the other. The Frame draws the
+# dashboard you see, so: default 1 on the Frame, 0 on the PC.
+# system_button = 0
+
+# --- Hand roles -------------------------------------------------------------------------------------------------------
+# The hand holds the left/right role (dashboard laser, clicks and the system button follow it) and gives it back
+# only while a controller is in that hand. A lost hand keeps its role: every role change makes SteamVR reload all
+# input bindings, and after ~185 it stops loading the dashboard's (dashboard and lasers die until SteamVR restarts).
+hand_priority_tracked = 1000
+hand_priority_lost = -1000
+
+# --- Controllers and hands together (per hand) ---------------------------------------------------------------------
+# While a controller is in a hand, that side belongs to the controller and the other hand stays hand-tracked. "In a
+# hand" = the tracked palm is within controller_hold_radius_m of it, or it's moving faster than controller_moving_mps
+# while that hand isn't seen. The hand takes its side back once it's been seen away from the controller for
+# controller_release_ms. A controller that rests (within controller_rest_mm and controller_rest_deg for
+# controller_rest_ms) may be put down or just held very still, so the tracker then looks for that hand: seen away from
+# the controller for controller_away_ms = put down; seen at it = still held; not seen for controller_rest_no_hand_ms
+# of rest = put down.
+controllers_with_hands = true
+controller_hold_radius_m = 0.15
+controller_moving_mps = 0.10
+controller_release_ms = 1500
+controller_rest_mm = 2
+controller_rest_deg = 1
+controller_rest_ms = 750
+controller_away_ms = 300
+controller_rest_no_hand_ms = 4000
+# Once a controller has had a side, the hand takes it back only after the controller has been out of it for
+# handover_settle_ms (every switch makes SteamVR reload every app's bindings, so a flickering report must not flip it).
+handover_settle_ms = 500
+# With no hand data for no_data_release_ms (hand tracking off, the tracker stopped, the Frame asleep), the controllers
+# get both sides, so games pick them up instead of hands that aren't there.
+no_data_release_ms = 1000
+# Frame, streaming to a PC. Steam Link builds each PC controller once, from whatever holds that hand on the Frame
+# when it looks, and can't use our hands. frame (default, "Hands" on the settings page): the Frame's hands work
+# everywhere, its own windows (UmeFrame) included, but a controller turned on after streaming starts won't reach the
+# PC: turn controllers on first. controllers: our hands stay out of a hand on the Frame until the PC has that
+# controller, so controllers turned on at any time work on the PC; hands still work in games and the PC's dashboard,
+# but the Frame's own windows need a controller while streaming.
+streaming_hands = frame
+# With frame, the hands still stay out for the first stream_start_ms of a stream (until the PC has that controller),
+# so controllers that are on when you start streaming reach the PC even if your hands are tracked then.
+stream_start_ms = 5000
+
+# BFR compatibility (the Frame only; 0 = off, default). Babble Frame Runtime finds the PC from Steam Link's log, and
+# while a PC game streams Steam Link logs a line for our hands every frame, so the log rolls over and Babble loses
+# the PC. With 1, the hands step out of their roles on the Frame while streaming with the dashboard closed (games on
+# the PC still get them from the PC's driver); the dashboard gesture brings them back to open it. Cost: each
+# dashboard visit by hand gesture is a few role changes, and SteamVR breaks input after ~185 a session (about 40
+# visits; restart SteamVR to reset). Opening it with a controller button costs nothing. Alternative: give Babble
+# the PC's address by hand.
+bfr_compat = 0
+# PC only: also check controllers connected to the PC itself. Off by default: over Steam Link the PC's controllers
+# are Steam Link's copies, which freeze when you put the controller down and look "held" forever.
+pc_detect_controllers = false
+
+# --- Smoothing (in room space, so head turns don't drag the hands) -------------------------------------------------
+# Meta's hand pose filter (the Quest's PoweredOneEuroFilterV3 and its presets): smoothed heavily when still and
+# hardly at all when moving fast. 0 = off.
+smooth = 1
+# vr (default, "HandsVR30hzUpsamplingV204"), mr (passthrough preset), fmm (fast-motion preset)
+meta_filter_preset = vr
+# Override one filter: min_cutoff_hz, d_cutoff_hz, beta, power, gain, speed_offset, jitter_ratio (Meta's order).
+# meta_root_pos = 0.6, 5, 7.5, 3.5, 1, 0.88, 3
+# meta_root_rot = 0.25, 6, 0.5, 2, 0.95, 0.5, 3
+# meta_joint_rot = 0.25, 6, 0.5, 2, 0.95, 0.45, 3
+# Cap on the hand speed SteamVR is given to carry the hand on with (m/s; default from the preset, 3.5 for vr)
+# max_hand_speed_mps = 3.5
+# The laser: meta_pointer = Meta's own system-pointer filter (ShellPointersUpsamplingV80); classic = the one-euro
+# below (lower min cutoff = steadier when still, higher beta = less lag when moving fast).
+aim_filter = meta_pointer
+aim_min_cutoff_hz = 1.0
+aim_beta = 1.5
+
+# --- Motion -----------------------------------------------------------------------------------------------------------
+# The hand is shown a fixed time behind the cameras, blended between the two camera frames around that moment, so it
+# moves evenly on a 90-120 Hz display. interp_delay_ms: 0 = auto, or a fixed lag (lower = snappier, but late frames
+# then make it carry on along the last step for up to interp_extrapolate_ms).
+interp_delay_ms = 0
+interp_extrapolate_ms = 20
+# interp_velocity: SteamVR is given the hand's velocity and carries it on to each displayed frame. interp_predict_ms:
+# carry it this much further ahead (less lag, but overshoots when you stop; try 10-30). Ignored while the tracker's
+# look-ahead is in use (the two together jitter).
+interp_velocity = 1
+interp_predict_ms = 0
+# With the tracker's look-ahead (umetrack_emm = 1 in handtracking.conf: Meta's motion model predicts the next camera
+# frame), blend towards that prediction instead of waiting for the real frame: about one camera interval (~30 ms)
+# less delay. 0 = ignore look-aheads. The driver log's "interpolation:" line says how often it's used.
+interp_lookahead = 1
+# How much of the look-ahead to use by hand speed: none below interp_lookahead_still_mps (a still hand has no lag to
+# hide, only the prediction's wobble), all of it from interp_lookahead_full_mps (m/s).
+interp_lookahead_still_mps = 0.05
+interp_lookahead_full_mps = 0.20
+# When the real camera frame replaces the prediction, ease the difference out over this long instead of jumping
+# (ms; 0 = jump).
+interp_lookahead_ease_ms = 30
+
+# --- Where games put the hand -----------------------------------------------------------------------------------
+# The hand's device pose. auto = where an Index controller held in your hand would be (games built for Index
+# controllers, like Half-Life: Alyx, place their hand from it; overlays pinned to the hand follow it). The dashboard's
+# laser is a separate pose on the hand (/pose/tip, as Steam Link's hand tracking does): Meta's pointer ray while the
+# dashboard is open or no game runs. On the Frame, fht_handview tells the driver which (from SteamVR itself); without
+# it (hand_model = off and no debug skeleton, or the PC), the dashboard's open / close events do. aim = the older
+# way: the laser's pose as the device pose in those moments (overlays pinned to the hand then don't turn with it).
+# index = the Index-style pose and the laser on it, always. The driver log says "laser on ..." when it switches.
+device_pose = auto
+# Nudge the Index-style pose, in the controller's frame: mm (right, up, back) and degrees (about those three axes).
+index_pose_offset = 0 0 0
+index_pose_turn = 0 0 0
+
+# --- Hand shape in games ----------------------------------------------------------------------------------------------
+# Games' hand models (The Lab's gloves, SteamVR Home's hands) are built around Valve's own hand skeleton. The settings
+# below turn the tracked hand into that skeleton: your knuckles and fingertips stay where they're tracked, while the
+# palm, wrist and each bone's twist take Valve's shape so the models' plates don't clip. Everything here reloads live.
+#
+# reference_scaled = Valve's hand proportions sized to your hand (games' meshes line up). reference = the same at
+# Valve's standard size. tracked = your measured bone lengths (pink exactly on green; meshes stretch).
+skeleton_lengths = reference_scaled
+# Finger bones' length past the knuckle (not the thumb), on top of your hand size: raise it if they end short of yours.
+finger_length = 1
+# Palm curve: how far the palm bones tilt towards the palm, 0 = as tracked (flat), 1 = Valve's arched palm.
+# palm_shape = index and middle, palm_shape_outer = ring and little.
+palm_shape = 0
+palm_shape_outer = 0
+# Palm bones' twist about their length: 1 = Valve's (its arch), 0 = as tracked (flat).
+palm_roll = 0
+# Finger bones past the palm take Valve's twist about their length (0-1): the tracker can't see a finger bone's twist,
+# and the models' finger plates are built for Valve's. Directions and joints stay as tracked.
+finger_twist_fit = 0
+# Knuckles: 1 = every knuckle (the thumb's too) stays where it's tracked, the palm bones' wrist ends moving to fit;
+# 0 = Valve's layout (palm bones from Valve's bases, the knuckles on its outward curve); between = partway.
+palm_keep_knuckles = 1
+# Slide the finished hand (no turning) so one point lands on your real hand: none, index_tip, pinch (between the
+# thumb and index tips) or fingertips (their average). Mostly useful with palm_keep_knuckles below 1, where Valve's
+# layout drifts from your hand by the difference in proportions.
+skeleton_anchor = none
+# Turn (wrist_fit) and move (wrist_fit_position) the wrist bone so the palm bones sit against it as in Valve's hand
+# (0-1). Models hang their cuff off the wrist bone and the upper-palm plates off the palm bones; Valve's wrist sits
+# inside the wrist, the tracker's at the base of the palm. The driver log's skeleton line says how far it turns and
+# moves. Everything else stays put; the thumb's palm bone keeps Valve's base.
+wrist_fit = 0
+wrist_fit_position = 0.5
+# Turn the wrist bone (the models' cuff) by hand on top of that, in degrees: tilt (its fingers end towards the back of
+# the hand), turn (towards the thumb), roll (the back of the hand towards the thumb); negative = the other way.
+wrist_turn = -5 -5 20
+# Hand-tuning, applied last: move a digit's palm bone (and the plate on it) in mm: back (towards the wrist), up
+# (towards the back of the hand), sideways towards the thumb side; negative = the other way. Knuckles stay put.
+palm_thumb_offset = 0 0 0
+palm_index_offset = 0 0 0
+palm_middle_offset = 0 0 0
+palm_ring_offset = 0 0 0
+palm_little_offset = 0 0 0
+# Blend part of the way back to the hand as tracked (0 = all of the above, 1 = as tracked; joints, lengths, twists).
+skeleton_blend = 0
+
+# --- Hand model (the Frame) -------------------------------------------------------------------------------------------
+# Your hands drawn while no game draws its own: fht_handview, which the Frame's driver starts with SteamVR (its output:
+# ~/.local/share/frame-hand-tracking/bin/fht_handview.log). Applies live. Ignored on the PC.
+# ghost = see-through with a bright outline, solid = matte, capsules = rounded segments, glove / glove_slim = Valve's
+# VR glove from SteamVR's samples (textured), off = none; or your own rigged hand (glTF binary, Valve's or Ultraleap's
+# bone names) in ~/.config/frame-hand-tracking/hands/<name>.glb, e.g. lab_hands (tools/extract_lab_hands.py pulls
+# The Lab's robot hands out of your own copy of The Lab).
+hand_model = off
+# Color as RRGGBB, or auto (ghost: pale blue 8CC7FF; solid and capsules: the controllers' gray 303132; glove: as
+# textured, white tint).
+hand_color = auto
+# The ghost's outline color as RRGGBB, or auto (white, mixed with the hand's color).
+hand_edge_color = auto
+# auto = while the dashboard is open or no game is running (games draw their own hands); dashboard; always.
+hand_model_when = auto
+# How the hand follows yours. auto: hands rigged to Valve's hand skeleton (glove, The Lab's) follow the skeleton games
+# get, as games draw them (the mesh keeps its proportions; set the skeleton fit below to match the PC's driver.txt);
+# other hands are fitted to the tracked joints (stretched to your bones). skeleton | joints: one way for all.
+hand_model_fit = auto
+# Hands fitted to the joints (ghost, solid): how far (mm) the palm and its webbing sit above the tracked knuckles,
+# which are the joints' centers, deep in the hand. Higher = longer palm, higher webbing; the fingertips stay put.
+# 0-25, applies live.
+hand_model_palm_mm = 8
+# Their fingers' (and thumb's) thickness, in % of the model's: 70-150, applies live.
+hand_model_finger_width = 100
+# The ghost look: how visible its body is, and how bright it gets towards the outline (0-1 each; applies live).
+hand_ghost_body = 0.10
+hand_ghost_edge = 0.85
+
+# --- Debug ------------------------------------------------------------------------------------------------------------
+# Debug skeleton view (the Frame): fht_handview also draws each hand's tracked joints and its SteamVR skeleton, over
+# the hand model. Green dots = tracked joints, pink = the skeleton SteamVR gets, cyan = the device pose. Applies live.
+debug_skeleton = 0
+
+# --- Steam Link -----------------------------------------------------------------------------------------------------
+# Steam Link makes one PC device per hand from whatever holds that hand's role when the stream starts, and can't
+# forward our hands. So a controller reaches the PC only if it's on and in hand when you start streaming.

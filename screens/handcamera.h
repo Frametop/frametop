@@ -76,6 +76,9 @@ struct Params {
     bool tv = false;        // ...in the TV range (16 to 235) rather than the whole
     float colourGain = 1;   // their brightness
     float lagMs = 0;        // a colour frame is dequeued this much later than a tracking frame taken with it
+    // With Room View on the room's picture shows the real hands, so a hand is drawn only where a panel is
+    // behind it (handbacking.h); true: over the room too, on top of the real one.
+    bool room = false;
 };
 
 // What the shader makes RGB from Y, Cb, Cr with (handcamerashader.h): range = Y's offset, Y's scale,
@@ -370,6 +373,7 @@ inline bool Command(const char *s, Params &p) {
         return p.matrix = m, p.tv = word[0] == 't', true;
     if (std::sscanf(s, "cgain %f", &a) == 1) return p.colourGain = std::clamp(a, 0.1f, 8.f), true;
     if (std::sscanf(s, "lag %f", &a) == 1) return p.lagMs = std::clamp(a, -50.f, 50.f), true;
+    if (!std::strcmp(s, "room on") || !std::strcmp(s, "room off")) return p.room = s[6] == 'n', true;
     return false;
 }
 

@@ -198,6 +198,9 @@ struct MatteParams {
     // screen (Spots::opacity).
     double opacity = 1;
     std::vector<Shift> shift;    // empty: off
+    // A stub of the forearm behind the wrist (Mesh): only the drawn capsules hand has it
+    // (handmesh.cpp); a cutout ends at the wrist joint.
+    bool forearm = false;
     double Margin(double dist, double speed) const;
 };
 

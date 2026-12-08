@@ -186,12 +186,13 @@ YouEndGamepad ==
 
 \* ---- SteamVR and its units ----
 \* steamvr.service starts: the units it wants start with it (frametop-pointer, frametop-gaze,
-\* frametop-power; frametop-autostart, which starts the desktop with AUTOSTART=1). Hand tracking
-\* isn't wanted by it with HANDS_MODE=frametop. ft-powerd first puts back a brightness it left off,
-\* and ends a standby whose file a killed run left: it writes "worn", whatever the sensor says.
+\* frametop-power; frametop-autostart, which starts the desktop with AUTOSTART=1, but not while the
+\* relay says a game runs). Hand tracking isn't wanted by it with HANDS_MODE=frametop. ft-powerd
+\* first puts back a brightness it left off, and ends a standby whose file a killed run left: it
+\* writes "worn", whatever the sensor says.
 SteamVRStarts ==
     /\ svr = "down" /\ svr' = "up" /\ helper' = "starting" /\ gaze' = "up"
-    /\ desk' = IF AutoStart /\ desk = "down" THEN "starting" ELSE desk
+    /\ desk' = IF AutoStart /\ desk = "down" /\ ~(relay = "up" /\ rgame) THEN "starting" ELSE desk
     /\ powerd' = "up" /\ pAway' = FALSE /\ pFresh' = TRUE /\ pdOff' = FALSE /\ saved' = FALSE
     /\ disp' = IF saved /\ disp = "darkPd" THEN "on" ELSE disp
     /\ lvl' = (IF mark THEN "on" ELSE lvl)
@@ -275,12 +276,13 @@ RelayDies ==
 \* Not paused but with a list of what a pause stopped (a resume whose job didn't run), it queues
 \* "resume" (L5's fix). load_config(): the pointer only when not paused, and a paused relay's
 \* pointer stands down, so the helper lets go (L1's fix). A new Pointer starts inactive; resume_at
-\* is unset; the game is taken as running when the pause ends with it (L6's fix), else unknown.
+\* is unset; paused, the game is taken as running (L6's fix; for any pause since 2026-12-08, so
+\* nothing resumes Frametop in a game before the helper's next word), else unknown.
 RelayStarts ==
     /\ relay = "down" /\ relay' = "up"
     /\ LET leftover == ~file.paused /\ (file.units # {} \/ file.desk = "closed")
        IN /\ paused' = file.paused /\ ends' = (file.paused /\ file.ends)
-          /\ rgame' = (file.paused /\ file.ends)
+          /\ rgame' = file.paused
           /\ stU' = IF file.paused \/ leftover THEN file.units ELSE {}
           /\ stD' = IF file.paused \/ leftover THEN file.desk ELSE "none"
           /\ jobs' = IF file.paused THEN <<"enforce">> ELSE IF leftover THEN <<"resume">> ELSE <<>>
@@ -325,14 +327,18 @@ WorkerEnforces ==
 \* "resume": systemctl --user start the listed units, only with SteamVR running (L3's fix: camd and
 \* hands have no Requisite=steamvr.service), and with HANDS_MODE=frametop, hand tracking only with
 \* the desktop running (a closed desktop starts it itself). A closed desktop starts again
-\* (desktops.sh start; without SteamVR ft-screens can't).
+\* (desktops.sh start; without SteamVR ft-screens can't, and frametop-session.sh refuses while the
+\* relay says a game runs: the next game came first, 2026-12-08). A start that fails leaves it
+\* "closed", so the next resume tries again (that game's pause finds no desktop to close).
 WorkerResumes ==
     /\ relay = "up" /\ jobs # <<>> /\ Head(jobs) = "resume" /\ jobs' = Tail(jobs)
-    /\ gaze' = IF "gaze" \in stU /\ svr = "up" /\ gaze = "down" THEN "up" ELSE gaze
-    /\ hands' = IF "hands" \in stU /\ svr = "up" /\ desk = "up" THEN "up" ELSE hands
-    /\ desk' = IF stD = "closed" /\ svr = "up" /\ desk = "down" THEN "starting" ELSE desk
-    /\ stU' = {} /\ stD' = "none"
-    /\ file' = FileOf(paused, ends, {}, "none")
+    /\ LET fails == stD = "closed" /\ desk = "down" /\ (svr # "up" \/ rgame)
+           d2 == IF fails THEN "closed" ELSE "none"
+       IN /\ gaze' = IF "gaze" \in stU /\ svr = "up" /\ gaze = "down" THEN "up" ELSE gaze
+          /\ hands' = IF "hands" \in stU /\ svr = "up" /\ desk = "up" THEN "up" ELSE hands
+          /\ desk' = IF stD = "closed" /\ desk = "down" /\ ~fails THEN "starting" ELSE desk
+          /\ stU' = {} /\ stD' = d2
+          /\ file' = FileOf(paused, ends, {}, d2)
     /\ UNCHANGED <<svr, helper, game, relay, paused, ends, rgame, due, mouse, ractive, ptr, pad,
                    spaused, told, lost, wornVars>>
 

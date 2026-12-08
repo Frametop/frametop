@@ -169,7 +169,7 @@ $running && { echo 'still running'; exit 1; } || echo 'stopped (forced)'" ;;
   restart)
     # Not during a VR game: the start would refuse (frametop-session.sh), leaving no desktop at all.
     if "$frame" --host "'$FRAME_REPO/input/ft-pause' game" >/dev/null 2>&1; then
-      echo "a VR game is running: Frametop restarts once it ends, not during it" >&2
+      echo "a VR game is running, so Frametop isn't restarted during it: restart it once the game ends" >&2
       exit 1
     fi
     "$0" stop; sleep 3; exec "$0" start ${screens:+"$screens"} ;;

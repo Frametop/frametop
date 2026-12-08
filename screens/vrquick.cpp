@@ -178,10 +178,13 @@ void DrawTile(int i, const Look &look) {
 }
 
 // A tile that does nothing now: one that doesn't work while Frametop is paused (Game Pause not during
-// a VR game: palmtiles.h, WorksPaused).
+// a VR game: palmtiles.h, WorksPaused), and Open Frametop during a VR game (frametop-session.sh
+// refuses to start the desktop then).
 bool Idle(int i) {
-    const palmtiles::Entry *e = g_paused ? At(i) : nullptr;
-    return e && !palmtiles::WorksPaused(e->action, g_gameRunning);
+    const palmtiles::Entry *e = g_paused || g_gameRunning ? At(i) : nullptr;
+    if (!e) return false;
+    if (g_gameRunning && e->action == palmtiles::kOpenDesktop) return true;
+    return g_paused && !palmtiles::WorksPaused(e->action, g_gameRunning);
 }
 
 // The battery's line in the header's left, its picture and words together centred on (cx, cy).

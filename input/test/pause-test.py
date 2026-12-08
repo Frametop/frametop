@@ -382,7 +382,16 @@ r.tick(now + gp.GAME_STALE + 0.1)
 r.tick(now + gp.GAME_STALE + gp.RESUME_DELAY + 0.2)
 check("...no word from the helper at all (SteamVR stopped too): resumed", r.paused, False)
 r = restart_with({"paused": True, "reason": "gesture", "ends_with_game": False, "stopped": {}})
-check("restarted during a pause not tied to a game: no game assumed", (r.paused, r.game), (True, False))
+check("restarted during a pause not tied to a game: a game assumed, so no resuming during one",
+      (r.paused, r.game, r.ends_with_game), (True, True, False))
+now = time.monotonic()
+r.resume("you", now)
+check("...resuming waits for the helper's word", r.paused, True)
+r.game_state(False, now)
+r.tick(now + gp.RESUME_DELAY + 0.1)
+check("...no game: the pause isn't the game's, so it holds", r.paused, True)
+r.resume("you", now)
+check("...and resumes when asked", r.paused, False)
 
 # ---------------------------------------------------------------- desktop starts mid-pause
 p = new()
@@ -465,6 +474,33 @@ check("hand tracking started by hand (not HANDS_MODE=frametop): back without a d
       [["systemctl", "--user", "start", "frametop-hands.service"]])
 w.defer_remote()
 check("a deferred remote desktop is on the list", w.snapshot()["remote"], True)
+
+# pause_desktop close: the next VR game starts before the resume brings the desktop back, so
+# frametop-session.sh refuses to start it; it stays closed, so the next resume starts it
+start_rc = 1
+run_before = gp.run
+
+
+def refusing_run(cmd, timeout=30):
+    calls.append(cmd)
+    if cmd == [gp.DESKTOPS, "start"]:
+        return start_rc
+    return run_before(cmd, timeout)
+
+
+gp.run = refusing_run
+w.restore({"desktop": "closed"})
+desktop_up = False
+calls.clear()
+w.resume()
+check("a closed desktop that doesn't start (a game came first) stays closed", w.snapshot()["desktop"], "closed")
+w.pause("close")
+check("...the next game's pause finds no desktop: still closed", w.snapshot()["desktop"], "closed")
+start_rc = 0
+calls.clear()
+w.resume()
+check("...that game's resume starts it", ([gp.DESKTOPS, "start"] in calls, w.snapshot()["desktop"]), (True, None))
+gp.run = run_before
 
 p = new({"pause_gesture": None})
 check("pause_gesture null: the reader gets none", p.watch.spec, None)

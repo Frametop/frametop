@@ -733,13 +733,17 @@ class Worker(threading.Thread):
             # In a scope of its own, not this service's, so a relay restart doesn't end it.
             run(["systemd-run", "--user", "--scope", "--collect", "--quiet", REMOTE_CTL, "start"])
             self.log("resume: remote desktop started")
+        desktop = None
         if stopped["desktop"] == "closed":
             if run([DESKTOPS, "start"], timeout=60) == 0:
                 self.log("resume: desktop started")
             else:
-                self.log("resume: the desktop didn't start (see /tmp/frametop-session.log)")
+                # Refused (the next VR game came first: frametop-session.sh) or failed: still
+                # closed, so the next resume starts it (that game's pause finds no desktop to close).
+                desktop = "closed"
+                self.log("resume: the desktop didn't start (see /tmp/frametop-session.log): the next resume tries again")
         with self.lock:
-            self.stopped = {"units": [], "remote": False, "desktop": None}
+            self.stopped = {"units": [], "remote": False, "desktop": desktop}
 
 
 class GamePause:
@@ -804,10 +808,10 @@ class GamePause:
         self.reason = str(state.get("reason", ""))
         self.since = float(state.get("since", 0) or 0)
         self.ends_with_game = bool(state.get("ends_with_game"))
-        if self.ends_with_game:
-            # The game may have ended while the relay was down. Taken as running, the pointer
-            # helper's next "vrgame 0", or GAME_STALE of silence, ends the pause.
-            self.game, self.game_seen = True, time.monotonic()
+        # A game may run, or have ended while the relay was down. Taken as running, so nothing
+        # resumes Frametop during one (resume), until the pointer helper's next "vrgame" (every
+        # 5 s) or GAME_STALE of silence says otherwise; a game's end ends a pause tied to it.
+        self.game, self.game_seen = True, time.monotonic()
         self.worker.restore(stopped)
         self.log(f"paused since before this relay started ({self.reason})")
         self.worker.submit(self.worker.enforce)
@@ -816,8 +820,6 @@ class GamePause:
     def configure(self, rules):
         self.settings = settings_of(rules, self.buttons)
         self.watch.set_gesture(self.settings["gesture"])
-        if not self.settings["auto"]:
-            self.ends_with_game, self.resume_at = False, None
 
     # --- pausing and resuming ---
     def sound(self, paused):

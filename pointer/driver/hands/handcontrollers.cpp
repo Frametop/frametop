@@ -216,6 +216,7 @@ void HandControllers::CheckConf(double now) {
                      ft_conf::Double(conf, "HANDS_GAME_INWARD", 0),  ft_conf::Double(conf, "HANDS_GAME_UP", 0)};
     if (t == trim_) return;
     trim_ = t;
+    for (Side &s : side_) s.motion.Reset();   // the held aim moved: a jump, not motion
     char line[200];
     std::snprintf(line, sizeof line,
                   "ft_pointer: held hand pose: tilt %g, turn %g, roll %g degrees; forward %g, inward %g, up %g mm", t.tilt,
@@ -270,6 +271,7 @@ void HandControllers::ReadHands(double now) {
         const Pose aim = heldAim ? HeldAim(aim_.Held(h.right, head * HeldFrame(h), capture, now, trigger), trim_, h.right)
                                  : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
         s.ctl = ToController(h, head, &aim);
+        if (heldAim != s.heldAim) s.motion.Reset();   // the desktop's ray to the held aim: a jump, not motion
         s.heldAim = heldAim;
         s.motion.Frame(capture, now);
         s.seenAt = now;

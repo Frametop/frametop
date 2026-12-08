@@ -71,6 +71,9 @@ public:
     void set_filter(bool on, const QuestFilterParams &p = {}) { s_.filter = on, s_.filter_params = p; }
     void set_one_view(bool on) { s_.one_view = on; }
     uint64_t backbone_id() const { return backbone_id_; }
+    int feat_c() const { return feat_c_; }
+    int feat_h() const { return feat_h_; }
+    int feat_w() const { return feat_w_; }
 
     struct Hand {
         int id = 0;
@@ -155,6 +158,8 @@ private:
     OrtModel head_[2], scale_head_;   // the heads (the backbone's features in), with heads_
     bool heads_ = false;
     uint64_t backbone_id_ = 0;
+    std::string feat_name_;
+    int feat_c_ = 60, feat_h_ = 4, feat_w_ = 4;
     QuestFeatures *features_ = nullptr;
     bool existence_ = false;
     size_t mem_size_ = 0;

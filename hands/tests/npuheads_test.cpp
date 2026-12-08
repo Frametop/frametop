@@ -162,6 +162,10 @@ static void backbone() {
     CHECK(!h.parse(reinterpret_cast<const uint8_t *>(hdr), sizeof hdr, err));   // bigger than a crop slot
     hdr[11] = 96, hdr[3] = 0;
     CHECK(!h.parse(reinterpret_cast<const uint8_t *>(hdr), sizeof hdr, err));
+    // UmeTrack's (72, 6, 6) backbone features also fit the version 4 contract
+    uint32_t ume[12] = {0x484E5446u, 4u, 0x792e8515u, 72u, 6u, 6u, 0x2ce79c4fu, 0xceae2355u, 0, 0, 0, 96u};
+    CHECK(h.parse(reinterpret_cast<const uint8_t *>(ume), sizeof ume, err));
+    CHECK(h.backbone && h.feat_c == 72 && h.feat_h == 6 && h.feat_w == 6 && h.out_bytes() == 4 * 2592);
     // a version 3 file after it resets every version 4 field
     uint32_t v3[12] = {0x484E5446u, 3u, 1u, 21u, 0, 0, 0, 0, 0, 0, 0, 224u};
     hdr[3] = 60;

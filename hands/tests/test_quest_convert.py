@@ -71,6 +71,20 @@ class Heads(unittest.TestCase):
         head = pb.Model(model().cut(F, ['hands_views', 60, 4, 4]))
         self.assertIn('images', head.inputs)
 
+    def test_detects_umetrack_backbone_node(self):
+        uf = convert.UMETRACK_FEATURES
+        graph = [(pb.GRAPH_INPUT, pb.LEN, pb.value_info('images', ['H', 2, 96, 96])),
+                 (pb.GRAPH_INPUT, pb.LEN, pb.value_info('xf_view', ['H', 2, 4, 4])),
+                 (pb.GRAPH_INITIALIZER, pb.LEN, const('shp', [-1, 1, 96, 96])),
+                 (pb.GRAPH_NODE, pb.LEN, node('Reshape', ['images', 'shp'], ['r'])),
+                 (pb.GRAPH_NODE, pb.LEN, node('Relu', ['r'], [uf])),
+                 (pb.GRAPH_NODE, pb.LEN, node('Relu', [uf], ['out'])),
+                 (pb.GRAPH_OUTPUT, pb.LEN, pb.value_info('out', ['H']))]
+        m = pb.Model(pb.encode([(pb.MODEL_GRAPH, pb.LEN, pb.encode(graph))]))
+        self.assertEqual(convert.detect_backbone(m), (uf, convert.UMETRACK_FEATURE_SHAPE))
+        head = pb.Model(m.cut(uf, ['hands_views', *convert.UMETRACK_FEATURE_SHAPE]))
+        self.assertEqual(head.inputs, [uf])
+
 
 
 class DamagedFiles(unittest.TestCase):

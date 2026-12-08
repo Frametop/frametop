@@ -163,8 +163,8 @@ def graph(meta, weights):
             k, s, p = o['k'], o['stride'], o['pad']
             last = n == len(mops) - 1
             if last:
-                if not (k == 3 and s == 1 and p == 0 and not us):
-                    raise ValueError(f'{name}: the last op is not an unpadded 3x3')
+                if not (k in (1, 3) and s == 1 and p == 0 and not us):
+                    raise ValueError(f'{name}: the last op is not an unpadded 3x3 or 1x1')
                 out = dense(name, src, w, b, False)
                 final = out
             elif k == 3 and s == 1 and p == 1:
@@ -193,7 +193,9 @@ def graph(meta, weights):
             alias[o['output']] = pool(o['output'], alias[o['inputs'][0]])
         else:
             raise ValueError(f"{o['output']}: an add neither 3x3 nor 1x1 beside it can take")
-    if final is None or shape[final][0] != meta['features'][0]:
+    want = tuple(meta['features'])
+    stored = shape[final] if final is not None else None
+    if stored is None or stored[0] != want[0] or stored[1:] not in (want[1:], (want[1] + 2, want[2] + 2)):
         raise ValueError('the backbone does not end in its features')
     return SimpleNamespace(dev_ops=ops, shape=shape, ref=ref, quant=quant, final=final, meta=meta,
                            comps=comps, res_off=res_off)
@@ -343,9 +345,17 @@ def reference(model, x, keep=False):
     return t if keep else t[model.final]
 
 
-def features(stored):
-    """The stored map -> Meta's (60, 4, 4) features: the unpadded 3x3's output is the padded one's inside."""
-    return stored[:, 1:-1, 1:-1]
+def features(stored, want=None):
+    """The stored map -> the backbone's features: an unpadded 3x3's output is the padded one's inside;
+    a 1x1 projection's output is already the feature map."""
+    if want is None:
+        return stored[:, 1:-1, 1:-1]
+    _, fh, fw = want
+    if stored.shape[1:] == (fh + 2, fw + 2):
+        return stored[:, 1:-1, 1:-1]
+    if stored.shape[1:] == (fh, fw):
+        return stored
+    raise ValueError(f'stored map {stored.shape} does not match features {want}')
 
 
 if __name__ == '__main__':

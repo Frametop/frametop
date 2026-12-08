@@ -6,10 +6,11 @@
 
 const char *QuestFeatures::refusal() const {
     const NpuHeads &h = s_.heads();
-    return !h.backbone                                                              ? "serves the landmark model"
-           : h.backbone_id != id_                                                   ? "serves another conversion's backbone"
-           : h.crop != kCrop || h.feat_c != kC || h.feat_h != kH || h.feat_w != kW ? "serves another backbone shape"
-                                                                                    : nullptr;
+    return !h.backbone                                                                   ? "serves the landmark model"
+           : h.backbone_id != id_                                                        ? "serves another conversion's backbone"
+           : h.crop != kCrop || h.feat_c != feat_c_ || h.feat_h != feat_h_ || h.feat_w != feat_w_
+                                                                                         ? "serves another backbone shape"
+                                                                                         : nullptr;
 }
 
 bool QuestFeatures::ready() {

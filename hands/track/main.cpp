@@ -720,7 +720,10 @@ int main(int argc, char **argv) {
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);
         if (quest && quest->has_heads())
-            quest->set_features((quest_features = std::make_unique<QuestFeatures>(*npu_session, quest->backbone_id())).get());
+            quest->set_features((quest_features = std::make_unique<QuestFeatures>(
+                                     *npu_session, quest->backbone_id(), quest->feat_c(), quest->feat_h(),
+                                     quest->feat_w()))
+                                    .get());
         tracker.set_landmark_batch((npu = std::make_unique<NpuLandmarks>(nets, *npu_session)).get());
         if (npu_det) tracker.set_palm_detector((npu_detector = std::make_unique<NpuDetector>(nets, *npu_session)).get());
     }

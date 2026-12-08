@@ -35,6 +35,7 @@ NPUD = HERE.parent / 'app/npud'
 sys.path[:0] = [str(HERE), str(NPUD)]
 import quest_plan as Q                   # noqa: E402  (puts app/probe on sys.path)
 import heads_file                        # noqa: E402
+import transport                         # noqa: E402
 import v30a_io as IO                     # noqa: E402
 import v30a_serve as V                   # noqa: E402
 from synth_plan import C                 # noqa: E402  (framenpu's _mercury_common)
@@ -54,16 +55,18 @@ LUT = (np.arange(256, dtype=np.float32) / 255).astype('<f2')
 def load(path):
     """-> the planner's graph of a quest_backbone.npz (quest_plan.graph), with its file's id"""
     meta, weights = Q.load(path)
-    if tuple(meta['features']) != FEATURES or meta['crop'] != CROP:
-        raise SystemExit('%s: features %s at crop %s, expected %s at %d' % (path, meta['features'], meta['crop'],
-                                                                          FEATURES, CROP))
+    feats = tuple(meta['features'])
+    if (meta['crop'] != CROP or len(feats) != 3 or any(d < 1 for d in feats) or feats[0] % 2
+            or int(np.prod(feats)) * 4 > transport.OUT_BYTES):
+        raise SystemExit('%s: unsupported features %s at crop %s (slot limit %d bytes)' % (
+            path, meta['features'], meta['crop'], transport.OUT_BYTES))
     return Q.graph(meta, weights)
 
 
-def pack_heads(gid, backbone_id):
+def pack_heads(gid, backbone_id, features=FEATURES):
     """a version 4 heads file: the header alone; words 3..5 the feature shape, 6..7 the backbone id's first 8
     bytes, 11 the crop"""
-    c, h, w = FEATURES
+    c, h, w = features
     ident = struct.unpack('<2I', bytes.fromhex(backbone_id[:16]))
     return struct.pack('<12I', heads_file.MAGIC, VERSION_FEATURES, gid, c, h, w, *ident, 0, 0, 0, CROP)
 
@@ -87,26 +90,28 @@ class Stem:
 
 
 class Final:
-    """the last 3x3's stored (60, 6, 6) map -> (f32 [FLOATS], 0): its 4 x 4 inside, one gather. The kernel's 3x3
-    (kind 8) leaves values in its output's padding lanes, which no reader of a map sees, so there is no stray
-    check (as hnet_serve's): stray stays 0, for v30a_serve's interface and the self-test's log."""
+    """the final conv's stored map -> (f32 [floats], 0), one gather. The kernel's 3x3 (kind 8) leaves values in
+    its output's padding lanes, which no reader of a map sees, so there is no stray check (as hnet_serve's):
+    stray stays 0, for v30a_serve's interface and the self-test's log."""
 
-    def __init__(self, grid):
+    def __init__(self, grid, features=FEATURES):
         # the plan stores compactly (synth_plan.OPTS compact: v30a_layout.read_compact): each pair's nj blocks.
         # Which stored half each feature is, found once by reading back halves that hold their own index
         # (two passes, each part exact in FP16), so a request is one gather
-        self.grid, self.pairs, self.stray = grid, FEATURES[0] // 2, 0
+        self.features = tuple(features)
+        self.floats = int(np.prod(self.features))
+        self.grid, self.pairs, self.stray = grid, self.features[0] // 2, 0
         self.nbytes = self.pairs * grid.nj * 128
         n = self.nbytes // 2
         self.idx = (self._where(np.arange(n) % 1024) + 1024 * self._where(np.arange(n) // 1024)).astype(np.intp)
-        if sorted(set(self.idx.tolist())) != sorted(self.idx.tolist()) or self.idx.size != FLOATS:
+        if sorted(set(self.idx.tolist())) != sorted(self.idx.tolist()) or self.idx.size != self.floats:
             raise ValueError('the feature map does not read back one stored half a feature')
 
     def _where(self, halves):
         g, full = self.grid, np.zeros((self.pairs, self.grid.nbin, 128), np.uint8)
         full[:, g.blk0:g.blk0 + g.nj] = halves.astype('<f2').view(np.uint8).reshape(self.pairs, g.nj, 128)
-        t, _ = g.from_bytes(full.tobytes(), FEATURES[0])
-        return np.rint(Q.features(t).astype(np.float64)).reshape(-1)
+        t, _ = g.from_bytes(full.tobytes(), self.features[0])
+        return np.rint(Q.features(t, self.features).astype(np.float64)).reshape(-1)
 
     def __call__(self, raw):
         if len(raw) != self.nbytes:
@@ -119,6 +124,9 @@ class Served:
 
     def __init__(self, model, image, chunk=V.CHUNK):
         self.chunk = chunk
+        self.features = tuple(model.meta['features'])
+        self.floats = int(np.prod(self.features))
+        IO.FLOATS = self.floats
         C.MAX_CROPS = chunk
         if chunk > Q.MAX_CROPS:
             raise SystemExit('quest link: %d crops a job, the plan holds %d' % (chunk, Q.MAX_CROPS))
@@ -126,12 +134,12 @@ class Served:
         if list(mp.external) != [Q.X] or list(mp.host_parts) or mp.plan.max_crops != chunk:
             raise SystemExit('quest plan: inputs %s, host parts %s, %d crops a job' % (
                 mp.external, mp.host_parts, mp.plan.max_crops))
-        self.stem, self.final = Stem(mp.grid(Q.X)), Final(mp.grid(model.final))
+        self.stem, self.final = Stem(mp.grid(Q.X)), Final(mp.grid(model.final), self.features)
         self.stem_at = [mp.crop(k).where[Q.X] for k in range(chunk)]
         self.final_at = [mp.crop(k).where[model.final] for k in range(chunk)]
         h = hashlib.sha256(b'quest' + model.meta['id'].encode() + hashlib.sha256(image).digest() + mp.plan.table)
         self.gid = struct.unpack('<I', h.digest()[:4])[0]
-        _HEADS[self.gid] = pack_heads(self.gid, model.meta['id'])
+        _HEADS[self.gid] = pack_heads(self.gid, model.meta['id'], self.features)
 
 
 def selftest_crops():
@@ -156,7 +164,7 @@ class Service(V.Service):
         alone = np.stack([self.crops(runner, [c])[0][0] for c in crops])
         worst = 0.0
         for k, c in enumerate(crops):
-            ref = Q.features(Q.reference(model, Q.stage_input(LUT[c].astype(np.float32)))).reshape(-1)
+            ref = Q.features(Q.reference(model, Q.stage_input(LUT[c].astype(np.float32))), self.s.features).reshape(-1)
             worst = max(worst, float(np.abs(alone[k] - ref).max() / max(np.abs(ref).max(), 1e-6)))
         errs = {'features': worst, 'padding_halves': self.s.final.stray}
         if worst > SELFTEST['features']:

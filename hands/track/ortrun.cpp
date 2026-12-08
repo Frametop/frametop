@@ -126,6 +126,23 @@ bool OrtModel::run(const std::vector<Tensor *> &inputs, const std::vector<Tensor
     return good;
 }
 
+std::vector<std::string> OrtModel::input_names() const {
+    std::vector<std::string> names;
+    if (!impl_->session) return names;
+    OrtAllocator *alloc = nullptr;
+    ignore(g_api->GetAllocatorWithDefaultOptions(&alloc));
+    size_t n = 0;
+    ignore(g_api->SessionGetInputCount(impl_->session, &n));
+    for (size_t i = 0; i < n; ++i) {
+        char *nm = nullptr;
+        if (!g_api->SessionGetInputName(impl_->session, i, alloc, &nm) && nm) {
+            names.push_back(nm);
+            ignore(g_api->AllocatorFree(alloc, nm));
+        }
+    }
+    return names;
+}
+
 std::vector<std::string> OrtModel::output_names() const {
     std::vector<std::string> names;
     if (!impl_->session) return names;

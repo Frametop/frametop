@@ -34,6 +34,16 @@ scripts/in-box /opt/frametop/venv/bin/python hands/quest/convert.py ~/.local/sha
 
 It checks every op of the backbone and stops with what differs when a model isn't the one it was written for. Run it again after replacing the model files.
 
+### Public UmeTrack (without a Quest 3)
+
+Meta's public research model ([facebookresearch/UmeTrack](https://github.com/facebookresearch/UmeTrack), CC BY-NC 4.0) uses the same crop geometry, hand skeleton and ONNX head contract, with `(72, 6, 6)` backbone features and `(18, 6, 6)` tracking memory instead of the Quest 3 model's `(60, 4, 4)` and `(18, 4, 4)`. No weights ship with Frametop: [umetrack.py](umetrack.py) downloads the pinned UmeTrack checkpoint on your own machine, checks each input by sha256, folds its BatchNorms and writes `fwdpe_{1view,2view,scale}[_int8].onnx`, `hand_model.json` and `LICENSE.UmeTrack` with [onnxwrite.py](onnxwrite.py) (stdlib and numpy only, no PyTorch or `onnx` package), then splits the 29-convolution backbone with [convert.py](convert.py) so all four stages and the 1x1 projection fit resident on `ft-npud`'s Quest DSP kernel:
+
+```
+scripts/in-box /opt/frametop/venv/bin/python3 hands/quest/umetrack.py ~/.local/share/frametop-research/quest3
+```
+
+Pass `--from DIR` to build from a local UmeTrack checkout instead of downloading. From there, switching on `HANDS_ENGINE=quest` and `npu/install.sh install --quest` works the same way as with Quest 3 files.
+
 ## Switching it on
 
 Frametop Settings' Hands page does it under Hand tracking engine ([input-settings/quest_engine.py](../../input-settings/quest_engine.py)): it lists the files still missing from the folder, picking "Meta's Quest 3 model" runs convert.py when the files are new and sets `HANDS_ENGINE=quest`, and picking "Frametop's model" sets `HANDS_ENGINE=frametop`. Moving the backbone to the NPU needs the password, so the page shows the `npu/install.sh` command for a terminal. By hand:

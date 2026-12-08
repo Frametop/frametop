@@ -35,13 +35,28 @@ import onnxpb  # noqa: E402
 MODELS = ('1view', '2view', 'scale')
 FEATURES = '/d/qe/Conv_28_output_0'
 FEATURE_SHAPE = (60, 4, 4)
+UMETRACK_FEATURES = '/umetrack/features'
+UMETRACK_FEATURE_SHAPE = (72, 6, 6)
+BACKBONES = {
+    FEATURES: FEATURE_SHAPE,
+    UMETRACK_FEATURES: UMETRACK_FEATURE_SHAPE,
+}
 CROP = 96
 BACKBONE_OPS = ('Conv', 'Relu', 'MaxPool', 'Add')
 INPUT = 'crop'
 FORMAT = 'frametop-quest-backbone-1'
 
 
-def backbone(model):
+def detect_backbone(model):
+    """Which supported backbone output tensor MODEL produces: (feature_name, feature_shape)."""
+    for n in model.nodes:
+        for o in n.outputs:
+            if o in BACKBONES:
+                return o, BACKBONES[o]
+    return FEATURES, FEATURE_SHAPE
+
+
+def backbone(model, features=FEATURES):
     """The ops from the reshaped `images` input to FEATURES: [{op, inputs, output, ...}] and weights."""
     reshape = [n for n in model.nodes if n.op == 'Reshape' and n.inputs[0] == 'images']
     if len(reshape) != 1:
@@ -80,17 +95,17 @@ def backbone(model):
             raise ValueError(f'{n.name}: an add of a constant')
         ops.append(op)
         names[n.outputs[0]] = op['output']
-        if n.outputs[0] == FEATURES:
+        if n.outputs[0] == features:
             break
-    if FEATURES not in names:
-        raise ValueError(f'{FEATURES} is not reached from images through {", ".join(BACKBONE_OPS)}')
+    if features not in names:
+        raise ValueError(f'{features} is not reached from images through {", ".join(BACKBONE_OPS)}')
     if ops[0]['op'] != 'Conv' or ops[0]['cin'] != 1:
         raise ValueError('the backbone does not start with a one-channel conv')
     return ops, weights
 
 
-def check_shape(ops):
-    """Each tensor's (C, H, W); the last must be FEATURE_SHAPE."""
+def check_shape(ops, expected=FEATURE_SHAPE):
+    """Each tensor's (C, H, W); the last must be EXPECTED."""
     shape = {INPUT: (1, CROP, CROP)}
     for op in ops:
         a = shape[op['inputs'][0]]
@@ -107,8 +122,8 @@ def check_shape(ops):
             shape[op['output']] = a
         else:
             shape[op['output']] = a
-    if shape[ops[-1]['output']] != FEATURE_SHAPE:
-        raise ValueError(f'features are {shape[ops[-1]["output"]]}, expected {FEATURE_SHAPE}')
+    if shape[ops[-1]['output']] != expected:
+        raise ValueError(f'features are {shape[ops[-1]["output"]]}, expected {expected}')
     return shape
 
 
@@ -144,19 +159,22 @@ def write(path, data):
 
 
 def convert(folder):
-    found, prints = {}, {}
+    found, prints, targets = {}, {}, {}
     for name in MODELS:
         path = os.path.join(folder, f'fwdpe_{name}.onnx')
         model = onnxpb.Model.load(path)
-        ops, weights = backbone(model)
-        check_shape(ops)
+        feat_name, feat_shape = detect_backbone(model)
+        ops, weights = backbone(model, feat_name)
+        check_shape(ops, feat_shape)
         found[name] = (model, ops, weights)
         prints[name] = fingerprint(ops, weights)
-    if len(set(prints.values())) != 1:
+        targets[name] = (feat_name, feat_shape)
+    if len(set(prints.values())) != 1 or len(set(targets.values())) != 1:
         raise ValueError('the three models do not share one backbone: ' +
                          ', '.join(f'{k} {v[:12]}' for k, v in prints.items()))
     _, ops, weights = found['2view']
-    meta = {'format': FORMAT, 'id': prints['2view'], 'input': INPUT, 'crop': CROP, 'features': list(FEATURE_SHAPE),
+    feat_name, feat_shape = targets['2view']
+    meta = {'format': FORMAT, 'id': prints['2view'], 'input': INPUT, 'crop': CROP, 'features': list(feat_shape),
             'ops': ops}
     arrays = dict(weights)
     arrays['meta'] = np.frombuffer(json.dumps(meta).encode(), np.uint8)
@@ -165,7 +183,7 @@ def convert(folder):
     write(os.path.join(folder, 'quest_backbone.npz'), buf.getvalue())
     write(os.path.join(folder, 'quest_backbone.id'), (meta['id'] + '\n').encode())
     for name, (model, _, _) in found.items():
-        head = model.cut(FEATURES, ['hands_views', *FEATURE_SHAPE], shape_source(model))
+        head = model.cut(feat_name, ['hands_views', *feat_shape], shape_source(model))
         write(os.path.join(folder, f'fwdpe_{name}_head.onnx'), head)
     convs = [o for o in ops if o['op'] == 'Conv']
     params = sum(weights[f"{o['output']}.w"].size + o['cout'] for o in convs)

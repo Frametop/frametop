@@ -30,6 +30,7 @@ public:
     // Runs with INPUTS (names and shapes as the model's) and fills OUTPUTS (their names set by the caller).
     bool run(const std::vector<Tensor *> &inputs, const std::vector<Tensor *> &outputs, std::string &err);
     bool has_output(const std::string &name) const;
+    std::vector<std::string> input_names() const;
     std::vector<std::string> output_names() const;
     std::vector<int64_t> input_shape(const std::string &name) const;   // -1 for a dynamic dimension
 

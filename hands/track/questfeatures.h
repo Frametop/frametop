@@ -14,7 +14,12 @@ public:
     static constexpr int kCrop = 96, kC = 60, kH = 4, kW = 4, kFloats = kC * kH * kW;
     // backbone_id: the first 8 bytes of the conversion's backbone id (hands/quest/convert.py's
     // quest_backbone.id), which the daemon's must equal, so the heads read features of their own backbone
-    QuestFeatures(NpuSession &session, uint64_t backbone_id) : s_(session), id_(backbone_id) {}
+    QuestFeatures(NpuSession &session, uint64_t backbone_id, int feat_c = kC, int feat_h = kH, int feat_w = kW)
+        : s_(session), id_(backbone_id), feat_c_(feat_c), feat_h_(feat_h), feat_w_(feat_w) {}
+    int feat_c() const { return feat_c_; }
+    int feat_h() const { return feat_h_; }
+    int feat_w() const { return feat_w_; }
+    size_t floats() const { return size_t(feat_c_) * size_t(feat_h_) * size_t(feat_w_); }
     // Connected to ft-npud serving this backbone. Tries to connect when it isn't (at most every
     // NpuSession::kRetrySeconds); says once why it can't use it.
     bool ready();
@@ -32,6 +37,7 @@ public:
 private:
     NpuSession &s_;
     uint64_t id_;
+    int feat_c_, feat_h_, feat_w_;
     int refused_ = -1;   // the connection last refused, so it says so once a connection
 };
 

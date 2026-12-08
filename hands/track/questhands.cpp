@@ -22,8 +22,6 @@ constexpr int64_t kMemGapNs = 200'000'000;     // a hand not run for longer star
 constexpr int64_t kForgetNs = 2'000'000'000;   // a hand's state is dropped after this long unseen
 constexpr int kMinVisible = 11;                // a camera must see this many of the hand's points (UmeFrame's)
 constexpr size_t kSizeQuick = 40, kSizeFinal = 500;   // sizing samples: every two-view frame, then every 8th
-// the heads' input: the backbone's output in Meta's graph (hands/quest/convert.py's FEATURES), one row a view
-const char *const kFeatures = "/d/qe/Conv_28_output_0";
 
 void put(Tensor &t, const Mat4 &m) {
     float f[16];
@@ -52,10 +50,29 @@ std::string QuestHands::image_runtime() {
     return found;
 }
 
+// Detect the head's 4-D feature input tensor (Meta's kFeatures or UmeTrack's /umetrack/features).
+bool find_head_features(const OrtModel &m, std::string &name, int &c, int &h, int &w) {
+    auto is_fixed = [](const std::string &n) {
+        return n == "xf_view" || n == "xf_canon" || n == "mem_in" || n == "xf_mem" || n == "skel_axes" ||
+               n == "skel_rest";
+    };
+    for (const std::string &in : m.input_names()) {
+        if (is_fixed(in)) continue;
+        const std::vector<int64_t> sh = m.input_shape(in);
+        if (sh.size() == 4 && sh[1] > 0 && sh[2] > 0 && sh[3] > 0) {
+            name = in, c = int(sh[1]), h = int(sh[2]), w = int(sh[3]);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool QuestHands::load(const QuestSettings &s, std::string &err) {
     s_ = s;
     if (!OrtModel::open_runtime(s.ort_lib, err)) return false;
-    const std::string sfx = s.int8 ? "_int8.onnx" : ".onnx";
+    const bool use_int8 = s.int8 && exists(s.dir + "/fwdpe_1view_int8.onnx") &&
+                          exists(s.dir + "/fwdpe_2view_int8.onnx") && exists(s.dir + "/fwdpe_scale_int8.onnx");
+    const std::string sfx = use_int8 ? "_int8.onnx" : ".onnx";
     if (!net_[0].load(s.dir + "/fwdpe_1view" + sfx, s.threads, err) ||
         !net_[1].load(s.dir + "/fwdpe_2view" + sfx, s.threads, err) ||
         !scale_net_.load(s.dir + "/fwdpe_scale" + sfx, s.threads, err) ||
@@ -86,11 +103,15 @@ bool QuestHands::load(const QuestSettings &s, std::string &err) {
     // from. One thread each: a head is a few small layers, and a thread pool's wake-ups cost more than they save.
     const std::string id = s.dir + "/quest_backbone.id";
     if (exists(id) || exists(s.dir + "/fwdpe_2view_head.onnx")) {
-        std::string e;
+        std::string e, fn0, fn1, fns;
+        int c0 = 0, h0 = 0, w0 = 0, c1 = 0, h1 = 0, w1 = 0, cs = 0, hs = 0, ws = 0;
         heads_ = read_backbone_id(id, backbone_id_) && head_[0].load(s.dir + "/fwdpe_1view_head.onnx", 1, e) &&
                  head_[1].load(s.dir + "/fwdpe_2view_head.onnx", 1, e) &&
                  scale_head_.load(s.dir + "/fwdpe_scale_head.onnx", 1, e) &&
-                 head_[0].input_shape(kFeatures).size() == 4 && head_[1].input_shape(kFeatures).size() == 4;
+                 find_head_features(head_[0], fn0, c0, h0, w0) && find_head_features(head_[1], fn1, c1, h1, w1) &&
+                 find_head_features(scale_head_, fns, cs, hs, ws) && fn0 == fn1 && fn0 == fns && c0 == c1 &&
+                 c0 == cs && h0 == h1 && h0 == hs && w0 == w1 && w0 == ws;
+        if (heads_) feat_name_ = fn0, feat_c_ = c0, feat_h_ = h0, feat_w_ = w0;
         if (!heads_)
             std::fprintf(stderr, "ft-hands: quest model: its backbone runs on the CPU only: %s\n",
                          e.empty() ? "the heads or quest_backbone.id don't match (run hands/quest/convert.py again)"
@@ -151,10 +172,10 @@ void QuestHands::backbone_on_npu(std::vector<Job> &jobs, const std::map<std::str
         if (k == j || !features_->run(n, ms_since(t0))) return;
         for (int at = 0; j < k; ++j) {
             Job &job = jobs[j];
-            job.views = {kFeatures, {job.V(), QuestFeatures::kC, QuestFeatures::kH, QuestFeatures::kW}, {}};
+            job.views = {feat_name_, {job.V(), feat_c_, feat_h_, feat_w_}, {}};
             for (int v = 0; v < job.V(); ++v, ++at)
                 job.views.data.insert(job.views.data.end(), features_->features(at),
-                                      features_->features(at) + QuestFeatures::kFloats);
+                                      features_->features(at) + features_->floats());
             job.features = true;
             stats.npu_views += job.V();
         }

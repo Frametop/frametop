@@ -85,6 +85,7 @@
  */
 #define SILENT_S      3
 #define RESUME_GRACE_S 10
+#define FORMAT_ASK_NS 100000000ull  /* a node is asked its format only this soon after a frame of its (format_moved) */
 /*
  * The color cameras never take the mono ones down with them. Each color buffer is ~9 MB,
  * and every probe for a fresh one syncs a whole buffer's cache, so a color camera looks
@@ -152,7 +153,6 @@ typedef struct {
     uint64_t        sync_ns, copy_ns, nsync;    /* cost of cache sync and copy */
     uint64_t        last_bright;        /* for the status line */
     uint64_t        last_event_ns;      /* its last v4l2_dqbuf, 0 before the first (see SILENT_S) */
-    int             vfd;                /* our own handle on its node, for format_moved, or -1 */
 } cam_t;
 
 static cam_t       cams[MAX_CAMS];
@@ -316,12 +316,28 @@ static bool map_queried(cam_t *c, int pidfd)
     return true;
 }
 
+/*
+ * Our own handle on a camera's node, for one question (VIDIOC_QUERYBUF, VIDIOC_G_FMT), closed
+ * again at once. ft-camd used to keep one per camera for as long as it ran. XRService closes
+ * and opens its cameras again whenever the colour cameras change hands (the module plugged in
+ * or out, or another app taking them for black-and-white Room View), and of those restarts in
+ * two days' logs (2026-12-07 and 08) the upper pair came back in step with the side pair 7
+ * times of 7 with no ft-camd attached and 8 times of 23 with one ("Set upper camera driver not
+ * in-sync", for good). The likely reason, not proven: with a handle of ours still open,
+ * XRService's close wasn't the device's last, so the sensor never powered down between the two.
+ * hands/ft-camwatch logs how each restart comes back and whether ft-camd ran. The nodes are the
+ * user's to open (group video), so this works after the privileges are gone.
+ */
+static int node_open(const cam_t *c)
+{
+    return open(c->cam->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+}
+
 /* Candidate buffers for a camera: the queues xr_group_serves gives it (xrcams.h). */
 static void setup_camera(cam_t *c, xr_camera_t *cam, int pidfd)
 {
     memset(c, 0, sizeof(*c));
     c->cam  = cam;
-    c->vfd  = open(cam->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);   /* opened while privileged */
     xr_camera_layout(cam, &c->lay);
     c->color = c->lay.fmt == XR_FMT_YUV420_10P;
     /* Color: just the luma rows, not the chroma after them. Whether a frame is new is judged
@@ -336,7 +352,7 @@ static void setup_camera(cam_t *c, xr_camera_t *cam, int pidfd)
     snprintf(c->slug, sizeof(c->slug), "%.20s_video%d", sensor, cam->node);
 
     /* the colour cameras keep learning: their pausing and relearning is built on it */
-    if (!c->color && c->vfd >= 0 && cam->nqbuf <= MAX_INDEX && xr_camera_queried(cam, c->need) && map_queried(c, pidfd)) {
+    if (!c->color && cam->nqbuf <= MAX_INDEX && xr_camera_queried(cam, c->need) && map_queried(c, pidfd)) {
         printf("  %-24s %-12s %ux%u pitch %u, %d buffers named by VIDIOC_QUERYBUF, mapped as named\n", c->slug,
                cam->path, c->lay.width, c->lay.height, c->lay.pitch, c->nslots);
         return;
@@ -596,7 +612,21 @@ static double sample_distance(const uint64_t *a, const uint64_t *b)
  */
 static void requery_or_exit(cam_t *c, const char *why)
 {
-    if (xr_camera_requery(c->vfd, c->cam))
+    int fd = node_open(c);
+
+    if (fd < 0) {           /* can't ask (the node went, or isn't ours to open): the other checks still watch it */
+        static bool said;
+        if (!said)
+            fprintf(stderr, "%s: %s, and %s can't be asked which buffers it has: %s\n", c->slug, why,
+                    c->cam->path, strerror(errno));
+        said = true;
+        return;
+    }
+
+    bool same = xr_camera_requery(fd, c->cam);
+
+    close(fd);
+    if (same)
         return;
 
     fprintf(stderr, "%s: %s, and VIDIOC_QUERYBUF names other buffers now: XRService has new ones; exiting\n",
@@ -984,14 +1014,21 @@ static const cam_t *silent_camera(uint64_t now)
  * ISP nodes (video0/3) and puts the colour cameras there; the nodes keep streaming, so
  * silent_camera never sees it (2026-10-13: tracker fed 2464x2464 NV12 as side frames).
  */
-static const cam_t *format_moved(void)
+static const cam_t *format_moved(uint64_t now)
 {
     for (int i = 0; i < ncams; i++) {
 
         const cam_t *c = &cams[i];
         struct v4l2_format fmt;
 
-        if (c->vfd < 0)
+        /* Only a node that is streaming: one XRService has closed, or is opening again, is left
+         * alone, so nothing of ours is open on it then (node_open). */
+        if (!c->last_event_ns || now - c->last_event_ns > FORMAT_ASK_NS)
+            continue;
+
+        int fd = node_open(c);
+
+        if (fd < 0)
             continue;
 
         memset(&fmt, 0, sizeof(fmt));
@@ -1000,20 +1037,24 @@ static const cam_t *format_moved(void)
         unsigned w, h, bpl;
         uint32_t pix;
 
-        if (ioctl(c->vfd, VIDIOC_G_FMT, &fmt) == 0) {
+        if (ioctl(fd, VIDIOC_G_FMT, &fmt) == 0) {
             w = fmt.fmt.pix_mp.width, h = fmt.fmt.pix_mp.height;
             pix = fmt.fmt.pix_mp.pixelformat, bpl = fmt.fmt.pix_mp.plane_fmt[0].bytesperline;
         } else {
             memset(&fmt, 0, sizeof(fmt));
             fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-            if (ioctl(c->vfd, VIDIOC_G_FMT, &fmt) < 0) {
-                if (errno == ENODEV)
+            if (ioctl(fd, VIDIOC_G_FMT, &fmt) < 0) {
+                const bool gone = errno == ENODEV;
+
+                close(fd);
+                if (gone)
                     return c;
                 continue;
             }
             w = fmt.fmt.pix.width, h = fmt.fmt.pix.height;
             pix = fmt.fmt.pix.pixelformat, bpl = fmt.fmt.pix.bytesperline;
         }
+        close(fd);
 
         if (w != c->cam->width || h != c->cam->height || pix != c->cam->pixfmt || bpl != c->cam->bytesperline)
             return c;
@@ -1459,7 +1500,7 @@ int main(int argc, char **argv)
 
         if (now - last_fmt >= 1000000000ull) {
             last_fmt = now;
-            const cam_t *moved = format_moved();
+            const cam_t *moved = format_moved(now);
             if (moved) {
                 fprintf(stderr, "%s (video%d): its node has another format now: XRService has moved the "
                         "cameras (colour module plugged in or unplugged?); exiting so ft-camd starts on the "

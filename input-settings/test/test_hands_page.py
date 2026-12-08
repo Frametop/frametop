@@ -74,44 +74,18 @@ class Page(unittest.TestCase):
         self.assertFalse(self.b.pinchScrollInverted)
         self.assertEqual(fis.read_conf()["POINTER_RAY_SCROLL"], "1")
 
-    def test_cutouts_switch(self):
-        # Off by default (DEE-221: the drawn hands since 920d16e); the switch writes HANDS_CUTOUTS
-        # and tells ft-screens at once, the rest of the file kept.
-        self.assertFalse(self.b.handsCutouts)
-        self.b.setHandsCutouts(True)
-        self.assertEqual(fis.read_conf()["HANDS_CUTOUTS"], "1")
-        self.assertEqual(self.sent[-1], ("cutouts on", fis.SCREENS))
-        self.assertTrue(self.b.handsCutouts)
-        self.b.setHandsCutouts(False)
-        self.assertEqual(fis.read_conf()["HANDS_CUTOUTS"], "0")
-        self.assertEqual(self.sent[-1], ("cutouts off", fis.SCREENS))
+    def test_camera_hands_through_the_backend(self):
+        # The page's real-hand passthrough (camera_hands.py): the switch tells ft-handview, a slider too.
+        hands = self.b.cameraHands
+        self.assertFalse(hands.on)
+        hands.setOn(True)
+        self.assertEqual(self.sent[-1], ("model camera", fis.HANDVIEW))
+        self.assertEqual(fis.read_conf()["HANDS_VIEW_MODEL"], "camera")
+        hands.setLook("grow", 4)
+        self.assertEqual(self.sent[-1], ("camera grow 4", fis.HANDVIEW))
+        hands.setOn(False)
+        self.assertEqual(self.sent[-1], ("model ultraleap", fis.HANDVIEW))
         self.assertIn("# mine", Path(fis.CONF_PATH).read_text())
-
-    def test_shape_and_opacity(self):
-        # The fingers by default; a bubble per whole hand on request. Both sent live.
-        self.assertEqual(self.b.handsMatte, "mesh")
-        self.b.setHandsMatte("circle")
-        self.assertEqual((fis.read_conf()["HANDS_MATTE"], self.sent[-1]), ("circle", ("cutouts matte circle", fis.SCREENS)))
-        self.assertEqual(self.b.handsMatte, "circle")
-        n = len(self.sent)
-        self.b.setHandsMatte("blob")   # not a shape: nothing written or sent
-        self.assertEqual((self.b.handsMatte, len(self.sent)), ("circle", n))
-        self.assertEqual(self.b.handsOpacity, 1.0)
-        self.b.setHandsOpacity(0.55)
-        self.assertEqual((fis.read_conf()["HANDS_MATTE_OPACITY"], self.sent[-1]), ("0.55", ("cutouts opacity 0.55", fis.SCREENS)))
-        self.b.setHandsOpacity(0)
-        self.assertEqual(self.sent[-1], ("cutouts opacity 0.1", fis.SCREENS))
-
-    def test_finger_width_goes_below_the_finger(self):
-        # The margin slider is the fingers' width: below 0 the holes are narrower than the fingers.
-        r = self.b.handsMarginRange
-        self.assertLess(r["min"], 0)
-        self.b.setHandsMargin(-1.25)
-        self.assertEqual(fis.read_conf()["HANDS_MATTE_MARGIN"], "-1.25")
-        self.assertEqual(self.sent[-1], ("cutouts margin -1.25", fis.SCREENS))
-        self.assertEqual(self.b.handsMargin, -1.25)
-        self.b.setHandsMargin(-9)   # ft-screens' limit
-        self.assertEqual(self.sent[-1], ("cutouts margin -3", fis.SCREENS))
 
     def test_rate_switch_shows_the_camera_mode_and_runs_handsrate(self):
         # Off until the cameras are in the no-dark mode; the warning about the controllers always
@@ -249,15 +223,16 @@ class Page(unittest.TestCase):
         lines = (ROOT / "input-settings" / "InputPages.qml").read_text().split("\n")
         first = next(i for i, t in enumerate(lines) if "id: handsPage" in t) + 1
         last = next(i for i in range(first, len(lines)) if "// ------" in lines[i]) + 1
-        mine = [e for e in errors if (any(f"InputPages.qml:{n}:" in e for n in range(first - 1, last + 1)) or "HandCutouts.qml" in e)
+        mine = [e for e in errors if (any(f"InputPages.qml:{n}:" in e for n in range(first - 1, last + 1)) or "CameraHands.qml" in e or "CameraSync.qml" in e)
                 and "not placed in the graphics scene" not in e]
         self.assertEqual(mine, [])
         # The 60 fps switch turns on only where hand tracking is installed and on (the host said
         # nothing here, so it isn't), and turns off wherever the cameras' mode is on.
 
         window = engine.rootObjects()[0]   # held: PySide drops a found child's wrapper with its parent's
-        for name in ("handsCutoutsSwitch", "handsMatteChoices", "handsOpacitySlider", "fingerWidthSlider"):
-            self.assertIsNotNone(window.findChild(QObject, name), name)   # (HandCutouts.qml, in its form row)
+        for name in ("cameraHandsSwitch", "cameraHandsGrowSlider", "cameraHandsSoftSlider", "cameraHandsBrightSlider",
+                     "cameraSyncText", "cameraSyncButton"):
+            self.assertIsNotNone(window.findChild(QObject, name), name)   # (CameraHands.qml and CameraSync.qml, in their form rows)
 
         def enabled(installed, mode, cameras):
             self.b._hands_refreshing = True   # the page's timer doesn't ask the host again meanwhile

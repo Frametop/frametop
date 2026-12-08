@@ -876,8 +876,9 @@ int main(int argc, char **argv) {
     std::map<std::string, std::vector<uint8_t>> pixels;
     // A mono set is the side pair's newer frames (all the mono cameras' without both sides) with
     // the upper pair's from the same moment. XRService keeps the uppers in step with the sides,
-    // but after a colour module hot plug they may stay out of step ("Set upper camera driver not
-    // in-sync", 2026-10-17: 40 fps against the sides' 30, no dark frames, for good). Waiting for
+    // but when it restarts its cameras (the colour cameras changing hands, or the module plugged
+    // in or out) they may stay out of step ("Set upper camera driver not in-sync", 2026-10-17:
+    // 40 fps against the sides' 30, no dark frames, for good; hands/camsync.py). Waiting for
     // all four to meet then left 6-7 sets a second; out of step, sets hold the side pair alone
     // (until the uppers keep meeting them again).
     std::vector<std::string> lead, follow;
@@ -920,8 +921,8 @@ int main(int argc, char **argv) {
                 follow_in_step = false;
                 for (const std::string &name : follow) tracker.drop_camera(name);
                 std::printf("upper cameras out of step with the side ones (XRService's \"upper camera driver not in-sync\", "
-                            "after a colour module hot plug): tracking with the side pair alone. Taking the headset off "
-                            "and putting it back on may bring them back.\n");
+                            "after it restarted its cameras): tracking with the side pair alone. hands/camsync.py says "
+                            "what restarted them, and hands/ft-camwatch --resync brings them back.\n");
                 std::fflush(stdout);
             } else if (!follow_in_step && follow_rate > 0.95) {
                 follow_in_step = true;

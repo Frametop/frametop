@@ -15,7 +15,7 @@ Join the [Frametop Discord](https://discord.gg/W3X9f7z3Bc) for questions, setup 
 - **Remote displays**: Stream monitors or virtual displays from Windows, Linux ([Frametop/frametop-vibepollo](https://github.com/Frametop/frametop-vibepollo)), macOS (built-in Screen Sharing or Sunshine), or stock Sunshine/Moonlight hosts with hardware decoding, shared clipboard, PC display control, and separate dongle/network stream profiles.
 - **One settings app**: **Frametop Settings** brings displays, layouts, profiles, remote displays, input, gaze, hands, voice, Together, power, and custom commands into one searchable window.
 - **Universal 3D mouse & gamepad mode**: Any Bluetooth or USB mouse drives a room-anchored pointer across screens, the SteamVR dashboard, and Steam overlays, seamlessly handing off to controllers when you pick them up.
-- **Hand tracking with NPU offload (experimental)**: Track bare hands from the headset's cameras with optional NPU offload (`ft-npud`), 3D hand models or Room View cutouts, near-touch pokes and pinches, far rays, and a customizable palm Quick Access menu.
+- **Hand tracking with NPU offload (experimental)**: Track bare hands from the headset's cameras with optional NPU offload (`ft-npud`), 3D hand models or your real hands from the cameras, near-touch pokes and pinches, far rays, and a customizable palm Quick Access menu.
 - **Eye tracking / Gaze mode (experimental)**: Aim with your eyes and refine/click with keyboard, mouse, or hand pinches—powered by SteamVR or Frametop's custom eye tracker, with slip compensation, calibration, and one-eyed mode.
 - **Local voice dictation & Full Keyboard**: On-device speech-to-text using Parakeet (25 languages) and whisper fallback, optional wake words, plus TaiKeid's [Full Keyboard](keyboard/FRAMETOP.md) hosted for desktop screens, remote displays, and Steam menus.
 - **Frametop Together (experimental)**: Shared rooms over Tailscale with avatars, spatial voice, and interactive screen sharing for up to four Steam Frames ([docs/together.md](docs/together.md)).
@@ -150,7 +150,7 @@ Runs on the headset's tracking cameras with optional **NPU offload** (`ft-npud`,
 | Open hand at a far screen → fist & pull back | Pull screen to arm's reach (*Grab that*) |
 | Turn palm toward face and look at it | **Quick Access** menu (customizable tiles, live CPU/GPU/RAM/temp/battery readouts, and Quick Settings toggles) |
 
-Configure tracking mode (*with Frametop*, *always*, *off*), NPU vs. CPU, 3D hand models or Room View cutouts, optional **60 fps mode** (disables controller tracking while enabled), and individual gestures in **Frametop Settings → Hands** and **Hands & avatar**. See [hands/README.md](hands/README.md) and [npu/README.md](npu/README.md).
+Configure tracking mode (*with Frametop*, *always*, *off*), NPU vs. CPU, 3D hand models or your real hands from the cameras, optional **60 fps mode** (disables controller tracking while enabled), and individual gestures in **Frametop Settings → Hands** and **Hands & avatar**. See [hands/README.md](hands/README.md) and [npu/README.md](npu/README.md).
 
 ### Eye tracking / Gaze mode (experimental)
 

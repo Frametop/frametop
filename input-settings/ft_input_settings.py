@@ -117,6 +117,8 @@ import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
 import remote_keys  # noqa: E402  (the Remote display keys page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
 import pinch_scroll  # noqa: E402  (the Hands page's Invert pinch scroll switch)
+import camera_hands  # noqa: E402  (the Hands page's real-hand passthrough: the camera hands)
+import camera_sync  # noqa: E402  (the Hands page's camera row: upper cameras in step, and the resync)
 import quest_engine  # noqa: E402  (the Hands page's engine: Frametop's model or the wearer's Quest 3 model)
 import desktop_layout  # noqa: E402  (the desktop's keyboard layout, in its kxkbrc)
 import catalog as model_catalog  # noqa: E402
@@ -124,6 +126,7 @@ import catalog as model_catalog  # noqa: E402
 MODEL_TAGS = {"recommended": "Recommended", "testing": "Testing", "older": "Older"}
 MODEL_KIND_TAGS = {"stock": "Off the shelf", "valve": "Valve", "classic": "Built in", "custom": "Frametop"}
 SCREENS = "\0ft_screens"
+HANDVIEW = "\0ft_handview"
 # Window drag (DEE-345): a modifier held with a mouse button moves or resizes a window from anywhere in
 # it, on KWin's screens (session/window-drag.sh), floating windows and PC window panels (ft-screens,
 # "windowdrag"). frametop.conf's keys, their defaults, and the words each takes.
@@ -601,6 +604,11 @@ class Backend(QObject):
         self._hand_buttons = hand_buttons.HandButtons(
             read_conf=read_conf, write_conf=write_conf_value, reload=self.reload_timer.start,
             say=self.message.emit, parent=self)
+        self._camera_hands = camera_hands.CameraHands(
+            read_conf=read_conf, write_conf=write_conf_value, send_view=lambda text: self._send(text, HANDVIEW),
+            send_screens=lambda text: self._send(text, SCREENS), parent=self)
+        self._camera_sync = camera_sync.CameraSync(
+            host=lambda *cmd, timeout=20: host(*cmd, timeout=timeout), say=self.message.emit, parent=self)
         # The driver only changes with a SteamVR restart, so a rare check is enough. The first one
         # waits a moment for the helper's vrstatus answer, which tells us SteamVR is up.
         self.driver_timer = QTimer(interval=30 * 60 * 1000, timeout=self._check_driver)
@@ -1644,6 +1652,16 @@ class Backend(QObject):
         return self._remote_keys
 
     @Property(QObject, constant=True)
+    def cameraHands(self):
+        """The Hands page's real-hand passthrough (camera_hands.py)."""
+        return self._camera_hands
+
+    @Property(QObject, constant=True)
+    def cameraSync(self):
+        """The Hands page's camera row (camera_sync.py)."""
+        return self._camera_sync
+
+    @Property(QObject, constant=True)
     def handButtons(self):
         """The Hands page's Hand buttons (hand_buttons.py)."""
         return self._hand_buttons
@@ -2190,66 +2208,6 @@ class Backend(QObject):
         write_conf_value("SCREEN_SPIN_DISTANCE", value)
         self._send(f"spindistance {value}", SCREENS)
         self.spinChanged.emit()
-
-    @Property("QVariantMap", constant=True)
-    def handsMarginRange(self):
-        return {"min": handsmode.MARGIN_MIN, "max": handsmode.MARGIN_MAX, "step": handsmode.MARGIN_STEP,
-                "default": handsmode.MARGIN_DEFAULT}
-
-    @Property(bool, notify=handsChanged)
-    def handsCutouts(self):
-        return read_conf().get("HANDS_CUTOUTS", "0") == "1"
-
-    @Slot(bool)
-    def setHandsCutouts(self, on):
-        """HANDS_CUTOUTS, and to ft-screens now: a hole per finger (and the palm) in Frametop's panels,
-        so Room View shows the real hands through them (off, the default since 920d16e: only the drawn
-        hands; setHandsMatte picks a bubble per hand instead)."""
-        write_conf_value("HANDS_CUTOUTS", "1" if on else "0")
-        self._send("cutouts on" if on else "cutouts off", SCREENS)
-        self.handsChanged.emit()
-
-    @Property(str, notify=handsChanged)
-    def handsMatte(self):
-        return handsmode.matte_of(read_conf())
-
-    @Slot(str)
-    def setHandsMatte(self, shape):
-        """HANDS_MATTE, and to ft-screens now: mesh, a hole per finger, the palm and the wrist; circle,
-        a round bubble around each whole hand."""
-        if shape not in handsmode.MATTES:
-            return
-        write_conf_value("HANDS_MATTE", shape)
-        self._send(f"cutouts matte {shape}", SCREENS)
-        self.handsChanged.emit()
-
-    @Property(float, notify=handsChanged)
-    def handsOpacity(self):
-        return handsmode.opacity_of(read_conf())
-
-    @Slot(float)
-    def setHandsOpacity(self, value):
-        """HANDS_MATTE_OPACITY, and to ft-screens now: how much the real hand shows through its hole
-        (1 only the hand; less leaves that much of the screen over it)."""
-        value = format(round(min(max(value, handsmode.OPACITY_MIN), 1.0), 2), "g")
-        write_conf_value("HANDS_MATTE_OPACITY", value)
-        self._send(f"cutouts opacity {value}", SCREENS)
-        self.handsChanged.emit()
-
-    @Property(float, notify=handsChanged)
-    def handsMargin(self):
-        return handsmode.margin_of(read_conf())
-
-    @Slot(float)
-    def setHandsMargin(self, value):
-        """HANDS_MATTE_MARGIN, and to ft-screens now (only the still margin: its motion part stays).
-        Below 0 the fingers' holes are narrower than the fingers. Without the desktop running it
-        takes it when it starts."""
-        lo, hi = handsmode.MARGIN_LIMITS
-        value = format(round(min(max(value, lo), hi), 2), "g")
-        write_conf_value("HANDS_MATTE_MARGIN", value)
-        self._send(f"cutouts margin {value}", SCREENS)
-        self.handsChanged.emit()
 
     # --- 60 fps hand tracking (hands/handsrate.py) ---
     @Property("QVariantMap", notify=handsChanged)

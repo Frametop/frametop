@@ -50,19 +50,6 @@ import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md: standard
 CONF_PATH = os.path.expanduser("~/.config/frametop.conf")
 MODES = ("frametop", "always", "off")
 DEFAULT_MODE = "off"
-# The cutouts' margin (HANDS_MATTE_MARGIN, degrees seen from the eyes; ft-screens' default) and the
-# range Frametop Settings offers. ft-screens takes -3 to 10 (handcut.h kMarginMinDeg, kMarginMaxDeg):
-# below 0 each finger's hole is narrower than the finger, so only its middle shows through.
-MARGIN_DEFAULT = 1.5
-MARGIN_MIN, MARGIN_MAX, MARGIN_STEP = -2.0, 3.0, 0.25
-MARGIN_LIMITS = (-3.0, 10.0)
-# The cutouts' shape (HANDS_MATTE): a hole per finger, the palm and the wrist, or a round bubble per
-# hand. ft-screens' third, capsules, is for comparing only, so Frametop Settings shows it as fingers.
-MATTES = ("mesh", "circle")
-DEFAULT_MATTE = "mesh"
-# How much the real hand shows through (HANDS_MATTE_OPACITY): 1 only the hand, less some of the
-# screen over it. ft-screens takes 0.1-1 (handcut.h kOpacityMin).
-OPACITY_DEFAULT, OPACITY_MIN = 1.0, 0.1
 STEAMVR = "steamvr.service"
 TRACKING = ("frametop-camd.service", "frametop-hands.service")
 VIEW = "frametop-handview.service"  # draws the hands where Room View is off (hands-view)
@@ -90,30 +77,6 @@ def write_value(key, value, path=CONF_PATH):
 def mode_of(conf):
     v = conf.get("HANDS_MODE", "")
     return v if v in MODES else DEFAULT_MODE
-
-
-def margin_of(conf):
-    """HANDS_MATTE_MARGIN as ft-screens reads it: a number in MARGIN_LIMITS, else its default."""
-    try:
-        v = float(conf.get("HANDS_MATTE_MARGIN", ""))
-    except ValueError:
-        return MARGIN_DEFAULT
-    return v if MARGIN_LIMITS[0] <= v <= MARGIN_LIMITS[1] else MARGIN_DEFAULT
-
-
-def matte_of(conf):
-    """HANDS_MATTE as Frametop Settings shows it: mesh (the fingers) or circle (a bubble)."""
-    v = conf.get("HANDS_MATTE", "")
-    return v if v in MATTES else DEFAULT_MATTE
-
-
-def opacity_of(conf):
-    """HANDS_MATTE_OPACITY as ft-screens reads it: a number OPACITY_MIN-1, else its default."""
-    try:
-        v = float(conf.get("HANDS_MATTE_OPACITY", ""))
-    except ValueError:
-        return OPACITY_DEFAULT
-    return v if OPACITY_MIN <= v <= 1 else OPACITY_DEFAULT
 
 
 # How the hands work the desktop, as three switches that don't depend on each other (Frametop Input

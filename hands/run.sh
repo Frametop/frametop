@@ -3,6 +3,8 @@
 # ft-hands (the tracker), user services that stop with SteamVR. HANDS_MODE in frametop.conf says
 # when they start (hands/handsmode.py: with the Frametop desktop, with SteamVR, or off, the
 # default); ft-handsctl on|off (on the Frame) or hands/run.sh start|stop do it by hand.
+# install also puts the camera watcher in place and starts it (hands/ft-camwatch: it says when
+# SteamVR leaves the upper cameras off or out of step, and resyncs them while the headset is off).
 # Usage: hands/run.sh install|uninstall    # install applies HANDS_MODE
 #        hands/run.sh caps      # give ft-camd its capabilities again (a rebuild clears them)
 #        hands/run.sh uncaps    # take them back, unless the Hand Recorder or the services use them
@@ -19,6 +21,8 @@ units="frametop-camd.service frametop-hands.service frametop-handview.service fr
 # ft-handview (the hands drawn with Room View off) is screens/' build (screens/build.sh, which
 # the desktop's install runs); its unit sits there too. Quick Access without the desktop (the palm
 # menu while the desktop is closed, HANDS_MODE=always) is ft-screens too, run by session/quickaccess.sh.
+# Not one of $units: it runs whether hand tracking does or not, and outlives SteamVR.
+watch_unit=frametop-camwatch.service
 unit_dir() {
   case $1 in
     frametop-handview.service) echo screens ;;
@@ -71,12 +75,12 @@ case ${1:-status} in
     # A release brings them built (pack/Containerfile), and never builds (FRAME_RELEASE).
     [ "$FRAME_RELEASE" = 1 ] || "$root/hands/build.sh"
     set_caps
-    for u in $units; do
+    for u in $units $watch_unit; do
       install_unit "$root/$(unit_dir $u)/$u"
     done
     # Started as HANDS_MODE says (off: not at all; Frametop Settings, Hands), or by hand
     # with ft-handsctl on|off (linked into ~/.local/bin).
-    "$frame" --host "set -e; systemctl --user daemon-reload
+    "$frame" --host "set -e; $(enable_units $watch_unit); systemctl --user restart $watch_unit
 python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") apply
 mkdir -p ~/.local/bin && ln -sfn $(printf %q "$FRAME_REPO/hands/ft-handsctl") ~/.local/bin/ft-handsctl
 $states; python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") status" ;;
@@ -85,8 +89,8 @@ $states; python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") status" ;;
     on_frame "python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") apply" ;;
   uncaps) drop_caps ;;
   uninstall)
-    "$frame" --host "systemctl --user disable --now $units 2>/dev/null
-for u in $units; do rm -f ~/.config/systemd/user/\$u; done; systemctl --user daemon-reload
+    "$frame" --host "systemctl --user disable --now $units $watch_unit 2>/dev/null
+for u in $units $watch_unit; do rm -f ~/.config/systemd/user/\$u; done; systemctl --user daemon-reload
 [ -L ~/.local/bin/ft-handsctl ] && rm -f ~/.local/bin/ft-handsctl; echo removed"
     drop_caps ;;  # once the units are gone, so they don't count as a user
   start|stop|restart) "$frame" --host "systemctl --user $1 $units; $states" ;;

@@ -1139,15 +1139,16 @@ void Render(Gpu &gpu, Output &o, const Look &look, const handcut::Hand &h, const
     else gpu.Draw(o, mesh, q, eyes, tips, *look.style);
 }
 
-// The camera hands' edge from the settings: HANDS_VIEW_CAMERA_GROW and HANDS_VIEW_CAMERA_SOFT, in
-// millimetres, as the camera command takes them.
+// The camera hands' look from the settings: HANDS_VIEW_CAMERA_GROW and HANDS_VIEW_CAMERA_SOFT in
+// millimetres and HANDS_VIEW_CAMERA_BRIGHT (0.05 to 1), as the camera command takes them.
 handcamera::Params ReadCameraLook() {
     handcamera::Params p;
-    const std::pair<const char *, const char *> keys[] = {{"HANDS_VIEW_CAMERA_GROW", "grow"}, {"HANDS_VIEW_CAMERA_SOFT", "soft"}};
+    const std::pair<const char *, const char *> keys[] = {{"HANDS_VIEW_CAMERA_GROW", "grow"}, {"HANDS_VIEW_CAMERA_SOFT", "soft"},
+                                                               {"HANDS_VIEW_CAMERA_BRIGHT", "bright"}};
     for (const auto &[name, word] : keys) {
         const std::string v = handcut::Setting(name, "");
         if (!v.empty() && !handcamera::Command((std::string(word) + " " + v).c_str(), p))
-            std::fprintf(stderr, "handview: %s=%s (ignored: millimetres)\n", name, v.c_str());
+            std::fprintf(stderr, "handview: %s=%s (ignored: a number)\n", name, v.c_str());
     }
     return p;
 }

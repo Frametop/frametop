@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HANDS = os.path.dirname(HERE)
@@ -177,6 +178,79 @@ class Follow(unittest.TestCase):
         f.fixed = b   # as when xrservice.txt points at a new XRService's log
         self.assertEqual(cw.current_failure(f.poll()), "")
         self.assertEqual(f.path, b)
+
+
+class Sync(unittest.TestCase):
+    """The upper cameras' step (hands/camsync.py) through the watcher: read from the followed
+    log, decided with the settings, and remembered."""
+
+    D = "Tue Dec 08 2026 "
+    OUT = [D + "13:10:49.543744 INFO: [ExternalCameraOwnership] External camera ownership requested",
+           D + "13:10:49.544023 INFO: [DeckardCaptureSource] Closing tracking camera interfaces camerasToUse: 1111",
+           D + "13:10:50.297856 INFO: Set upper camera driver in-sync",
+           D + "13:10:50.347348 INFO: Set upper camera driver not in-sync"]
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="camwatch-sync-")
+        self.path = os.path.join(self.tmp, "x.log")
+        with open(self.path, "w") as out:
+            out.write("\n".join(START + GOOD_OPEN + self.OUT) + "\n")
+        self.now = cw.camsync.stamp(self.D + "13:11:30.000000 INFO: x")[0]
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def acts(self, follower, mem, env, now=None):
+        with mock.patch.object(cw, "sync_environment", lambda: env):
+            return cw.sync_acts(follower, mem, dict(cw.DEFAULTS), self.now if now is None else now)
+
+    def test_out_of_step_is_logged_told_and_resynced_off_the_head(self):
+        f, mem = cw.Follower(self.path), cw.new_memory()
+        self.assertEqual(cw.sync_acts(f, mem, cw.DEFAULTS)[0], [])   # nothing read yet
+        f.poll()
+        env = {"steamvr": True, "worn": False, "camd": True, "camera_control": True}
+        acts, verdict, _ = self.acts(f, mem, env)
+        self.assertEqual(verdict["state"], "out")
+        self.assertEqual(kinds(acts), ["log", "notify-sync", "log"])
+        self.assertIn("Camera Control", acts[0][1])
+        self.assertIn("ft-camd running", acts[0][1])
+        acts, _, _ = self.acts(f, mem, env, self.now + 20)
+        self.assertEqual(kinds(acts), ["log", "resync"])
+
+    def test_in_step_looks_at_the_environment_once(self):
+        with open(self.path, "a") as out:
+            out.write(self.D + "13:10:50.500000 INFO: Set upper camera driver in-sync\n")
+        f, mem, looks = cw.Follower(self.path), cw.new_memory(), []
+        f.poll()
+        with mock.patch.object(cw, "sync_environment", lambda: looks.append(1) or {"camd": False}):
+            first = cw.sync_acts(f, mem, cw.DEFAULTS, self.now)[0]
+            again = cw.sync_acts(f, mem, cw.DEFAULTS, self.now + 2)[0]
+        self.assertEqual((kinds(first), again, len(looks)), (["log"], [], 1))
+        self.assertIn("in step; ft-camd not running", first[0][1])
+
+    def test_dry_acts_do_nothing_and_memory_keeps_what_was_tried(self):
+        with mock.patch.object(cw, "resync") as resync, mock.patch.object(cw, "notify") as notify:
+            self.assertTrue(cw.act([("notify-sync", "why"), ("resync", "1@2")], True))
+            resync.assert_not_called()
+            notify.assert_not_called()
+            cw.act([("notify-sync", "why"), ("resync", "1@2")], False)
+            resync.assert_called_once()
+            self.assertIn("why", notify.call_args[0][1])
+        mem, path = cw.new_memory(), os.path.join(self.tmp, "state", "camwatch.json")
+        mem["sync"].update(notified=["1@2"], tried={"1@2": 50.0}, last=50.0, idle_since=3.0)
+        cw.save_memory(mem, path)
+        back = cw.load_memory(path)["sync"]
+        self.assertEqual((back["notified"], back["tried"], back["last"], back["idle_since"]),
+                         (["1@2"], {"1@2": 50.0}, 50.0, None))
+
+    def test_resync_refuses_while_worn(self):
+        with mock.patch.object(cw, "headset_worn", lambda: True), mock.patch.object(cw, "resync") as resync:
+            self.assertEqual(cw.main(["--resync"]), 1)
+            resync.assert_not_called()
+            resync.return_value = (True, "in step")
+            self.assertEqual(cw.main(["--resync", "--worn-ok"]), 0)
+            resync.return_value = (False, "no")
+            self.assertEqual(cw.main(["--resync", "--worn-ok"]), 1)
 
 
 class Settings(unittest.TestCase):

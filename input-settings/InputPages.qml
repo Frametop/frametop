@@ -1969,11 +1969,17 @@ Item {
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                     }
-                    // The switch, the hole's shape, its opacity and how far past the hand it reaches: HandCutouts.qml.
-                    HandCutouts {
+                    // Upper cameras in step with the side ones, and the button that brings them back: CameraSync.qml.
+                    CameraSync {
+                        Kirigami.FormData.label: "Cameras:"
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
+                        sync: root.backend.cameraSync
+                    }
+                    // Your own hands from the cameras in place of a drawn model, and how the picture ends: CameraHands.qml.
+                    CameraHands {
                         Kirigami.FormData.label: "Real-hand passthrough:"
                         Kirigami.FormData.labelAlignment: Qt.AlignTop
-                        backend: root.backend
+                        hands: root.backend.cameraHands
                     }
 
                     // Where the landmark model runs (hands/handsnpu.py, HANDS_NPU): the NPU through its

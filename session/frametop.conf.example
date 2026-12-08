@@ -169,8 +169,9 @@ AVATAR_MODEL=              # the avatar you wear: NAME = one of your models that
 TOGETHER_QUALITY=balanced  # Frametop Together: the most the video of each screen you share may use, low = 1 Mbit/s and 15 pictures a second | balanced = 3 Mbit/s and 30 | high = 8 Mbit/s and 60 (Frametop Settings, Together, sets it; it gets less by itself on a slow link)
 HANDS_VIEW_STYLE=ghost     # rendered hands: ghost = light, see-through, glowing toward its edges | solid = matte light grey lit from above, a soft rim light
 HANDS_VIEW_ROOMVIEW=1      # rendered hands: 1 = drawn with Room View on too, over the cutout | 0 = only with Room View off
-HANDS_VIEW_SMOOTH=1        # rendered hands: 1 = each tracking frame blends in, and a misread jump is held off | 0 = each frame drawn as it comes
+HANDS_VIEW_SMOOTH=1        # rendered hands: 1 = clock-aligned display-rate interpolation with jump rejection | 0 = each frame drawn as it comes
 HANDS_VIEW_HOLD=3          # rendered hands: seconds a hand the tracking lost stays, frozen where it was | 0 = gone at once
+HANDS_VIEW_LEAD=15         # rendered hands: milliseconds of damped palm velocity lead when HANDS_VIEW_SMOOTH=1 (0 = pure interpolation)
 HANDS_FLAG_BUFFER=1        # hands: keep the last seconds of hand crops in RAM (about 50 MB) so `ft-handsctl flag [note]` can save a tracking failure for the offline tools | 0 = keep nothing
 HANDS_FLAG_DIR=~/.local/share/frametop/hands/flags  # hands: where `ft-handsctl flag` saves flags (they show your hands and some of the room)
 HANDS_FLAG_FLASH=1         # hands: the drawn hands pulse cyan when a flag is taken | 0 = no pulse

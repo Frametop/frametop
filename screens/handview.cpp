@@ -461,6 +461,7 @@ public:
     // ...or the robot, posed by `bones`.
     void DrawRobot(Output &o, const handrobot::Bones &bones, const handmesh::Quad &q, const double eyes[2][3], const Style &st);
     bool Passed(Output &o);
+    bool Wait(Output &o, uint64_t timeoutNs);
     // The output's pixels, RGBA, its first row the top (--snapshot).
     void Read(Output &o, std::vector<uint8_t> &rgba);
     void Done();
@@ -755,6 +756,7 @@ void Gpu::Read(Output &o, std::vector<uint8_t> &rgba) {
 }
 
 bool Gpu::Passed(Output &o) { return vroutput::Passed(maker_, o); }
+bool Gpu::Wait(Output &o, uint64_t timeoutNs) { return vroutput::Wait(maker_, o, timeoutNs); }
 
 void Gpu::Done() {
     gpuctx::Close(maker_.dpy, ctx_);
@@ -774,14 +776,36 @@ struct Side {
     int64_t lastDraw = 0;
     uint64_t lastFrame = 0;
     double lastPalm[3] = {};
+    handcut::Hand lastPose{};
+    bool haveLastPose = false;
+    double lastEyes[2][3] = {};
     float flash = 0;                   // the flash's pulse it was last drawn with
     const char *why = "not tracked";   // why it's hidden
-    handhold::Side hold;               // between frames, a lost hand held, jumps refused (handhold.h)
+    handhold::ClockSide hold;          // clock-aligned display-rate interpolation, loss hold, jump rejection
     // since the last status line
     int draws = 0, busy = 0;
     double cpuMs = 0, worstMs = 0, meshMs = 0, gpuMs = 0;
     int64_t drawnAt = 0;
 };
+
+double PoseMoved(const handcut::Hand &a, const handcut::Hand &b) {
+    double worst = 0;
+    for (int j : {0, 4, 8, 12, 16, 20}) {
+        const double d = std::hypot(double(a.p[j][0] - b.p[j][0]), double(a.p[j][1] - b.p[j][1]),
+                                    double(a.p[j][2] - b.p[j][2]));
+        if (d > worst) worst = d;
+    }
+    return worst;
+}
+
+double EyeMoved(const double a[2][3], const double b[2][3]) {
+    double worst = 0;
+    for (int e = 0; e < 2; ++e) {
+        const double d = std::hypot(a[e][0] - b[e][0], a[e][1] - b[e][1], a[e][2] - b[e][2]);
+        if (d > worst) worst = d;
+    }
+    return worst;
+}
 
 // The pointer helper's word (see the top); older than 3 s it lapses.
 struct Word {
@@ -1159,16 +1183,28 @@ int main(int argc, char **argv) {
     room.SetForce(force);
     handcut::Hands hands;
     // between the tracking's frames and past them (handhold.h): HANDS_VIEW_SMOOTH=0 draws each frame as it
-    // comes, and a hand only while it's tracked; HANDS_VIEW_HOLD seconds a lost hand stays (3)
+    // comes, and a hand only while it's tracked; HANDS_VIEW_HOLD seconds a lost hand stays (3);
+    // HANDS_VIEW_LEAD ms of damped palm velocity lead in clock-aligned mode (15).
     const bool smooth = handcut::Setting("HANDS_VIEW_SMOOTH", "1") != "0";
-    handhold::Params holdK;
+    handhold::ClockParams holdK;
     holdK.holdS = std::clamp(std::atof(handcut::Setting("HANDS_VIEW_HOLD", "3").c_str()), 0.0, 30.0);
+    holdK.leadMs = std::clamp(std::atof(handcut::Setting("HANDS_VIEW_LEAD", "15").c_str()), 0.0, 50.0);
+    if (smooth) hands.SetPrediction(false, 0);   // ClockSide interpolates capture-time poses directly
+    auto queryDisplayHz = []() {
+        vr::ETrackedPropertyError propErr = vr::TrackedProp_Success;
+        const float hz = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
+                                                                       vr::Prop_DisplayFrequency_Float, &propErr);
+        return (propErr == vr::TrackedProp_Success && std::isfinite(hz) && hz >= 60.0f && hz <= 144.0f) ? hz : 90.0f;
+    };
+    float displayHz = queryDisplayHz();
+    int busyUs = std::max(5000, int(std::lround(1e6 / displayHz)));
     handmesh::Mesh mesh;
     handskin::Bones bones;
     handrobot::Bones robot;
-    std::printf("ft-handview: %dx%d per eye per hand%s; %s, %s; Room View %s, %s with it on\n", res, res,
-                demo ? ", demo hands" : "", ModelName(look.model), look.style->name,
-                force == roomview::Force::Auto ? "detected" : roomview::Name(force), look.inRoom ? "drawn" : "not drawn");
+    std::printf("ft-handview: %dx%d per eye per hand%s; %s, %s; %.0f Hz (lead %.0f ms); Room View %s, %s with it on\n",
+                res, res, demo ? ", demo hands" : "", ModelName(look.model), look.style->name, displayHz,
+                smooth ? holdK.leadMs : 0.0, force == roomview::Force::Auto ? "detected" : roomview::Name(force),
+                look.inRoom ? "drawn" : "not drawn");
 
     bool scene = false, constructRoomView = true;
     int64_t nextScene = 0, nextSettings = 0;
@@ -1250,7 +1286,7 @@ int main(int argc, char **argv) {
                 }
             } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style ghost|solid|inroom 1|0|state|flash|poses <S>";
             if (reply == "ok")
-                for (Side &s : sides) s.lastFrame = ~uint64_t(0);   // a new look shows at once
+                for (Side &s : sides) s.lastFrame = ~uint64_t(0), s.haveLastPose = false;   // a new look shows at once
             if (!reply.empty() && fromLen > offsetof(sockaddr_un, sun_path))
                 sendto(sock, reply.data(), reply.size(), 0, reinterpret_cast<sockaddr *>(&from), fromLen);
             fromLen = sizeof from;
@@ -1262,6 +1298,12 @@ int main(int argc, char **argv) {
             vr::EVRSettingsError se;
             const bool v = vr::VRSettings()->GetBool("camera", "enableConstructRoomView", &se);
             constructRoomView = se == vr::VRSettingsError_None ? v : true;
+            const float hz = queryDisplayHz();
+            const int us = std::max(5000, int(std::lround(1e6 / hz)));
+            if (us != busyUs) {
+                displayHz = hz, busyUs = us;
+                std::printf("ft-handview: display %.0f Hz\n", displayHz);
+            }
         }
         const bool roomOn = room.Update(now, scene, constructRoomView);
 
@@ -1292,6 +1334,19 @@ int main(int argc, char **argv) {
         const double headPos[3] = {head.m[0][3], head.m[1][3], head.m[2][3]};
         const bool heard = now - g_word.atNs < 3'000'000'000;
 
+        auto publishSide = [&](Side &s, const char *why) {
+            Output &o = s.out[s.drawing];
+            vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(o.quad.size));
+            vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &o.quad.pose);
+            vr::Texture_t tex = {&o.handle, vr::TextureType_SharedTextureHandle, vr::ColorSpace_Gamma};
+            vr::VROverlay()->SetOverlayTexture(s.overlay, &tex);
+            s.before = s.shown, s.shown = s.drawing, s.drawing = -1;
+            s.gpuMs += (MonoNs() - s.drawnAt) / 1e6;
+            if (!s.visible && !why) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
+        };
+
+        bool drew[2] = {false, false};
+        const char *whySide[2] = {nullptr, nullptr};
         for (int si = 0; si < 2; ++si) {
             Side &s = sides[si];
             const handcut::Hand *tracked = nullptr;
@@ -1306,39 +1361,27 @@ int main(int argc, char **argv) {
             else if (demo) why = tracked ? nullptr : "not tracked";
             else if (heard ? g_word.side[si] == 2 : tracked && ControllerAt(si, palm, poses, now))
                 why = heard ? "controller (helper)" : "controller near";
-            // the pose to draw: the tracked one, blended in; a lost one held still a while
+            // the pose to draw: clock-aligned display-rate interpolation; a lost hand held still a while
             const handcut::Hand *h = tracked;
             if (why || demo || !smooth) s.hold.Reset();
             else h = s.hold.Update(tracked, frame, now, holdK);
             if (!why && !h) why = "not tracked";
+            whySide[si] = why;
             if (h && h != tracked) h->Palm(palm);
-            // a finished buffer goes up, with the square it was drawn for (shown unless the hand went)
-            if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) {
-                Output &o = s.out[s.drawing];
-                vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(o.quad.size));
-                vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &o.quad.pose);
-                vr::Texture_t tex = {&o.handle, vr::TextureType_SharedTextureHandle, vr::ColorSpace_Gamma};
-                vr::VROverlay()->SetOverlayTexture(s.overlay, &tex);
-                s.before = s.shown, s.shown = s.drawing, s.drawing = -1;
-                s.gpuMs += (MonoNs() - s.drawnAt) / 1e6;
-                if (!s.visible && !why) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
-            }
+            // a previously pending buffer goes up as soon as its fence has passed
+            if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) publishSide(s, why);
             if (why) {
                 s.why = why;
+                s.haveLastPose = false;
                 if (s.visible) vr::VROverlay()->HideOverlay(s.overlay), s.visible = false;
                 continue;
             }
             s.why = s.hold.frozen() ? "held" : "shown";
-            // draw on a new hands frame, or every 20 ms while it moves (3 mm or more), and every 15 ms
-            // while a frame blends in; a held hand stays as it was drawn
-            const double moved = std::sqrt((palm[0] - s.lastPalm[0]) * (palm[0] - s.lastPalm[0]) +
-                                           (palm[1] - s.lastPalm[1]) * (palm[1] - s.lastPalm[1]) +
-                                           (palm[2] - s.lastPalm[2]) * (palm[2] - s.lastPalm[2]));
-            // and through a flash, until it's drawn without it again
-            const bool flashing = (flash > 0 || s.flash > 0) && now - s.lastDraw >= 20'000'000;
-            const bool held = s.hold.frozen();
-            const bool want = (frame != s.lastFrame && !held) || (moved > 0.003 && now - s.lastDraw >= 20'000'000) ||
-                              (s.hold.blending(now) && now - s.lastDraw >= 15'000'000) || !s.visible || flashing;
+            // draw at display rate whenever the interpolated hand or eyes moved meaningfully, or on a flash
+            const bool poseChanged = !s.haveLastPose || PoseMoved(*h, s.lastPose) > 0.00025 ||
+                                     EyeMoved(eyes, s.lastEyes) > 0.002;
+            const bool flashing = (flash > 0 || s.flash > 0) && now - s.lastDraw >= 16'000'000;
+            const bool want = !s.visible || flashing || poseChanged || (!smooth && frame != s.lastFrame);
             if (!want) continue;
             if (s.drawing >= 0) {   // the GPU is still on the last one
                 s.busy += s.visible;
@@ -1363,7 +1406,21 @@ int main(int argc, char **argv) {
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
             s.lastFrame = frame, s.lastDraw = now;
+            s.lastPose = *h, s.haveLastPose = true;
+            std::memcpy(s.lastEyes, eyes, sizeof s.lastEyes);
             std::memcpy(s.lastPalm, palm, sizeof palm);
+            drew[si] = true;
+        }
+        // Wait briefly (up to 3 ms total) for GPU draws started this tick so SteamVR gets the
+        // finished texture immediately instead of waiting an entire display frame.
+        if (drew[0] || drew[1]) {
+            const int64_t deadline = MonoNs() + 3'000'000;
+            for (int si = 0; si < 2; ++si) {
+                Side &s = sides[si];
+                if (!drew[si] || s.drawing < 0) continue;
+                const int64_t rem = std::max<int64_t>(0, deadline - MonoNs());
+                if (gpu.Wait(s.out[s.drawing], uint64_t(rem))) publishSide(s, whySide[si]);
+            }
         }
 
         if (now - lastStatus >= int64_t((statusS > 0 ? statusS : 2) * 1e9)) {
@@ -1383,11 +1440,12 @@ int main(int argc, char **argv) {
             for (Side &s : sides) s.draws = s.busy = s.hold.holds = s.hold.jumps = 0, s.cpuMs = s.worstMs = s.meshMs = s.gpuMs = 0;
             lastStatus = now, cpu0 = cpu1;
         }
-        // about the displays' rate while a hand shows; else 20 times a second, and 10 with Room View
+        // at the displays' rate while a hand shows; else 20 times a second, and 10 with Room View
         // on (nothing to draw: a hand shows up a little later, for less waking)
-        const bool busy = sides[0].visible || sides[1].visible || sides[0].drawing >= 0 || sides[1].drawing >= 0 || flash > 0;
+        const bool busy = sides[0].visible || sides[1].visible || sides[0].hold.confirming() || sides[1].hold.confirming() ||
+                          sides[0].drawing >= 0 || sides[1].drawing >= 0 || flash > 0;
         const bool idle = roomOn && !demo && !look.inRoom;
-        std::this_thread::sleep_until(tick + std::chrono::microseconds(busy ? 11111 : idle ? 100000 : 50000));
+        std::this_thread::sleep_until(tick + std::chrono::microseconds(busy ? busyUs : idle ? 100000 : 50000));
     }
     for (Side &s : sides) {
         vr::VROverlay()->DestroyOverlay(s.overlay);

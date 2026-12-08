@@ -672,6 +672,187 @@ void TestHold() {
     CHECK(!s.Update(nullptr, frame, t + 4010 * ms, k));
 }
 
+// ClockSide: 120 Hz clock-aligned interpolation over 60 Hz capture timestamps, jitter immunity,
+// late-frame extrapolation with smooth snap-ease, damped velocity lead, jump rejection, and hold.
+void TestClockHold() {
+    handhold::ClockParams k;
+    k.leadMs = 0.0;   // verify pure clock-aligned interpolation first
+    handhold::ClockSide s;
+    const int64_t ms = 1'000'000;
+    const int64_t camStep = 16'666'667;   // 60 Hz cameras
+    const int64_t dispStep = 8'333'333;   // 120 Hz display
+    const int64_t pipeLat = 11 * ms;      // 11 ms capture -> arrival
+
+    auto makeAt = [&](double x, int64_t capNs) {
+        handcut::Hand h = HeldHand(x);
+        h.captureNs = capNs;
+        return h;
+    };
+
+    // Constant 0.6 m/s motion along +X: 10 mm per 16.67 ms camera frame, 5 mm per 8.33 ms display tick.
+    const double speed = 0.6;
+    const int64_t t0 = 1000 * ms;
+    uint64_t frame = 1;
+
+    // First frame alone waits for confirmation.
+    handcut::Hand h0 = makeAt(0.0, t0);
+    CHECK(!s.Update(&h0, frame, t0 + pipeLat, k));
+
+    // Second frame confirms and seeds both samples immediately.
+    ++frame;
+    handcut::Hand h1 = makeAt(speed * (camStep * 1e-9), t0 + camStep);
+    const handcut::Hand *d = s.Update(&h1, frame, t0 + camStep + pipeLat, k);
+    CHECK(d != nullptr);
+
+    // Feed 60 Hz camera frames while sampling at 120 Hz display ticks: every single display tick
+    // must advance smoothly by ~5 mm (no t=0 arrival stall, no beat-frequency steps).
+    std::vector<double> steps;
+    double prevX = PalmX(d);
+    bool havePrev = false;
+    int camIdx = 1;
+    for (int tick = 3; tick <= 24; ++tick) {
+        const int64_t now = t0 + pipeLat + tick * dispStep;
+        const int wantCam = int((now - pipeLat - t0) / camStep);
+        if (wantCam > camIdx) {
+            camIdx = wantCam;
+            ++frame;
+        }
+        const int64_t cap = t0 + camIdx * camStep;
+        handcut::Hand cur = makeAt(speed * (camIdx * camStep * 1e-9), cap);
+        d = s.Update(&cur, frame, now, k);
+        CHECK(d != nullptr);
+        const double x = PalmX(d);
+        if (tick >= 6) {
+            if (havePrev) steps.push_back(x - prevX);
+            prevX = x;
+            havePrev = true;
+        }
+    }
+    CHECK(steps.size() >= 15);
+    for (double dx : steps) CHECK(dx > 0.0035 && dx < 0.0065);   // every 8.33 ms tick advances ~5 mm smoothly
+
+    // Late frame: hold off a new camera frame for 25 ms, verify bounded extrapolation continues
+    // forward smoothly, then when the late frame arrives verify snap-ease avoids a hard jump.
+    const int64_t lateNow = t0 + pipeLat + 27 * dispStep;
+    const handcut::Hand curStale = makeAt(speed * (camIdx * camStep * 1e-9), t0 + camIdx * camStep);
+    d = s.Update(&curStale, frame, lateNow, k);
+    CHECK(d != nullptr);
+    const double beforeRecover = PalmX(d);
+    CHECK(beforeRecover > prevX);
+    // Late frame arrives slightly off-track (e.g. decelerated): first tick after recovery must ease smoothly.
+    ++frame;
+    const int64_t recoverNow = lateNow + dispStep;
+    const int64_t recoverCap = recoverNow - pipeLat;
+    handcut::Hand slowed = makeAt(beforeRecover - 0.025, recoverCap);
+    d = s.Update(&slowed, frame, recoverNow, k);
+    CHECK(d != nullptr);
+    CHECK(std::fabs(PalmX(d) - beforeRecover) < 0.002);   // eased from previous rendered pose, no pop
+
+    // Damped velocity lead: 0 when still, positive and continuous across camera boundaries when moving.
+    handhold::ClockSide sLead;
+    handhold::ClockParams kl = k;
+    kl.leadMs = 15.0;
+    uint64_t lf = 1;
+    // Still hand: lead must stay 0.
+    handcut::Hand still{};
+    for (int i = 0; i < 6; ++i) {
+        still = makeAt(0.25, t0 + i * camStep);
+        d = sLead.Update(&still, lf++, t0 + i * camStep + pipeLat, kl);
+    }
+    CHECK(d != nullptr);
+    NEAR(PalmX(d), PalmX(&still), 1e-5);
+    // Moving hand at 0.6 m/s: lead (~9 mm = 0.6 * 0.015) places output ahead of pure-interpolated clock.
+    handhold::ClockSide sNoLead;
+    handhold::ClockParams kn = kl;
+    kn.leadMs = 0.0;
+    uint64_t f2 = 1;
+    const handcut::Hand *dL = nullptr, *dN = nullptr;
+    for (int i = 0; i < 10; ++i) {
+        handcut::Hand mv = makeAt(speed * (i * camStep * 1e-9), t0 + i * camStep);
+        const int64_t now = t0 + i * camStep + pipeLat;
+        dL = sLead.Update(&mv, f2, now, kl);
+        dN = sNoLead.Update(&mv, f2, now, kn);
+        ++f2;
+    }
+    CHECK(dL && dN);
+    NEAR(PalmX(dL) - PalmX(dN), speed * 0.015, 0.002);
+
+    // Jump rejection and freeze-on-loss still work identically to Side.
+    const double lastGoodX = PalmX(dN);
+    handcut::Hand wild = makeAt(lastGoodX + 0.6, t0 + 10 * camStep);
+    d = sNoLead.Update(&wild, f2++, t0 + 10 * camStep + pipeLat, kn);
+    CHECK(d && sNoLead.frozen() && sNoLead.jumps == 1);
+    NEAR(PalmX(d), lastGoodX, 1e-6);
+    const int64_t lostAt = t0 + 11 * camStep + pipeLat;
+    d = sNoLead.Update(nullptr, f2++, lostAt, kn);
+    CHECK(d && sNoLead.frozen() && sNoLead.holds == 1);
+    CHECK(!sNoLead.Update(nullptr, f2, lostAt + int64_t(kn.holdS * 1e9) + 50 * ms, kn));
+}
+
+// handcut::Hands: uses fh_hands_v3_t FH_HEAD_VALID Standing pose when provided, and slerps HeadAt() otherwise.
+void TestHandCutHead() {
+    handcut::Hands hands;
+    hands.SetPrediction(false, 0);
+    const int64_t ms = 1'000'000;
+
+    // 1. Producer sets FH_HEAD_VALID with head translated to (1, 2, 3) and rotated 90 deg yaw (+Y).
+    handcut::Mat staleHead{};   // identity in reader's own history
+    staleHead.m[0][0] = staleHead.m[1][1] = staleHead.m[2][2] = 1;
+    fh_hands_v3_t v3{};
+    std::memcpy(v3.v1.magic, FH_HANDS_MAGIC, 8);
+    v3.v1.version = 3;
+    v3.v1.size = sizeof(v3);
+    v3.v1.seq = 2;
+    v3.v1.capture_ns = 100 * ms;
+    v3.v1.publish_ns = 110 * ms;
+    v3.v1.nhands = 1;
+    v3.v1.hands[0].id = 7;
+    v3.v1.hands[0].flags = FH_HAND_RIGHT | FH_HAND_STEREO;
+    for (int j = 0; j < 21; ++j) v3.v1.hands[0].pts[j][2] = -0.4f;   // (0, 0, -0.4) in head frame
+    v3.src.head_flags = FH_HEAD_VALID;
+    v3.src.head_space = FH_SPACE_STANDING;
+    v3.src.head_ns = 100 * ms;
+    v3.src.head_p[0] = 1.0f, v3.src.head_p[1] = 2.0f, v3.src.head_p[2] = 3.0f;
+    // +90 deg yaw about +Y: q = (0, sin(45), 0, cos(45)); maps (0, 0, -0.4) -> (-0.4, 0, 0).
+    const float s45 = float(std::sqrt(0.5));
+    v3.src.head_q[1] = s45, v3.src.head_q[3] = s45;
+    CHECK(hands.Feed(&v3, sizeof(v3), nullptr, staleHead, 110 * ms));
+    CHECK(hands.shown().size() == 1);
+    NEAR(hands.shown()[0].p[0][0], 0.6, 1e-4);   // 1.0 + (-0.4)
+    NEAR(hands.shown()[0].p[0][1], 2.0, 1e-4);
+    NEAR(hands.shown()[0].p[0][2], 3.0, 1e-4);
+
+    // 2. Without FH_HEAD_VALID, HeadAt() interpolates between bracketing history poses (no nearest-neighbor step).
+    handcut::Hands h2;
+    h2.SetPrediction(false, 0);
+    handcut::Mat mA{}, mB{};
+    mA.m[0][0] = mA.m[1][1] = mA.m[2][2] = 1;
+    mB.m[0][0] = mB.m[1][1] = mB.m[2][2] = 1;
+    mA.m[0][3] = 0.0f;
+    mB.m[0][3] = 1.0f;
+    // Rotate mB by +90 deg about +Y too.
+    mB.m[0][0] = 0, mB.m[0][2] = 1, mB.m[2][0] = -1, mB.m[2][2] = 0;
+    fh_hands_t v1{};
+    std::memcpy(v1.magic, FH_HANDS_MAGIC, 8);
+    v1.version = 1;
+    v1.size = sizeof(v1);
+    v1.seq = 2;
+    v1.capture_ns = 100 * ms;
+    v1.publish_ns = 100 * ms;
+    h2.Feed(&v1, sizeof(v1), nullptr, mA, 100 * ms);
+    v1.seq = 4;
+    v1.capture_ns = 105 * ms;   // midpoint between 100 ms (mA) and 110 ms (mB)
+    v1.publish_ns = 110 * ms;
+    v1.nhands = 1;
+    v1.hands[0].id = 1;
+    for (int j = 0; j < 21; ++j) v1.hands[0].pts[j][2] = -1.0f;
+    CHECK(h2.Feed(&v1, sizeof(v1), nullptr, mB, 110 * ms));
+    CHECK(h2.shown().size() == 1);
+    // At midpoint: position x = 0.5, yaw = 45 deg -> (0, 0, -1) rotates to (-sin45, 0, -cos45).
+    NEAR(h2.shown()[0].p[0][0], 0.5 - std::sqrt(0.5), 1e-3);
+    NEAR(h2.shown()[0].p[0][2], -std::sqrt(0.5), 1e-3);
+}
+
 // A bundled model as a model file's.
 modelfile::Model AsFile(int model) {
     modelfile::Model m;
@@ -761,6 +942,8 @@ void TestOwnModels() {
 int main() {
     TestRoomView();
     TestHold();
+    TestClockHold();
+    TestHandCutHead();
     TestRobot();
     TestMesh();
     TestModels();

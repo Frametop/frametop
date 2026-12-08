@@ -46,8 +46,10 @@ bool Make(const Maker &m, int w, int h, Buffer &out);
 void Free(const Maker &m, Buffer &b);
 
 // After the last draw call into it: the GPU is told to get on with it, and Passed says when it
-// has finished (never waiting). A buffer goes to SteamVR once it has passed.
+// has finished (never waiting). Wait blocks up to timeoutNs for the fence to signal. A buffer goes
+// to SteamVR once its fence has passed.
 void Fence(const Maker &m, Buffer &b);
 bool Passed(const Maker &m, Buffer &b);
+bool Wait(const Maker &m, Buffer &b, uint64_t timeoutNs);
 
 }  // namespace vroutput

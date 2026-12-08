@@ -205,15 +205,19 @@ GitHub's free arm64 runner (`ubuntu-24.04-arm`): it builds the image (`ft dev bu
 `ft dev test` in it, read-only, with no secrets. It builds or publishes nothing.
 
 `.github/workflows/release.yml` runs on Depot's arm64 runners
-(`depot-ubuntu-24.04-arm-4`), only for a `v*` tag or by hand: no pushes or pull
-requests, since the runners are paid and a fork's pull request would run on
-them. It builds the image with podman (`ft dev build`, as on the Frame), runs
+(`depot-ubuntu-24.04-arm-4`), only by hand: no pushes, tags or pull requests,
+since the runners are paid and a fork's pull request would run on them (a
+pushed `v*` tag started it until 2026-12-08, when Daenon turned that off).
+`gh workflow run release.yml --ref vV` runs it on a tag, from the tag's own
+copy of the workflow. It sets `GITHUB_TOKEN` from the job's token for the
+keyboard's release lookup (`keyboard/fetch.py`): without one, GitHub's API
+limit on the runner's shared address failed v0.4.2-exp.3's run. It builds the image with podman (`ft dev build`, as on the Frame), runs
 the test gate inside it (`ft dev test`: Python, C, and shell), checks what a
 release installs from the image, and builds Frametop.zip with
-`framedrop/build.sh --image`. A tag makes a draft GitHub release with the zip,
+`framedrop/build.sh --image`. A run on a tag makes a draft GitHub release with the zip,
 its FrameDrop manifest, `frametop-release.json`, and `SHA256SUMS`, as a
 prerelease when the tag has a `-` (`v0.3.0-exp.1`); someone publishes it. A
-manual run keeps the zip as an artifact for a week. The repo needs Depot's
+run on a branch keeps the zip as an artifact for a week. The repo needs Depot's
 GitHub app for the runner label to work.
 
 The repo moved from DeeJanuz/frametop to the Frametop organization on
@@ -222,7 +226,11 @@ old repo URLs; the old Pages one-liner (`deejanuz.github.io/frametop/get.sh`)
 is kept by DeeJanuz/deejanuz.github.io, whose `frametop/get.sh` and
 `frametop/uninstall.sh` hand over to `frametop.github.io/frametop`. A release:
 merge into experimental (and main for a stable one, by merge commit), push,
-tag, and publish the draft.
+tag, and either run release.yml on the tag and publish its draft, or build it
+on the Frame (`ft dev build`, then `framedrop/build.sh --image frametop:local
+--version V`, and `installer/flatpak/build.sh --version V` with its line added
+to `SHA256SUMS`) and attach those five files to a release made from the tag,
+as v0.4.2-exp.3 was.
 
 ## The longer arc
 

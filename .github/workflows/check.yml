@@ -31,7 +31,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # Full Keyboard's newest release comes from GitHub's API (keyboard/fetch.py). Without a
+      # token it shares the runner's address's 60 calls an hour, and a release failed on 403.
       - name: build the image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: ./ft dev build
 
       # Python (strict, ruff first), C, keyboard, shell, testbench and fast-install: `just test`.

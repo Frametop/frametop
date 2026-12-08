@@ -50,6 +50,10 @@ OWNER_S = 2.0       # an ownership line this soon before the cameras close is wh
 SAME_S = 3.0        # a second close this soon after one, with nothing streamed between, is the same restart
 SETTLE_S = 5.0      # a state counts once it has held this long: a start flips between the two for a second
                     # or so, and an out-of-step pair says "in-sync" for 25 ms each time the cameras wake
+SETTLE_OUT_S = 1.5  # ... but out of step is believed sooner, so the wearer is told sooner (user, 2026-12-08: the
+                    # warning "showed up late", 8 s after the cameras restarted): a pair that comes back says
+                    # "in-sync" within 0.35 s of "not in-sync" (every recovery in the logs of 2026-12-08), while
+                    # one that says "in-sync" first can still fall out 2.3 s later
 QUIET_S = 10.0      # resync starts hand tracking once the cameras have been left alone this long (Camera
                     # Control asks for the colour cameras about 6 s after XRService starts)
 SETTLE_WAIT = 40.0  # ... and gives up waiting for that after this long
@@ -152,7 +156,7 @@ class SyncState:
 
     def verdict(self, now=None):
         """{"state", "text", "id", "at", "cause"}: state is "in", "out", "settling" (the cameras
-        started under SETTLE_S ago) or "unknown". id names the restart the state came from, for
+        started under SETTLE_S ago, or fell out of step under SETTLE_OUT_S ago) or "unknown". id names the restart the state came from, for
         once-per-restart decisions; cause is one of CAUSES' keys."""
         now = time.time() if now is None else now
         out = {"state": "unknown", "text": "", "id": "", "at": 0.0, "cause": ""}
@@ -166,7 +170,7 @@ class SyncState:
         if not r["sync"]:
             return dict(out, text="the cameras restarted at %s and haven't streamed since (the headset is off?)"
                         % clock(r["at"]))
-        if now - r["sync_at"] < SETTLE_S:
+        if now - r["sync_at"] < (SETTLE_OUT_S if r["sync"] == "out" else SETTLE_S):
             return dict(out, state="settling", text="the cameras are starting")
         if r["sync"] == "in":
             return dict(out, state="in", text="upper cameras in step with the side ones")

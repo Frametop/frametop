@@ -57,7 +57,8 @@ class Log(unittest.TestCase):
 
     def test_a_restart_that_comes_back_out_of_step(self):
         st = read(START, FIRST, TAKEN, BAD)
-        self.assertEqual(st.verdict(at("13:10:52"))["state"], "settling")
+        self.assertEqual(st.verdict(at("13:10:51"))["state"], "settling")
+        self.assertEqual(st.verdict(at("13:10:52"))["state"], "out")    # believed after 1.5 s: the wearer is told
         v = st.verdict(at("13:11:00"))
         self.assertEqual((v["state"], v["cause"]), ("out", "taken"))
         self.assertIn("13:10:49", v["text"])

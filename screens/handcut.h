@@ -260,7 +260,7 @@ public:
 
 private:
     bool ReadFiles();
-    void Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_gestures_t *g);
+    void Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_hands_src_t *src, const fh_gestures_t *g);
     void Advance(int64_t nowNs);
     Mat HeadAt(int64_t ns) const;
     struct Past { int64_t ns; Mat head; };

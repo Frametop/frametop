@@ -3489,7 +3489,7 @@ void Pointer::Handoff() {
         sideCurl[0] = sideCurl[1] = -1;
         sideHang[0] = sideHang[1] = {};
         vr::HmdMatrix34_t capHead;
-        const bool headAt = poses.At(handsRoom.capture_ns, capHead);
+        const bool headAt = handsRoom.CaptureHead(poses, capHead);
         auto hv = [](Vec3 v) { return hanging::V3{v.x, v.y, v.z}; };
         sideGap[0][0] = sideGap[0][1] = sideGap[1][0] = sideGap[1][1] = -1;
         for (const hin::RoomHand &c : handsRoom.hands)
@@ -3611,7 +3611,7 @@ bool Pointer::ArbitrateHands() {
 void Pointer::TypingHands(bool newHands, bool live) {
     typist.SetParams(typingParams);
     vr::HmdMatrix34_t typingHead;
-    if (newHands && live && poses.At(handsRoom.capture_ns, typingHead)) {
+    if (newHands && live && handsRoom.CaptureHead(poses, typingHead)) {
         typing::Hand th[2];
         for (int s = 0; s < 2; ++s)
             for (const hin::RoomHand &c : handsRoom.hands) {
@@ -3703,7 +3703,7 @@ void Pointer::HandRays(bool newHands, bool live, const bool typingSide[2]) {
         for (fhray::HandRay &r : rays) r.SetParams(rayParams);
     }
     vr::HmdMatrix34_t capHead;
-    if (newHands && live && rayOn && handsOn && poses.At(handsRoom.capture_ns, capHead)) {
+    if (newHands && live && rayOn && handsOn && handsRoom.CaptureHead(poses, capHead)) {
         const double tc = double(handsRoom.capture_ns) / 1e9;
         const Vec3 hp = Position(capHead), hf = Rotate(capHead, Vec3{0, 0, -1}), hu = Rotate(capHead, Vec3{0, 1, 0});
         fhray::V3 wrists[FH_HANDS_MAX_HANDS];  // the torso faces between the head and the hands

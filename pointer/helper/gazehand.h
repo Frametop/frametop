@@ -16,12 +16,20 @@
 // that (a blink, the service stopped): the oldest one between then and the begin; none at all: no
 // lock, and the pointer stays where the gaze last put it.
 //
-// Nudge: the pinch point's direction from the eye (in the room, from where the eye was at the
-// begin), against where it was at the begin. Nothing moves until it has moved deadzone (4 deg,
-// POINTER_GAZE_PINCH_DEADZONE; about 3 cm at arm's length): a tap's jitter, the pinch point shifting
-// as the fingers close, and a hand drifting while you look don't nudge. Past it, the pointer follows
-// at gain (0.3, POINTER_GAZE_PINCH_GAIN) times the hand's angle from that point on, so it doesn't
-// jump when the nudge engages.
+// Nudge: how far the pinch point has slid across the view since the begin (Slide): across, along the
+// head's right at the begin made level, and up, along the room's up; not toward or away from you. In
+// degrees as seen from kSlideReach (0.45 m), so a slide moves the pointer the same wherever the hand
+// is. Not its direction from the eye (until 2026-12-07): a hand low beside you, where hands rest at a
+// desk, turns that direction by tens of degrees as it reaches forward (a pinch begun level with
+// the eyes and 40 cm below them came 30 cm forward and swung the pointer 16 deg, and the click taught the
+// eye tracker a 7.7 deg error it didn't have). Nothing moves until it has slid deadzone (4 deg,
+// POINTER_GAZE_PINCH_DEADZONE; about 3 cm): a tap's jitter, the pinch point shifting as the fingers
+// close, and a hand drifting while you look don't nudge. Past it, the pointer follows at gain (0.3,
+// POINTER_GAZE_PINCH_GAIN) times the slide from that point on, so it doesn't jump when the nudge
+// engages.
+//
+// The mouse during a pinch (Shift): its moves add to the hand's, before and after the nudge engages
+// (until 2026-12-07 the hand's next step put the pointer back where the hand alone had it).
 //
 // Hold: a pinch held inside the dead zone for hold (POINTER_GAZE_HOLD, 0.5 s) becomes a real press
 // at the locked point, and the hand drags from there: past dragDeadzone (0.5 deg) at dragGain
@@ -79,8 +87,8 @@
 namespace gazehand {
 
 struct Params {
-    double deadzone = 4.0;      // POINTER_GAZE_PINCH_DEADZONE: hand degrees before a nudge
-    double gain = 0.3;          // POINTER_GAZE_PINCH_GAIN: pointer degrees per hand degree
+    double deadzone = 4.0;      // POINTER_GAZE_PINCH_DEADZONE: slide degrees before a nudge
+    double gain = 0.3;          // POINTER_GAZE_PINCH_GAIN: pointer degrees per slide degree
     double hold = 0.5;          // POINTER_GAZE_HOLD: held still this long, a real press
     double controlHold = 0.12;  // POINTER_GAZE_CONTROL_HOLD: ...on one of Frametop's drag controls
     double dragDeadzone = 0.5;  // after the press (the grip's)
@@ -91,6 +99,20 @@ struct Params {
 
 // The hand ray may show: with gaze mode on, only with POINTER_GAZE_HAND_RAY=1.
 inline bool RayAllowed(bool rayOn, bool gazeOn, bool gazeHandRay) { return rayOn && (!gazeOn || gazeHandRay); }
+
+// A nudge's slide (see "Nudge" at the top): where the pinch point p is across the view from the
+// begin's eye e, in degrees as seen from kSlideReach: (sy, sp), yaw +left and pitch +up as the
+// pointer's. right: the head's right at the begin (in the room, y up); only its level part counts.
+// False with the head looking straight up or down (no level right).
+constexpr double kSlideReach = 0.45;  // m: about where a hand pinches, so 4 deg is about 3 cm
+inline bool Slide(const double p[3], const double e[3], const double right[3], double &sy, double &sp) {
+    const double rl = std::hypot(right[0], right[2]);
+    if (rl < 1e-6) return false;
+    const double across = ((p[0] - e[0]) * right[0] + (p[2] - e[2]) * right[2]) / rl;
+    sy = -across / kSlideReach * 180 / M_PI;
+    sp = (p[1] - e[1]) / kSlideReach * 180 / M_PI;
+    return true;
+}
 
 // Why a gaze pinch doesn't begin, for its log line, or nullptr. The helper has already checked
 // what holds for every gesture (hands allowed, typing: typing.h, a controller on that side,
@@ -165,11 +187,18 @@ public:
 
     // A pinch began at t: the pointer locked at (yaw, pitch), the pinch point seen from the eye at
     // (hy, hp). right: a middle pinch. lockAge: the gaze lock's age (s), < 0 without one.
+    // (sy, sp): the pinch point's slide (Slide) at the begin; without them, the nudge goes by the
+    // angles as the drag does.
     void Begin(const Params &p, double t, double yaw, double pitch, double hy, double hp, bool right, double lockAge) {
+        Begin(p, t, yaw, pitch, hy, hp, hy, hp, right, lockAge);
+    }
+    void Begin(const Params &p, double t, double yaw, double pitch, double hy, double hp, double sy, double sp, bool right,
+               double lockAge) {
         *this = Pinch();
         p_ = p, phase_ = Phase::Aim, right_ = right, t0_ = t, lockAge_ = lockAge;
         yaw_ = yaw, pitch_ = pitch;
         refY_ = lastHy_ = hy, refP_ = lastHp_ = hp;
+        refSy_ = lastSy_ = sy, refSp_ = lastSp_ = sp;
     }
     bool On() const { return phase_ != Phase::Off; }
     Phase State() const { return phase_; }
@@ -182,17 +211,21 @@ public:
     double Began() const { return t0_; }
     std::string pressHit;  // what the press landed on (the helper's, for the log)
 
-    // A hands frame: where the pinch point is now, seen from the eye at the begin. True when the
-    // pointer moved (Yaw, Pitch).
-    bool Hand(double hy, double hp) {
+    // A hands frame: where the pinch point is now, seen from the eye at the begin (hy, hp), and its
+    // slide (sy, sp; Slide). A nudge goes by the slide, a drag once pressed by the angles. True when
+    // the pointer moved (Yaw, Pitch).
+    bool Hand(double hy, double hp) { return Hand(hy, hp, hy, hp); }
+    bool Hand(double hy, double hp, double sy, double sp) {
         if (phase_ == Phase::Off) return false;
-        lastHy_ = hy, lastHp_ = hp;
+        lastHy_ = hy, lastHp_ = hp, lastSy_ = sy, lastSp_ = sp;
         const bool press = phase_ == Phase::Press;
-        const double dy = std::remainder(hy - refY_, 360.0), dp = hp - refP_;
+        const double y = press ? hy : sy, p = press ? hp : sp;
+        double &ry = press ? refY_ : refSy_, &rp = press ? refP_ : refSp_;
+        const double dy = std::remainder(y - ry, 360.0), dp = p - rp;
         if (!engaged_) {
             if (std::hypot(dy, dp) <= (press ? p_.dragDeadzone : p_.deadzone)) return false;
             engaged_ = true;
-            refY_ = hy, refP_ = hp;  // from here, so the pointer doesn't jump
+            ry = y, rp = p;  // from here, so the pointer doesn't jump
             startY_ = yaw_, startP_ = pitch_;
             if (!press) phase_ = Phase::Nudge;
             return false;
@@ -205,6 +238,24 @@ public:
         (press ? dragged_ : moved_) += step;
         yaw_ = ny, pitch_ = np;
         return true;
+    }
+
+    // The mouse moved the pointer during the pinch (see "The mouse during a pinch" at the top): the
+    // hand's nudge or drag goes on from there. Before a press it's a nudge: the pinch only clicks.
+    void Shift(double dyaw, double dpitch) {
+        if (phase_ == Phase::Off) return;
+        const double ny = std::remainder(yaw_ + dyaw, 360.0);
+        const double np = std::clamp(pitch_ + dpitch, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
+        const double step = std::hypot(std::remainder(ny - yaw_, 360.0), np - pitch_);
+        if (step <= 0) return;
+        startY_ = std::remainder(startY_ + (ny - yaw_), 360.0), startP_ += np - pitch_;
+        yaw_ = ny, pitch_ = np;
+        if (phase_ == Phase::Press) {
+            dragged_ += step;
+        } else {
+            moved_ += step;
+            phase_ = Phase::Nudge;
+        }
     }
 
     // Each frame: true once, when a pinch held inside the dead zone for hold (controlHold with the pointer
@@ -320,6 +371,7 @@ private:
     double t0_ = 0, pressAt_ = 0, lockAge_ = -1;
     double yaw_ = 0, pitch_ = 0, startY_ = 0, startP_ = 0;
     double refY_ = 0, refP_ = 0, lastHy_ = 0, lastHp_ = 0;
+    double refSy_ = 0, refSp_ = 0, lastSy_ = 0, lastSp_ = 0;  // the nudge's, by the slide
     double moved_ = 0, dragged_ = 0;
 };
 

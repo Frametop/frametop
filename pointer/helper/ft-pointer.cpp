@@ -461,10 +461,11 @@
 //   A pinch holds its press back at the gaze from just before the fingers began to close (the gaze
 // lock: the newest gaze that came 75 ms or more before the begin's capture), and the pointer goes
 // there, off the gaze. A tap clicks there when it opens. Held and moved, the hand nudges the
-// pointer, with low sensitivity: nothing moves until the pinch point has moved
-// POINTER_GAZE_PINCH_DEADZONE (4 deg, seen from the eye; about 3 cm at arm's length), then the
-// pointer follows at POINTER_GAZE_PINCH_GAIN (0.3 times the hand's angle) from where it is, so it
-// doesn't jump as the nudge engages. The release clicks where the pointer is, and the correction
+// pointer, with low sensitivity: nothing moves until the pinch point has slid across the view
+// POINTER_GAZE_PINCH_DEADZONE (4 deg as seen from 45 cm, about 3 cm; reaching toward or away from
+// you doesn't count), then the pointer follows at POINTER_GAZE_PINCH_GAIN (0.3 times the slide) from
+// where it is, so it doesn't jump as the nudge engages. The mouse moved meanwhile adds to the hand's
+// nudge (and to a drag once pressed). The release clicks where the pointer is, and the correction
 // (the locked gaze to the click) is a lesson for the gaze tracker, or past POINTER_GAZE_NUDGE_MAX a
 // quick check, as with the mouse.
 //   Held still (inside the dead zone) for POINTER_GAZE_HOLD (0.5 s), the pinch becomes a real press
@@ -1113,6 +1114,8 @@ struct Hold {
     Vec3 origin;
     double refYaw = 0, refPitch = 0, startYaw = 0, startPitch = 0, lastYaw = 0, lastPitch = 0;
     gazehand::Pinch gaze;  // a gaze pinch (see "Gaze pinch" at the top), when gaze.On()
+    bool slideOk = false;     // ...its nudge goes by the slide (gazehand::Slide) from the head's right at the begin
+    Vec3 slideRight;
     bool rightDrag = false;   // ...pressed with the right button after the other hand's tap (gazehand.h)
     bool gazeScroll = false;  // ...a three-finger pinch: it scrolls (gazehand.h), from beginPoint
     Vec3 scrollRight;         // ...across: the head's right at the begin
@@ -2167,6 +2170,21 @@ struct Pointer {
         while (yaw > 180) yaw -= 360;
         while (yaw < -180) yaw += 360;
         pitch = std::clamp(pitch + b, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
+        mouseShiftsHold(a, b);
+    }
+    // The mouse during a hand's or the head's hold (user, 2026-12-07: the mouse should help a pinch's
+    // nudge): the hold steers on from where the mouse put the pointer, so the two add up instead of
+    // the next hand or head step putting the pointer back where that alone had it.
+    void mouseShiftsHold(double a, double b) {
+        if (hold.src == Src::Hand && hold.gaze.On() && !hold.gazeScroll) {
+            hold.gaze.Shift(a, b);
+            yaw = hold.gaze.Yaw(), pitch = hold.gaze.Pitch();
+            if (!hold.pressed) nudgeMoved = hold.gaze.Moved();
+        } else if ((hold.src == Src::Hand || hold.src == Src::Head) && hold.engaged) {
+            hold.startYaw += a, hold.startPitch += b;  // steer: from here on (the clamp is steer's)
+            hold.lastYaw = yaw, hold.lastPitch = pitch;
+        }
+        if (chordBtn.On() && chordSteers) chordPinch.Shift(a, b), yaw = chordPinch.Yaw(), pitch = chordPinch.Pitch();
     }
 
     void Init();
@@ -2349,6 +2367,12 @@ struct Pointer {
     }
     // A ray hold (see "Hand ray" at the top): the pinch's press goes out once the laser claim
     // has landed; a middle pinch is a right click (a tap) or scrolling (held and moved).
+    // A gaze pinch's slide (gazehand::Slide): the room point p across the view from the hold's eye.
+    auto slideOf(const Vec3 &p, const Hold &h, double &sy, double &sp) {
+        const double pp[3] = {p.x, p.y, p.z}, e[3] = {h.origin.x, h.origin.y, h.origin.z};
+        const double r[3] = {h.slideRight.x, h.slideRight.y, h.slideRight.z};
+        return gazehand::Slide(pp, e, r, sy, sp);
+    }
     auto rayRoom(const float p[3], uint64_t t_ns, Vec3 &out) {
         vr::HmdMatrix34_t head;
         if (!poses.At(t_ns, head)) return false;
@@ -2556,11 +2580,19 @@ struct Pointer {
             pitch = std::clamp(std::asin(std::clamp(d.y, -1.0, 1.0)) * 180 / M_PI, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
             anchor = fr.eye, anchored = true;
         }
+        // the nudge's slide across the view (gazehand.h): from the head's right at the begin
+        h.slideRight = Rotate(head, Vec3{1, 0, 0});
+        Vec3 bp;
+        double sy = 0, sp = 0;
+        h.slideOk = rayRoom(g.begin_point, g.begin_ns, bp) && slideOf(bp, h, sy, sp);
         hold = h;
         startHold(false);
         // the lesson's look is the locked one (ft-gazed finds it in what it sent)
         if (locked) nudging = true, nudgeGlance = false, nudgeRawHy = gs.rhy, nudgeRawHp = gs.rhp, nudgeHead = gazeHead;
-        hold.gaze.Begin(gp, secsOf(fr.tnow), yaw, pitch, h.refYaw, h.refPitch, kind == 2, locked ? lockAge : -1);
+        if (h.slideOk)
+            hold.gaze.Begin(gp, secsOf(fr.tnow), yaw, pitch, h.refYaw, h.refPitch, sy, sp, kind == 2, locked ? lockAge : -1);
+        else
+            hold.gaze.Begin(gp, secsOf(fr.tnow), yaw, pitch, h.refYaw, h.refPitch, kind == 2, locked ? lockAge : -1);
         if (gazeScroll != 0 && sideGap[side][0] >= 0 && sideGap[side][0] < gazeScrollGap && sideGap[side][1] >= 0 &&
             sideGap[side][1] < gazeScrollGap) {
             hold.gazeScroll = true;   // the thumb on both tips: a scroll (gazehand.h)
@@ -4116,10 +4148,16 @@ void Pointer::SteerHolds() {
                 }
             } else if (hold.src == Src::Hand && !hold.gaze.On()) {   // (not one the fist just ended)
                 steer(hy, hp, hold.grip ? 0.5 : pinchDeadzone, hold.grip ? gripGain : pinchGain);
-            } else if (hold.gaze.Hand(hy, hp)) {  // a gaze pinch: nudged, or dragged once pressed
-                yaw = hold.gaze.Yaw(), pitch = hold.gaze.Pitch();
-                if (!hold.pressed) nudgeMoved = hold.gaze.Moved();
-                lastMove = fr.tnow;
+            } else {  // a gaze pinch: nudged by its slide, or dragged once pressed
+                Vec3 now;
+                double sy = hy, sp = hp;
+                const bool slid = hold.slideOk && rayRoom(g.point, fr.hg.capture_ns, now) && slideOf(now, hold, sy, sp);
+                if (hold.slideOk && !slid) sy = sp = NAN;  // (no slide this frame: Hand below skips it)
+                if (std::isfinite(sy) && hold.gaze.Hand(hy, hp, sy, sp)) {
+                    yaw = hold.gaze.Yaw(), pitch = hold.gaze.Pitch();
+                    if (!hold.pressed) nudgeMoved = hold.gaze.Moved();
+                    lastMove = fr.tnow;
+                }
             }
         }
     }

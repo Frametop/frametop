@@ -234,8 +234,8 @@ POINTER_PINCH_MAX_SPEED=1.0  # a pinch begun with its palm moving faster than th
 POINTER_GAZE_SCROLL=1      # hands in gaze mode: the thumb on both the index and middle tips (within POINTER_GAZE_SCROLL_GAP, 0.035 m, which the hand ray's three-finger scroll uses too) scrolls where you looked as the hand moves (0.5 cm dead zone, full at 4 cm), times this (-1 turns it round) | 0 = off
 POINTER_GAZE_CHORD=0       # hands in gaze mode: 1 = while one hand's pinch is held, the other hand's pinch holds the right button (the chord; the right-drag replaced it)
 POINTER_GAZE_HAND_RAY=0    # hands in gaze mode: 0 = no hand ray, your eyes aim and a pinch clicks where you look | 1 = a raised, pointing hand's ray works beside the gaze
-POINTER_GAZE_PINCH_DEADZONE=4 # hands in gaze mode: degrees (seen from the eye; about 3 cm at arm's length) a held pinch moves before it nudges the pointer; held still for POINTER_GAZE_HOLD it's a press, to drag
-POINTER_GAZE_PINCH_GAIN=0.3   # hands in gaze mode: past that, the pointer moves this times the pinching hand's angle (low, for small corrections)
+POINTER_GAZE_PINCH_DEADZONE=4 # hands in gaze mode: degrees (as seen from 45 cm: about 3 cm across or up and down; reaching forward doesn't count) a held pinch slides before it nudges the pointer; held still for POINTER_GAZE_HOLD it's a press, to drag
+POINTER_GAZE_PINCH_GAIN=0.3   # hands in gaze mode: past that, the pointer moves this times the pinching hand's slide (low, for small corrections; the mouse can add to it)
 DISPLAY_OFF_MIN=0  # minutes without use before frametop-power turns the displays off, even if the headset seems worn (0 = never)
 DISPLAY_OFF_STANDBY=1  # displays off by that timeout or the Power tab's Turn displays off now: 1 = SteamVR's standby too a few seconds later, as if the headset came off (tracking, cameras and drawing pause, about a third of the power; a key, a mouse, a headset button, the Power tab's Turn displays on or putting it on wakes it; movement only until tracking pauses) | 0 = only the backlight, tracking stays on
 DISPLAY_MOVE_MM=5  # displays off: the headset or a controller moving this far (mm) within 10 s counts as use

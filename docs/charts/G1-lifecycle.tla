@@ -328,15 +328,15 @@ WorkerEnforces ==
 \* hands have no Requisite=steamvr.service), and with HANDS_MODE=frametop, hand tracking only with
 \* the desktop running (a closed desktop starts it itself). A closed desktop starts again
 \* (desktops.sh start; without SteamVR ft-screens can't, and frametop-session.sh refuses while the
-\* relay says a game runs: the next game came first, 2026-12-08). A start that fails leaves it
-\* "closed", so the next resume tries again (that game's pause finds no desktop to close).
+\* relay says a game runs: the next game came first, 2026-12-08). A start refused for that leaves it
+\* "closed", so that game's resume starts it (its pause finds no desktop to close).
 WorkerResumes ==
     /\ relay = "up" /\ jobs # <<>> /\ Head(jobs) = "resume" /\ jobs' = Tail(jobs)
-    /\ LET fails == stD = "closed" /\ desk = "down" /\ (svr # "up" \/ rgame)
-           d2 == IF fails THEN "closed" ELSE "none"
+    /\ LET refused == stD = "closed" /\ desk = "down" /\ svr = "up" /\ rgame
+           d2 == IF refused THEN "closed" ELSE "none"
        IN /\ gaze' = IF "gaze" \in stU /\ svr = "up" /\ gaze = "down" THEN "up" ELSE gaze
           /\ hands' = IF "hands" \in stU /\ svr = "up" /\ desk = "up" THEN "up" ELSE hands
-          /\ desk' = IF stD = "closed" /\ desk = "down" /\ ~fails THEN "starting" ELSE desk
+          /\ desk' = IF stD = "closed" /\ svr = "up" /\ desk = "down" /\ ~rgame THEN "starting" ELSE desk
           /\ stU' = {} /\ stD' = d2
           /\ file' = FileOf(paused, ends, {}, d2)
     /\ UNCHANGED <<svr, helper, game, relay, paused, ends, rgame, due, mouse, ractive, ptr, pad,

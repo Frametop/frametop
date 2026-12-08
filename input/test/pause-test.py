@@ -493,6 +493,12 @@ w.restore({"desktop": "closed"})
 desktop_up = False
 calls.clear()
 w.resume()
+check("a closed desktop that doesn't start for another reason (no SteamVR): not tried again later",
+      w.snapshot()["desktop"], None)
+w.in_game = lambda: True
+w.restore({"desktop": "closed"})
+calls.clear()
+w.resume()
 check("a closed desktop that doesn't start (a game came first) stays closed", w.snapshot()["desktop"], "closed")
 w.pause("close")
 check("...the next game's pause finds no desktop: still closed", w.snapshot()["desktop"], "closed")
@@ -501,6 +507,7 @@ calls.clear()
 w.resume()
 check("...that game's resume starts it", ([gp.DESKTOPS, "start"] in calls, w.snapshot()["desktop"]), (True, None))
 gp.run = run_before
+w.in_game = lambda: False
 
 p = new({"pause_gesture": None})
 check("pause_gesture null: the reader gets none", p.watch.spec, None)

@@ -47,7 +47,13 @@ class Start(Temp):
         self.assertFalse([a for a in cmd if a.startswith("--setenv=SUDO_ASKPASS")])
         self.assertEqual(cmd[-4:], ["/usr/bin/bash", str(host.QUEST_EXTRACT), "--export",
                                     "/run/user/1000/doc/ab12/runtime.zip"])
-        self.assertEqual(job.load_state()["sudo"], False)
+        self.assertEqual((job.load_state()["sudo"], job.load_state()["export"]), (False, True))   # (for its words)
+
+    def test_a_dollar_in_the_export_path_isnt_expanded(self):
+        # systemd-run's command line expands $NAME and ${NAME}: $$ is a $
+        job.start_quest(False, export="/home/a/Quest ${HOME} $x.zip")
+        cmd = next(c for c in self.calls if c[0] == "systemd-run")
+        self.assertEqual(cmd[-1], "/home/a/Quest $${HOME} $$x.zip")
 
     def test_an_export_on_a_release_that_cant_read_one(self):
         # the installer's own extract.sh, extract.py and fwexport.py, staged in BIN/quest, on the installed release

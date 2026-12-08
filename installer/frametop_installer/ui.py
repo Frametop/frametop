@@ -68,7 +68,6 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         self.get = releases.memo()      # GitHub's answers, each asked for once per look
         self.osr = releases.os_release()
         self.has_quest_extract = False
-        self.quest_exports = False   # the installed extract.sh reads firmware exports (else: the installer's copy)
 
         header = Gtk.HeaderBar()
         debug = button("Debug", self.show_debug)
@@ -160,7 +159,6 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         build, get, self.get = self.osr.get("BUILD_ID", ""), self.get, releases.memo()
         def work():
             self.has_quest_extract = host.has_quest_extract()
-            self.quest_exports = self.has_quest_extract and host.quest_extract_reads_exports()
             return releases.lookup_both(build, get), host.installed(), host.has_camera_module(), host.has_hand_recorder()
         in_thread(work, self.versions_found, self.went_wrong)
 

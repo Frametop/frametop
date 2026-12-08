@@ -6,10 +6,13 @@ any folder holding it. take() copies each wanted file out of it under its own na
 sha256 as it checks files pulled off a Quest, so an export of other firmware stops there the same way.
 
 Only the wanted files are read, each at most MAX_BYTES, and written under fixed names: an entry's path in the
-.zip never names a file here.
+.zip never names a file here. In a folder, only plain files are read (not a symlink, a pipe or a device: a pipe
+would never end), and a .zip made on Windows may name its entries with backslashes.
 """
 import os
+import stat
 import zipfile
+import zlib
 
 MAX_BYTES = 64 << 20     # neither file is near it (5 MB and 0.2 MB): an entry bigger than this isn't one of them
 MAX_ENTRIES = 100_000    # files looked at in a folder before giving up (a home folder picked by mistake)
@@ -51,6 +54,24 @@ def _copy(src, out, what):
         raise
 
 
+def _open_plain(path, what):
+    """PATH opened for reading, if it's a plain file and not a symlink (O_NONBLOCK: a pipe doesn't wait)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise ExportError(f"couldn't read {what} in the export: {e.strerror}") from None
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise ExportError(f"{what} in the export isn't a plain file: pick the Quest 3's hand tracking runtime folder "
+                          'itself, or a .zip of it')
+    if st.st_size > MAX_BYTES:
+        os.close(fd)
+        raise ExportError(f'{what} in the export is bigger than any hand model file')
+    os.set_blocking(fd, True)
+    return os.fdopen(fd, 'rb')
+
+
 def _folder_files(root):
     found = []
     for here, dirs, files in os.walk(root):   # (not into symlinked folders)
@@ -70,25 +91,27 @@ def take(src, dest, wanted):
         paths = _folder_files(src)
         for name, suffix in wanted.items():
             path = pick(paths, name, suffix)
-            if os.path.getsize(os.path.join(src, path)) > MAX_BYTES:
-                raise ExportError(f'{path} in the export is bigger than any hand model file')
-            with open(os.path.join(src, path), 'rb') as f:
+            with _open_plain(os.path.join(src, path), path) as f:
                 _copy(f, os.path.join(dest, name), path)
         return
     if not os.path.exists(src):
         raise ExportError(f'{src} is not there (or this user cannot see it)')
-    if not zipfile.is_zipfile(src):
+    if not os.path.isfile(src) or not zipfile.is_zipfile(src):   # (not a pipe: it would never end)
         raise ExportError(f"{os.path.basename(src)} isn't a .zip or a folder: pick the Quest 3's hand tracking "
                           'runtime folder, or a .zip of it')
     try:
         with zipfile.ZipFile(src) as z:
-            infos = {i.filename: i for i in z.infolist() if not i.is_dir()}
+            infos = [i for i in z.infolist() if not i.is_dir()]
+            if len(infos) > MAX_ENTRIES:
+                raise ExportError(f'{os.path.basename(src)} holds more than {MAX_ENTRIES} files: pick the export itself')
+            # every entry by its /-separated name, a name twice kept twice (pick() refuses it)
+            paths = [i.filename.replace('\\', '/') for i in infos]
             for name, suffix in wanted.items():
-                path = pick(list(infos), name, suffix)
-                if infos[path].file_size > MAX_BYTES:
-                    raise ExportError(f'{path} in the export is bigger than any hand model file')
-                with z.open(infos[path]) as f:
-                    _copy(f, os.path.join(dest, name), path)
-    except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:   # (a damaged or encrypted .zip)
+                info = infos[paths.index(pick(paths, name, suffix))]
+                if info.file_size > MAX_BYTES:
+                    raise ExportError(f'{info.filename} in the export is bigger than any hand model file')
+                with z.open(info) as f:
+                    _copy(f, os.path.join(dest, name), info.filename)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError) as e:   # (damaged, encrypted)
         raise ExportError(f"couldn't read {os.path.basename(src)}: {e}") from None
 

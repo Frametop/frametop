@@ -75,7 +75,9 @@ class ProgressPage:
         kind = state.get("kind")
         self.progress = quest.Progress() if kind == "quest" else job.Progress()
         what = {"uninstall": "uninstall", "quest": "copy"}.get(kind, "install")
-        title = {"uninstall": "Uninstalling Frametop", "quest": "Taking the hand model off your Quest 3"}
+        title = {"uninstall": "Uninstalling Frametop",
+                 "quest": ("Reading the Quest 3 hand model from your export" if state.get("export")
+                           else "Taking the hand model off your Quest 3")}
         self.status = label(title.get(kind, f"Installing Frametop {version}"), css=("title-1",))
         self.step = label("Starting...", css=("heading",))
         self.bar = Gtk.ProgressBar(show_text=False)

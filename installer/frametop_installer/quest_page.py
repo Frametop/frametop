@@ -104,7 +104,10 @@ class QuestPages:
         if not self.quest_export.get_active():
             return ""
         text = self.quest_path.get_text().strip()
-        return os.path.expanduser(text) if text else ""
+        if not text:
+            return ""
+        path = os.path.expanduser(text)   # (a relative path is from home, where extract.sh runs)
+        return path if os.path.isabs(path) else str(host.HOME / path)
 
     def quest_choose(self, folder):
         """The file chooser (the portal's, in the Flatpak: its path is one the host can read too)."""
@@ -146,10 +149,11 @@ class QuestPages:
             return self.quest_password()
         export = self.quest_from
         self.busy = True
+        self.quest_exports = False
 
         def checked(found):   # from an export, sudo is only for moving ft-npud to the model (when it's there)
             self.busy = False
-            there, npud = found
+            there, npud, self.quest_exports = found
             if not there and not self.dry_run:
                 self.quest_pick_error.set_label(f"{export} isn't there, or Frametop can't see it. Pick it with "
                                                 "Choose .zip or Choose folder.")
@@ -157,7 +161,10 @@ class QuestPages:
             if npud or self.dry_run:
                 return self.quest_password()
             self.quest_begin(None)
-        in_thread(lambda: (host.exists(export), host.has_npud()), checked, lambda _: checked((True, True)))
+        # (and whether the installed extract.sh reads exports itself, else the installer's copy does: asked
+        # here, on every way to this page, the reopened window's Try again too)
+        in_thread(lambda: (host.exists(export), host.has_npud(), host.quest_extract_reads_exports()), checked,
+                  lambda _: checked((True, True, False)))
 
     def quest_password(self):
         if self.password:   # typed for an install in this window already
@@ -201,7 +208,8 @@ class QuestPages:
     def quest_begin(self, pw):
         """Start extract.sh; PW None: with no password helper (an export, with no ft-npud to move)."""
         dry_run, export = self.dry_run, self.quest_from
-        bundled = not self.quest_exports   # (the release's extract.sh can't read it: the installer's own copy does)
+        # (the release's extract.sh can't read it: the installer's own copy does)
+        bundled = bool(export) and not getattr(self, "quest_exports", False)
         self.launch(pw, lambda: job.start_quest(pw is not None, dry_run=dry_run, export=export, bundled=bundled),
                     "Starting...", "Taking the Quest 3 hand model didn't start")
 
@@ -210,7 +218,7 @@ class QuestPages:
         p = self.progress
         if where == "done":
             self.status.set_label("The Quest 3 hand model is on your Frame")
-            self.step.set_label(DONE_EXPORT if getattr(self, "quest_from", "") else DONE)
+            self.step.set_label(DONE_EXPORT if (self.state or {}).get("export") else DONE)
             self.bar.set_fraction(1)
         else:
             self.status.set_label("It stopped")
@@ -225,7 +233,8 @@ class QuestPages:
         job.save_state(dict(state, seen=True))   # (shown once, an unfinished run too: Try again starts afresh)
         if where == "done":
             return self.page("quest-state", label("The Quest 3 hand model is on your Frame", css=("title-1",)),
-                             label(DONE), buttons=[button("Back", self.show_versions),
+                             label(DONE_EXPORT if state.get("export") else DONE),
+                             buttons=[button("Back", self.show_versions),
                                                    button("Close", self.close, css=("suggested-action",))])
         p = quest.Progress()
         try:

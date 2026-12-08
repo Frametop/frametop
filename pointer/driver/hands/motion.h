@@ -47,7 +47,7 @@ public:
             const double dt = capture - capture_;
             if (dt > 1e-4 && dt < kStale) interval_ = haveInterval_ ? interval_ + (dt - interval_) * kAvg : dt, haveInterval_ = true;
         }
-        const double latency = std::max(0.0, now - capture);
+        const double latency = std::clamp(now - capture, 0.0, kStale);   // (a stale first frame mustn't linger)
         latency_ = have_ ? latency_ + (latency - latency_) * kAvg : latency;
         capture_ = capture, arrival_ = now, have_ = true;
     }

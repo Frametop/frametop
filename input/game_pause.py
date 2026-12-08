@@ -644,6 +644,7 @@ class Worker(threading.Thread):
         self.stopped = {"units": [], "remote": False, "desktop": None}
         self.busy = False
         self.keep = ()  # units pausing leaves running (hand tracking, parked instead)
+        self.in_game = lambda: False  # a VR game runs, as the relay knows it (GamePause sets it)
         self.hands_with_desktop = False  # HANDS_MODE=frametop: hand tracking runs only with the desktop
 
     def submit(self, job, *args):
@@ -737,11 +738,13 @@ class Worker(threading.Thread):
         if stopped["desktop"] == "closed":
             if run([DESKTOPS, "start"], timeout=60) == 0:
                 self.log("resume: desktop started")
-            else:
-                # Refused (the next VR game came first: frametop-session.sh) or failed: still
-                # closed, so the next resume starts it (that game's pause finds no desktop to close).
+            elif self.in_game():
+                # Refused: the next VR game came first (frametop-session.sh). Still closed, so that
+                # game's resume starts it (its pause finds no desktop to close).
                 desktop = "closed"
-                self.log("resume: the desktop didn't start (see /tmp/frametop-session.log): the next resume tries again")
+                self.log("resume: a VR game started first, so the desktop starts as it ends")
+            else:
+                self.log("resume: the desktop didn't start (see /tmp/frametop-session.log)")
         with self.lock:
             self.stopped = {"units": [], "remote": False, "desktop": desktop}
 
@@ -771,6 +774,7 @@ class GamePause:
         self.screens_pid = None  # the ft-screens that last said where typing goes (screens_seen)
         self.screens = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK)
         self.worker = Worker(log, self.save)
+        self.worker.in_game = lambda: self.game
         self.watch = ControllerWatch(log)
         self.worker.start()
         self.watch.start()
@@ -983,7 +987,8 @@ class GamePause:
         if not self.paused:
             return
         if self.game:
-            self.log(f"Frametop stays paused while the VR game runs ({reason}): it resumes as the game ends")
+            self.log(f"Frametop stays paused while the VR game runs ({reason})"
+                     f"{': it resumes as the game ends' if self.ends_with_game else ''}")
             return
         self.paused, self.resume_at, self.ends_with_game = False, None, False
         self.log(f"Frametop resumed ({reason})")

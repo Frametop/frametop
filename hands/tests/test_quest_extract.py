@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import warnings
 import zipfile
 from contextlib import redirect_stdout
 
@@ -223,6 +224,56 @@ class FwExportTest(unittest.TestCase):
         fwexport.take(src, self.out, WANTED)
         self.assertEqual(sorted(os.listdir(self.out)), sorted(WANTED))
         self.assertEqual(sorted(os.listdir(self.root)), ['out', 'x.zip'])
+
+    def test_only_plain_files_in_a_folder(self):
+        # a symlink (to anywhere), a broken one, or a pipe (it would never end): refused, nothing copied
+        secret = os.path.join(self.root, 'secret')
+        with open(secret, 'wb') as f:
+            f.write(b'not the export')
+        for make in (lambda p: os.symlink(secret, p), lambda p: os.symlink(secret + '-gone', p), os.mkfifo):
+            export = tempfile.mkdtemp(dir=self.root)
+            write_tree(export, {'runtime/common/defaultProfile.msgpack': b'p'})
+            os.makedirs(os.path.join(export, 'runtime/dpe'))
+            make(os.path.join(export, 'runtime/dpe/DPEV32MG.ptez'))
+            with self.assertRaises(fwexport.ExportError):
+                fwexport.take(export, self.out, WANTED)
+            self.assertEqual(self.taken(), {})
+        pipe = os.path.join(self.root, 'pipe.zip')
+        os.mkfifo(pipe)
+        with self.assertRaisesRegex(fwexport.ExportError, "isn't a .zip or a folder"):
+            fwexport.take(pipe, self.out, WANTED)
+
+    def test_a_zip_made_on_windows(self):
+        src = os.path.join(self.root, 'x.zip')
+        write_zip(src, {n.replace('/', '\\'): d for n, d in self.ENTRIES.items()})
+        fwexport.take(src, self.out, WANTED)
+        self.assertEqual(self.taken(), {'DPEV32MG.ptez': b'v32', 'defaultProfile.msgpack': b'profile'})
+
+    def test_a_name_twice_in_a_zip_stops_it(self):
+        src = os.path.join(self.root, 'x.zip')
+        write_zip(src, self.ENTRIES)
+        with zipfile.ZipFile(src, 'a') as z, warnings.catch_warnings():
+            warnings.simplefilter('ignore')   # (zipfile warns of the duplicate name)
+            z.writestr('runtime/dpe/DPEV32MG.ptez', b'second')
+        with self.assertRaisesRegex(fwexport.ExportError, 'more than one DPEV32MG.ptez'):
+            fwexport.take(src, self.out, WANTED)
+
+    def test_a_damaged_zip_says_so(self):
+        src = os.path.join(self.root, 'x.zip')
+        with zipfile.ZipFile(src, 'w', zipfile.ZIP_DEFLATED) as z:
+            for n, d in self.ENTRIES.items():
+                z.writestr(n, d * 4000)
+            info = z.getinfo('runtime/dpe/DPEV32MG.ptez')
+        with open(src, 'r+b') as f:   # garble the start of its deflate stream
+            f.seek(info.header_offset + 26)
+            skip = int.from_bytes(f.read(2), 'little') + int.from_bytes(f.read(2), 'little')
+            f.seek(skip, 1)
+            f.write(b'\xff' * 8)
+        with self.assertRaisesRegex(fwexport.ExportError, "couldn't read x.zip"):
+            fwexport.take(src, self.out, WANTED)
+        with self.assertRaisesRegex(fwexport.ExportError, 'more than 2 files'):
+            with unittest.mock.patch.object(fwexport, 'MAX_ENTRIES', 2):
+                fwexport.take(src, self.out, WANTED)
 
     def test_extract_asks_for_the_runtime_folders_places(self):
         self.assertEqual({n: r[len(extract.RUNTIME) + 1:] for n, (r, _) in extract.INPUTS.items()}, WANTED)

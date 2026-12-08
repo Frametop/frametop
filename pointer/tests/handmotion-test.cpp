@@ -133,6 +133,16 @@ void Jump() {
     CHECK(m.Velocity(now).x == 0, "after a reset: velocity %.3f", m.Velocity(now).x);
 }
 
+// A stale first frame (shared memory opened again after a while) doesn't hold the age at kMaxAge:
+// after a third of a second of fresh 30 Hz frames it's the latency plus a frame.
+void StaleFirst() {
+    PoseMotion m;
+    m.Frame(-10, 0);
+    double now = 0;
+    for (int i = 1; i <= 10; ++i) now = i / 30.0 + kLatency, m.Frame(i / 30.0, now);
+    CHECK(m.Offset(now) < PoseMotion::kMaxAge - 0.01, "stale first frame: age %.3f s", m.Offset(now));
+}
+
 }  // namespace
 
 int main() {
@@ -142,6 +152,7 @@ int main() {
     Stall(30);
     Stall(60);
     Jump();
+    StaleFirst();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

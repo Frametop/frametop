@@ -52,7 +52,8 @@ def quest_args(dry_run=False, export="", bundled=False):
     """The installed release's hands/quest/extract.sh (it needs that release's image: its adb and Python), reading
     the firmware export EXPORT (a host path) instead of a Quest when it's given. BUNDLED: the installer's own copy
     (host.BIN/quest/extract.sh, host.stage_quest's), on the installed release, for a release whose extract.sh doesn't read exports."""
-    source = ["--export", export] if export else []
+    # ($$: systemd-run's command line expands $NAME and ${NAME}, and a path may hold a $)
+    source = ["--export", export.replace("$", "$$")] if export else []
     if dry_run:
         return ["/usr/bin/bash", str(host.BIN / "fake-quest.sh"), *source]
     if export and bundled:
@@ -69,7 +70,7 @@ def start_quest(askpass, dry_run=False, export="", bundled=False):
             host.stage_quest()
         except OSError as e:
             return f"couldn't put the Quest 3 export reader in {host.BIN / 'quest'}: {e}"
-    return _launch({"kind": "quest", "version": "", "flags": [], "restart": False},
+    return _launch({"kind": "quest", "version": "", "flags": [], "restart": False, "export": bool(export)},
                    quest_args(dry_run, export, bundled), False, askpass, dry_run,
                    "Quest 3 hand model (Frametop Installer)")
 

@@ -606,13 +606,13 @@ unsigned xr_camera_stride(const xr_camera_t *c)
 }
 
 /*
- * The Arcturus color cameras (arcimx616) claim 2464x2464 NV12, but measured on
- * 2026-09-28 their plane 0 holds 10-bit MIPI-packed YUV 4:2:0: 2464 luma rows
- * then 1232 rows of interleaved UV, each row 2464 packed pixels (3080 bytes)
- * padded to a 256-byte pitch (3328). Only the first 1972 pixels of a row carry
- * image; the rest are zero.
+ * The Arcturus color cameras (arcimx616) are 2464x2464 NV12, as the node says: 2464 luma
+ * rows then 1232 rows of interleaved UV, 8 bits each (measured 2026-11-28,
+ * camrec/README.md). Their rows are 3328 bytes apart, though: room for 2464 pixels of 10
+ * bits packed (3080 bytes), padded to 256. The first 2464 bytes of a row carry image and
+ * the rest are zero, which read as 10-bit packed (as this did until 2026-12-08) looked
+ * like 1972 valid pixels: the picture squeezed to four fifths of its width.
  */
-#define IMX616_VALID_WIDTH 1972
 
 void xr_camera_layout(const xr_camera_t *c, xr_layout_t *l)
 {
@@ -623,10 +623,10 @@ void xr_camera_layout(const xr_camera_t *c, xr_layout_t *l)
 
         unsigned packed = (c->width * 5 + 3) / 4;
 
-        l->fmt   = XR_FMT_YUV420_10P;
+        l->fmt   = XR_FMT_NV12_WIDE;
         l->pitch = (packed + 255) & ~255u;
         l->rows  = c->height + c->height / 2;
-        l->width = IMX616_VALID_WIDTH < c->width ? IMX616_VALID_WIDTH : c->width;
+        l->width = c->width;
         return;
     }
 
@@ -660,7 +660,7 @@ const char *xr_fmt_name(xr_fmt_t f)
     switch (f) {
     case XR_FMT_GREY8:      return "grey8";
     case XR_FMT_NV12:       return "nv12";
-    case XR_FMT_YUV420_10P: return "yuv420_10p";
+    case XR_FMT_NV12_WIDE:  return "nv12_wide";
     }
 
     return "?";

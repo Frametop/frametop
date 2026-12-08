@@ -15,12 +15,15 @@ HDR, CAM, SLOT = fhformat.RING_HDR, fhformat.RING_CAM, fhformat.RING_SLOT
 
 
 class Frame:
-    __slots__ = ('cam', 'frame', 'capture_ns', 'dqbuf_ns', 'publish_ns', 'v4l2_seq', 'mean', 'image')
+    """A frame: `image` its brightness (height x width); `chroma`, for a colour camera, its
+    Cb,Cr pairs (height/2 x width/2 x 2), else None."""
+    __slots__ = ('cam', 'frame', 'capture_ns', 'dqbuf_ns', 'publish_ns', 'v4l2_seq', 'mean', 'image', 'chroma')
 
-    def __init__(self, cam, fields, image):
+    def __init__(self, cam, fields, image, chroma=None):
         self.cam = cam
         (_, self.frame, self.capture_ns, self.dqbuf_ns, self.publish_ns, self.v4l2_seq, self.mean) = fields
         self.image = image
+        self.chroma = chroma
 
 
 class RingCamera:
@@ -31,7 +34,7 @@ class RingCamera:
         self.sensor = sensor.split(b'\0', 1)[0].decode()
         self.name = name.split(b'\0', 1)[0].decode()
         self.dark = bool(self.flags & fhformat.CAM_DARK)     # the near-black exposures (--with-dark)
-        self.color = bool(self.flags & fhformat.CAM_COLOR)   # a colour camera's luma (--with-color)
+        self.color = bool(self.flags & fhformat.CAM_COLOR)   # a colour camera (--with-color): FMT_NV12
         self.latest_off = fhformat.ring_cam_offset(index) + fhformat.RING_CAM_LATEST_OFF
         self.dark_mean_off = fhformat.ring_cam_offset(index) + fhformat.RING_CAM_DARK_MEAN_OFF
 
@@ -80,7 +83,11 @@ class Ring:
             start = off + SLOT.size
             image = np.frombuffer(self.map, np.uint8, cam.stride * cam.height, start).reshape(cam.height, cam.stride)
             image = image[:, :cam.width].copy()
+            chroma = None
+            if cam.format == fhformat.FMT_NV12:           # the Cb,Cr rows after the Y rows
+                rows = np.frombuffer(self.map, np.uint8, cam.stride * (cam.height // 2), start + cam.stride * cam.height)
+                chroma = rows.reshape(cam.height // 2, cam.stride)[:, :cam.width].reshape(cam.height // 2, cam.width // 2, 2).copy()
             if struct.unpack_from('<Q', self.map, off)[0] == fields[0]:
-                return Frame(cam, fields, image)
+                return Frame(cam, fields, image, chroma)
             n = None                                      # overwritten while copying: take the newest
         return None

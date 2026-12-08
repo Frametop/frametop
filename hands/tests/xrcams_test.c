@@ -70,16 +70,16 @@ int main(void)
     grey = cam(640, 480, V4L2_PIX_FMT_GREY, 704, 100, "og0ve10", "tracking");
     CHECK(xr_camera_stride(&grey) == 704, "nonsense plane size: stride %u", xr_camera_stride(&grey));
 
-    /* the Arcturus colour camera: 10-bit packed YUV 4:2:0, 3080 bytes padded to 3328, 1972 valid */
+    /* the Arcturus colour camera: NV12, 2464 bytes of picture in rows 3328 apart */
     xr_camera_t colour = cam(2464, 2464, V4L2_PIX_FMT_NV12, 2464, (size_t)3328 * 3696, "arcimx616", "passthrough");
-    check_layout("Arcturus", &colour, XR_FMT_YUV420_10P, 3328, 3696, 1972);
+    check_layout("Arcturus", &colour, XR_FMT_NV12_WIDE, 3328, 3696, 2464);
 
     /* NV12 that isn't a tracking camera: luma and chroma */
     xr_camera_t nv12 = cam(1280, 720, V4L2_PIX_FMT_NV12, 1280, (size_t)1280 * 720 * 3 / 2, "other", "unknown");
     check_layout("NV12", &nv12, XR_FMT_NV12, 1280, 1080, 1280);
 
     CHECK(!strcmp(xr_fmt_name(XR_FMT_GREY8), "grey8") && !strcmp(xr_fmt_name(XR_FMT_NV12), "nv12") &&
-          !strcmp(xr_fmt_name(XR_FMT_YUV420_10P), "yuv420_10p") && !strcmp(xr_fmt_name((xr_fmt_t)99), "?"),
+          !strcmp(xr_fmt_name(XR_FMT_NV12_WIDE), "nv12_wide") && !strcmp(xr_fmt_name((xr_fmt_t)99), "?"),
           "format names");
 
     /* the side camera as measured 2026-12-07: sixteen indices, each its own DMA-BUF */

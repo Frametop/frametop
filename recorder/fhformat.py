@@ -12,7 +12,7 @@ RING_MAGIC = b"FHRING01"
 RING_VERSION = 1
 RING_MAX_CAMS = 8
 RING_NAME = "frametop-hands/cam-ring"   # in /run/user/UID
-FMT_GREY8 = 0
+FMT_GREY8, FMT_NV12 = 0, 1               # fh_ring_cam_t.format
 CAM_DARK, CAM_COLOR = 1 << 0, 1 << 1    # fh_ring_cam_t.flags
 
 # fh_ring_hdr_t without its cams: magic, version, header_bytes, ncams, reserved0, file_bytes,

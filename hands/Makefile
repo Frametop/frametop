@@ -34,7 +34,7 @@ HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestur
 all: build/ft-camd build/ft-hands
 tools: build/ft-handreplay build/ft-fitreplay build/ft-ringplay build/ft-questtune
 
-build/ft-camd: $(CAMD) camd/camstart.h camd/tp.h camd/xrcams.h camd/fhring.h ../conf/ft_conf.h
+build/ft-camd: $(CAMD) camd/camstart.h camd/tp.h camd/xrcams.h camd/colorpic.h camd/fhring.h ../conf/ft_conf.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -static -o $@ $(CAMD) -lm
 

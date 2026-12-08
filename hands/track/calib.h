@@ -30,10 +30,13 @@ bool load_calibration(std::map<std::string, Camera> &out, std::string &err);
 // The Arcturus color cameras (tools/calib.py load_color has the conventions), for
 // ft-camd --with-color's images: luma at 1/scale size, recorded as color_video<N>. They're
 // keyed by those recorded names: left_node is passthrough_left, right_node
-// passthrough_right. crop_subtract: image x = sensor x - the calibration's cropRegion.x.
-// tools/check_color.py tells which node is which and which crop reading fits.
+// passthrough_right. width x height: the images' size (ft-camd's, the sensor's 2464 x 2464
+// made smaller; a recording from before 2026-12-08 has them 986 wide, squeezed). crop_subtract:
+// image x = sensor x - the calibration's cropRegion.x, which isn't how ft-camd's images are
+// (the calibration is the delivered picture's already); tools/check_color.py tells which node
+// is which and which crop reading fits.
 bool load_color_calibration(std::map<std::string, Camera> &out, const std::string &left_node,
-                            const std::string &right_node, bool crop_subtract, int scale, std::string &err);
+                            const std::string &right_node, bool crop_subtract, int width, int height, std::string &err);
 
 // The point closest to several rays (weighted), and its rms distance to them.
 V3 triangulate(const V3 *origins, const V3 *dirs, const double *weights, int n, double *rms);

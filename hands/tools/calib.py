@@ -21,7 +21,6 @@ XRSERVICE_JSON = '/persist/xrservice.json'
 DEVICE_JSON = '/persist/device_config.json'
 # The Arcturus color module's EEPROM: some binary, then its calibration as JSON (world-readable)
 ARCTURUS_EEPROM = '/sys/devices/platform/soc@0/ac15000.cci/i2c-0/0-0050/eeprom'
-ARCTURUS_WIDTH = 1972   # valid pixels per row that XRService's buffers deliver (of 2464)
 
 
 def _pose(d, scale=1.0):
@@ -121,14 +120,17 @@ def load(xrservice=XRSERVICE_JSON, device=DEVICE_JSON):
     return cams
 
 
-def load_color(eeprom=ARCTURUS_EEPROM, device=DEVICE_JSON, scale=2, crop='subtract'):
+def load_color(eeprom=ARCTURUS_EEPROM, device=DEVICE_JSON, size=(1232, 1232), crop='none'):
     """{"passthrough_left"/"passthrough_right": Camera} for the Arcturus color cameras, posed in
-    the head frame, for ft-camd --with-color's images (luma at 1/scale size).
+    the head frame, for ft-camd --with-color's images (`size`: their width and height; the
+    sensor's 2464x2464 at 1/2 size unless --color-scale says otherwise, and 986 wide, squeezed,
+    in a recording from before 2026-12-08).
 
-    Their calibration is in the CAD frame (mm) with pixel coordinates on the full 2464x2464
-    sensor; each camera also has a cropRegion. crop says how that maps to the delivered
-    image: 'subtract' (image x = sensor x - cropRegion.x) or 'none'. tools/check_color.py
-    tells which fits.
+    Their calibration is in the CAD frame (mm) with pixel coordinates in the 2464x2464 picture
+    the buffers deliver; each camera also has a cropRegion, where that picture sits on the
+    3264-wide sensor (cropRegion.x + cx is the sensor's middle for both). crop says how the
+    calibration maps to the image: 'none' (as it is), or 'subtract' (image x = x - cropRegion.x,
+    kept for comparing). tools/check_color.py tells which fits.
     """
     with open(device_path(eeprom), 'rb') as f:
         raw = f.read()
@@ -141,12 +143,13 @@ def load_color(eeprom=ARCTURUS_EEPROM, device=DEVICE_JSON, scale=2, crop='subtra
     for c in rig['cameras']:
         kb = dict(next(k for k in c['intrinsics'] if k['cameraModel'] == 'kb'))
         region = c.get('cropRegion', {}) if crop == 'subtract' else {}
+        sx, sy = c['width'] / size[0], c['height'] / size[1]
         # integer pixel centres: sensor u -> image (u - crop + 0.5) / scale - 0.5
-        kb['cx'] = (kb['cx'] - region.get('x', 0) + 0.5) / scale - 0.5
-        kb['cy'] = (kb['cy'] - region.get('y', 0) + 0.5) / scale - 0.5
-        kb['fx'] /= scale
-        kb['fy'] /= scale
-        cams[c['sourceCamera']] = Camera(c['sourceCamera'], ARCTURUS_WIDTH // scale, c['height'] // scale, kb,
+        kb['cx'] = (kb['cx'] - region.get('x', 0) + 0.5) / sx - 0.5
+        kb['cy'] = (kb['cy'] - region.get('y', 0) + 0.5) / sy - 0.5
+        kb['fx'] /= sx
+        kb['fy'] /= sy
+        cams[c['sourceCamera']] = Camera(c['sourceCamera'], size[0], size[1], kb,
                                          head_from_cad @ _pose(c['extrinsics'], 1e-3))
     return cams
 

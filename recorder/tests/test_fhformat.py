@@ -53,8 +53,8 @@ def c_program():
             lines.append(f'    std::printf("{ctype} {f} %zu\\n", offsetof({ctype}, {f}));')
     lines.append('    std::printf("FH_RING_MAGIC %s\\nFH_SET_MAGIC %s\\n", FH_RING_MAGIC, FH_SET_MAGIC);')
     lines.append('    std::printf("FH_RING_VERSION %d\\nFH_RING_MAX_CAMS %d\\n", FH_RING_VERSION, FH_RING_MAX_CAMS);')
-    lines.append('    std::printf("FH_CAM_DARK %u\\nFH_CAM_COLOR %u\\nFH_FMT_GREY8 %d\\n", '
-                 '(unsigned)FH_CAM_DARK, (unsigned)FH_CAM_COLOR, (int)FH_FMT_GREY8);')
+    lines.append('    std::printf("FH_CAM_DARK %u\\nFH_CAM_COLOR %u\\nFH_FMT_GREY8 %d\\nFH_FMT_NV12 %d\\n", '
+                 '(unsigned)FH_CAM_DARK, (unsigned)FH_CAM_COLOR, (int)FH_FMT_GREY8, (int)FH_FMT_NV12);')
     lines.append('    std::printf("FH_RING_NAME %s\\n", FH_RING_NAME);')
     lines.append('    return 0;\n}')
     return "\n".join(lines) + "\n"
@@ -109,6 +109,7 @@ class HeadersTest(unittest.TestCase):
         self.assertEqual(fhformat.CAM_DARK, int(self.c["FH_CAM_DARK"]))
         self.assertEqual(fhformat.CAM_COLOR, int(self.c["FH_CAM_COLOR"]))
         self.assertEqual(fhformat.FMT_GREY8, int(self.c["FH_FMT_GREY8"]))
+        self.assertEqual(fhformat.FMT_NV12, int(self.c["FH_FMT_NV12"]))
         self.assertEqual(fhformat.RING_NAME, self.c["FH_RING_NAME"])
 
 

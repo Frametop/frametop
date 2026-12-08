@@ -19,6 +19,17 @@
 // the wrist, with the palm (Params::wrist fades it out there): the forearm's stub the drawn hands
 // have points at a guessed elbow, and its picture broke up as the hand moved (user, 2026-12-08).
 //
+// In colour: with the Arcturus colour module's cameras in ft-camd's ring (its two passthrough
+// cameras, while they run), a hand one of them sees is drawn from their pictures instead
+// (Params::colour; ColourPair, Ring::ReadColour). Those are Y and Cb,Cr planes (FH_FMT_NV12), made
+// RGB in the shader (Params::matrix, Params::tv). The colour cameras aren't lit by the headset's IR,
+// so nothing is cut away by brightness there: the tracked hand's soft edge alone ends the picture.
+// They aren't exposed together with the tracking cameras either, and their capture times are on
+// another clock, so a hand's colour frame is the one dequeued nearest its tracking frame
+// (Params::lagMs moves that): up to half a colour frame (17 ms at 30 a second) off the hand's
+// place, which shows as the picture sliding on a fast hand. A hand the colour cameras don't see
+// (they look ahead, 145 degrees), or have no frame for, is drawn from the tracking cameras as before.
+//
 // No GPU or SteamVR calls here (tests/handview_test.cpp).
 #pragma once
 
@@ -59,7 +70,21 @@ struct Params {
     float gain = 0;         // brightness: 0 auto (the palm lifted to `bright`), else this
     float bright = 0.62f;
     float tint[3] = {1.0f, 0.95f, 0.9f};   // the grey picture times this
+    // The colour cameras' pictures (the Arcturus module's), when they have the hand:
+    bool colour = true;     // draw from them (HANDS_VIEW_COLOR)
+    int matrix = 601;       // their Y, Cb, Cr are BT.601's or BT.709's
+    bool tv = false;        // ...in the TV range (16 to 235) rather than the whole
+    float colourGain = 1;   // their brightness
+    float lagMs = 0;        // a colour frame is dequeued this much later than a tracking frame taken with it
 };
+
+// What the shader makes RGB from Y, Cb, Cr with (handcamerashader.h): range = Y's offset, Y's scale,
+// Cb,Cr's scale; k = R from Cr, G from Cb, G from Cr, B from Cb.
+inline void YuvToRgb(const Params &p, float range[3], float k[4]) {
+    range[0] = p.tv ? 16 / 255.f : 0, range[1] = p.tv ? 255 / 219.f : 1, range[2] = p.tv ? 255 / 224.f : 1;
+    const float kr = p.matrix == 709 ? 0.2126f : 0.299f, kb = p.matrix == 709 ? 0.0722f : 0.114f, kg = 1 - kr - kb;
+    k[0] = 2 * (1 - kr), k[1] = -2 * (1 - kb) * kb / kg, k[2] = -2 * (1 - kr) * kr / kg, k[3] = 2 * (1 - kb);
+}
 
 // Where the picture is still whole: this far past the tracked hand (m), the fade taking the rest out to
 // p.grow. Under the tracked surface when the fade is longer than the reach (4 mm at most: the thinnest
@@ -104,32 +129,74 @@ public:
         return -1;
     }
     // Camera i's frame taken nearest monoNs (CLOCK_MONOTONIC; rawOff = RAW - MONOTONIC), within
-    // 12 ms: rows y0..y1 copied into out (full width), its capture time (MONOTONIC) in *at.
-    bool Read(int i, int64_t monoNs, int64_t rawOff, int y0, int y1, std::vector<uint8_t> &out, int64_t *at) const {
+    // 12 ms: rows y0..y1 copied into out (full width; none when out is null), its capture time
+    // (MONOTONIC) in *at and, if asked, when XRService dequeued it in *dequeued.
+    bool Read(int i, int64_t monoNs, int64_t rawOff, int y0, int y1, std::vector<uint8_t> *out, int64_t *at,
+              int64_t *dequeued = nullptr) const {
         const fh_ring_cam_t &c = hdr()->cams[i];
         const uint64_t latest = c.latest;
-        if (!latest) return false;
+        if (!latest || !Holds(c, c.height)) return false;
         for (uint64_t n = latest; n + c.nslots > latest && n > 0; --n) {
-            const auto *s = reinterpret_cast<const fh_ring_slot_t *>(base_ + c.slot_offset + (n % c.nslots) * c.slot_bytes);
+            const fh_ring_slot_t *s = Slot(c, n);
             const uint64_t seq = s->seq;
             if (seq != 2 * n + 2) continue;
-            const int64_t t = int64_t(s->capture_ns) - rawOff;
+            const int64_t t = int64_t(s->capture_ns) - rawOff, dq = int64_t(s->dqbuf_ns);
             if (std::llabs(t - monoNs) > 12'000'000) {
                 if (t < monoNs) return false;   // older ones only get further away
                 continue;
             }
-            const uint8_t *px = reinterpret_cast<const uint8_t *>(s) + sizeof(fh_ring_slot_t);
-            out.resize(size_t(y1 - y0) * c.stride);
-            std::memcpy(out.data(), px + size_t(y0) * c.stride, out.size());
+            if (out) {
+                const uint8_t *px = reinterpret_cast<const uint8_t *>(s) + sizeof(fh_ring_slot_t);
+                out->resize(size_t(y1 - y0) * c.stride);
+                std::memcpy(out->data(), px + size_t(y0) * c.stride, out->size());
+            }
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             if (s->seq != seq) return false;   // torn: written over while it was copied
             *at = t;
+            if (dequeued) *dequeued = dq;
             return true;
         }
         return false;
     }
+    // Colour camera i's frame (FH_FMT_NV12) dequeued nearest dequeuedNs (CLOCK_MONOTONIC), within
+    // 25 ms: its Y rows y0..y1 (both even) copied into out, then the Cb,Cr rows y0/2..y1/2 that go
+    // with them, each `stride` bytes; when it was dequeued in *at.
+    bool ReadColour(int i, int64_t dequeuedNs, int y0, int y1, std::vector<uint8_t> &out, int64_t *at) const {
+        const fh_ring_cam_t &c = hdr()->cams[i];
+        const uint64_t latest = c.latest;
+        if (!latest || c.format != FH_FMT_NV12 || !Holds(c, c.height + c.height / 2) || y0 < 0 || y1 > int(c.height) || y0 >= y1 || (y0 | y1) & 1)
+            return false;
+        uint64_t best = 0;
+        int64_t off = 25'000'001;
+        for (uint64_t n = latest; n + c.nslots > latest && n > 0; --n) {
+            const fh_ring_slot_t *s = Slot(c, n);
+            if (s->seq != 2 * n + 2) continue;
+            const int64_t d = std::llabs(int64_t(s->dqbuf_ns) - dequeuedNs);
+            if (d < off) off = d, best = n;
+        }
+        if (!best) return false;
+        const fh_ring_slot_t *s = Slot(c, best);
+        const int64_t dq = int64_t(s->dqbuf_ns);
+        const uint8_t *px = reinterpret_cast<const uint8_t *>(s) + sizeof(fh_ring_slot_t);
+        const size_t y = size_t(y1 - y0) * c.stride, uv = size_t(y1 - y0) / 2 * c.stride;
+        out.resize(y + uv);
+        std::memcpy(out.data(), px + size_t(y0) * c.stride, y);
+        std::memcpy(out.data() + y, px + (size_t(c.height) + y0 / 2) * c.stride, uv);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (s->seq != 2 * best + 2) return false;   // torn: written over while it was copied
+        *at = dq;
+        return true;
+    }
 
 private:
+    const fh_ring_slot_t *Slot(const fh_ring_cam_t &c, uint64_t n) const {
+        return reinterpret_cast<const fh_ring_slot_t *>(base_ + c.slot_offset + (n % c.nslots) * c.slot_bytes);
+    }
+    // c's slots are inside the file, each with `rows` rows of its stride.
+    bool Holds(const fh_ring_cam_t &c, size_t rows) const {
+        return c.nslots && c.slot_bytes >= sizeof(fh_ring_slot_t) + rows * c.stride && c.slot_offset <= size_ &&
+               c.nslots * c.slot_bytes <= size_ - c.slot_offset;
+    }
     const uint8_t *base_ = nullptr;
     size_t size_ = 0;
     ino_t ino_ = 0;
@@ -151,6 +218,26 @@ inline std::map<std::string, std::string> RingNames(const std::string &json) {
         if (cams[name]["ring"].isString()) out[name] = cams[name]["ring"].asString();
     if (v["names_swapped"].asBool() && out.count("slam_left") && out.count("slam_right")) std::swap(out["slam_left"], out["slam_right"]);
     return out;
+}
+
+// The ring's two colour cameras (the Arcturus module's, FH_CAM_COLOR as FH_FMT_NV12): which is the
+// wearer's left and which the right, as camrec's recordings name them (the one on sensor ...001a
+// is the left; failing that, the lower video node). False unless there are exactly two of one size.
+inline bool ColourPair(const fh_ring_hdr_t *h, int *left, int *right) {
+    int found[2] = {-1, -1}, n = 0;
+    for (uint32_t i = 0; i < h->ncams && i < FH_RING_MAX_CAMS; ++i) {
+        const fh_ring_cam_t &c = h->cams[i];
+        if (!(c.flags & FH_CAM_COLOR) || c.format != FH_FMT_NV12 || !c.width || !c.height) continue;
+        if (n < 2) found[n] = int(i);
+        ++n;
+    }
+    if (n != 2) return false;
+    const fh_ring_cam_t &a = h->cams[found[0]], &b = h->cams[found[1]];
+    if (a.width != b.width || a.height != b.height || a.width % 2 || a.height % 2) return false;
+    auto is1a = [](const fh_ring_cam_t &c) { return std::string(c.sensor, strnlen(c.sensor, sizeof c.sensor)).find("001a") != std::string::npos; };
+    const bool aLeft = is1a(a) != is1a(b) ? is1a(a) : a.node < b.node;
+    *left = found[aLeft ? 0 : 1], *right = found[aLeft ? 1 : 0];
+    return true;
 }
 
 inline std::string ReadFile(const std::string &path) {
@@ -188,10 +275,11 @@ inline V3 RoomToHead(const Mat &head, const float p[3]) {
 
 // A calibrated camera and its ring camera (-1: not in the ring).
 struct Cam {
-    std::string name;   // slam_left, slam_right, upper_left, upper_right
+    std::string name;   // slam_left, slam_right, upper_left, upper_right; passthrough_left, passthrough_right
     Camera cal;
     int ring = -1;
     double usable = 0;  // radius (px) of the image circle the picture is taken within
+    bool colour = false;   // one of the colour module's: its frames are Y and Cb,Cr planes
 };
 
 // A room point in c's picture (`head`: the head's pose when it was taken), and how many pixels a
@@ -275,13 +363,22 @@ inline bool Command(const char *s, Params &p) {
     if (std::sscanf(s, "bright %f", &a) == 1) return p.bright = std::clamp(a, 0.05f, 1.f), true;
     if (std::sscanf(s, "tint %f %f %f", &a, &b, &c) == 3)
         return p.tint[0] = std::clamp(a, 0.f, 2.f), p.tint[1] = std::clamp(b, 0.f, 2.f), p.tint[2] = std::clamp(c, 0.f, 2.f), true;
+    // the colour cameras' pictures
+    if (!std::strcmp(s, "colour on") || !std::strcmp(s, "colour off")) return p.colour = s[8] == 'n', true;
+    int m = 0;
+    if (std::sscanf(s, "yuv %d %15s", &m, word) == 2 && (m == 601 || m == 709) && (!std::strcmp(word, "full") || !std::strcmp(word, "tv")))
+        return p.matrix = m, p.tv = word[0] == 't', true;
+    if (std::sscanf(s, "cgain %f", &a) == 1) return p.colourGain = std::clamp(a, 0.1f, 8.f), true;
+    if (std::sscanf(s, "lag %f", &a) == 1) return p.lagMs = std::clamp(a, -50.f, 50.f), true;
     return false;
 }
 
 // What the GPU part takes for one camera a hand is drawn from (handview.cpp, Gpu::DrawCamera).
 struct Use {
     bool ok = false;
+    bool colour = false;   // a colour camera's: tex holds its Y, tex2 its Cb,Cr at half the size
     unsigned tex = 0;      // its texture (a GLuint)
+    unsigned tex2 = 0;
     float to[16] = {};   // room -> camera (handcamera::RoomToCamera), GL order
     float f[4] = {}, k[4] = {}, s[4] = {};
     float rows[2] = {};  // the rows of it that are this frame's: [0] up to [1]

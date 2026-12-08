@@ -94,4 +94,13 @@ bool Passed(const Maker &m, Buffer &o) {
     return true;
 }
 
+bool Wait(const Maker &m, Buffer &o, uint64_t timeoutNs) {
+    if (o.fence == EGL_NO_SYNC_KHR) return true;
+    if (m.egl.clientWaitSync(m.dpy, o.fence, EGL_SYNC_FLUSH_COMMANDS_BIT_KHR, timeoutNs) == EGL_TIMEOUT_EXPIRED_KHR)
+        return false;
+    m.egl.destroySync(m.dpy, o.fence);
+    o.fence = EGL_NO_SYNC_KHR;
+    return true;
+}
+
 }  // namespace vroutput

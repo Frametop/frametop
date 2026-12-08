@@ -55,6 +55,67 @@ bool Finite(const float *v, int n) {
     return true;
 }
 
+// Builds a row-major Standing-universe head pose from fh_hands_src_t (head_q is x, y, z, w).
+bool HeadFromSrc(const fh_hands_src_t &s, Mat &out) {
+    if (!(s.head_flags & FH_HEAD_VALID) || s.head_space != FH_SPACE_STANDING) return false;
+    if (!Finite(s.head_p, 3) || !Finite(s.head_q, 4)) return false;
+    const double n = std::sqrt(double(s.head_q[0]) * s.head_q[0] + double(s.head_q[1]) * s.head_q[1] +
+                               double(s.head_q[2]) * s.head_q[2] + double(s.head_q[3]) * s.head_q[3]);
+    if (n < 1e-6) return false;
+    const double x = s.head_q[0] / n, y = s.head_q[1] / n, z = s.head_q[2] / n, w = s.head_q[3] / n;
+    out.m[0][0] = float(1 - 2 * (y * y + z * z)), out.m[0][1] = float(2 * (x * y - w * z)), out.m[0][2] = float(2 * (x * z + w * y));
+    out.m[1][0] = float(2 * (x * y + w * z)), out.m[1][1] = float(1 - 2 * (x * x + z * z)), out.m[1][2] = float(2 * (y * z - w * x));
+    out.m[2][0] = float(2 * (x * z - w * y)), out.m[2][1] = float(2 * (y * z + w * x)), out.m[2][2] = float(1 - 2 * (x * x + y * y));
+    out.m[0][3] = s.head_p[0], out.m[1][3] = s.head_p[1], out.m[2][3] = s.head_p[2];
+    return true;
+}
+
+void MatToQuat(const Mat &m, double q[4]) {   // x, y, z, w
+    const double tr = m.m[0][0] + m.m[1][1] + m.m[2][2];
+    if (tr > 0) {
+        const double s = std::sqrt(tr + 1.0) * 2.0;
+        q[3] = 0.25 * s, q[0] = (m.m[2][1] - m.m[1][2]) / s, q[1] = (m.m[0][2] - m.m[2][0]) / s, q[2] = (m.m[1][0] - m.m[0][1]) / s;
+    } else if (m.m[0][0] > m.m[1][1] && m.m[0][0] > m.m[2][2]) {
+        const double s = std::sqrt(1.0 + m.m[0][0] - m.m[1][1] - m.m[2][2]) * 2.0;
+        q[3] = (m.m[2][1] - m.m[1][2]) / s, q[0] = 0.25 * s, q[1] = (m.m[0][1] + m.m[1][0]) / s, q[2] = (m.m[0][2] + m.m[2][0]) / s;
+    } else if (m.m[1][1] > m.m[2][2]) {
+        const double s = std::sqrt(1.0 + m.m[1][1] - m.m[0][0] - m.m[2][2]) * 2.0;
+        q[3] = (m.m[0][2] - m.m[2][0]) / s, q[0] = (m.m[0][1] + m.m[1][0]) / s, q[1] = 0.25 * s, q[2] = (m.m[1][2] + m.m[2][1]) / s;
+    } else {
+        const double s = std::sqrt(1.0 + m.m[2][2] - m.m[0][0] - m.m[1][1]) * 2.0;
+        q[3] = (m.m[1][0] - m.m[0][1]) / s, q[0] = (m.m[0][2] + m.m[2][0]) / s, q[1] = (m.m[1][2] + m.m[2][1]) / s, q[2] = 0.25 * s;
+    }
+    const double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (n > 1e-12)
+        for (int i = 0; i < 4; ++i) q[i] /= n;
+}
+
+Mat LerpHead(const Mat &a, const Mat &b, double f) {
+    double qa[4], qb[4];
+    MatToQuat(a, qa), MatToQuat(b, qb);
+    double d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+    if (d < 0) {
+        d = -d;
+        for (double &v : qb) v = -v;
+    }
+    double q[4];
+    if (d > 0.9995) {
+        for (int i = 0; i < 4; ++i) q[i] = qa[i] + (qb[i] - qa[i]) * f;
+    } else {
+        const double th = std::acos(std::min(1.0, d)), sn = std::sin(th);
+        const double wa = std::sin((1.0 - f) * th) / sn, wb = std::sin(f * th) / sn;
+        for (int i = 0; i < 4; ++i) q[i] = wa * qa[i] + wb * qb[i];
+    }
+    const double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    const double x = q[0] / n, y = q[1] / n, z = q[2] / n, w = q[3] / n;
+    Mat out{};
+    out.m[0][0] = float(1 - 2 * (y * y + z * z)), out.m[0][1] = float(2 * (x * y - w * z)), out.m[0][2] = float(2 * (x * z + w * y));
+    out.m[1][0] = float(2 * (x * y + w * z)), out.m[1][1] = float(1 - 2 * (x * x + z * z)), out.m[1][2] = float(2 * (y * z - w * x));
+    out.m[2][0] = float(2 * (x * z - w * y)), out.m[2][1] = float(2 * (y * z + w * x)), out.m[2][2] = float(1 - 2 * (x * x + y * y));
+    for (int r = 0; r < 3; ++r) out.m[r][3] = float(a.m[r][3] + (b.m[r][3] - a.m[r][3]) * f);
+    return out;
+}
+
 // The skeleton's rough radii (hands/track/skeleton.cpp) at the average hand's size, for version 1.
 float DefaultRadius(int i) { return i == 0 ? 0.020f : i == 1 || i % 4 == 1 ? 0.012f : i <= 4 ? 0.0095f : 0.0085f; }
 
@@ -142,26 +203,27 @@ Hands::~Hands() = default;
 bool Hands::ReadFiles() {
     bool got = false;
     // A new frame: a new sequence number, or a new file (fh_shm.hpp).
-    static fh_hands_v2_t copy;
+    static fh_hands_v3_t copy;
     if (file_.Read(&copy, sizeof copy, offsetof(fh_hands_t, seq)) && (copy.v1.seq != seq_ || file_.opens != opens_)) {
         seq_ = copy.v1.seq, opens_ = file_.opens;
-        const bool v2 = copy.v1.version >= 2 && file_.Size() >= sizeof copy && copy.v1.size >= sizeof copy;
+        const bool v2 = copy.v1.version >= 2 && file_.Size() >= sizeof(fh_hands_v2_t) && copy.v1.size >= sizeof(fh_hands_v2_t);
+        const bool v3 = copy.v1.version >= 3 && file_.Size() >= sizeof(fh_hands_v3_t) && copy.v1.size >= sizeof(fh_hands_v3_t);
         version_ = int(copy.v1.version);
-        Ingest(copy.v1, v2 ? copy.fits : nullptr, nullptr);
+        Ingest(copy.v1, v2 ? copy.fits : nullptr, v3 ? &copy.src : nullptr, nullptr);
         got = true;
     }
     // the gestures file, written right after each hands update: version 2 (the grips) or later
     static fh_gestures_t g;
     if (gfile_.Read(&g, sizeof g, offsetof(fh_gestures_t, seq)) && (g.seq != gseq_ || gfile_.opens != gopens_)) {
         gseq_ = g.seq, gopens_ = gfile_.opens;
-        if (g.version >= 2) Ingest(copy.v1, nullptr, &g);
+        if (g.version >= 2) Ingest(copy.v1, nullptr, nullptr, &g);
     }
     return got;
 }
 
-void Hands::Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_gestures_t *g) {
+void Hands::Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_hands_src_t *src, const fh_gestures_t *g) {
     if (g) {   // gestures only
-        const Mat head = HeadAt(int64_t(g->capture_ns));
+        const Mat head = (frames_ > 0 && int64_t(g->capture_ns) == captureNs_) ? captureHead_ : HeadAt(int64_t(g->capture_ns));
         for (int k = 0; k < 4; ++k) {
             const fh_pinch_t &in = k < 2 ? g->pinch[k] : g->grip[k - 2];
             Gesture &o = k < 2 ? pinch_[k] : grip_[k - 2];
@@ -177,7 +239,9 @@ void Hands::Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_ges
     ++frames_;
     const uint32_t nhands = std::min<uint32_t>(v1.nhands, kMaxHands), ncaps = std::min<uint32_t>(v1.ncapsules, kMaxCapsules);
     captureNs_ = int64_t(v1.capture_ns), publishNs_ = int64_t(v1.publish_ns);
-    const Mat head = captureHead_ = HeadAt(captureNs_);
+    Mat head{};
+    if (!src || !HeadFromSrc(*src, head)) head = HeadAt(captureNs_);
+    captureHead_ = head;
 
     seen_.clear();
     std::vector<int> owners;   // the hand each capsule belongs to, in file order (-1: none kept)
@@ -277,10 +341,19 @@ void Hands::SetPrediction(bool on, double leadMs) {
 }
 
 Mat Hands::HeadAt(int64_t ns) const {
-    const Past *best = nullptr;
-    for (const Past &p : history_)
-        if (!best || std::llabs(p.ns - ns) < std::llabs(best->ns - ns)) best = &p;
-    return best ? best->head : Mat{};
+    if (history_.empty()) return Mat{};
+    if (history_.size() == 1 || ns <= history_.front().ns) return history_.front().head;
+    if (ns >= history_.back().ns) return history_.back().head;
+    for (size_t i = history_.size() - 1; i > 0; --i) {
+        const Past &a = history_[i - 1], &b = history_[i];
+        if (ns < a.ns) continue;
+        if (ns == a.ns) return a.head;
+        if (ns == b.ns) return b.head;
+        const double span = double(b.ns - a.ns);
+        if (span <= 0) return b.head;
+        return LerpHead(a.head, b.head, std::clamp(double(ns - a.ns) / span, 0.0, 1.0));
+    }
+    return history_.back().head;
 }
 
 bool Hands::Update(const Mat &head, int64_t nowNs) {
@@ -294,18 +367,20 @@ bool Hands::Update(const Mat &head, int64_t nowNs) {
 bool Hands::Feed(const void *hands, size_t size, const fh_gestures_t *gestures, const Mat &head, int64_t nowNs) {
     history_.push_back({nowNs, head});
     while (!history_.empty() && nowNs - history_.front().ns > kHistoryNs) history_.erase(history_.begin());
-    static fh_hands_v2_t copy;
+    static fh_hands_v3_t copy;
     std::memset(&copy, 0, sizeof copy);
     if (hands && size >= sizeof(fh_hands_t)) {
         std::memcpy(&copy, hands, std::min(size, sizeof copy));
         if (std::memcmp(copy.v1.magic, FH_HANDS_MAGIC, 8) == 0) {
-            const bool v2 = copy.v1.version >= 2 && size >= sizeof copy;
+            const bool v2 = copy.v1.version >= 2 && size >= sizeof(fh_hands_v2_t);
+            const bool v3 = copy.v1.version >= 3 && size >= sizeof(fh_hands_v3_t) &&
+                            (copy.v1.size == 0 || copy.v1.size >= sizeof(fh_hands_v3_t));
             version_ = int(copy.v1.version);
-            Ingest(copy.v1, v2 ? copy.fits : nullptr, nullptr);
+            Ingest(copy.v1, v2 ? copy.fits : nullptr, v3 ? &copy.src : nullptr, nullptr);
         }
     }
     if (gestures && std::memcmp(gestures->magic, FH_GESTURES_MAGIC, 8) == 0 && gestures->version >= 2)
-        Ingest(copy.v1, nullptr, gestures);
+        Ingest(copy.v1, nullptr, nullptr, gestures);
     Advance(nowNs);
     return !shown_.empty();
 }

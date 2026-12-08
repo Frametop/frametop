@@ -1469,7 +1469,7 @@ struct Pointer {
     Clock::time_point handUsed{};  // a gesture began then (keeps the pointer, like gaze mode)
     typing::Typing typist;  // the relay's "typing" (a key) and the hands: which hands typing holds back
     desk::Features deskFeatures;  // the desk model's features, per side, over the hands frames
-    std::string typingSent;  // "typing L R" as last sent to ft-screens
+    std::string typingSent;  // "typing L R quiet L R" as last written (ft-screens gets its "typing L R")
     Clock::time_point typingSentAt{};
     std::string raySent;  // "ray L R" as last sent to ft-screens
     Clock::time_point raySentAt{};
@@ -2689,7 +2689,8 @@ struct Pointer {
     std::vector<handoff::Controller> Controllers();
     bool ArbitrateHands(), FingerAtOverlay(const hin::RoomHand &hand), mayPoint(int s, const bool typingSide[2]);
     void TypingHands(bool newHands, bool live), DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]),
-        SendTypingAndRays(const bool typingSide[2]), HandRays(bool newHands, bool live, const bool typingSide[2]),
+        SendTypingAndRays(const bool typingSide[2]), QuietHands(bool quiet[2]),
+        HandRays(bool newHands, bool live, const bool typingSide[2]),
         PickRayOwner(const bool typingSide[2]);
     void EndCancelledHolds(), HandFrame(), SteerHolds(), StartPendingBegins(), RayPress(), EndStaleHolds(),
         GestureEdges(const fh_pinch_t *const slots[3], bool allowed, bool screensNear);
@@ -3654,18 +3655,35 @@ void Pointer::DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]) {
     for (int s = 0; s < 2; ++s) th[s].desk = dok[s] ? deskModel.Desk(df[s]) : -1;
 }
 
+// The hands whose SteamVR laser goes (the hand controllers' quiet hands, typinggate.h; user,
+// 2026-12-07), never in a game: both in gaze mode with gaze pinches (a pinch clicks at the gaze, so
+// the hand's trigger would click twice), and a hand whose Frametop ray drives the pointer on a
+// Frametop panel, or holds a pinch. Pointing at SteamVR's panels, Frametop's ray passes through
+// (SteamVRHands), so that hand's SteamVR laser stays to work them.
+void Pointer::QuietHands(bool quiet[2]) {
+    quiet[0] = quiet[1] = false;
+    if (inGame) return;
+    if (gazeOn && handsOn && gazePinchOn) quiet[0] = quiet[1] = true;
+    if (raySide >= 0 && raySide <= 1 && lastHit.rfind("frametop.", 0) == 0) quiet[raySide] = true;
+    if (hold.src == Src::Ray && hold.raySlot >= 0 && hold.raySlot <= 1) quiet[hold.raySlot] = true;
+}
+
 // Which hands typing holds back and which rays are up, to ft-screens on a change or every second.
 void Pointer::SendTypingAndRays(const bool typingSide[2]) {
+    bool quiet[2];
+    QuietHands(quiet);
     const std::string typingMsg = std::string("typing ") + (typingSide[0] ? "1" : "0") + (typingSide[1] ? " 1" : " 0");
-    if (typingMsg != typingSent || fr.tnow - typingSentAt > std::chrono::seconds(1)) {
-        if (typingMsg != typingSent && debug) std::printf("%s\n", typingMsg.c_str());
-        typingSent = typingMsg, typingSentAt = fr.tnow;
+    const std::string fileMsg = typingMsg + " quiet " + (quiet[0] ? "1" : "0") + (quiet[1] ? " 1" : " 0");
+    if (fileMsg != typingSent || fr.tnow - typingSentAt > std::chrono::seconds(1)) {
+        if (fileMsg != typingSent && debug) std::printf("%s\n", fileMsg.c_str());
+        typingSent = fileMsg, typingSentAt = fr.tnow;
         SendTo(out, FT_SOCK_SCREENS, typingMsg);   // no pokes, near grabs or "grab that" by those hands
-        // and to the hand controllers: those hands out of range, so no SteamVR laser (typinggate.h). Its
-        // time is its freshness: rewritten every second, whole (written aside, then renamed over).
+        // and to the hand controllers: those hands, and the quiet ones, out of range, so no SteamVR
+        // laser (typinggate.h). Its time is its freshness: rewritten every second, whole (written
+        // aside, then renamed over).
         const std::string tmp = typingPath + ".new";
         if (FILE *f = std::fopen(tmp.c_str(), "w")) {
-            std::fprintf(f, "%s\n", typingMsg.c_str());
+            std::fprintf(f, "%s\n", fileMsg.c_str());
             if (std::fclose(f) == 0) std::rename(tmp.c_str(), typingPath.c_str());
         }
     }

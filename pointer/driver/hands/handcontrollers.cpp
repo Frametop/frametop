@@ -176,9 +176,10 @@ void HandControllers::CheckTyping(double now) {
         std::getline(f, text);
     }
     if (!typing_.Set(text, age) || !gate_) return;
-    char line[160];
-    std::snprintf(line, sizeof line, "ft_pointer: typing holds back the %s: out of range, nothing pressed",
-                  typing_.held[0] && typing_.held[1] ? "both hands" : typing_.held[0] ? "left hand" : typing_.held[1] ? "right hand" : "neither hand");
+    auto which = [](const bool b[2]) { return b[0] && b[1] ? "both hands" : b[0] ? "left hand" : b[1] ? "right hand" : "neither hand"; };
+    char line[200];
+    std::snprintf(line, sizeof line, "ft_pointer: typing holds back the %s, Frametop's pointer quiets the %s: out of range, nothing pressed",
+                  which(typing_.held), which(typing_.quiet));
     VRDriverLog()->Log(line);
 }
 
@@ -260,8 +261,9 @@ void HandControllers::ReadHands(double now) {
         s.palmUp = PalmUp(h, s.palmUp);
         s.chords.SetGunGrip(gameAim_);
         // a hand on a real keyboard is out of range and lets go of its chord at once (typinggate.h);
-        // not in a game, where the guard's desk and keyboard don't apply
-        const bool typing = typing_.held[h.right ? 1 : 0] && !gameAim_;
+        // not in a game, where the guard's desk and keyboard don't apply. A hand Frametop's pointer
+        // quiets (gaze mode, its Frametop ray on a Frametop panel) the same, never in a game.
+        const bool typing = (typing_.held[h.right ? 1 : 0] && !gameAim_) || (typing_.quiet[h.right ? 1 : 0] && !inGame_);
         if (typing && !s.typing) s.chords.Reset();
         s.typing = typing;
         s.state.tracked = !typing;

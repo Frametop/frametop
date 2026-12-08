@@ -213,6 +213,12 @@ void TypingGateReadsTheHelper() {
     CHECK(g.Set("typing 1 1", kTypingStale + 0.5) && !g.held[0] && !g.held[1], "stale: the helper stopped");
     CHECK(!g.Set("", -1) && !g.held[0] && !g.held[1], "no file");
     CHECK(!g.Set("garbage", 0.1) && !g.held[0], "unreadable: nothing held back");
+    // the pointer quiets hands too (gaze mode, a Frametop ray on a Frametop panel)
+    CHECK(g.Set("typing 0 0 quiet 1 1", 0.1) && !g.held[0] && g.quiet[0] && g.quiet[1], "both quiet, none typing");
+    CHECK(g.Set("typing 1 0 quiet 0 1", 0.1) && g.held[0] && !g.quiet[0] && g.quiet[1], "the left typing, the right quiet");
+    CHECK(g.Set("typing 1 0", 0.1) && g.held[0] && !g.quiet[1], "an older helper's line: nothing quiet");
+    g.Set("typing 0 0 quiet 1 1", 0.1);
+    CHECK(g.Set("typing 0 0 quiet 1 1", kTypingStale + 0.5) && !g.quiet[0] && !g.quiet[1], "stale: nothing quiet");
 }
 
 }  // namespace

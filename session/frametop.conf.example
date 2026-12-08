@@ -96,7 +96,7 @@ HANDS_CONTROLLERS=1        # hand controllers: 1 = whenever hand tracking runs, 
 HANDS_GAME_TILT=0          # a hand held as a game's controller points where the fist points; these trim it, degrees (pointer/driver/hands/heldpose.h): tilt + up
 HANDS_GAME_TURN=0          # ... turn + inward, toward the other hand (mirrored on the left)
 HANDS_TOUCH_MEET=1         # hand controllers, the skeleton games get: 1 = while your thumb tip is near a fingertip the thumb (and a little of that finger) bends so the two tips meet on a typical hand, as on an avatar's hand of another size (VRChat; pointer/driver/hands/touch.h) | 0 = the fingers as tracked
-HANDS_PCVR=0               # ft-handspcvr (hands/pcvr/README.md, installed by hand): 1 = during a Steam Link session, send the tracked hands over UDP to the PC, for UmeFrame's driver_fht there | 0 = send nothing
+HANDS_PCVR=0               # ft-handspcvr (hands/pcvr/README.md, installed by hand; untested against a PC so far): 1 = during a Steam Link session, send the tracked hands over UDP to the PC, for UmeFrame's driver_fht there | 0 = send nothing
 HANDS_PCVR_HOST=auto       # ... the PC: auto = the one whose driver_fht beacons arrive (UDP 27871), a private or link-local address only, kept while its beacons come | an IPv4 address = only that PC
 HANDS_GAME_ROLL=0          # ... roll + the top outward
 HANDS_GAME_FORWARD=0       # ... then move it, millimetres along the turned hand (its centre is the middle finger's first knuckle): + forward

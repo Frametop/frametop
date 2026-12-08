@@ -35,8 +35,12 @@ bool load_calibration(std::map<std::string, Camera> &out, std::string &err);
 // image x = sensor x - the calibration's cropRegion.x, which isn't how ft-camd's images are
 // (the calibration is the delivered picture's already); tools/check_color.py tells which node
 // is which and which crop reading fits.
+// Placed where XRService found them on this headset when it has (hands/track/coloralign.h: the
+// EEPROM's places are on a nominal headset, 1.9 degrees off on 2026-12-08's), else as the EEPROM
+// says; `how` says which.
 bool load_color_calibration(std::map<std::string, Camera> &out, const std::string &left_node,
-                            const std::string &right_node, bool crop_subtract, int width, int height, std::string &err);
+                            const std::string &right_node, bool crop_subtract, int width, int height, std::string &err,
+                            std::string *how = nullptr);
 
 // The point closest to several rays (weighted), and its rms distance to them.
 V3 triangulate(const V3 *origins, const V3 *dirs, const double *weights, int n, double *rms);

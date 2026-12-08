@@ -642,10 +642,11 @@ int main(int argc, char **argv) {
         const std::string right = color.begin()->first == left ? std::next(color.begin())->first : color.begin()->first;
         const fh_ring_cam_t &lc = ring.camera(color[left]);
         std::map<std::string, Camera> cc;
-        std::string e;
-        if (load_color_calibration(cc, left, right, color_crop == "subtract", int(lc.width), int(lc.height), e)) {
+        std::string e, how;
+        if (load_color_calibration(cc, left, right, color_crop == "subtract", int(lc.width), int(lc.height), e, &how)) {
             for (auto &[name, cam] : cc) used[name] = cam;
-            std::printf("colour cameras: %s is passthrough_left, crop %s, %u x %u\n", left.c_str(), color_crop.c_str(), lc.width, lc.height);
+            std::printf("colour cameras: %s is passthrough_left, crop %s, %u x %u, placed by %s\n", left.c_str(), color_crop.c_str(), lc.width,
+                        lc.height, how.c_str());
         } else {
             std::fprintf(stderr, "colour cameras left out: %s\n", e.c_str());
             color.clear();

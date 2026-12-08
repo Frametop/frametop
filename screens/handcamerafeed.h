@@ -83,8 +83,8 @@ struct Feed {
         const int w = pair ? int(ring.hdr()->cams[left].width) : 0, h = pair ? int(ring.hdr()->cams[left].height) : 0;
         if (pair && !colourW && !colourFailed) {
             std::map<std::string, Camera> cal;
-            std::string err;
-            if (!load_color_calibration(cal, "passthrough_left", "passthrough_right", false, w, h, err)) {
+            std::string err, how;
+            if (!load_color_calibration(cal, "passthrough_left", "passthrough_right", false, w, h, err, &how)) {
                 std::fprintf(stderr, "handview: camera hands: no colour (%s)\n", err.c_str());
                 colourFailed = true;
             } else {
@@ -98,7 +98,7 @@ struct Feed {
                     tex2.push_back(gpu.CamTexture2(w / 2, h / 2));
                 }
                 colourW = w, colourH = h;
-                std::printf("handview: camera hands: the colour cameras too, %d x %d\n", w, h);
+                std::printf("handview: camera hands: the colour cameras too, %d x %d, placed by %s\n", w, h, how.c_str());
             }
         }
         // (another size than they were calibrated for: ft-camd restarted with another --color-scale)

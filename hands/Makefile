@@ -180,6 +180,9 @@ build/ncnn/install/lib/libncnn.a:
 	cmake --build build/ncnn/build --target install > build/ncnn/build.log
 
 clean:
-	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/ft-questtune build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/questgeom-test build/questfilter-test build/questhands-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
+	rm -f build/ft-camd build/ft-hands build/ft-handreplay build/ft-ringplay build/ft-questtune build/ft-handspcvr build/sides-test build/skeleton-test build/trust-test build/predict-test build/profile-test build/pinch-test build/questgeom-test build/questfilter-test build/questhands-test build/flagbuf-test build/npudetector-test build/npuclient-test build/trackerdet-test
 
-.PHONY: all tools check clean
+pcvr:
+	./pcvr/build.sh
+
+.PHONY: all tools check clean pcvr

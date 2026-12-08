@@ -637,7 +637,7 @@
     [
      "desktop",
      100.0,
-     "a VR game runs",
+     null,
      0
     ],
     {}
@@ -674,7 +674,7 @@
     [
      "game",
      100.0,
-     "a VR game runs",
+     null,
      0
     ],
     {}
@@ -692,7 +692,7 @@
     [
      "game",
      100.0,
-     "a VR game runs",
+     null,
      2868840
     ],
     {}
@@ -729,7 +729,7 @@
     [
      null,
      100.0,
-     "a VR game runs",
+     null,
      0
     ],
     {}
@@ -1808,6 +1808,28 @@
   "datagram": "palm desktop_start",
   "log": [
    "desktop_start"
+  ],
+  "raised": null
+ },
+ "palm desktop_start, in a VR game (auto pause off)": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "action": "desktop_start",
+      "t": "palm"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "palm desktop_start",
+  "game": true,
+  "log": [
+   "desktop_start: not during a VR game (frametop-session.sh would refuse)"
   ],
   "raised": null
  },

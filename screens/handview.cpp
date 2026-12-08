@@ -498,7 +498,7 @@ public:
     // ...or the camera hand: `m` (handmesh::Build) coloured from the cameras `use` (one or two).
     // (`grow`: how far past the tracked hand it's drawn, m)
     // `behind`: the panels it's drawn over and nowhere else (handbacking::Triangles), or null: all of it.
-    void DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[2],
+    void DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[handcamera::kUses],
                     const handcamera::Params &p, const std::vector<float> *behind = nullptr);
     // A grey camera texture of w x h, and rows y0..y1 of a frame into it; and the same for one
     // of two-byte pixels (a colour camera's Cb,Cr pairs: handcamerashader.h).
@@ -778,7 +778,7 @@ void Gpu::UploadOf(GLenum format, GLuint tex, int w, int y0, int y1, const uint8
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, w, y1 - y0, format, GL_UNSIGNED_BYTE, rows);
 }
 
-void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[2],
+void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[handcamera::kUses],
                      const handcamera::Params &p, const std::vector<float> *behind) {
     Body(camera_, handstyle::Tips{});
     const handcamera::Use &a = use[0], &b = use[1].ok ? use[1] : use[0];
@@ -787,6 +787,25 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     const bool colour = a.colour && b.colour;
     float range[3], k[4];
     handcamera::YuvToRgb(p, range, k);
+    // ...keyed by the tracking cameras' frames (handcamera::kUses), when there are any
+    const handcamera::Use &ia = use[2], &ib = use[3].ok ? use[3] : use[2];
+    const bool irKey = colour && ia.ok;
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, irKey ? ib.tex : a.tex);
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D, irKey ? ia.tex : a.tex);
+    glUniform1i(U("irA"), 4);
+    glUniform1i(U("irB"), 5);
+    glUniformMatrix4fv(U("toIA"), 1, GL_FALSE, ia.to);
+    glUniformMatrix4fv(U("toIB"), 1, GL_FALSE, ib.to);
+    glUniform4fv(U("fIA"), 1, ia.f);
+    glUniform4fv(U("fIB"), 1, ib.f);
+    glUniform4fv(U("kIA"), 1, ia.k);
+    glUniform4fv(U("kIB"), 1, ib.k);
+    glUniform4f(U("sIA"), ia.s[0], ia.s[1], ia.s[2], ia.ok ? 1.f : 0.f);
+    glUniform4f(U("sIB"), ib.s[0], ib.s[1], ib.s[2], use[3].ok ? 1.f : 0.f);
+    glUniform4f(U("rowsI"), ia.rows[0], ia.rows[1], ib.rows[0], ib.rows[1]);
+    glUniform2f(U("palmI"), ia.palm, ib.palm);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, colour ? b.tex2 : b.tex);
     glActiveTexture(GL_TEXTURE2);
@@ -810,7 +829,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glUniform4f(U("sA"), a.s[0], a.s[1], a.s[2], a.ok ? 1.f : 0.f);
     glUniform4f(U("sB"), b.s[0], b.s[1], b.s[2], use[1].ok ? 1.f : 0.f);
     glUniform4f(U("rows"), a.rows[0], a.rows[1], b.rows[0], b.rows[1]);
-    glUniform3f(U("look"), a.gain, b.gain, p.key && !colour ? 1.f : 0.f);
+    glUniform3f(U("look"), a.gain, b.gain, p.key && (!colour || irKey) ? 1.f : 0.f);
     glUniform4f(U("keyp"), p.keyLo, p.keyHi, a.palm, b.palm);
     glUniform2f(U("fade"), p.wrist[0], p.wrist[1]);
     glUniform1f(U("grow"), p.grow);
@@ -1685,7 +1704,7 @@ int main(int argc, char **argv) {
             handmesh::Quad q;
             if (camera) {
                 // a new camera frame's picture, for the surface where it was seen from the head then
-                handcamera::Use use[2];
+                handcamera::Use use[handcamera::kUses];
                 const Mat &capHead = hands.captureHead();
                 const double capPos[3] = {capHead.m[0][3], capHead.m[1][3], capHead.m[2][3]};
                 timespec raw;

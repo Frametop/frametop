@@ -20,7 +20,7 @@ struct Feed {
     Ring ring;
     std::vector<Cam> cams;                 // the tracking cameras first, then the colour pair
     std::vector<unsigned> tex, tex2;       // each camera's texture; a colour one's Cb,Cr (0: none)
-    int primary[2] = {-1, -1};   // each side's camera last drawn from
+    int primary[2][2] = {{-1, -1}, {-1, -1}};   // each side's camera last drawn from: [0] tracking, [1] colour
     int missed = 0;              // hands frames no camera had the picture of (the caller's count to clear)
     int inColour = 0;            // ...and those drawn from the colour cameras (the same)
     bool loaded = false, failed = false;
@@ -133,10 +133,15 @@ struct Feed {
     // The two cameras that see h best (seen with the head at `head`), their frames taken nearest
     // captureNs (CLOCK_MONOTONIC; rawOff = RAW - MONOTONIC) uploaded: false if no camera has it.
     // From the colour cameras when one of them sees the hand and has a frame from then, else from
-    // the tracking cameras: never one of each for a hand.
+    // the tracking cameras: never one of each for a hand's picture. A colour picture is keyed by the
+    // tracking cameras' frame from captureNs (use[2] and [3], when they have it).
     template <class Gpu>
-    bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[2]) {
-        if (HasColour() && From(gpu, true, side, h, head, captureNs, rawOff, use)) return ++inColour, true;
+    bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[kUses]) {
+        use[2] = use[3] = Use{};
+        if (HasColour() && From(gpu, true, side, h, head, captureNs, rawOff, use)) {
+            if (params.key) From(gpu, false, side, h, head, captureNs, rawOff, use + 2);
+            return ++inColour, true;
+        }
         if (From(gpu, false, side, h, head, captureNs, rawOff, use)) return true;
         return ++missed, why = "no camera frame", false;
     }
@@ -160,7 +165,7 @@ private:
             if (cams[ci].ring < 0 || cams[ci].colour != colour) continue;
             double sc = Score(cams[ci], h, head, reach, params.wrist[1], &span[ci][0], &span[ci][1]);
             if (sc < 0) continue;
-            if (ci == primary[side]) sc += 2;   // stay with the camera it had unless another is clearly better
+            if (ci == primary[colour][side]) sc += 2;   // stay with the camera it had unless another is clearly better
             if (sc > score[0]) best[1] = best[0], score[1] = score[0], best[0] = ci, score[0] = sc;
             else if (sc > score[1]) best[1] = ci, score[1] = sc;
         }
@@ -195,7 +200,7 @@ private:
         }
         if (!use[0].ok && use[1].ok) std::swap(use[0], use[1]), std::swap(best[0], best[1]);
         if (!use[0].ok) return false;
-        primary[side] = best[0];
+        primary[colour][side] = best[0];
         return true;
     }
 };

@@ -48,8 +48,11 @@ void main() {
 //
 // A colour camera's frame (yuv.x: both cameras are) is two textures: its Y in camA and its Cb,Cr
 // at half the size in uvA (Cb in the texture's brightness, Cr in its alpha), made RGB here
-// (handcamera::YuvToRgb's numbers). DrawCamera sends those with the key off: nothing lights the
-// hand more than the room in them.
+// (handcamera::YuvToRgb's numbers). Nothing lights the hand more than the room in it, so its key
+// comes from the tracking cameras' frames the hand's pose was found in (irA, irB: handcamera::kUses),
+// the same surface point through them; where neither sees it, no key. Unkeyed, the room showed
+// round the fingers wherever the drawn hand was fatter than the real one (user, 2026-12-08: the
+// black and white hands "are more accurate").
 inline const char *kCameraFs = R"(
 precision highp float;
 varying vec3 wp;
@@ -72,6 +75,18 @@ uniform vec4 rows;     // the rows that are this frame's: A's first and one past
 uniform vec3 look;     // gain A, gain B, key on (1/0)
 uniform vec4 keyp;     // key lo, key hi, palm brightness A, B (0..1)
 uniform vec2 fade;     // the wrist's end: fading from fade.x to fade.y behind the wrist (m)
+uniform sampler2D irA; // a colour picture's key: the tracking cameras, as camA's uniforms say
+uniform sampler2D irB;
+uniform mat4 toIA;
+uniform mat4 toIB;
+uniform vec4 fIA;
+uniform vec4 fIB;
+uniform vec4 kIA;
+uniform vec4 kIB;
+uniform vec4 sIA;
+uniform vec4 sIB;
+uniform vec4 rowsI;
+uniform vec2 palmI;    // the palm's brightness in each
 vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
     vec3 c = (M * vec4(p, 1.0)).xyz;
     float r = length(c.xy);
@@ -106,12 +121,27 @@ void main() {
     float alpha = 1.0 - smoothstep(fade.x, fade.y, vback);
     float keyA = 1.0;
     if (look.z > 0.5) {
-        keyA = smoothstep(keyp.x, keyp.y, l / max(ref, 0.02));
-        keyA *= keyA;
-        alpha *= keyA;
+        float kl = l, kref = ref;
+        if (yuv.x > 0.5) {
+            kref = -1.0;
+            vec3 ia = proj(toIA, fIA, kIA, sIA, rowsI.xy, wp);
+            vec3 ib = proj(toIB, fIB, kIB, sIB, rowsI.zw, wp);
+            if (ia.z > 0.5) {
+                kl = texture2D(irA, ia.xy).r;
+                kref = palmI.x;
+            } else if (ib.z > 0.5) {
+                kl = texture2D(irB, ib.xy).r;
+                kref = palmI.y;
+            }
+        }
+        if (kref >= 0.0) {
+            keyA = smoothstep(keyp.x, keyp.y, kl / max(kref, 0.02));
+            keyA *= keyA;
+            alpha *= keyA;
+        }
     }
     if (alpha < 0.03) discard;
-    float le = mix(max(l, ref * 0.9), l, keyA);
+    float le = yuv.x > 0.5 ? l : mix(max(l, ref * 0.9), l, keyA);
     vec3 rgb = vec3(le);
     if (yuv.x > 0.5) {
         float y = (le - yuv.y) * yuv.z;

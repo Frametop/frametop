@@ -388,5 +388,9 @@ struct Use {
     float rows[2] = {};  // the rows of it that are this frame's: [0] up to [1]
     float gain = 1, palm = 0.5f;
 };
+// A hand's Uses: [0] and [1] the cameras its picture comes from; with a colour picture, [2] and [3]
+// the tracking cameras it's keyed by (their frame is the one the hand's pose was found in, and the
+// IR lights the hand and not the room: the colour cameras' pictures have no such cue).
+constexpr int kUses = 4;
 
 }  // namespace handcamera

@@ -14,7 +14,7 @@
 namespace handcamera {
 
 struct Demo {
-    Use use[2];
+    Use use[kUses];
 
     template <class Gpu>
     void Make(Gpu &gpu, bool colour = false) {

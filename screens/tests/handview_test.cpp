@@ -1246,10 +1246,12 @@ void TestCameraColour() {
     CHECK(feed.ring.Check(r.path) && feed.HasColour());
     const handcut::Hand h = OpenHand(0, -0.1, 0.4);
     const handcut::Mat head = NoTurn();
-    handcamera::Use use[2];
+    handcamera::Use use[handcamera::kUses];
     CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 1 && feed.missed == 0);
     CHECK(use[0].ok && use[1].ok && use[0].colour && use[1].colour && use[0].tex2 && use[0].tex2 != use[0].tex && use[0].gain == 1);
-    CHECK(gpu.ups.size() == 4 && !gpu.ups[0].pairs && gpu.ups[1].pairs && gpu.ups[0].tex == use[0].tex && gpu.ups[1].tex == use[0].tex2);
+    // keyed by the tracking camera's frame from then
+    CHECK(use[2].ok && !use[2].colour && use[2].tex == feed.tex[0] && !use[3].ok);
+    CHECK(gpu.ups.size() == 5 && gpu.ups[4].tex == feed.tex[0] && !gpu.ups[0].pairs && gpu.ups[1].pairs && gpu.ups[0].tex == use[0].tex && gpu.ups[1].tex == use[0].tex2);
     const int y0 = gpu.ups[0].y0, y1 = gpu.ups[0].y1;
     CHECK(y0 % 2 == 0 && y1 % 2 == 0 && y1 > y0 && y1 <= 480 && use[0].rows[0] == y0 && use[0].rows[1] == y1);
     CHECK(gpu.ups[0].w == 640 && gpu.ups[0].first == (y0 + 2) % 251);
@@ -1260,7 +1262,7 @@ void TestCameraColour() {
         feed.inColour = 0;
         if (pass == 0) feed.params.colour = false;
         else feed.params.colour = true, feed.params.lagMs = 50;
-        CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 0 && use[0].ok && !use[1].ok && !use[0].colour);
+        CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 0 && use[0].ok && !use[1].ok && !use[0].colour && !use[2].ok);
         CHECK(gpu.ups.size() == 1 && !gpu.ups[0].pairs && gpu.ups[0].tex == feed.tex[0]);
     }
     feed.params.lagMs = 0;

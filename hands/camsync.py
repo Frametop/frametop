@@ -24,6 +24,11 @@ ft-camd attached came back in step (7 of 7), and 8 of 23 with one.
   python3 hands/camsync.py [--json] [--log FILE]   # the state now, and the last restarts
   hands/ft-camwatch --resync                       # the way back (refuses while the headset is worn)
 
+The watcher takes that way by itself: once the headset has been off for a while, and while it is
+worn too (CAMWATCH_RESYNC_WORN=0: not then), as soon as the pair has settled out of step. The
+wearer is told first and given CAMWATCH_RESYNC_WARN_S to read it, and it holds off while a game
+runs (decide() below).
+
 On the host, system Python, standard library only. ft-camwatch follows the log with SyncState
 and decides with decide() here.
 """
@@ -60,7 +65,12 @@ OUT_TEXT = ("The headset's upper cameras fell out of step with the side ones whe
             "hands are tracked with the side cameras alone and get lost near the edge of the view. Resync them "
             "from Frametop Settings' Hands page (about 15 s without head tracking), or take the headset off for "
             "a minute.")
-DEFAULTS = {"CAMWATCH_RESYNC": "1", "CAMWATCH_RESYNC_IDLE_S": "20", "CAMWATCH_RESYNC_COOLDOWN_MIN": "5"}
+WORN_TITLE = "Hand tracking: resyncing the upper cameras"
+WORN_TEXT = ("The headset's upper cameras fell out of step with the side ones when SteamVR restarted them (%s), so "
+             "hands get lost near the edge of the view. Repairing it in a few seconds: the view will stop "
+             "following your head for about 15 seconds. Frametop Settings' Hands page turns this off.")
+DEFAULTS = {"CAMWATCH_RESYNC": "1", "CAMWATCH_RESYNC_IDLE_S": "20", "CAMWATCH_RESYNC_COOLDOWN_MIN": "5",
+            "CAMWATCH_RESYNC_WORN": "1", "CAMWATCH_RESYNC_WARN_S": "5"}
 
 
 def stamp(line):
@@ -200,16 +210,19 @@ def cause_text(cause, camera_control=False):
 # The watcher's decision (pure: tests feed it made-up states)
 
 def new_memory():
-    return {"seen": "", "notified": [], "tried": {}, "last": 0.0, "idle_since": None, "why": ""}
+    return {"seen": "", "notified": [], "tried": {}, "last": 0.0, "idle_since": None, "why": "", "warned": {}}
 
 
 def decide(now, verdict, env, mem, conf):
     """What the watcher does about the upper pair now. verdict: SyncState.verdict()'s; env:
-    {"steamvr", "worn", "camd", "camera_control"}; mem: new_memory(), updated in place.
-    Returns [("log", text) | ("notify-sync", cause text) | ("resync", id)]: each restart's
-    outcome is logged once (with whether ft-camd ran, as it is when the watcher first sees it),
-    an out-of-step pair is told once, and resynced once while the headset has been off for
-    CAMWATCH_RESYNC_IDLE_S, at most every CAMWATCH_RESYNC_COOLDOWN_MIN."""
+    {"steamvr", "worn", "camd", "camera_control", "vr_apps"}; mem: new_memory(), updated in place.
+    Returns [("log", text) | ("notify-sync", cause text) | ("notify-resync", cause text) |
+    ("resync", id)]: each restart's outcome is logged once (with whether ft-camd ran, as it is
+    when the watcher first sees it), an out-of-step pair is told once, and resynced once, at most
+    every CAMWATCH_RESYNC_COOLDOWN_MIN: while the headset has been off for CAMWATCH_RESYNC_IDLE_S,
+    or on the wearer's head (unless CAMWATCH_RESYNC_WORN=0), CAMWATCH_RESYNC_WARN_S after telling
+    them that head tracking is about to stop for a while ("notify-resync"), and not while a game
+    runs (it would lose its head for 15 s)."""
     acts = []
     state, rid = verdict["state"], verdict["id"]
     if state not in ("in", "out"):
@@ -224,16 +237,17 @@ def decide(now, verdict, env, mem, conf):
     if state == "in":
         mem.update(idle_since=None, why="")
         return acts
-    if rid not in mem["notified"]:
-        mem["notified"] = (mem["notified"] + [rid])[-20:]
-        if conf.get("CAMWATCH_NOTIFY", "1") != "0":
-            acts.append(("notify-sync", why_text))
-    if env.get("worn"):
+    worn = bool(env.get("worn"))
+    if worn:
         mem["idle_since"] = None
     elif mem["idle_since"] is None:
         mem["idle_since"] = now
     idle_s = number(conf, "CAMWATCH_RESYNC_IDLE_S")
     cooldown = number(conf, "CAMWATCH_RESYNC_COOLDOWN_MIN") * 60
+    warn_s = number(conf, "CAMWATCH_RESYNC_WARN_S")
+    tell = conf.get("CAMWATCH_NOTIFY", "1") != "0"
+    warned = mem["warned"].get(rid)
+    go = warning = False
     if conf.get("CAMWATCH_RESYNC", DEFAULTS["CAMWATCH_RESYNC"]) == "0":
         why = "no automatic resync (CAMWATCH_RESYNC=0)"
     elif rid in mem["tried"]:
@@ -243,15 +257,36 @@ def decide(now, verdict, env, mem, conf):
                                                                            cooldown // 60)
     elif not env.get("steamvr"):
         why = "no resync: SteamVR isn't running"
-    elif env.get("worn"):
-        why = "no resync while the headset is worn (hands/ft-camwatch --resync --worn-ok does it anyway)"
-    elif now - mem["idle_since"] < idle_s:
+    elif worn and conf.get("CAMWATCH_RESYNC_WORN", DEFAULTS["CAMWATCH_RESYNC_WORN"]) == "0":
+        why = ("no resync while the headset is worn (CAMWATCH_RESYNC_WORN=0; hands/ft-camwatch --resync "
+               "--worn-ok does it anyway)")
+    elif worn and env.get("vr_apps"):
+        why = "no resync while a VR app runs (%s)" % ", ".join(env["vr_apps"])
+    elif not worn and now - mem["idle_since"] < idle_s:
         why = "waiting for the headset to stay off for %d s" % idle_s
+    elif worn and (warned is None or now - warned < warn_s):
+        warning = True
+        why = "resyncing in %d s (the headset is worn: the wearer is told first)" % warn_s
     else:
+        go = True
+        why = "resyncing the cameras (the headset is %s)" % ("worn: about 15 s without head tracking" if worn
+                                                             else "off")
+    if not warning and not go:
+        mem["warned"] = {}    # put on again, or the game over: they are told again first
+    if warning and warned is None:
+        mem["warned"] = {rid: now}
+        if rid not in mem["notified"]:
+            mem["notified"] = (mem["notified"] + [rid])[-20:]
+        if tell:              # whatever they were told before: the view is about to stop following
+            acts.append(("notify-resync", why_text))
+    elif rid not in mem["notified"]:
+        mem["notified"] = (mem["notified"] + [rid])[-20:]
+        if tell:
+            acts.append(("notify-sync", why_text))
+    if go:
         mem["tried"] = dict(list(mem["tried"].items())[-19:], **{rid: now})
-        mem["last"] = now
-        mem["why"] = "resyncing the cameras (the headset is off)"
-        return acts + [("log", mem["why"]), ("resync", rid)]
+        mem.update(last=now, why=why, warned={})
+        return acts + [("log", why), ("resync", rid)]
     if why != mem["why"]:
         mem["why"] = why
         acts.append(("log", why))

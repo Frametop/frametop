@@ -201,7 +201,7 @@ class Sync(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def acts(self, follower, mem, env, now=None):
-        with mock.patch.object(cw, "sync_environment", lambda: env):
+        with mock.patch.object(cw, "sync_environment", lambda conf: env):
             return cw.sync_acts(follower, mem, dict(cw.DEFAULTS), self.now if now is None else now)
 
     def test_out_of_step_is_logged_told_and_resynced_off_the_head(self):
@@ -217,12 +217,29 @@ class Sync(unittest.TestCase):
         acts, _, _ = self.acts(f, mem, env, self.now + 20)
         self.assertEqual(kinds(acts), ["log", "resync"])
 
+    def test_on_the_head_the_wearer_is_warned_then_it_is_resynced(self):
+        f, mem = cw.Follower(self.path), cw.new_memory()
+        f.poll()
+        env = {"steamvr": True, "worn": True, "camd": True, "camera_control": True, "vr_apps": []}
+        self.assertEqual(kinds(self.acts(f, mem, env)[0]), ["log", "notify-resync", "log"])
+        self.assertEqual(self.acts(f, mem, env, self.now + 2)[0], [])
+        self.assertEqual(kinds(self.acts(f, mem, env, self.now + 6)[0]), ["log", "resync"])
+
+    def test_the_environment_names_running_games_unless_the_wearer_is_left_alone(self):
+        with mock.patch.object(cw, "vr_apps", lambda ignore: ["AppId=1", ignore]), \
+                mock.patch.object(cw, "headset_worn", lambda: True), \
+                mock.patch.object(cw.camcheck, "xrservice_pid", lambda: 7):
+            env = cw.sync_environment(dict(cw.DEFAULTS, CAMWATCH_IGNORE_APPIDS="250820, 9"))
+            self.assertEqual(env["vr_apps"], ["AppId=1", ("250820", "9")])
+            self.assertEqual((env["steamvr"], env["worn"]), (True, True))
+            self.assertEqual(cw.sync_environment(dict(cw.DEFAULTS, CAMWATCH_RESYNC_WORN="0"))["vr_apps"], [])
+
     def test_in_step_looks_at_the_environment_once(self):
         with open(self.path, "a") as out:
             out.write(self.D + "13:10:50.500000 INFO: Set upper camera driver in-sync\n")
         f, mem, looks = cw.Follower(self.path), cw.new_memory(), []
         f.poll()
-        with mock.patch.object(cw, "sync_environment", lambda: looks.append(1) or {"camd": False}):
+        with mock.patch.object(cw, "sync_environment", lambda conf: looks.append(1) or {"camd": False}):
             first = cw.sync_acts(f, mem, cw.DEFAULTS, self.now)[0]
             again = cw.sync_acts(f, mem, cw.DEFAULTS, self.now + 2)[0]
         self.assertEqual((kinds(first), again, len(looks)), (["log"], [], 1))
@@ -236,6 +253,10 @@ class Sync(unittest.TestCase):
             cw.act([("notify-sync", "why"), ("resync", "1@2")], False)
             resync.assert_called_once()
             self.assertIn("why", notify.call_args[0][1])
+            self.assertTrue(cw.act([("notify-resync", "the light changed")], False))   # the wearer's warning
+            self.assertEqual(notify.call_args[0][0], cw.camsync.WORN_TITLE)
+            self.assertIn("the light changed", notify.call_args[0][1])
+            self.assertIn("15 seconds", notify.call_args[0][1])
         mem, path = cw.new_memory(), os.path.join(self.tmp, "state", "camwatch.json")
         mem["sync"].update(notified=["1@2"], tried={"1@2": 50.0}, last=50.0, idle_since=3.0)
         cw.save_memory(mem, path)

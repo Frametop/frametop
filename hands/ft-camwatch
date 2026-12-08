@@ -26,6 +26,13 @@ Settings in ~/.config/frametop.conf:
                              that stops more than five times in a minute).
   CAMWATCH_RESYNC_IDLE_S=20
   CAMWATCH_RESYNC_COOLDOWN_MIN=5
+  CAMWATCH_RESYNC_WORN=1     also while the headset is worn, as soon as the pair has settled out
+                             of step (0: only with it off; Frametop Settings' Hands page has the
+                             switch). The wearer gets a notification first, and
+                             CAMWATCH_RESYNC_WARN_S to read it: the view stops following their head
+                             for about 15 s. Not while an app Steam launched runs, and the same
+                             once per camera restart and cooldown.
+  CAMWATCH_RESYNC_WARN_S=5
 
 Every camera restart's outcome goes to the log (the journal) once, with what set it off and
 whether ft-camd was running: "cameras restarted 13:10:49 (another app took the colour cameras):
@@ -188,17 +195,22 @@ def restart_steamvr():
     return r.returncode == 0
 
 
+def ignored_apps(conf):
+    return tuple(a.strip() for a in conf.get("CAMWATCH_IGNORE_APPIDS", "").replace(",", " ").split() if a.strip())
+
+
 def environment(conf):
-    ignore = tuple(a.strip() for a in conf.get("CAMWATCH_IGNORE_APPIDS", "").replace(",", " ").split() if a.strip())
+    ignore = ignored_apps(conf)
     return {"steamvr": camcheck.xrservice_pid() is not None, "worn": headset_worn(),
             "vr_apps": vr_apps(ignore), "remote": remote_viewers(conf_int(conf, "VNC_PORT"))}
 
 
-def sync_environment():
-    """What camsync.decide looks at."""
+def sync_environment(conf):
+    """What camsync.decide looks at. Running VR apps only matter to a resync on the wearer's head."""
     names = running_names()
     return {"steamvr": camcheck.xrservice_pid() is not None, "worn": headset_worn(), "camd": "ft-camd" in names,
-            "camera_control": camsync.CAMERA_CONTROL in names}
+            "camera_control": camsync.CAMERA_CONTROL in names,
+            "vr_apps": vr_apps(ignored_apps(conf)) if conf.get("CAMWATCH_RESYNC_WORN") != "0" else []}
 
 
 def running_sync():
@@ -378,6 +390,12 @@ def act(acts, dry):
                 log("(dry run) would notify: %s" % camsync.OUT_TITLE)
             else:
                 notify(camsync.OUT_TITLE, camsync.OUT_TEXT % arg)
+        elif kind == "notify-resync":
+            changed = True
+            if dry:
+                log("(dry run) would notify: %s" % camsync.WORN_TITLE)
+            else:
+                notify(camsync.WORN_TITLE, camsync.WORN_TEXT % arg)
         elif kind == "resync":
             changed = True
             if dry:
@@ -395,7 +413,7 @@ def sync_acts(follower, mem, conf, now=None):
     now = time.time() if now is None else now
     verdict = follower.sync.verdict(now)
     settled = verdict["state"] in ("in", "out")
-    env = sync_environment() if settled and (verdict["state"] == "out" or verdict["id"] != mem["sync"]["seen"]) else {}
+    env = sync_environment(conf) if settled and (verdict["state"] == "out" or verdict["id"] != mem["sync"]["seen"]) else {}
     return camsync.decide(now, verdict, env, mem["sync"], conf), verdict, env
 
 
@@ -421,7 +439,10 @@ def main(argv=None):
     follower = Follower(a.log)
     conf = read_conf()
     conf_mtime = 0.0
-    log("watching; automatic restart %s" % ("on" if conf.get("CAMWATCH_AUTO_RESTART") == "1" else "off"))
+    log("watching; automatic restart %s; out-of-step cameras resynced %s" % (
+        "on" if conf.get("CAMWATCH_AUTO_RESTART") == "1" else "off",
+        "never" if conf.get("CAMWATCH_RESYNC") == "0" else
+        "with the headset off" if conf.get("CAMWATCH_RESYNC_WORN") == "0" else "with the headset off or on"))
     while True:
         try:
             m = os.stat(CONF).st_mtime

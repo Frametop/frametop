@@ -10,7 +10,9 @@ Documentation=file://@REPO@/hands/README.md
 # reads only what's new. Notifications go to the Frametop desktop's own D-Bus (found through its
 # plasmashell). With CAMWATCH_AUTO_RESTART=1 in ~/.config/frametop.conf it may restart SteamVR
 # while the headset isn't worn: that also closes the Frametop desktop. Upper cameras out of step
-# it brings back by stopping XRService while the headset is off (CAMWATCH_RESYNC=0: never).
+# it brings back by stopping XRService (CAMWATCH_RESYNC=0: never): while the headset is off, and
+# while it is worn too after a notification (about 15 s without head tracking;
+# CAMWATCH_RESYNC_WORN=0: not then).
 ExecStart=/usr/bin/python3 @REPO@/hands/ft-camwatch
 Restart=on-failure
 RestartSec=30

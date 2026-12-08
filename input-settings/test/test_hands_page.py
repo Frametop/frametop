@@ -231,7 +231,7 @@ class Page(unittest.TestCase):
 
         window = engine.rootObjects()[0]   # held: PySide drops a found child's wrapper with its parent's
         for name in ("cameraHandsSwitch", "cameraHandsGrowSlider", "cameraHandsSoftSlider", "cameraHandsBrightSlider",
-                     "cameraSyncText", "cameraSyncButton"):
+                     "cameraSyncText", "cameraSyncButton", "cameraSyncWornSwitch"):
             self.assertIsNotNone(window.findChild(QObject, name), name)   # (CameraHands.qml and CameraSync.qml, in their form rows)
 
         def enabled(installed, mode, cameras):

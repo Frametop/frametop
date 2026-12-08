@@ -115,6 +115,21 @@ class Row(unittest.TestCase):
         self.assertIn("Can't tell: no XRService log", cs.describe({})["text"])
         self.assertIn("starting", cs.describe({"state": "settling"})["text"])
 
+    def test_the_repair_while_worn_is_on_unless_switched_off(self):
+        conf, said = {}, []
+        row = cs.CameraSync(None, lambda text, bad: said.append((text, bad)), status=lambda: {"state": "in"},
+                            read_conf=lambda: conf, write_conf=conf.__setitem__)
+        self.assertTrue(row.whileWorn)          # as hands/camsync.py decides with nothing set
+        self.assertEqual(cs.camsync.DEFAULTS[cs.WORN_KEY], "1")
+        row.setWhileWorn(True)
+        self.assertEqual((conf, said), ({}, []))   # no change, nothing written
+        row.setWhileWorn(False)
+        self.assertEqual((conf, row.whileWorn), ({"CAMWATCH_RESYNC_WORN": "0"}, False))
+        row.setWhileWorn(True)
+        self.assertEqual((conf, row.whileWorn), ({"CAMWATCH_RESYNC_WORN": "1"}, True))
+        self.assertEqual(said, [("Cameras are repaired only while the headset is off", False),
+                                ("Cameras are repaired while you wear the headset too", False)])
+
     def test_refresh_reads_off_the_ui_thread(self):
         where = []
         row = cs.CameraSync(None, None, status=lambda: where.append(threading.current_thread()) or {"state": "in"})

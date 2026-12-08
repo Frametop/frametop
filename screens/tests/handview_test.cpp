@@ -2,10 +2,13 @@
 // shared state, the rendered hand's mesh and square (handmesh.cpp), the hand model's posing
 // (handskin.cpp) for the bundled models and a person's own (handmodels.cpp), the robot hand's
 // (handrobot.cpp), the drawn hand between and past the tracking's frames (handhold.h), and when it
-// reaches the eyes (handtiming.h), and the looks' fingertip glow (handstyle.h). No
+// reaches the eyes (handtiming.h), the looks' fingertip glow (handstyle.h), and the glove looks'
+// hand frame and fist (handgloves.h). No
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
+#include "../handcamera.h"
+#include "../handgloves.h"
 #include "../handmesh.h"
 #include "../../avatar/modelfile.h"
 #include "../handmodels.h"
@@ -937,8 +940,63 @@ void TestTiming() {
 
 // The looks: every fingertip glows in ghost and solid; in quest only the thumb and index finger,
 // and only as they close into a pinch with the index finger out, not in a fist.
+// The camera hands (handcamera.h): which ring camera each calibrated one is, the room -> camera
+// transform the shader uses (against calib's own projection), and the live command.
+void TestCamera() {
+    auto names = handcamera::RingNames(R"({"cameras": {"cameras": {"slam_left": {"ring": "cam0"}, "slam_right": {"ring": "cam1"},
+                                           "upper_left": {"ring": "cam2"}}}, "names_swapped": false})");
+    CHECK(names.size() == 3 && names["slam_left"] == "cam0" && names["slam_right"] == "cam1" && names["upper_left"] == "cam2");
+    names = handcamera::RingNames(R"({"cameras": {"cameras": {"slam_left": {"ring": "cam0"}, "slam_right": {"ring": "cam1"}}},
+                                      "names_swapped": true})");
+    CHECK(names["slam_left"] == "cam1" && names["slam_right"] == "cam0");
+    CHECK(handcamera::RingNames("not json").empty() && handcamera::RingNames("[1]").empty() && handcamera::RingNames("{}").empty());
+
+    // a camera turned 30 degrees about y, off the head's centre; the head turned and moved in the room
+    Camera c;
+    c.width = 640, c.height = 480, c.fx = 270, c.fy = 271, c.cx = 318, c.cy = 242;
+    c.k[0] = 0.05, c.k[1] = -0.01, c.k[2] = 0.002, c.k[3] = -0.0003;
+    const double a = 30 * M_PI / 180;
+    const double R[3][3] = {{std::cos(a), 0, std::sin(a)}, {0, 1, 0}, {-std::sin(a), 0, std::cos(a)}};
+    std::memcpy(c.R, R, sizeof R);
+    c.origin = {0.04, 0.01, -0.05};
+    handcut::Mat head{};
+    const double b = -50 * M_PI / 180;
+    const double H[3][3] = {{std::cos(b), -std::sin(b), 0}, {std::sin(b), std::cos(b), 0}, {0, 0, 1}};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) head.m[i][j] = float(H[i][j]);
+    head.m[0][3] = 0.3f, head.m[1][3] = 1.6f, head.m[2][3] = -0.2f;
+    float to[16];
+    handcamera::RoomToCamera(c, head, to);
+    CHECK(to[3] == 0 && to[7] == 0 && to[11] == 0 && to[15] == 1);
+    const float points[2][3] = {{0.1f, 1.4f, -0.6f}, {0.5f, 1.2f, -0.4f}};
+    for (const float *p : points) {
+        double cam[3];
+        for (int r = 0; r < 3; ++r) cam[r] = to[r] * p[0] + to[4 + r] * p[1] + to[8 + r] * p[2] + to[12 + r];
+        double depth = 0;
+        const V2 want = c.project(handcamera::RoomToHead(head, p), &depth);
+        const V2 got = c.project_cam({cam[0], cam[1], cam[2]});
+        NEAR(cam[2], depth, 1e-5);
+        NEAR(got[0], want[0], 1e-2);
+        NEAR(got[1], want[1], 1e-2);
+    }
+
+    handcamera::Params p;
+    CHECK(handcamera::Command("grow 10", p) && std::fabs(p.grow - 0.010f) < 1e-6);
+    CHECK(handcamera::Command("grow 99", p) && std::fabs(p.grow - 0.030f) < 1e-6);
+    CHECK(handcamera::Command("key off", p) && !p.key);
+    CHECK(handcamera::Command("key 0.4 0.6", p) && p.key && p.keyLo == 0.4f && p.keyHi == 0.6f);
+    CHECK(handcamera::Command("key 0.6 0.2", p) && p.keyHi > p.keyLo);
+    CHECK(handcamera::Command("gain 2", p) && p.gain == 2.0f && handcamera::Gain(p, 0.1f) == 2.0f);
+    CHECK(handcamera::Command("gain auto", p) && p.gain == 0);
+    NEAR(handcamera::Gain(p, 0.31f), p.bright / 0.31f, 1e-5);
+    CHECK(handcamera::Gain(p, 0.0f) == 4.0f && handcamera::Gain(p, 1.0f) == 0.62f);
+    CHECK(handcamera::Command("tint 1 0.5 3", p) && p.tint[1] == 0.5f && p.tint[2] == 2.0f);
+    CHECK(handcamera::Command("edge 0.2", p) && p.edge == 0.2f && handcamera::Command("bright 0.5", p) && p.bright == 0.5f);
+    CHECK(!handcamera::Command("colour on", p) && !handcamera::Command("grow", p) && !handcamera::Command("", p));
+}
+
 void TestStyles() {
-    CHECK(handstyle::Names() == "ghost|solid|quest");
+    CHECK(handstyle::Names() == "ghost|solid|quest|galaxy|cosmos|nebula|blackhole|celestial|milkyway|rainbow|neon|chrome|xray|anime|ninja");
     CHECK(handstyle::Find("quest") && !handstyle::Find("Quest") && !handstyle::Find(""));
     const double at[3] = {0.1, -0.2, -0.4}, palm[3] = {-0.3, 0.2, 1}, up[3] = {0.2, 1, -0.2};
     const handstyle::Style &ghost = *handstyle::Find("ghost"), &quest = *handstyle::Find("quest");
@@ -971,11 +1029,114 @@ void TestStyles() {
     NEAR(handstyle::TipsFor(quest, apart).weight[0], 0, 1e-6);
 }
 
+// handcut::Hands: uses fh_hands_v3_t FH_HEAD_VALID Standing pose when provided, and slerps HeadAt() otherwise.
+void TestHandCutHead() {
+    handcut::Hands hands;
+    hands.SetPrediction(false, 0);
+    const int64_t ms = 1'000'000;
+
+    // 1. Producer sets FH_HEAD_VALID with head translated to (1, 2, 3) and rotated +90 deg yaw (+Y).
+    handcut::Mat staleHead{};
+    staleHead.m[0][0] = staleHead.m[1][1] = staleHead.m[2][2] = 1;
+    fh_hands_v3_t v3{};
+    std::memcpy(v3.v1.magic, FH_HANDS_MAGIC, 8);
+    v3.v1.version = 3;
+    v3.v1.size = sizeof(v3);
+    v3.v1.seq = 2;
+    v3.v1.capture_ns = 100 * ms;
+    v3.v1.publish_ns = 110 * ms;
+    v3.v1.nhands = 1;
+    v3.v1.hands[0].id = 7;
+    v3.v1.hands[0].flags = FH_HAND_RIGHT | FH_HAND_STEREO;
+    for (int j = 0; j < 21; ++j) v3.v1.hands[0].pts[j][2] = -0.4f;
+    v3.src.head_flags = FH_HEAD_VALID;
+    v3.src.head_space = FH_SPACE_STANDING;
+    v3.src.head_ns = 100 * ms;
+    v3.src.head_p[0] = 1.0f, v3.src.head_p[1] = 2.0f, v3.src.head_p[2] = 3.0f;
+    const float s45 = float(std::sqrt(0.5));
+    v3.src.head_q[1] = s45, v3.src.head_q[3] = s45;   // +90 deg yaw about +Y: (0,0,-0.4) -> (-0.4,0,0)
+    CHECK(hands.Feed(&v3, sizeof(v3), nullptr, staleHead, 110 * ms));
+    CHECK(hands.shown().size() == 1);
+    NEAR(hands.shown()[0].p[0][0], 0.6, 1e-4);
+    NEAR(hands.shown()[0].p[0][1], 2.0, 1e-4);
+    NEAR(hands.shown()[0].p[0][2], 3.0, 1e-4);
+
+    // 2. Without FH_HEAD_VALID, HeadAt() interpolates (lerp + slerp) between bracketing history poses.
+    handcut::Hands h2;
+    h2.SetPrediction(false, 0);
+    handcut::Mat mA{}, mB{};
+    mA.m[0][0] = mA.m[1][1] = mA.m[2][2] = 1;
+    // +90 deg yaw about +Y: col0 = (0,0,-1), col1 = (0,1,0), col2 = (1,0,0)
+    mB.m[0][2] = 1.0f, mB.m[1][1] = 1.0f, mB.m[2][0] = -1.0f;
+    mB.m[0][3] = 2.0f;
+    fh_hands_v2_t v2{};
+    std::memcpy(v2.v1.magic, FH_HANDS_MAGIC, 8);
+    v2.v1.version = 2;
+    v2.v1.size = sizeof(v2);
+    v2.v1.seq = 2;
+    v2.v1.capture_ns = 100 * ms;
+    v2.v1.publish_ns = 100 * ms;
+    v2.v1.nhands = 1;
+    v2.v1.hands[0].id = 3;
+    v2.v1.hands[0].flags = FH_HAND_RIGHT | FH_HAND_STEREO;
+    for (int j = 0; j < 21; ++j) v2.v1.hands[0].pts[j][2] = -0.4f;
+    CHECK(h2.Feed(&v2, sizeof(v2), nullptr, mA, 100 * ms));
+    v2.v1.seq = 4;
+    v2.v1.capture_ns = 110 * ms;   // midpoint between 100 ms (mA) and 120 ms (mB): +45 deg yaw, x = 1.0
+    v2.v1.publish_ns = 120 * ms;
+    CHECK(h2.Feed(&v2, sizeof(v2), nullptr, mB, 120 * ms));
+    CHECK(h2.shown().size() == 1);
+    NEAR(h2.shown()[0].p[0][0], 1.0 - 0.4 * std::sqrt(0.5), 1e-4);
+    NEAR(h2.shown()[0].p[0][1], 0.0, 1e-4);
+    NEAR(h2.shown()[0].p[0][2], -0.4 * std::sqrt(0.5), 1e-4);
+}
+
+// The glove looks: each style's glove is handgloves' name for it; the hand's frame is square, along
+// the hand and out of its back (away from where the palm faces), for either hand; a fist charges, an
+// open hand doesn't.
+void TestGloves() {
+    int gloves = 0;
+    for (const handstyle::Style &st : handstyle::kStyles) {
+        CHECK(st.glove == handgloves::Find(st.name));
+        gloves += st.glove >= 0;
+    }
+    CHECK(gloves == handgloves::kCount);
+    const double at[3] = {0.1, -0.2, -0.4}, palm[3] = {-0.3, 0.2, 1}, up[3] = {0.2, 1, -0.2};
+    const double pn = std::sqrt(0.09 + 0.04 + 1);
+    for (int right = 0; right < 2; ++right) {
+        handcut::Hand h;
+        CHECK(handskin::DemoPose("open", right, at, palm, up, 0, h));
+        const handgloves::Frame f = handgloves::FrameOf(h.p, right);
+        CHECK(f.ok);
+        auto dot = [](const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        NEAR(dot(f.along, f.along), 1, 1e-5);
+        NEAR(dot(f.across, f.across), 1, 1e-5);
+        NEAR(dot(f.back, f.back), 1, 1e-5);
+        NEAR(dot(f.along, f.across), 0, 1e-5);
+        NEAR(dot(f.along, f.back), 0, 1e-5);
+        NEAR(dot(f.across, f.back), 0, 1e-5);
+        float toIndex[3], toMiddle[3];
+        for (int i = 0; i < 3; ++i) toIndex[i] = h.p[5][i] - h.p[17][i], toMiddle[i] = h.p[9][i] - h.p[0][i];
+        CHECK(dot(f.across, toIndex) > 0 && dot(f.along, toMiddle) > 0);
+        double facing = 0;
+        for (int i = 0; i < 3; ++i) facing += f.back[i] * palm[i] / pn;
+        CHECK(facing < -0.7);   // the back faces away from where the palm does
+        CHECK(handgloves::Charge(h.p) < 0.2f);
+        CHECK(handskin::DemoPose("fist", right, at, palm, up, 0, h));
+        CHECK(handgloves::Charge(h.p) > 0.8f);
+    }
+    float flat[21][3] = {};
+    CHECK(!handgloves::FrameOf(flat, true).ok && handgloves::Charge(flat) == 0);
+}
+
 int main() {
     TestStyles();
+    TestGloves();
+    TestCamera();
     TestRoomView();
     TestHold();
     TestHoldMoving();
+    TestHandCutHead();
     TestTiming();
     TestReady();
     TestRobot();

@@ -1,0 +1,17 @@
+# Template: the installer replaces @REPO@ with the repo path on the Frame.
+[Unit]
+Description=Frametop Steam Link PCVR hand streaming (UDP to PC driver_fht)
+Documentation=file://@REPO@/hands/pcvr/README.md
+After=steamvr.service frametop-hands.service
+PartOf=steamvr.service
+
+[Service]
+# Opt-in (HANDS_PCVR=1 in ~/.config/frametop.conf): reads /run/user/UID/frametop-hands/{hands,gestures}
+# and streams UmeFrame FHT1 UDP packets to a PC running driver_fht while Steam Link is active.
+ExecStart=@REPO@/scripts/in-box @REPO@/hands/pcvr/build/ft-handspcvr
+Restart=always
+RestartSec=5
+TimeoutStopSec=5
+
+[Install]
+WantedBy=steamvr.service

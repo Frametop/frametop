@@ -93,6 +93,7 @@ COMPONENTS = {
     'voice': ((), ('bin/whisper-server',)),
     'hands': ((), ('ft-hands', 'ft-camd')),
     'hands/rec': ((OPENVR, STB), ('ft-handpanel',)),
+    'hands/pcvr': ((OPENVR,), ('ft-handspcvr',)),   # opt-in: hands/pcvr/install.sh installs its unit
     'camrec': ((*CAMGRAB_READS,), ('ft-camgrab',)),
     'avatar': ((MODELDEPS, STB), ('ft-model-import',)),
     # msquic is fetched at the commit together/build.sh pins, and stays built in the stage

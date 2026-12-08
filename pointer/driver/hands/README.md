@@ -45,6 +45,10 @@ Each hand is a device of its own, `ft_hand_left` or `ft_hand_right` (`handdevice
 - The skeleton (`/input/skeleton/{left,right}`, full tracking) has SteamVR's 31 bones from ft-hands' 21 joints (`/run/user/UID/frametop-hands/hands`, version 2, `HANDS_SKELETON`). The joints are posed with the head where it was when the cameras took the frame. The metacarpals, which ft-hands doesn't fit, sit a fifth of the way from the wrist to each knuckle.
 - Its role hint is its hand, always (UmeFrame found a hand device hinted opt-out stuck with no clicks at all). `Prop_ControllerHandSelectionPriority_Int32` is 1000 while it's connected, above any controller's, and -1000 while a real controller has the hand.
 
+### Touches that meet
+
+In VRChat and other games that put the skeleton on an avatar, the avatar gets the bones' turns but not your lengths, so a thumb touching a finger often stops short of it on the avatar, or goes through it. While your real thumb tip is within 45 mm of a fingertip, `touch.h` bends the skeleton's thumb (and a little of that finger, more for the ring and little fingers) so that on a typical adult hand the two tips meet 8 mm apart, and blends that in fully by 20 mm. Only the thumb's and the touched finger's turns change: the bones keep your lengths, and an open hand is left as it was. `HANDS_TOUCH_MEET=0` in `frametop.conf` turns it off (read within a second).
+
 ## Buttons
 
 Touching fingers to the thumb makes a chord (`chords.h`): any set of index, middle, ring and little, or a fist. A chord the map uses is pressed once its fingers have touched for 60 ms. A contact that could still grow into a larger mapped chord waits that long to see if it does; one that can't presses at once. A tap shorter than that still presses for one frame. A fist takes over from finger chords, and after a fist the thumb has to open before the next tap counts.
@@ -93,6 +97,7 @@ The stick (`StickTracker`) measures how far the hand has moved since the chord c
 |---|---|
 | `pose.h` | Quaternions and rigid poses, in doubles (the host's libm is older than the container's float functions) |
 | `skeleton.h` | ft-hands' joints to the controller's pose and SteamVR's bones |
+| `touch.h` | Thumb and finger touches that meet on the avatar's hand |
 | `chords.h` | The finger chords and the drag stick |
 | `buttonmap.h` | The chord-to-button map and its file |
 | `handdevice.h`, `handdevice.cpp` | One hand as a SteamVR device |
@@ -100,7 +105,7 @@ The stick (`StickTracker`) measures how far the hand has moved since the chord c
 | `tracking.h` | Whether hand tracking runs, slow to change so its bursts of frames don't move the hand roles |
 | `handcontrollers.h`, `handcontrollers.cpp` | Both hands: the relay's file, the map file, ft-hands' frames, and real controllers in the hand |
 
-`pointer/tests/handskeleton-test.cpp`, `handchords-test.cpp`, `handbuttons-test.cpp` and `handheld-test.cpp` test them offline, and `vrdevices-test.cpp` which controllers count as held.
+`pointer/tests/handskeleton-test.cpp`, `handtouch-test.cpp`, `handchords-test.cpp`, `handbuttons-test.cpp` and `handheld-test.cpp` test them offline, and `vrdevices-test.cpp` which controllers count as held.
 
 ## Open questions
 

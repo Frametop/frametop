@@ -91,7 +91,7 @@ def items(root, env=os.environ):
                  watch=("screens/tools/hand-asset.py", "screens/assets/hands")),
         P("handview-test", "screens/tests/handview_test.cpp", "screens/handmesh.cpp", "screens/handskin.cpp",
           "screens/handmodels.cpp", "avatar/modelfile.cpp", HANDASSET, "screens/handrobot.cpp", "screens/handcut.cpp",
-          flags=CXX2_NUP, cflags="-Iscreens"),
+          "hands/track/calib.cpp", flags=CXX2_NUP, cflags="-Iscreens", pkgs="jsoncpp"),
         Check("screens/tools/hand-asset.py --check", ("python3", "-I", "screens/tools/hand-asset.py", "--check"),
               watch=("screens/assets/hands", "screens/handasset.h", "screens/handasset.cpp")),
         P("modelfile-test", "avatar/tests/modelfile-test.cpp", "avatar/modelfile.cpp", flags=ASAN),
@@ -263,6 +263,7 @@ def items(root, env=os.environ):
         P("npuheads-test", "hands/tests/npuheads_test.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter"),
         P("npuclient-test", "hands/tests/npuclient_test.cpp", "hands/track/npuclient.cpp", "hands/track/npuserver.cpp",
           "hands/track/npusession.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter", libs="-lpthread"),
+        P("pcvr-test", "hands/pcvr/pcvr-test.cpp", flags=ASAN),
     ]
     # ft-powerd itself has no test (its standby rules do: power/standby-test.cpp); it talks to
     # SteamVR and the display, so it's only compiled, against the pinned OpenVR header

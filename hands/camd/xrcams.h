@@ -32,8 +32,10 @@ typedef struct {
     uint32_t    pixfmt;
     char        sensor[XR_SENSOR_LEN];  /* media entity name of the sensor   */
     const char *role;
+    bool        mplane;                 /* a multi-planar queue (for asking VIDIOC_QUERYBUF again) */
     int         nqbuf;                  /* V4L2 indices VIDIOC_QUERYBUF named */
     int         qbuf_xfd[XR_MAX_RUNBUFS]; /* index -> its plane 0 fd in XRService */
+    size_t      qbuf_size[XR_MAX_RUNBUFS]; /* that fd's DMA-BUF size; 0: not a DMA-BUF there */
 } xr_camera_t;
 
 typedef struct {
@@ -90,6 +92,14 @@ bool     xr_camera_owns(const xr_state_t *st, const xr_camera_t *cam, size_t nee
  * its own gets every queue that fits and belongs to a camera of the same model.
  */
 bool     xr_group_serves(const xr_state_t *st, const xr_group_t *g, const xr_camera_t *cam, size_t need);
+/*
+ * Whether VIDIOC_QUERYBUF named all of a camera's buffers well enough to map each index straight to
+ * its buffer: at least one index, each a different DMA-BUF in XRService's fd table holding at
+ * least need bytes.
+ */
+bool     xr_camera_queried(const xr_camera_t *cam, size_t need);
+/* Whether VIDIOC_QUERYBUF on fd, the camera's node, still names the buffers discovery saw. */
+bool     xr_camera_requery(int fd, const xr_camera_t *cam);
 void     xr_camera_layout(const xr_camera_t *c, xr_layout_t *l);
 const char *xr_fmt_name(xr_fmt_t f);
 void     xr_print(const xr_state_t *st, FILE *f);

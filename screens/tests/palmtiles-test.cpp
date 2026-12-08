@@ -62,6 +62,8 @@ int main() {
 
     check("paused: Steam Menu, Game Pause, dictation, release keys and commands",
           WorksPaused("steam_menu") && WorksPaused("pause_toggle") && WorksPaused("dictate") && WorksPaused("release_keys") && WorksPaused("run:gonk"));
+    check("...but Game Pause during a VR game: no resuming in one", !WorksPaused("pause_toggle", true) &&
+                                                                     WorksPaused("steam_menu", true) && WorksPaused("run:gonk", true));
     check("...nothing else", !WorksPaused("screens_toggle") && !WorksPaused("layout_reset") && !WorksPaused("profile:run:x") &&
                                  !WorksPaused("gaze_quickcal") && !WorksPaused("dictat"));
 

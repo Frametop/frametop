@@ -1442,7 +1442,8 @@ Item {
                         Controls.Button {
                             text: gmpage.st.paused ? "Resume" : "Pause now"
                             icon.name: gmpage.st.paused ? "media-playback-start" : "media-playback-pause"
-                            enabled: gmpage.st.relay
+                            // no resuming during a VR game (input/game_pause.py): it resumes as the game ends
+                            enabled: gmpage.st.relay && !(gmpage.st.paused && gmpage.st.game)
                             onClicked: backend.setPaused(!gmpage.st.paused)
                         }
                     }
@@ -1506,7 +1507,7 @@ Item {
                         wrapMode: Text.Wrap
                         opacity: 0.7
                         text: (backend.pauseGesture.first === "" ? "No controller gesture set (you can still map \"Pause/resume Frametop\" in Keyboard & shortcuts or Mouse buttons)."
-                               : "Lets you pause or resume Frametop anytime, even mid-game. The game still receives the button presses, "
+                               : "Lets you pause Frametop anytime, even mid-game, and resume it outside games. The game still receives the button presses, "
                                  + "so choose a combo you won't hit accidentally. If a combo uses one button on each controller, double-pressing "
                                  + "either button works when only one controller is turned on.")
                               + (gmpage.st.relay && backend.pauseGesture.first !== "" && !gmpage.st.gestureReader
@@ -1537,7 +1538,8 @@ Item {
                     opacity: 0.7
                     text: "When paused, Frametop frees up CPU and GPU performance for your VR game by stopping eye tracking, "
                           + "hand tracking, and remote desktop streaming, and hiding or closing the desktop as chosen above. "
-                          + "Everything resumes automatically when your game exits or when you unpause."
+                          + "Everything resumes automatically when your game exits, or when you unpause outside a game. "
+                          + "Frametop can't be resumed or restarted while a VR game runs: it slows the game down and isn't reliable."
                 }
             }
         }

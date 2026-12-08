@@ -24,6 +24,13 @@
 set -eu
 
 here=$(dirname "$(readlink -f "$0")")
+# Not during a VR game (user, 2026-12-08: Frametop during a game "just kills performance and it's not
+# reliable"): the VR launcher's Desktop, Open Frametop, the settings' Restart desktop and desktops.sh
+# start all end here. A desktop the pause closed comes back as the game ends (input/game_pause.py).
+if "$here/../input/ft-pause" game >/dev/null 2>&1; then
+  echo "frametop-session: a VR game is running: Frametop starts once it ends" >&2
+  exit 1
+fi
 
 # Started from the VR launcher, the desktop inherits the Steam client's environment. Apps in
 # it should see the system as a normal login does, so drop the client's runtime: its

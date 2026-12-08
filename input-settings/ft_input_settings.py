@@ -1294,7 +1294,7 @@ class Backend(QObject):
             summary = "Running" + (", with a VR game" if st.get("game") else "")
         if st.get("busy"):
             summary += "; working on it…"
-        return {"relay": True, "paused": bool(st.get("paused")), "summary": summary,
+        return {"relay": True, "paused": bool(st.get("paused")), "game": bool(st.get("game")), "summary": summary,
                 "gestureReader": bool(st.get("gesture_reader"))}
 
     @Slot(bool)

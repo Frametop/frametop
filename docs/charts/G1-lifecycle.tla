@@ -100,7 +100,7 @@ Init ==
     /\ near = TRUE /\ stby = "none" /\ mark = FALSE
 
 \* ---- The relay's pause() and resume() (game_pause.py GamePause), in one step each ----
-\* pause(): ends_with_game = game and pause_auto; tell_screens(True); the relay's part
+\* pause(): ends_with_game = game (since 2026-12-08, with no resuming during it); tell_screens(True); the relay's part
 \* (pause_changed: gamepad.stop, Pointer.stand_down's "hide pause", which goes every time since L1's
 \* fix, pointer None);
 \* the worker's "pause" job; save().
@@ -124,9 +124,10 @@ DoResume ==
     /\ UNCHANGED <<pad, ptr, ractive>>
 
 \* ---- You ----
-\* pause_toggle (a button, a key combination, the gesture, input/ft-pause).
+\* pause_toggle (a button, a key combination, the gesture, input/ft-pause). Paused during a game it
+\* does nothing: resume() waits for the game's end (2026-12-08).
 YouToggle ==
-    /\ PausePart /\ relay = "up"
+    /\ PausePart /\ relay = "up" /\ ~(paused /\ rgame)
     /\ IF paused THEN DoResume ELSE DoPause(rgame)
     /\ UNCHANGED <<svrVars, relay, rgame, stU, stD, desk, told, lost, wornVars>>
 
@@ -138,9 +139,10 @@ YouEndGame ==
     /\ game /\ game' = FALSE
     /\ UNCHANGED <<svr, helper, gaze, hands, relay, rgame, stU, stD, desk, told, lost, pauseVars, wornVars>>
 
-\* desktops.sh start (by hand, Display Settings, an update restarting the desktop).
+\* desktops.sh start (by hand, Display Settings, an update restarting the desktop). Not while the
+\* relay says a game runs (frametop-session.sh asks ft-pause game, 2026-12-08).
 YouStartDesktop ==
-    /\ PausePart /\ svr = "up" /\ desk = "down" /\ desk' = "starting"
+    /\ PausePart /\ svr = "up" /\ desk = "down" /\ desk' = "starting" /\ ~(relay = "up" /\ rgame)
     /\ UNCHANGED <<svrVars, relay, rgame, stU, stD, spaused, told, lost, pauseVars, wornVars>>
 
 \* desktops.sh stop: ft-screens ends, the session's trap says "handsmode down".

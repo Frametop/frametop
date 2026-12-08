@@ -37,8 +37,11 @@ Toggled by:
   - VR games, with "pause_auto" (on by default): the pointer helper says "vrgame 1|0" as a SteamVR
     scene app starts and ends (and every 5 seconds). A game starting pauses; a pause that starts
     while a game runs ends RESUME_DELAY after the game does, unless another game starts first.
-    Toggled back on during a game, Frametop stays on until that game ends. A pause that starts
-    outside a game lasts until it's toggled off.
+    It can't be toggled back on during a game (user, 2026-12-08: resuming in a game "just kills
+    performance and it's not reliable"): every way of resuming waits for the game's end, and a
+    pause that starts during a game, by itself or toggled, ends with it. A pause that starts outside
+    a game lasts until it's toggled off. Nor does the desktop start during a game ("game", which
+    frametop-session.sh asks before it starts one).
 
 Settings in ~/.config/frametop-input.json (Frametop Settings, Game optimization page): "pause_auto"
 (bool), "pause_gesture" ({"buttons": one or two controller buttons, "presses": 1 or 2}, or null
@@ -855,7 +858,7 @@ class GamePause:
 
     def tell_helper(self):
         """The pointer helper's hand interaction runs in a VR game only while Frametop isn't paused
-        (toggled back on during the game) or the dashboard is open: "paused 1|0", on a change and
+        or the dashboard is open: "paused 1|0", on a change and
         when the helper starts."""
         try:
             self.screens.sendto(b"paused 1" if self.paused else b"paused 0", HELPER)
@@ -963,7 +966,7 @@ class GamePause:
         if self.paused:
             return
         self.paused, self.reason, self.since = True, reason, time.time()
-        self.ends_with_game = self.game and self.settings["auto"]
+        self.ends_with_game = self.game  # no resuming during it (resume), so the game's end does
         self.resume_at = None
         self.log(f"Frametop paused ({reason}{', until the game ends' if self.ends_with_game else ''})")
         self.sound(True)
@@ -977,6 +980,9 @@ class GamePause:
     def resume(self, reason, now):
         if not self.paused:
             return
+        if self.game:
+            self.log(f"Frametop stays paused while the VR game runs ({reason}): it resumes as the game ends")
+            return
         self.paused, self.resume_at, self.ends_with_game = False, None, False
         self.log(f"Frametop resumed ({reason})")
         self.sound(False)
@@ -988,7 +994,7 @@ class GamePause:
         self.save()
 
     def toggle(self, reason, now):
-        """Pausing only happens by itself as a game starts, so a game resumed during stays on."""
+        """Paused, it resumes, but not during a VR game (resume)."""
         (self.resume if self.paused else self.pause)(reason, now)
 
     def set(self, on, reason, now):

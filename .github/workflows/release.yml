@@ -4,10 +4,12 @@
 # and run Frametop/frametop-install.sh, or get.sh --release downloads it (pack/README.md,
 # Releases). It's about 1.1 GB, under GitHub's 2 GB a file.
 #
-# A v* tag makes a draft GitHub release with the zip, its FrameDrop manifest, its
-# frametop-release.json, the Frametop Installer app (FrametopInstaller.flatpak), and SHA256SUMS
-# (a prerelease when the tag has a "-", like v0.3.0-exp.1). Nothing is public until someone
-# publishes the draft. A manual run keeps the zip and the app as the run's artifact for a week.
+# It runs only by hand (Daenon, 2026-12-08: no Depot builds on a pushed tag for now). Run on a
+# v* tag (gh workflow run release.yml --ref v0.4.3), it makes a draft GitHub release with the zip,
+# its FrameDrop manifest, its frametop-release.json, the Frametop Installer app
+# (FrametopInstaller.flatpak), and SHA256SUMS (a prerelease when the tag has a "-", like
+# v0.3.0-exp.1). Nothing is public until someone publishes the draft. Run on a branch, it keeps
+# the zip and the app as the run's artifact for a week. The workflow is the tag's own copy.
 #
 # podman, as on the Frame: the zip holds podman save's archive, which the headset loads with
 # podman. Not on pushes or pull requests: Depot's runners are paid, and a fork's pull request
@@ -15,8 +17,6 @@
 name: release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:

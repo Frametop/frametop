@@ -8,7 +8,7 @@ PartOf=steamvr.service
 [Service]
 # Opt-in (HANDS_PCVR=1 in ~/.config/frametop.conf): reads /run/user/UID/frametop-hands/{hands,gestures}
 # and streams UmeFrame FHT1 UDP packets to a PC running driver_fht while Steam Link is active.
-ExecStart=@REPO@/scripts/in-box @REPO@/hands/build/ft-handspcvr
+ExecStart=@REPO@/scripts/in-box @REPO@/hands/pcvr/build/ft-handspcvr
 Restart=always
 RestartSec=5
 TimeoutStopSec=5

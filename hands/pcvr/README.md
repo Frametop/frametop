@@ -15,10 +15,13 @@ Frametop's built-in hand controllers ([pointer/driver/hands/README.md](../../poi
 
 ## Build and install
 
+A release has `ft-handspcvr` built (in `hands/pcvr/build/`, where the unit runs it from), so only the unit is left to install:
+
 ```sh
-hands/pcvr/build.sh
 hands/pcvr/install.sh install
 ```
+
+From a checkout with the dev container, build it first with `hands/pcvr/build.sh`.
 
 Add to `~/.config/frametop.conf` (reloaded every second without restarting the unit):
 

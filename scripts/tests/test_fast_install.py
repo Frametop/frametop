@@ -42,6 +42,7 @@ class Paths(unittest.TestCase):
         self.assertEqual(fi.component_of('gaze/tracker/grab.c'), 'gaze/tracker')
         self.assertEqual(fi.component_of('gaze/ft-gaze.cpp'), 'gaze')
         self.assertEqual(fi.component_of('hands/rec/panel.cpp'), 'hands/rec')
+        self.assertEqual(fi.component_of('hands/pcvr/fht_wire.h'), 'hands/pcvr')
         self.assertIsNone(fi.component_of('frunner/ft-spotpanel.cpp'))
 
     def test_what_a_build_reads(self):
@@ -78,7 +79,7 @@ class Paths(unittest.TestCase):
         self.assertEqual(rebuilt('stream/ft-clip.c'), {'stream'})
         self.assertEqual(rebuilt('voice/build.sh'), {'voice'})
         openvr = rebuilt('scripts/openvr.sh')
-        self.assertTrue({'screens', 'power'} <= openvr)
+        self.assertTrue({'screens', 'power', 'hands/pcvr'} <= openvr)
         self.assertFalse({'voice', 'hands', 'gaze/tracker', 'keyboard'} & openvr)
         self.assertEqual(rebuilt('scripts/stb.sh'), {'screens', 'layout/countdown', 'gaze', 'hands/rec', 'avatar'})
         self.assertEqual(rebuilt('screens/glyphs.h'), {'screens', 'layout/countdown'})   # its include line

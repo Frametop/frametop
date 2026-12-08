@@ -205,12 +205,24 @@ def environment(conf):
             "vr_apps": vr_apps(ignore), "remote": remote_viewers(conf_int(conf, "VNC_PORT"))}
 
 
+def head_lost():
+    """SteamVR has lost head tracking: it is in its dummy universe, which ft-screens tells apart
+    ("universe" on @ft_screens: "ok ID room|temporary|unknown"; screens/universefix.h). False with
+    no Frametop desktop to ask: the wearer is then warned first, as before."""
+    import ftipc
+    reply = ftipc.ask("ft_screens", "universe", timeout=0.3) or ""
+    return reply.split()[:1] == ["ok"] and reply.split()[-1] == "temporary"
+
+
 def sync_environment(conf):
-    """What camsync.decide looks at. Running VR apps only matter to a resync on the wearer's head."""
+    """What camsync.decide looks at. Running VR apps and lost head tracking only matter to a resync
+    on the wearer's head."""
     names = running_names()
-    return {"steamvr": camcheck.xrservice_pid() is not None, "worn": headset_worn(), "camd": "ft-camd" in names,
+    worn, on_head = headset_worn(), conf.get("CAMWATCH_RESYNC_WORN") != "0"
+    return {"steamvr": camcheck.xrservice_pid() is not None, "worn": worn, "camd": "ft-camd" in names,
             "camera_control": camsync.CAMERA_CONTROL in names,
-            "vr_apps": vr_apps(ignored_apps(conf)) if conf.get("CAMWATCH_RESYNC_WORN") != "0" else []}
+            "vr_apps": vr_apps(ignored_apps(conf)) if on_head else [],
+            "head_lost": bool(worn and on_head and head_lost())}
 
 
 def running_sync():

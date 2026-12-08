@@ -234,6 +234,19 @@ class Sync(unittest.TestCase):
             self.assertEqual((env["steamvr"], env["worn"]), (True, True))
             self.assertEqual(cw.sync_environment(dict(cw.DEFAULTS, CAMWATCH_RESYNC_WORN="0"))["vr_apps"], [])
 
+    def test_lost_head_tracking_is_steamvrs_temporary_universe_as_ft_screens_tells_it(self):
+        for reply, lost in (("ok 424242 temporary", True), ("ok 5216007261826761865 room", False),
+                            ("ok 7 unknown", False), ("error no VR", False), (None, False)):
+            with mock.patch("ftipc.ask", lambda to, text, timeout, reply=reply: reply), \
+                    mock.patch.object(cw, "vr_apps", lambda ignore: []), \
+                    mock.patch.object(cw.camcheck, "xrservice_pid", lambda: 7):
+                self.assertEqual(cw.head_lost(), lost, reply)
+                with mock.patch.object(cw, "headset_worn", lambda: True):
+                    self.assertEqual(cw.sync_environment(dict(cw.DEFAULTS))["head_lost"], lost, reply)
+                    self.assertFalse(cw.sync_environment(dict(cw.DEFAULTS, CAMWATCH_RESYNC_WORN="0"))["head_lost"])
+                with mock.patch.object(cw, "headset_worn", lambda: False):   # nobody to keep in the dark
+                    self.assertFalse(cw.sync_environment(dict(cw.DEFAULTS))["head_lost"])
+
     def test_in_step_looks_at_the_environment_once(self):
         with open(self.path, "a") as out:
             out.write(self.D + "13:10:50.500000 INFO: Set upper camera driver in-sync\n")

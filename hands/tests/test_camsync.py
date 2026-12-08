@@ -212,6 +212,26 @@ class Decide(unittest.TestCase):
         self.assertEqual(kinds(self.d(6 + 300, other, WORN)), ["notify-resync", "view", "log"])
         self.assertEqual(kinds(self.d(6 + 306, other, WORN)), ["log", "resync"])
 
+    def test_a_wearer_whose_head_tracking_is_gone_already_is_repaired_at_once(self):
+        lost = dict(WORN, head_lost=True)                                # SteamVR's dummy universe: screens out of view
+        acts = self.d(0, OUT, lost)
+        self.assertEqual(kinds(acts), ["log", "notify-resync", "log", "resync"])   # no "in 5 s", no wait in the dark
+        self.assertIn("head tracking is gone already: no wait", acts[2][1])
+        self.assertEqual(kinds(self.d(2, OUT, lost)), ["log"])           # once for this restart
+        self.assertEqual(self.d(4, OUT, lost), [])
+
+    def test_head_tracking_lost_during_the_warning_ends_the_wait(self):
+        self.assertEqual(kinds(self.d(0, OUT, WORN)), ["log", "notify-resync", "view", "log"])
+        self.assertEqual(kinds(self.d(2, OUT, dict(WORN, head_lost=True))), ["log", "resync"])
+
+    def test_lost_head_tracking_changes_nothing_off_the_head_in_a_game_or_switched_off(self):
+        self.assertEqual(kinds(self.d(0, OUT, dict(OFF_HEAD, head_lost=True))), ["log", "notify-sync", "log"])
+        self.mem = cs.new_memory()
+        game = dict(WORN, head_lost=True, vr_apps=["AppId=438100"])
+        self.assertEqual(kinds(self.d(0, OUT, game)), ["log", "notify-sync", "view", "log"])
+        self.mem = cs.new_memory()
+        self.assertEqual(kinds(self.d(0, OUT, dict(WORN, head_lost=True), OFF_ONLY)), ["log", "notify-sync", "view", "log"])
+
     def test_taken_off_after_the_warning_it_waits_and_warns_again_when_put_back_on(self):
         self.d(0, OUT, WORN)
         acts = self.d(2, OUT, OFF_HEAD)                                  # off: the usual wait, no repair yet

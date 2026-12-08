@@ -25,6 +25,8 @@ struct HandState {
     bool connected = false;   // the hand's controller in SteamVR (else gone, its hand role given back)
     bool tracked = false;     // the pose is the hand's now (else held, as out of range)
     Pose raw;                 // the raw pose in SteamVR's driver space
+    Vec3 velocity;            // m/s, in the same space (motion.h)
+    double age = 0;           // how old what raw shows is (s): SteamVR moves it on by this at velocity
     bool haveBones = false;
     Pose bones[kBones];
     bool pressed[kBtnCount] = {};   // indexed by int(Btn)

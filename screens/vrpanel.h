@@ -183,6 +183,11 @@ struct Screen {
     vr::SharedTextureHandle_t plain = 0;  // that buffer's SteamVR import
     uint64_t frames = 0;          // client frames presented (a cutout buffer's "serial")
     bool cutting = false;         // showing a cutout buffer (side by side) instead
+    // Cutting goes on till then (ms) after the last hand or glow on it, with nothing cut out: the
+    // switch between the two changes two overlay flags and the texture, which SteamVR doesn't take
+    // in one frame, so each switch flashed the panel for a frame or two (2026-12-08). A hand
+    // coming and going (tracking's dropouts, a hand along an edge) now switches it once.
+    int64_t cutUntil = 0;
     // A floating window's cutout buffer is its crop only (vr.cpp CutBounds): SteamVR's mouse
     // positions are then in the crop, mouseX0, mouseY0 its corner in the buffer, mouseH its height.
     int mouseX0 = 0, mouseY0 = 0, mouseH = 0;

@@ -166,7 +166,13 @@ pkill -KILL -f '$match'; sleep 1
 pkill -f '[m]ultidesk-session.sh --inner' 2>/dev/null; pkill -f '[k]rdpserver --plasma' 2>/dev/null
 pkill -f '[X]vnc :20 ' 2>/dev/null; pkill -f '[x]freerdp /v:.*:3390' 2>/dev/null
 $running && { echo 'still running'; exit 1; } || echo 'stopped (forced)'" ;;
-  restart) "$0" stop; sleep 3; exec "$0" start ${screens:+"$screens"} ;;
+  restart)
+    # Not during a VR game: the start would refuse (frametop-session.sh), leaving no desktop at all.
+    if "$frame" --host "'$FRAME_REPO/input/ft-pause' game" >/dev/null 2>&1; then
+      echo "a VR game is running, so Frametop isn't restarted during it: restart it once the game ends" >&2
+      exit 1
+    fi
+    "$0" stop; sleep 3; exec "$0" start ${screens:+"$screens"} ;;
   status) "$frame" --host "if $running; then pgrep -af '$match|[m]d-screens --socket' | cut -c1-120; else echo 'not running'; fi" ;;
   log) "$frame" --host "grep -vE '^\s*$' $log | tail -n ${2:-40}" ;;
   *) echo "usage: $0 start [screens] | streams | stop | restart | status | log [lines] | install | uninstall | screens N | autostart on|off|status | remote on|off|info | relay install|uninstall|status|log" >&2; exit 2 ;;

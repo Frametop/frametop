@@ -2205,12 +2205,12 @@ void TestMatte() {
     handcut::Matte m;
     const double head[3] = {0, 0, 0};
     handcut::BuildMatte(r.hands.shown(), r.hands.capsules(), head, mp, m);
-    CHECK(m.caps.size() == 15 && m.hulls.size() == 3 && m.circles.empty());
+    CHECK(m.caps.size() == 15 && m.hulls.size() == 2 && m.circles.empty());   // the palm and the web: no forearm
     handcut::Panel p{At(0, 0, -0.5), 1.0, 0.5625, 0, 1920, 1080};
     const double eyes[2][3] = {{-0.032, 0, 0}, {0.032, 0, 0}};
     handcut::Spots s[2];
     CHECK(handcut::Project(p, m, eyes, s));
-    CHECK(s[0].caps.size() == 15 && s[0].hulls.size() >= 2);   // the forearm may reach the eye's near plane
+    CHECK(s[0].caps.size() == 15 && s[0].hulls.size() == 2);
     // the index tip's capsule sits where the eye sees the tip, and its radius is the finger's
     // plus the margin, magnified by the distance ratio
     const handcut::Capsule2D &c = s[0].caps[5];   // index DIP -> tip

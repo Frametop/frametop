@@ -24,7 +24,6 @@
 set -eu
 
 here=$(dirname "$(readlink -f "$0")")
-
 # Started from the VR launcher, the desktop inherits the Steam client's environment. Apps in
 # it should see the system as a normal login does, so drop the client's runtime: its
 # LD_LIBRARY_PATH put Steam's own libraries ahead of the system's (Steam's libavcodec has no
@@ -45,6 +44,16 @@ done
 # then put QT_IM_MODULE, GTK_IM_MODULE and XMODIFIERS back as ibus, past the loop above, and no
 # desktop app's text field opened the keyboard (user, 2026-11-21). This desktop is Wayland.
 export XDG_SESSION_TYPE=wayland
+
+# Not during a VR game (user, 2026-12-08: Frametop during a game "just kills performance and it's not
+# reliable"): the VR launcher's Desktop, Open Frametop, the settings' Restart desktop and desktops.sh
+# start all end here. A desktop a game's pause closed comes back as the game ends
+# (input/game_pause.py); any other is started again by hand. Asked with the Steam client's runtime
+# gone (above), since ft-pause is Python.
+if "$here/../input/ft-pause" game >/dev/null 2>&1; then
+  echo "frametop-session: a VR game is running, so Frametop doesn't start during it: start it once the game ends" >&2
+  exit 1
+fi
 
 conf=$HOME/.config/frametop.conf
 BACKEND=screens SCREENS=2 WIDTH=1920 HEIGHT=1080 PHYS_WIDTH=1.6 REMOTE=0 FLOAT_SLOTS=16 FLOAT_MARGIN=300

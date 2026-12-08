@@ -231,8 +231,19 @@ r.pause.tick(now + gp.GAME_STALE + 0.1)
 r.pause.tick(now + gp.GAME_STALE + gp.RESUME_DELAY + 0.2)
 check("L6: ...no word from the helper (SteamVR went too): resumed", r.pause.paused, False)
 r = start(GAME, rules={"pause_auto": False})
-check("L6: with automatic pausing off, the rules (applied after the state file) end the tie to the game",
-      (r.pause.paused, r.pause.ends_with_game), (True, False))
+check("L6: with automatic pausing off, a pause tied to a game stays tied to it",
+      (r.pause.paused, r.pause.ends_with_game), (True, True))
+r.pause.game_state(False, now)
+r.pause.tick(now + gp.RESUME_DELAY + 0.1)
+check("L6: ...and resumes as the game ends", r.pause.paused, False)
+r = start({"paused": True, "reason": "you", "since": 1, "ends_with_game": False})
+check("L6: paused before a game, the relay restarts: taken as in a game until the helper says",
+      r.pause.status()["game"], True)
+r.pause.set(False, "you", now)
+check("L6: ...so it isn't resumed during one", r.pause.paused, True)
+r.pause.game_state(False, now)
+r.pause.set(False, "you", now)
+check("L6: ...the helper says no game: it resumes", r.pause.paused, False)
 
 # ---------------------------------------------------------------- K3
 r = start()

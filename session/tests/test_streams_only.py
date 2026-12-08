@@ -38,7 +38,8 @@ case $1 in
 esac
 """,
     "hands/handsmode.py": "import sys\nopen(__import__('os').environ['STATE'] + '/log', 'a').write('hands ' + ' '.join(sys.argv[1:]) + '\\n')\n",
-    "input/ft-pause": "#!/bin/bash\n",
+    # "ft-pause game": a VR game runs only while the test says so (no relay answers: exit 1)
+    "input/ft-pause": "#!/bin/bash\n[ \"$1\" = game ] || exit 0\n[ -e \"$STATE/game\" ]\n",
     # On PATH: they see the stand-in ft-screens only
     "bin/pgrep": """#!/bin/bash
 [ "$1 $2" = "-x ft-screens" ] && [ -e "$STATE/up" ]
@@ -122,6 +123,14 @@ class StreamsOnly(unittest.TestCase):
         self.assertIn("--spares 0", self.log(), "no KWin, so no floating windows")
         time.sleep(0.5)
         self.assertIsNone(self.proc.poll(), "the session ended while ft-screens runs")
+
+    def test_not_during_a_vr_game(self):
+        open(os.path.join(self.state, "game"), "w").close()
+        self.start()
+        self.assertEqual(self.proc.wait(timeout=10), 1)
+        self.assertIn("a VR game is running", self.proc.stdout.read())
+        self.assertNotIn("in-box", self.log())
+        self.assertFalse(os.path.exists(self.marker))
 
     def test_lasts_while_ft_screens_does(self):
         self.start()

@@ -197,14 +197,13 @@ check("and resumes 5 s after that one ends", p.paused, False)
 
 p = new()
 p.game_state(True, 0)
+p.worker.jobs.clear()
 p.toggle("gesture", 1)
-check("resumed during a game: running", p.paused, False)
-p.game_state(True, 6)
-p.tick(30)
-check("and stays running while that game runs", p.paused, False)
+p.set(False, "command", 2)
+check("no resuming during a game: still paused, nothing run", (p.paused, p.worker.jobs), (True, []))
 p.game_state(False, 40)
-p.game_state(True, 50)
-check("the next game pauses again", p.paused, True)
+p.tick(45.1)
+check("it resumes as the game ends", p.paused, False)
 
 p = new()
 p.toggle("command", 0)
@@ -220,9 +219,11 @@ p = new({"pause_auto": False})
 p.game_state(True, 0)
 check("auto off: a game doesn't pause", p.paused, False)
 p.toggle("gesture", 1)
+p.toggle("gesture", 2)
+check("auto off: a pause during a game can't be undone during it", p.paused, True)
 p.game_state(False, 10)
-p.tick(20)
-check("auto off: a pause during a game outlasts it", p.paused, True)
+p.tick(15.1)
+check("auto off: a pause during a game ends with it", p.paused, False)
 
 p = new()
 p.game_state(True, 0)
@@ -266,7 +267,7 @@ check("the dashboard opens: unparked", parked(), False)
 p.dashboard_state(False)
 check("it closes: parked again", parked(), True)
 p.toggle("gesture", 1)
-check("Frametop toggled back on during the game: unparked", parked(), False)
+check("no toggling Frametop back on during the game: still parked", parked(), True)
 p.game_state(False, 10)
 p.game_state(True, 20)
 check("the next game: parked", parked(), True)
@@ -289,7 +290,8 @@ p.set_hands(False)
 p.dashboard_state(True)
 check("without hand interaction the dashboard unparks too", parked(), False)
 p.dashboard_state(False)
-p.toggle("gesture", 1)
+p.game_state(False, 25)
+p.tick(30.1)
 check("a resume unparks without hand interaction", parked(), False)
 p.set_hands(True)
 p.game_state(False, 30)
@@ -297,7 +299,8 @@ gp.PARK_PATH = os.path.join(tmp, "not-yet", "frametop-hands", "park")
 p.game_state(True, 40)
 check("a pause before hand tracking ever ran makes its folder and parks",
       (parked(), oct(os.stat(os.path.dirname(gp.PARK_PATH)).st_mode & 0o777)), (True, "0o700"))
-p.toggle("gesture", 1)
+p.game_state(False, 50)
+p.tick(55.1)
 check("...and the resume unparks", parked(), False)
 gp.PARK_PATH = os.path.join(tmp, "frametop-hands", "park")
 p.set_hands(False)
@@ -379,7 +382,16 @@ r.tick(now + gp.GAME_STALE + 0.1)
 r.tick(now + gp.GAME_STALE + gp.RESUME_DELAY + 0.2)
 check("...no word from the helper at all (SteamVR stopped too): resumed", r.paused, False)
 r = restart_with({"paused": True, "reason": "gesture", "ends_with_game": False, "stopped": {}})
-check("restarted during a pause not tied to a game: no game assumed", (r.paused, r.game), (True, False))
+check("restarted during a pause not tied to a game: a game assumed, so no resuming during one",
+      (r.paused, r.game, r.ends_with_game), (True, True, False))
+now = time.monotonic()
+r.resume("you", now)
+check("...resuming waits for the helper's word", r.paused, True)
+r.game_state(False, now)
+r.tick(now + gp.RESUME_DELAY + 0.1)
+check("...no game: the pause isn't the game's, so it holds", r.paused, True)
+r.resume("you", now)
+check("...and resumes when asked", r.paused, False)
 
 # ---------------------------------------------------------------- desktop starts mid-pause
 p = new()
@@ -462,6 +474,46 @@ check("hand tracking started by hand (not HANDS_MODE=frametop): back without a d
       [["systemctl", "--user", "start", "frametop-hands.service"]])
 w.defer_remote()
 check("a deferred remote desktop is on the list", w.snapshot()["remote"], True)
+
+# pause_desktop close: the next VR game starts before the resume brings the desktop back, so
+# frametop-session.sh refuses to start it; it stays closed, so the next resume starts it
+start_rc = 1
+run_before = gp.run
+
+
+def refusing_run(cmd, timeout=30):
+    calls.append(cmd)
+    if cmd == [gp.DESKTOPS, "start"]:
+        return start_rc
+    return run_before(cmd, timeout)
+
+
+gp.run = refusing_run
+w.restore({"desktop": "closed"})
+desktop_up = False
+calls.clear()
+w.resume()
+check("a closed desktop that doesn't start for another reason (no SteamVR): not tried again later",
+      w.snapshot()["desktop"], None)
+w.in_game = lambda: True
+w.restore({"desktop": "closed"})
+calls.clear()
+w.resume()
+check("a closed desktop that doesn't start (a game came first) stays closed", w.snapshot()["desktop"], "closed")
+w.pause("close")
+check("...the next game's pause finds no desktop: still closed", w.snapshot()["desktop"], "closed")
+start_rc = 0
+calls.clear()
+w.resume()
+check("...that game's resume starts it", ([gp.DESKTOPS, "start"] in calls, w.snapshot()["desktop"]), (True, None))
+gp.run = run_before
+w.in_game = lambda: False
+
+# the relay tells its worker when a game runs (a refused start is kept closed then)
+p = new()
+check("no game: not kept", p.worker.in_game(), False)
+p.game_state(True, 0)
+check("a game runs: kept", p.worker.in_game(), True)
 
 p = new({"pause_gesture": None})
 check("pause_gesture null: the reader gets none", p.watch.spec, None)

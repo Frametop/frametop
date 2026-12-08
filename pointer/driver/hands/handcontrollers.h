@@ -20,6 +20,7 @@
 #include "handdevice.h"
 #include "held.h"
 #include "heldpose.h"
+#include "motion.h"
 #include "palmup.h"
 #include "rayaim.h"
 #include "tracking.h"
@@ -47,6 +48,8 @@ private:
         StickTracker stick;
         HandState state;
         HandController ctl;
+        PoseMotion motion;          // its velocity and frame age for SteamVR (motion.h)
+        bool heldAim = false;       // its aim is a game's held aim (rayaim.h, Held), not the ray
         double seenAt = -1e9;       // monotonic seconds of its last frame
         bool otherHeld = false;     // a real controller of this side is in this hand (held.h)
         double flippedAt = -1e9;    // when it last connected or went
@@ -58,6 +61,7 @@ private:
     };
 
     void CheckGate(double now);
+    void Aim(Side &s, double now);
     void Connect(Side &s, double now);
     void CheckMap(double now);
     void CheckConf(double now);

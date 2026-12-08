@@ -1718,7 +1718,9 @@ class Relay:
             if value == 1:
                 self.release_all_keys()
         elif action == "desktop_start":
-            if value == 1:
+            if value == 1 and self.pause.game:
+                log("desktop_start: not during a VR game (frametop-session.sh would refuse)")
+            elif value == 1:
                 # About 15 s (the session's own unit, frametop-desktop); its outcome goes to
                 # /tmp/frametop-session.log, and "already running" when it is.
                 subprocess.Popen([DESKTOPS, "start"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

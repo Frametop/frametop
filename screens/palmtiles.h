@@ -138,15 +138,18 @@ inline Menu WithoutDesktop(Menu m) {
 // What still works while Frametop is paused for a VR game: the relay's PAUSED_ACTIONS
 // (input/game_pause.py; quicksettings/test checks it) and commands.
 constexpr const char *kPausedActions[] = {"pause_toggle", "steam_menu", "dictate", "dictate_hold", "release_keys"};
-inline bool WorksPaused(const std::string &action) {
+// During a VR game Game Pause doesn't (user, 2026-12-08: resuming in a game "just kills performance
+// and it's not reliable"): Frametop comes back as the game ends (input/game_pause.py, resume).
+inline bool WorksPaused(const std::string &action, bool game = false) {
+    if (game && action == "pause_toggle") return false;
     for (const char *a : kPausedActions)
         if (action == a) return true;
     return action.rfind("run:", 0) == 0 || action.rfind("command:", 0) == 0;
 }
 
-// Paused for a VR game, the first page offers the way back: Resume Frametop (the relay's pause_toggle,
-// which keeps Frametop on until that game ends) next to Steam Menu, in place of a tile that would only
-// dim, if the page is full and has one.
+// Paused outside a VR game, the first page offers the way back: Resume Frametop (the relay's
+// pause_toggle) next to Steam Menu, in place of a tile that would only dim, if the page is full and has
+// one. Not during a game (WorksPaused): the game's end resumes it.
 constexpr const char *kResume = "pause_toggle";
 constexpr const char *kResumeLabel = "Resume Frametop";
 inline Menu WhilePaused(Menu m) {

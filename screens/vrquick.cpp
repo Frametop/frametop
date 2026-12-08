@@ -101,7 +101,7 @@ const palmtiles::Entry *At(int i) {
 // Without the desktop (--quick-only), only the tiles that work without it, and Open Frametop.
 palmtiles::Menu Desktopless(palmtiles::Menu m) {
     if (g_quickOnly) m = palmtiles::WithoutDesktop(std::move(m));
-    return g_paused ? palmtiles::WhilePaused(std::move(m)) : m;   // paused for a game: Resume Frametop
+    return g_paused && !g_gameRunning ? palmtiles::WhilePaused(std::move(m)) : m;   // paused, no game: Resume Frametop
 }
 
 // The palm menu's file now (palmtiles.h); with none, the default card.
@@ -177,11 +177,14 @@ void DrawTile(int i, const Look &look) {
         label::Draw(g_card.px.data(), kW, H(), fit.lines[k].c_str(), fit.size, cx, cy + (2 * k - (n - 1)) * step / 2, 255, ink);
 }
 
-// A tile that does nothing now: one that doesn't work while Frametop is paused for a VR game (the
-// header's button always does: Game Pause is on the page it opens).
+// A tile that does nothing now: one that doesn't work while Frametop is paused (Game Pause not during
+// a VR game: palmtiles.h, WorksPaused), and Open Frametop during a VR game (frametop-session.sh
+// refuses to start the desktop then).
 bool Idle(int i) {
-    const palmtiles::Entry *e = g_paused ? At(i) : nullptr;
-    return e && !palmtiles::WorksPaused(e->action);
+    const palmtiles::Entry *e = g_paused || g_gameRunning ? At(i) : nullptr;
+    if (!e) return false;
+    if (g_gameRunning && e->action == palmtiles::kOpenDesktop) return true;
+    return g_paused && !palmtiles::WorksPaused(e->action, g_gameRunning);
 }
 
 // The battery's line in the header's left, its picture and words together centred on (cx, cy).

@@ -14,7 +14,7 @@ Opening it also looks for updates: a newer Frametop Installer is offered first (
 and the version page says when a newer Frametop than the installed one is out.
 
 With an experimental Frametop installed, the version page also offers the Quest 3 hand model (research,
-quest_page.py): Meta's hand tracking model, taken from the user's own Quest 3 over USB.
+quest_page.py): Meta's hand tracking model, taken from the user's own Quest 3 over USB or from a firmware export.
 
 The Debug button in the title bar, on every page, opens a window that saves a debug report to
 send (debug_page.py).

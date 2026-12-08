@@ -1140,6 +1140,15 @@ class Backend(QObject):
     @Slot()
     def restartDesktop(self):
         """Restart the Frametop desktop (this app closes with it) to apply count and resolution."""
+        # Not during a VR game: desktops.sh restart refuses then (frametop-session.sh), so say so
+        # here rather than that it's restarting. No relay, no answer: no game known.
+        try:
+            game = bool(json.loads(ftipc.ask("\0frametop_relay", "pause ?") or "{}").get("game"))
+        except (ValueError, AttributeError):
+            game = False
+        if game:
+            self.message.emit("A VR game is running: restart the desktop once it ends", True)
+            return
         argv = host_command("systemd-run", "--user", "--collect", "--quiet", os.path.abspath(DESKTOPS), "restart")
         QProcess.startDetached(argv[0], argv[1:])
         self.message.emit("Restarting the desktop…", False)

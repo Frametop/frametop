@@ -48,17 +48,31 @@ def uninstall_args(flags, dry_run=False):
             *(["--dry-run"] if dry_run else []), *flags]
 
 
-def quest_args(dry_run=False):
-    """The installed release's hands/quest/extract.sh (it needs that release's image: its adb and Python)."""
+def quest_args(dry_run=False, export="", bundled=False):
+    """The installed release's hands/quest/extract.sh (it needs that release's image: its adb and Python), reading
+    the firmware export EXPORT (a host path) instead of a Quest when it's given. BUNDLED: the installer's own copy
+    (host.BIN/quest/extract.sh, host.stage_quest's), on the installed release, for a release whose extract.sh doesn't read exports."""
+    # ($$: systemd-run's command line expands $NAME and ${NAME}, and a path may hold a $)
+    source = ["--export", export.replace("$", "$$")] if export else []
     if dry_run:
-        return ["/usr/bin/bash", str(host.BIN / "fake-quest.sh")]
-    return ["/usr/bin/bash", str(host.QUEST_EXTRACT)]
+        return ["/usr/bin/bash", str(host.BIN / "fake-quest.sh"), *source]
+    if export and bundled:
+        return ["/usr/bin/env", f"FRAMETOP_RELEASE={host.CURRENT}", "/usr/bin/bash", str(host.BIN / "quest" / "extract.sh"),
+                *source]
+    return ["/usr/bin/bash", str(host.QUEST_EXTRACT), *source]
 
 
-def start_quest(askpass, dry_run=False):
-    """Start extract.sh in the same service: it needs sudo (askpass) for its udev rule."""
-    return _launch({"kind": "quest", "version": "", "flags": [], "restart": False}, quest_args(dry_run), False,
-                   askpass, dry_run, "Quest 3 hand model (Frametop Installer)")
+def start_quest(askpass, dry_run=False, export="", bundled=False):
+    """Start extract.sh in the same service: it needs sudo (askpass) for its udev rule, and for ft-npud."""
+    if export and bundled and not dry_run:
+        try:
+            host.stage()
+            host.stage_quest()
+        except OSError as e:
+            return f"couldn't put the Quest 3 export reader in {host.BIN / 'quest'}: {e}"
+    return _launch({"kind": "quest", "version": "", "flags": [], "restart": False, "export": bool(export)},
+                   quest_args(dry_run, export, bundled), False, askpass, dry_run,
+                   "Quest 3 hand model (Frametop Installer)")
 
 
 def start(version, channel, flags, restart, askpass, dry_run=False):

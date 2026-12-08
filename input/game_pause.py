@@ -37,8 +37,11 @@ Toggled by:
   - VR games, with "pause_auto" (on by default): the pointer helper says "vrgame 1|0" as a SteamVR
     scene app starts and ends (and every 5 seconds). A game starting pauses; a pause that starts
     while a game runs ends RESUME_DELAY after the game does, unless another game starts first.
-    Toggled back on during a game, Frametop stays on until that game ends. A pause that starts
-    outside a game lasts until it's toggled off.
+    It can't be toggled back on during a game (user, 2026-12-08: resuming in a game "just kills
+    performance and it's not reliable"): every way of resuming waits for the game's end, and a
+    pause that starts during a game, by itself or toggled, ends with it. A pause that starts outside
+    a game lasts until it's toggled off. Nor does the desktop start during a game ("game", which
+    frametop-session.sh asks before it starts one).
 
 Settings in ~/.config/frametop-input.json (Frametop Settings, Game optimization page): "pause_auto"
 (bool), "pause_gesture" ({"buttons": one or two controller buttons, "presses": 1 or 2}, or null
@@ -641,6 +644,7 @@ class Worker(threading.Thread):
         self.stopped = {"units": [], "remote": False, "desktop": None}
         self.busy = False
         self.keep = ()  # units pausing leaves running (hand tracking, parked instead)
+        self.in_game = lambda: False  # a VR game runs, as the relay knows it (GamePause sets it)
         self.hands_with_desktop = False  # HANDS_MODE=frametop: hand tracking runs only with the desktop
 
     def submit(self, job, *args):
@@ -730,13 +734,19 @@ class Worker(threading.Thread):
             # In a scope of its own, not this service's, so a relay restart doesn't end it.
             run(["systemd-run", "--user", "--scope", "--collect", "--quiet", REMOTE_CTL, "start"])
             self.log("resume: remote desktop started")
+        desktop = None
         if stopped["desktop"] == "closed":
             if run([DESKTOPS, "start"], timeout=60) == 0:
                 self.log("resume: desktop started")
+            elif self.in_game():
+                # Refused: the next VR game came first (frametop-session.sh). Still closed, so that
+                # game's resume starts it (its pause finds no desktop to close).
+                desktop = "closed"
+                self.log("resume: a VR game started first, so the desktop starts as it ends")
             else:
                 self.log("resume: the desktop didn't start (see /tmp/frametop-session.log)")
         with self.lock:
-            self.stopped = {"units": [], "remote": False, "desktop": None}
+            self.stopped = {"units": [], "remote": False, "desktop": desktop}
 
 
 class GamePause:
@@ -764,6 +774,7 @@ class GamePause:
         self.screens_pid = None  # the ft-screens that last said where typing goes (screens_seen)
         self.screens = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK)
         self.worker = Worker(log, self.save)
+        self.worker.in_game = lambda: self.game
         self.watch = ControllerWatch(log)
         self.worker.start()
         self.watch.start()
@@ -801,10 +812,10 @@ class GamePause:
         self.reason = str(state.get("reason", ""))
         self.since = float(state.get("since", 0) or 0)
         self.ends_with_game = bool(state.get("ends_with_game"))
-        if self.ends_with_game:
-            # The game may have ended while the relay was down. Taken as running, the pointer
-            # helper's next "vrgame 0", or GAME_STALE of silence, ends the pause.
-            self.game, self.game_seen = True, time.monotonic()
+        # A game may run, or have ended while the relay was down. Taken as running, so nothing
+        # resumes Frametop during one (resume), until the pointer helper's next "vrgame" (every
+        # 5 s) or GAME_STALE of silence says otherwise; a game's end ends a pause tied to it.
+        self.game, self.game_seen = True, time.monotonic()
         self.worker.restore(stopped)
         self.log(f"paused since before this relay started ({self.reason})")
         self.worker.submit(self.worker.enforce)
@@ -813,8 +824,6 @@ class GamePause:
     def configure(self, rules):
         self.settings = settings_of(rules, self.buttons)
         self.watch.set_gesture(self.settings["gesture"])
-        if not self.settings["auto"]:
-            self.ends_with_game, self.resume_at = False, None
 
     # --- pausing and resuming ---
     def sound(self, paused):
@@ -855,7 +864,7 @@ class GamePause:
 
     def tell_helper(self):
         """The pointer helper's hand interaction runs in a VR game only while Frametop isn't paused
-        (toggled back on during the game) or the dashboard is open: "paused 1|0", on a change and
+        or the dashboard is open: "paused 1|0", on a change and
         when the helper starts."""
         try:
             self.screens.sendto(b"paused 1" if self.paused else b"paused 0", HELPER)
@@ -963,7 +972,7 @@ class GamePause:
         if self.paused:
             return
         self.paused, self.reason, self.since = True, reason, time.time()
-        self.ends_with_game = self.game and self.settings["auto"]
+        self.ends_with_game = self.game  # no resuming during it (resume), so the game's end does
         self.resume_at = None
         self.log(f"Frametop paused ({reason}{', until the game ends' if self.ends_with_game else ''})")
         self.sound(True)
@@ -977,6 +986,10 @@ class GamePause:
     def resume(self, reason, now):
         if not self.paused:
             return
+        if self.game:
+            self.log(f"Frametop stays paused while the VR game runs ({reason})"
+                     f"{': it resumes as the game ends' if self.ends_with_game else ''}")
+            return
         self.paused, self.resume_at, self.ends_with_game = False, None, False
         self.log(f"Frametop resumed ({reason})")
         self.sound(False)
@@ -988,7 +1001,7 @@ class GamePause:
         self.save()
 
     def toggle(self, reason, now):
-        """Pausing only happens by itself as a game starts, so a game resumed during stays on."""
+        """Paused, it resumes, but not during a VR game (resume)."""
         (self.resume if self.paused else self.pause)(reason, now)
 
     def set(self, on, reason, now):

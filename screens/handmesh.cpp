@@ -112,6 +112,7 @@ void Build(const handcut::Hand &h, const double headPos[3], Mesh &out) {
     handcut::MatteParams p;
     p.shape = handcut::MatteShape::Mesh;
     p.marginDeg = p.motionMaxDeg = p.minMarginM = 0;
+    p.forearm = true;
     handcut::Matte matte;
     handcut::BuildMatte({h}, {}, headPos, p, matte);
     // the palm's pieces fill the gaps between the fingers' first bones and the knuckles: a

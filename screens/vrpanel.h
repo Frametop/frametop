@@ -594,6 +594,7 @@ void ForgetAppScale(int i);   // its panel went
 void UpdateAppScale();   // each tick: Meta+scroll's, once the wheel rests
 int TypingPanel();       // the panel typing goes to (compositor.c's keys_update), -1 Steam (vrgamepad.cpp's)
 void UpdateVoice();      // each tick: dictation's notice (vrvoice.cpp)
+void UpdateNotice();     // each tick: a notice in the wearer's view (vrnotice.cpp)
 void PollBarMenu(void (*handle)(const struct ft_event *, void *), void *data);
 
 // ---------------------------------------------------------------- vrgsapps.cpp's

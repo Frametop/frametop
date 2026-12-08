@@ -69,6 +69,18 @@ WORN_TITLE = "Hand tracking: resyncing the upper cameras"
 WORN_TEXT = ("The headset's upper cameras fell out of step with the side ones when SteamVR restarted them (%s), so "
              "hands get lost near the edge of the view. Repairing it in a few seconds: the view will stop "
              "following your head for about 15 seconds. Frametop Settings' Hands page turns this off.")
+# The same, in the wearer's view (ft-screens' "notice": screens/vrnotice.cpp), since a popup on a desktop
+# screen is easy to miss in the headset (user, 2026-12-08: "Where was I supposed to see the warning? I did
+# not see it."): (title, detail), within noticeart.h's 60 and 110 bytes.
+VIEW_OUT = ("Tracking cameras out of step",
+            "Hands can get lost at the edge of your view. Frametop Settings' Hands page repairs it")
+VIEW_WARN = ("Tracking cameras out of step",
+             "Repairing in %d s: your view will stop following your head for about 15 s")
+VIEW_REPAIRING = ("Repairing the tracking cameras", "Your view stays still for about 15 s")
+VIEW_DONE = ("Tracking cameras back in step", "")
+VIEW_FAILED = ("Tracking cameras still out of step", "Frametop Settings' Hands page has what to try next")
+VIEW_OUT_S, VIEW_REPAIRING_S, VIEW_DONE_S, VIEW_FAILED_S = 12, 45, 6, 12
+VIEW_WARN_EXTRA_S = 5    # the warning stays until the repair's own notice replaces it (the watcher's next look)
 DEFAULTS = {"CAMWATCH_RESYNC": "1", "CAMWATCH_RESYNC_IDLE_S": "20", "CAMWATCH_RESYNC_COOLDOWN_MIN": "5",
             "CAMWATCH_RESYNC_WORN": "1", "CAMWATCH_RESYNC_WARN_S": "5"}
 
@@ -217,12 +229,14 @@ def decide(now, verdict, env, mem, conf):
     """What the watcher does about the upper pair now. verdict: SyncState.verdict()'s; env:
     {"steamvr", "worn", "camd", "camera_control", "vr_apps"}; mem: new_memory(), updated in place.
     Returns [("log", text) | ("notify-sync", cause text) | ("notify-resync", cause text) |
+    ("view", (seconds, title, detail) or None: a notice in the wearer's view, or the one showing taken away) |
     ("resync", id)]: each restart's outcome is logged once (with whether ft-camd ran, as it is
     when the watcher first sees it), an out-of-step pair is told once, and resynced once, at most
     every CAMWATCH_RESYNC_COOLDOWN_MIN: while the headset has been off for CAMWATCH_RESYNC_IDLE_S,
     or on the wearer's head (unless CAMWATCH_RESYNC_WORN=0), CAMWATCH_RESYNC_WARN_S after telling
-    them that head tracking is about to stop for a while ("notify-resync"), and not while a game
-    runs (it would lose its head for 15 s)."""
+    them that head tracking is about to stop for a while ("notify-resync", and in their view whatever
+    CAMWATCH_NOTIFY says: nobody loses head tracking unwarned), and not while a game runs (it would lose
+    its head for 15 s)."""
     acts = []
     state, rid = verdict["state"], verdict["id"]
     if state not in ("in", "out"):
@@ -272,6 +286,8 @@ def decide(now, verdict, env, mem, conf):
         why = "resyncing the cameras (the headset is %s)" % ("worn: about 15 s without head tracking" if worn
                                                              else "off")
     if not warning and not go:
+        if mem["warned"]:
+            acts.append(("view", None))   # no repair after all: "Repairing in 5 s" isn't left in view
         mem["warned"] = {}    # put on again, or the game over: they are told again first
     if warning and warned is None:
         mem["warned"] = {rid: now}
@@ -279,10 +295,13 @@ def decide(now, verdict, env, mem, conf):
             mem["notified"] = (mem["notified"] + [rid])[-20:]
         if tell:              # whatever they were told before: the view is about to stop following
             acts.append(("notify-resync", why_text))
+        acts.append(("view", (warn_s + VIEW_WARN_EXTRA_S, VIEW_WARN[0], VIEW_WARN[1] % warn_s)))
     elif rid not in mem["notified"]:
         mem["notified"] = (mem["notified"] + [rid])[-20:]
         if tell:
             acts.append(("notify-sync", why_text))
+            if worn:
+                acts.append(("view", (VIEW_OUT_S,) + VIEW_OUT))
     if go:
         mem["tried"] = dict(list(mem["tried"].items())[-19:], **{rid: now})
         mem.update(last=now, why=why, warned={})

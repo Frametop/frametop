@@ -7245,6 +7245,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateLasers();
     UpdatePill();
     UpdateVoice();
+    UpdateNotice();
     UpdateBarMenu();
     UpdateAppScale();
     UpdatePad();

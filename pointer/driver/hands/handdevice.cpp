@@ -103,6 +103,11 @@ void HandDevice::Update(const HandState &s) {
     pose.vecPosition[0] = s.raw.p.x, pose.vecPosition[1] = s.raw.p.y, pose.vecPosition[2] = s.raw.p.z;
     pose.qRotation = {s.raw.q.w, s.raw.q.x, s.raw.q.y, s.raw.q.z};
     const bool ok = s.connected && s.tracked;
+    if (ok) {
+        // SteamVR moves the pose on from when it was to when it's shown (motion.h).
+        pose.vecVelocity[0] = s.velocity.x, pose.vecVelocity[1] = s.velocity.y, pose.vecVelocity[2] = s.velocity.z;
+        pose.poseTimeOffset = -s.age;
+    }
     pose.poseIsValid = ok;
     pose.result = ok ? TrackingResult_Running_OK : s.connected ? TrackingResult_Running_OutOfRange : TrackingResult_Uninitialized;
     pose.deviceIsConnected = s.connected;

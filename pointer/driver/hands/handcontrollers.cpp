@@ -79,9 +79,25 @@ void HandControllers::RunFrame() {
                 s.state.stickX = s.state.stickY = 0, s.state.stickTouched = false;
             }
         }
+        Aim(s, now);
         Connect(s, now);
         s.device.Update(s.state);
     }
+}
+
+// A seen hand's pose at now, every SteamVR frame: the aim filter on its way to the newest tracker
+// frame, with its velocity and that frame's age, so SteamVR moves it on to when it's shown (motion.h).
+void HandControllers::Aim(Side &s, double now) {
+    if (now - s.seenAt > kHandStale) {
+        s.motion.Reset();
+    } else {
+        const bool right = &s == &side_[1];
+        const Pose aim = s.heldAim ? HeldAim(aim_.HeldAt(right, now), trim_, right) : aim_.AimAt(right, now);
+        s.state.raw = aim * Inverse(TipOffset(right));
+        s.motion.Sample(s.state.raw, now);
+    }
+    s.state.velocity = s.motion.Velocity(now);
+    s.state.age = s.motion.Offset(now);
 }
 
 // Whether a side's controller is in SteamVR (see the top), changing at most once in kMinFlipS.
@@ -254,6 +270,8 @@ void HandControllers::ReadHands(double now) {
         const Pose aim = heldAim ? HeldAim(aim_.Held(h.right, head * HeldFrame(h), capture, now, trigger), trim_, h.right)
                                  : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
         s.ctl = ToController(h, head, &aim);
+        s.heldAim = heldAim;
+        s.motion.Frame(capture, now);
         s.seenAt = now;
         s.state.raw = s.ctl.raw;
         s.state.haveBones = true;

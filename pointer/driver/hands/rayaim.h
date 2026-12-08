@@ -45,9 +45,17 @@ public:
         raw.origin = k + raw.dir * p_.originAhead;
         s.filter.SetHeld(held);
         s.filter.Sample(raw, fhray::Len(kNow - sh), t, now);
+        s.thumbSide = thumbSide;
+        return AimAt(right, now);
+    }
+
+    // The aim at now, between frames: the filter on its way to the newest frame (fh_smooth.h). Taken
+    // every SteamVR frame (motion.h); taken only as a frame came, it showed the frame before.
+    Pose AimAt(int right, double now) {
+        Side &s = side_[right ? 1 : 0];
         const fhray::Ray r = s.filter.At(now);
         const Vec3 o{r.origin.x, r.origin.y, r.origin.z}, d{r.dir.x, r.dir.y, r.dir.z};
-        return {o, skel::Aimed(o - d, o, thumbSide)};
+        return {o, skel::Aimed(o - d, o, s.thumbSide)};
     }
 
     // A game's controller: the hand's own frame (heldpose.h, in the room), filtered.
@@ -60,6 +68,12 @@ public:
         s.fwd.Sample(V(Rotate(hand.q, {0, 0, -1})), t, now);
         s.up.Sample(V(Rotate(hand.q, {0, 1, 0})), t, now);
         s.at.Sample(V(hand.p), t, now);
+        return HeldAt(right, now);
+    }
+
+    // Held's frame at now, between frames (as AimAt).
+    Pose HeldAt(int right, double now) {
+        HeldSide &s = held_[right ? 1 : 0];
         const fhray::V3 f = s.fwd.At(now), u = s.up.At(now), o = s.at.At(now);
         const Vec3 at{o.x, o.y, o.z}, fwd{f.x, f.y, f.z};
         return {at, skel::Aimed(at - fwd, at, {u.x, u.y, u.z})};
@@ -70,6 +84,7 @@ private:
     struct Side {
         fhray::RayFilter filter;
         fhray::V3 k;
+        Vec3 thumbSide{1, 0, 0};
         double t = 0;
         bool have = false;
     };

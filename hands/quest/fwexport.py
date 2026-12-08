@@ -9,6 +9,8 @@ Only the wanted files are read, each at most MAX_BYTES, and written under fixed 
 .zip never names a file here. In a folder, only plain files are read (not a symlink, a pipe or a device: a pipe
 would never end), and a .zip made on Windows may name its entries with backslashes.
 """
+import errno
+import lzma
 import os
 import stat
 import zipfile
@@ -59,7 +61,8 @@ def _open_plain(path, what):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as e:
-        raise ExportError(f"couldn't read {what} in the export: {e.strerror}") from None
+        why = 'it is a link, not a file' if e.errno == errno.ELOOP else e.strerror
+        raise ExportError(f"couldn't read {what} in the export: {why}") from None
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode):
         os.close(fd)
@@ -112,6 +115,7 @@ def take(src, dest, wanted):
                     raise ExportError(f'{info.filename} in the export is bigger than any hand model file')
                 with z.open(info) as f:
                     _copy(f, os.path.join(dest, name), info.filename)
-    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError) as e:   # (damaged, encrypted)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, lzma.LZMAError, EOFError,
+            OSError) as e:   # (damaged, encrypted; bzip2's damage and a cut-short zip are OSErrors)
         raise ExportError(f"couldn't read {os.path.basename(src)}: {e}") from None
 

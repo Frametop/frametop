@@ -329,10 +329,11 @@ WorkerEnforces ==
 \* the desktop running (a closed desktop starts it itself). A closed desktop starts again
 \* (desktops.sh start; without SteamVR ft-screens can't, and frametop-session.sh refuses while the
 \* relay says a game runs: the next game came first, 2026-12-08). A start refused for that leaves it
-\* "closed", so that game's resume starts it (its pause finds no desktop to close).
+\* "closed", so that game's resume starts it (its pause finds no desktop to close). As in the code, a
+\* start that failed without SteamVR is kept too while the relay still says a game runs.
 WorkerResumes ==
     /\ relay = "up" /\ jobs # <<>> /\ Head(jobs) = "resume" /\ jobs' = Tail(jobs)
-    /\ LET refused == stD = "closed" /\ desk = "down" /\ svr = "up" /\ rgame
+    /\ LET refused == stD = "closed" /\ desk = "down" /\ rgame
            d2 == IF refused THEN "closed" ELSE "none"
        IN /\ gaze' = IF "gaze" \in stU /\ svr = "up" /\ gaze = "down" THEN "up" ELSE gaze
           /\ hands' = IF "hands" \in stU /\ svr = "up" /\ desk = "up" THEN "up" ELSE hands

@@ -509,6 +509,12 @@ check("...that game's resume starts it", ([gp.DESKTOPS, "start"] in calls, w.sna
 gp.run = run_before
 w.in_game = lambda: False
 
+# the relay tells its worker when a game runs (a refused start is kept closed then)
+p = new()
+check("no game: not kept", p.worker.in_game(), False)
+p.game_state(True, 0)
+check("a game runs: kept", p.worker.in_game(), True)
+
 p = new({"pause_gesture": None})
 check("pause_gesture null: the reader gets none", p.watch.spec, None)
 check("status", sorted(p.status()), sorted(["t", "paused", "reason", "since", "ends_with_game", "game", "busy",

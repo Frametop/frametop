@@ -230,12 +230,14 @@ class FwExportTest(unittest.TestCase):
         secret = os.path.join(self.root, 'secret')
         with open(secret, 'wb') as f:
             f.write(b'not the export')
-        for make in (lambda p: os.symlink(secret, p), lambda p: os.symlink(secret + '-gone', p), os.mkfifo):
+        for make, why in ((lambda p: os.symlink(secret, p), 'a link, not a file'),
+                          (lambda p: os.symlink(secret + '-gone', p), 'a link, not a file'),
+                          (os.mkfifo, "isn't a plain file")):
             export = tempfile.mkdtemp(dir=self.root)
             write_tree(export, {'runtime/common/defaultProfile.msgpack': b'p'})
             os.makedirs(os.path.join(export, 'runtime/dpe'))
             make(os.path.join(export, 'runtime/dpe/DPEV32MG.ptez'))
-            with self.assertRaises(fwexport.ExportError):
+            with self.assertRaisesRegex(fwexport.ExportError, why):
                 fwexport.take(export, self.out, WANTED)
             self.assertEqual(self.taken(), {})
         pipe = os.path.join(self.root, 'pipe.zip')
@@ -274,6 +276,28 @@ class FwExportTest(unittest.TestCase):
         with self.assertRaisesRegex(fwexport.ExportError, 'more than 2 files'):
             with unittest.mock.patch.object(fwexport, 'MAX_ENTRIES', 2):
                 fwexport.take(src, self.out, WANTED)
+        # a damaged bzip2 or LZMA entry (7-Zip can make those), and a zip with bytes missing before its directory
+        for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with zipfile.ZipFile(src, 'w', method) as z:
+                for n, d in self.ENTRIES.items():
+                    z.writestr(n, d * 4000)
+                info = z.getinfo('runtime/dpe/DPEV32MG.ptez')
+            with open(src, 'r+b') as f:
+                f.seek(info.header_offset + 26)
+                skip = int.from_bytes(f.read(2), 'little') + int.from_bytes(f.read(2), 'little')
+                f.seek(skip + 4, 1)
+                f.write(b'\xff' * 16)
+            with self.assertRaisesRegex(fwexport.ExportError, "couldn't read x.zip"):
+                fwexport.take(src, self.out, WANTED)
+        with zipfile.ZipFile(src, 'w') as z:
+            for n, d in self.ENTRIES.items():
+                z.writestr(n, d * 4000)
+        data = open(src, 'rb').read()
+        with open(src, 'wb') as f:
+            f.write(data[:100] + data[30100:])
+        with self.assertRaisesRegex(fwexport.ExportError, "couldn't read x.zip"):
+            fwexport.take(src, self.out, WANTED)
+        self.assertEqual(self.taken(), {})
 
     def test_extract_asks_for_the_runtime_folders_places(self):
         self.assertEqual({n: r[len(extract.RUNTIME) + 1:] for n, (r, _) in extract.INPUTS.items()}, WANTED)

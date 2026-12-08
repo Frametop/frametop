@@ -63,6 +63,17 @@ class Page(unittest.TestCase):
         self.assertEqual(self.sent[-1][0], "spindistance 3")
         self.assertIn("# mine", Path(fis.CONF_PATH).read_text())
 
+    def test_pinch_scroll_switch(self):
+        self.assertFalse(self.b.pinchScrollInverted)
+        self.b.setPinchScrollInverted(True)
+        conf = fis.read_conf()
+        self.assertEqual((conf["POINTER_RAY_SCROLL"], conf["POINTER_GAZE_SCROLL"]), ("-1", "-1"))
+        self.assertEqual(self.sent[-1], ("reload", fis.HELPER))
+        self.assertTrue(self.b.pinchScrollInverted)
+        self.b.setPinchScrollInverted(False)
+        self.assertFalse(self.b.pinchScrollInverted)
+        self.assertEqual(fis.read_conf()["POINTER_RAY_SCROLL"], "1")
+
     def test_cutouts_switch(self):
         # Off by default (DEE-221: the drawn hands since 920d16e); the switch writes HANDS_CUTOUTS
         # and tells ft-screens at once, the rest of the file kept.
@@ -272,7 +283,8 @@ class Page(unittest.TestCase):
         self.assertEqual(enabled(True, "frametop", {}), (True, False))
         self.assertEqual(note(), "")
         # Toggling 60 fps ON opens the warning confirmation dialog without enabling yet;
-        # cancelling leaves it off, confirming runs handsrate on, and toggling OFF runs directly.
+        # cancelling leaves it off, confirming runs handsrate on; toggling OFF asks too (the displays can
+        # go dark for up to a minute), and runs handsrate off only once confirmed.
         class Ran:
             returncode, stdout, stderr = 0, "ok\n", ""
         ran = []
@@ -327,8 +339,27 @@ class Page(unittest.TestCase):
 
         self.assertEqual(enabled(False, "off", fis.handsrate.HIGH), (True, True))
         switch = window.findChild(QObject, "handsRateSwitch")
-        switch.setProperty("checked", False)
-        switch.toggled.emit()
+        off = window.findChild(QObject, "handsRateOffDialog")
+        self.assertIn("up to 1 minute", off.property("subtitle"))
+
+        def toggle_off():
+            switch.setProperty("checked", False)
+            switch.toggled.emit()
+            for _ in range(5):
+                self.app.processEvents()
+            self.assertTrue(off.property("visible"))
+            self.assertTrue(switch.property("checked"))   # (still on until confirmed)
+        toggle_off()
+        window.findChild(QObject, "handsRateOffCancelAction").trigger(None)
+        for _ in range(50):
+            self.app.processEvents()
+            if not off.property("visible"):
+                break
+            time.sleep(0.01)
+        self.assertFalse(off.property("visible"))
+        self.assertEqual(ran, [("python3", fis.HANDSRATE, "on", "--now")])
+        toggle_off()
+        window.findChild(QObject, "handsRateOffAction").trigger(None)
         wait_free()
         self.assertEqual(ran, [("python3", fis.HANDSRATE, "on", "--now"),
                                ("python3", fis.HANDSRATE, "off", "--now")])

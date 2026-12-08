@@ -2006,7 +2006,8 @@ Item {
                     }
 
                     // 60 tracked frames a second (hands/handsrate.py): the cameras' no-dark mode, which stops
-                    // the controllers, and ft-hands tracking every frame. Enabling requires confirming a warning dialog.
+                    // the controllers, and ft-hands tracking every frame. Each way asks first: on stops the
+                    // controllers, and back to 30 fps can leave the displays dark for up to a minute (user, 2026-12-08).
                     Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Frame rate" }
                     Controls.Switch {
                         id: handsRateSwitch
@@ -2021,7 +2022,7 @@ Item {
                             if (want) {
                                 handsRateConfirmDialog.open()
                             } else {
-                                backend.setHandsRate(false)
+                                handsRateOffDialog.open()
                             }
                         }
                     }
@@ -2049,6 +2050,30 @@ Item {
                             }
                         ]
                     }
+                    Kirigami.PromptDialog {
+                        id: handsRateOffDialog
+                        objectName: "handsRateOffDialog"
+                        title: "Switch back to 30 fps hand tracking?"
+                        subtitle: "VR controller tracking comes back, but head tracking restarts, and the displays can go dark for up to 1 minute while it does."
+                        standardButtons: Kirigami.Dialog.NoButton
+                        customFooterActions: [
+                            Kirigami.Action {
+                                objectName: "handsRateOffAction"
+                                text: "Switch to 30 fps"
+                                icon.name: "dialog-warning"
+                                onTriggered: {
+                                    handsRateOffDialog.close()
+                                    backend.setHandsRate(false)
+                                }
+                            },
+                            Kirigami.Action {
+                                objectName: "handsRateOffCancelAction"
+                                text: "Cancel"
+                                icon.name: "dialog-cancel"
+                                onTriggered: handsRateOffDialog.close()
+                            }
+                        ]
+                    }
                     Kirigami.InlineMessage {
                         Layout.fillWidth: true
                         Layout.maximumWidth: Kirigami.Units.gridUnit * 30
@@ -2064,7 +2089,8 @@ Item {
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                         // What it needs, once the host has said what's installed (st is {} until then).
-                        text: hpage.rate.switching ? "Restarting head tracking: about 15 seconds."
+                        text: hpage.rate.switching ? (hpage.rate.on ? "Restarting head tracking: about 15 seconds."
+                                                     : "Restarting head tracking: the displays can stay dark for up to a minute.")
                               : hpage.rate.note || (hpage.rate.on || hpage.rateUsable || hpage.st.installed === undefined ? ""
                               : hpage.st.installed ? "It needs hand tracking: turn that on above first."
                               : "It needs hand tracking, which isn't installed.")
@@ -2134,6 +2160,19 @@ Item {
                     Ft.Hint {
                         text: "Raise your hand to point a ray at distant screens — index pinch to click, middle pinch to "
                             + "right-click or scroll."
+                    }
+                    Controls.Switch {
+                        Kirigami.FormData.label: "Pinch scroll:"
+                        text: "Invert scroll direction"
+                        checked: backend.pinchScrollInverted
+                        onToggled: {
+                            backend.setPinchScrollInverted(checked)
+                            checked = Qt.binding(() => backend.pinchScrollInverted)
+                        }
+                    }
+                    Ft.Hint {
+                        text: "Pinch thumb, index and middle finger together and move your hand up or down to scroll. On, "
+                            + "it scrolls the other way, on the hand ray and with eye + pinch."
                     }
                     Controls.Switch {
                         Kirigami.FormData.label: "Direct touch:"

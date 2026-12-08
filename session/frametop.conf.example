@@ -204,7 +204,7 @@ POINTER_DESK_MIN=0.8       # hands: how sure the desk model must be (0.5-1)
 POINTER_HAND_RAY=1         # hands: a bare hand raised and pointing shows a ray that drives the pointer like a controller's laser (pinch = click, middle pinch = right click or scroll); 0 = gaze pinches only
 POINTER_RAY_DEADZONE=2.5   # hand ray: degrees the ray turns during a pinch before the press drags (a click's own wobble stays inside)
 POINTER_RAY_PUSH=1         # hand ray: while carrying a panel, reaching out pushes it away and pulling in brings it near
-POINTER_RAY_SCROLL=1       # hand ray: scroll speed for a held middle or three-finger pinch moved up or down (-1 turns the direction round; 0 = no ray scrolling, a three-finger pinch is then a pinch)
+POINTER_RAY_SCROLL=1       # hand ray: scroll speed for a held middle or three-finger pinch moved up or down (-1 turns the direction round, as Frametop Settings' Hands page > Pinch scroll does; 0 = no ray scrolling, a three-finger pinch is then a pinch)
 POINTER_RAY_THREE_WAIT=110 # hand ray: a pinch made with the middle tip already within 5 cm of the thumb waits this many ms (up to 400) for the middle to join, so a three-finger scroll doesn't click first; 0 = clicks at once
 POINTER_RAY_RELEASE=2      # hand ray: seconds after the ray goes before the pointer it woke lets go of the laser
 POINTER_RAY_GRACE=0.5      # hand ray: seconds a hand keeps the laser after its ray drops (the other hand's ray takes it after this, or at once by pinching or raising)

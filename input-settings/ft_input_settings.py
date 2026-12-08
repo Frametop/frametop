@@ -116,6 +116,7 @@ import input_commands  # noqa: E402  (the Commands page's logic)
 import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
 import remote_keys  # noqa: E402  (the Remote display keys page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
+import pinch_scroll  # noqa: E402  (the Hands page's Invert pinch scroll switch)
 import quest_engine  # noqa: E402  (the Hands page's engine: Frametop's model or the wearer's Quest 3 model)
 import desktop_layout  # noqa: E402  (the desktop's keyboard layout, in its kxkbrc)
 import catalog as model_catalog  # noqa: E402
@@ -2128,6 +2129,19 @@ class Backend(QObject):
         self.reload_timer.start()
         self.handsChanged.emit()
         self.message.emit(f"{HAND_METHODS[method]}: {'on' if on else 'off'}", False)
+
+    @Property(bool, notify=handsChanged)
+    def pinchScrollInverted(self):
+        return pinch_scroll.inverted(read_conf())
+
+    @Slot(bool)
+    def setPinchScrollInverted(self, on):
+        """A pinch's scroll the other way round (pinch_scroll.py): the pointer helper rereads frametop.conf."""
+        for key, value in pinch_scroll.writes(read_conf(), on).items():
+            write_conf_value(key, value)
+        self._send("reload", HELPER)
+        self.handsChanged.emit()
+        self.message.emit(f"Pinch scroll: {'inverted' if on else 'natural'}", False)
 
     @Property("QVariantList", notify=handsChanged)
     def handInteractions(self):

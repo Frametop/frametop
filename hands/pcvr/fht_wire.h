@@ -153,6 +153,43 @@ inline BeaconInfo ParseBeacon(const void *buf, size_t len) {
     return out;
 }
 
+// A PC found by its beacons gets the hand and head poses, so it has to be one on this network: a
+// private (RFC 1918) or link-local IPv4 address, host byte order. A PC anywhere else (a VPN's
+// address, say) is named with HANDS_PCVR_HOST.
+inline bool LocalAddress(uint32_t ip) {
+    return (ip >> 24) == 10 || (ip >> 20) == 0xAC1 || (ip >> 16) == 0xC0A8 || (ip >> 16) == 0xA9FE;
+}
+
+// The PC the beacons name. While its beacons keep coming it keeps the stream: another machine's
+// beacons don't take the poses over. With a PC named (HANDS_PCVR_HOST), only its beacons count.
+struct Discovery {
+    static constexpr uint64_t kFreshNs = 5'000'000'000ull;       // a PC is there this long after a beacon
+    static constexpr uint64_t kControllersNs = 2'000'000'000ull; // and its controllers after a head pose
+    uint32_t ip = 0;           // host byte order; 0: none yet
+    uint64_t seen_ns = 0, pose_ns = 0;
+    uint8_t controllers = 0;   // the PC's own controllers (bit 0 left, bit 1 right), from its last head pose
+
+    bool Fresh(uint64_t now_ns) const { return ip != 0 && now_ns - seen_ns < kFreshNs; }
+    // The address to send to (0: none): a PC found, while its beacons are fresh.
+    uint32_t Target(uint64_t now_ns) const { return Fresh(now_ns) ? ip : 0; }
+    uint8_t Controllers(uint64_t now_ns) const {
+        return pose_ns != 0 && now_ns - pose_ns < kControllersNs ? controllers : 0;
+    }
+    // A beacon from `from` (host byte order). `named`: HANDS_PCVR_HOST's address, 0 for auto.
+    // Returns whether it was taken.
+    bool Take(uint32_t from, uint32_t named, const BeaconInfo &b, uint64_t now_ns) {
+        if (!b.recognized || from == 0) return false;
+        if (named ? from != named : !LocalAddress(from)) return false;
+        if (from != ip) {
+            if (Fresh(now_ns) && !named) return false;   // the PC in use is still there
+            ip = from, pose_ns = 0, controllers = 0;
+        }
+        seen_ns = now_ns;
+        if (b.is_head_pose) pose_ns = now_ns, controllers = b.pc_controllers;
+        return true;
+    }
+};
+
 namespace detail {
 
 inline wire::Pose PackPose(const fthand::Pose &p) {

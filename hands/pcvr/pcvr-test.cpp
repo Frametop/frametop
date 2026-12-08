@@ -149,6 +149,38 @@ static void TestConversionAndRoomSpace() {
     CHECK(Near(palm.px, 0.56) && Near(palm.py, 1.40) && Near(palm.pz, 1.80), "palm in room");
 }
 
+// Who the poses go to: a found PC has a local address and keeps the stream while its beacons come;
+// a named PC (HANDS_PCVR_HOST) is the only one whose beacons count.
+static void TestDiscovery() {
+    const auto ip = [](uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return a << 24 | b << 16 | c << 8 | d; };
+    CHECK(ftpcvr::LocalAddress(ip(10, 1, 2, 3)) && ftpcvr::LocalAddress(ip(192, 168, 1, 93)), "10/8 and 192.168/16 are local");
+    CHECK(ftpcvr::LocalAddress(ip(172, 16, 0, 1)) && ftpcvr::LocalAddress(ip(172, 31, 255, 254)), "172.16/12 is local");
+    CHECK(ftpcvr::LocalAddress(ip(169, 254, 7, 7)), "link-local is local");
+    CHECK(!ftpcvr::LocalAddress(ip(172, 32, 0, 1)) && !ftpcvr::LocalAddress(ip(172, 15, 0, 1)), "172.15 and 172.32 aren't");
+    CHECK(!ftpcvr::LocalAddress(ip(8, 8, 8, 8)) && !ftpcvr::LocalAddress(ip(127, 0, 0, 1)) && !ftpcvr::LocalAddress(ip(100, 64, 0, 1)),
+          "public, loopback and CGNAT addresses aren't");
+
+    const uint64_t s = 1'000'000'000ull;
+    ftpcvr::BeaconInfo hello, head, junk;
+    hello.recognized = true;
+    head.recognized = head.is_head_pose = true, head.pc_controllers = 0b10;
+    const uint32_t pc = ip(192, 168, 1, 50), other = ip(192, 168, 1, 66), far = ip(203, 0, 113, 9);
+
+    ftpcvr::Discovery d;
+    CHECK(d.Target(10 * s) == 0, "no PC before a beacon");
+    CHECK(!d.Take(pc, 0, junk, 10 * s) && !d.Take(far, 0, hello, 10 * s) && d.Target(10 * s) == 0, "junk and a far address aren't taken");
+    CHECK(d.Take(pc, 0, hello, 10 * s) && d.Target(10 * s) == pc && d.Controllers(10 * s) == 0, "a local PC's hello finds it");
+    CHECK(d.Take(pc, 0, head, 11 * s) && d.Controllers(11 * s) == 0b10, "its head pose brings its controllers");
+    CHECK(!d.Take(other, 0, head, 12 * s) && d.Target(12 * s) == pc, "another machine doesn't take the stream over");
+    CHECK(d.Controllers(12 * s) == 0b10 && d.Controllers(13 * s) == 0, "the controllers go 2 s after the last head pose");
+    CHECK(d.Target(15 * s) == pc && d.Target(16 * s) == 0, "the PC goes 5 s after its last beacon");
+    CHECK(d.Take(other, 0, hello, 16 * s) && d.Target(16 * s) == other && d.Controllers(16 * s) == 0, "then another PC can be found");
+
+    ftpcvr::Discovery n;   // HANDS_PCVR_HOST names `far`
+    CHECK(!n.Take(pc, far, head, 20 * s) && n.Controllers(20 * s) == 0, "with a PC named, a local one's beacons don't count");
+    CHECK(n.Take(far, far, head, 20 * s) && n.Controllers(20 * s) == 0b10, "the named PC's do, wherever it is");
+}
+
 static void TestLoopbackUdpRoundTrip() {
     const int rx = socket(AF_INET, SOCK_DGRAM, 0);
     const int tx = socket(AF_INET, SOCK_DGRAM, 0);
@@ -176,6 +208,7 @@ static void TestLoopbackUdpRoundTrip() {
 int main() {
     TestGate();
     TestBeacons();
+    TestDiscovery();
     TestConversionAndRoomSpace();
     TestLoopbackUdpRoundTrip();
     if (failures) return std::printf("pcvr-test: %d failures\n", failures), 1;

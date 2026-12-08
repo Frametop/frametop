@@ -7,6 +7,14 @@
 // Frame controller hold state via pointer/driver/hands/held.h, and stays completely idle outside
 // Steam Link sessions.
 //
+// Who gets the poses (fht_wire.h, Discovery): a beacon is just a UDP packet, so anything on the
+// network can send one. A PC found by its beacons has to have a private or link-local address,
+// and while its beacons keep coming no other machine's take the stream over. With
+// HANDS_PCVR_HOST=<ip> only that address is sent to, and only its beacons count.
+//
+// What it asks SteamVR: once a second, which app the scene is and which devices are the real
+// controllers; the poses once per hands frame sent, and nothing while it isn't streaming.
+//
 // Config (~/.config/frametop.conf, reloaded every second):
 //   HANDS_PCVR=0|1           (default 0; or pass --always to stream regardless of conf/scene)
 //   HANDS_PCVR_HOST=auto|IP  (default auto: listen on UDP 27871 for driver_fht FHTP/FHTH beacons)
@@ -65,6 +73,12 @@ fthand::Pose PoseFromOpenVR(const vr::HmdMatrix34_t &m) {
     return {{m.m[0][3], m.m[1][3], m.m[2][3]}, fthand::FromBasis(b)};
 }
 
+// An IPv4 address as text -> host byte order, or 0.
+uint32_t ParseIpv4(const std::string &s) {
+    in_addr a{};
+    return inet_pton(AF_INET, s.c_str(), &a) == 1 ? ntohl(a.s_addr) : 0;
+}
+
 std::string FormatIpv4(uint32_t host_order) {
     in_addr a{};
     a.s_addr = htonl(host_order);
@@ -102,6 +116,10 @@ bool SendUdp(int fd, const std::string &ip, uint16_t port, const void *data, siz
 struct OpenVRState {
     vr::IVRSystem *vr = nullptr;
     uint64_t next_retry_ns = 0;
+    // As of the last Refresh: Steam Link's client is the scene app, and each side's real controller
+    // (conf/vrdevices.h, IsHeld), k_unTrackedDeviceIndexInvalid for none.
+    bool is_link = false;
+    vr::TrackedDeviceIndex_t ctl_dev[2] = {vr::k_unTrackedDeviceIndexInvalid, vr::k_unTrackedDeviceIndexInvalid};
 
     bool Ensure(uint64_t now_ns) {
         if (vr) return true;
@@ -119,30 +137,13 @@ struct OpenVRState {
         if (vr) vr::VR_Shutdown(), vr = nullptr;
     }
 
-    struct Sample {
-        bool is_link = false;
-        bool head_valid = false;
-        fthand::Pose head{};
-        struct Ctl {
-            bool valid = false;
-            md::Vec3 pos{}, forward{0, 0, -1};
-            double speed = 0;
-        } ctl[2];
-    };
-
-    Sample Poll(uint64_t now_ns) {
-        Sample out;
-        if (!Ensure(now_ns)) return out;
-        if (vr::VRApplications()) out.is_link = ftscene::Classify() == ftscene::Kind::Link;
-        vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount]{};
-        vr->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0.0f, poses, vr::k_unMaxTrackedDeviceCount);
-        const auto &hmd = poses[vr::k_unTrackedDeviceIndex_Hmd];
-        if (hmd.bDeviceIsConnected && hmd.bPoseIsValid) {
-            out.head = PoseFromOpenVR(hmd.mDeviceToAbsoluteTracking);
-            out.head_valid = true;
-        }
+    // What changes slowly, asked once a second: the scene app, and which devices are the controllers.
+    void Refresh(uint64_t now_ns) {
+        is_link = false;
+        ctl_dev[0] = ctl_dev[1] = vr::k_unTrackedDeviceIndexInvalid;
+        if (!Ensure(now_ns)) return;
+        if (vr::VRApplications()) is_link = ftscene::Classify() == ftscene::Kind::Link;
         for (uint32_t d = 1; d < vr::k_unMaxTrackedDeviceCount; ++d) {
-            if (!poses[d].bDeviceIsConnected || !poses[d].bPoseIsValid) continue;
             if (vr->GetTrackedDeviceClass(d) != vr::TrackedDeviceClass_Controller) continue;
             char type[64] = {}, model[64] = {};
             vr->GetStringTrackedDeviceProperty(d, vr::Prop_ControllerType_String, type, sizeof type);
@@ -152,7 +153,34 @@ struct OpenVRState {
             const int side = role == vr::TrackedControllerRole_LeftHand  ? 0
                            : role == vr::TrackedControllerRole_RightHand ? 1
                                                                          : -1;
-            if (side < 0) continue;
+            if (side >= 0) ctl_dev[side] = d;
+        }
+    }
+
+    struct Sample {
+        bool head_valid = false;
+        fthand::Pose head{};
+        struct Ctl {
+            bool valid = false;
+            md::Vec3 pos{}, forward{0, 0, -1};
+            double speed = 0;
+        } ctl[2];
+    };
+
+    // The head's and the controllers' poses now: once per hands frame sent.
+    Sample Poll() {
+        Sample out;
+        if (!vr) return out;
+        vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount]{};
+        vr->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0.0f, poses, vr::k_unMaxTrackedDeviceCount);
+        const auto &hmd = poses[vr::k_unTrackedDeviceIndex_Hmd];
+        if (hmd.bDeviceIsConnected && hmd.bPoseIsValid) {
+            out.head = PoseFromOpenVR(hmd.mDeviceToAbsoluteTracking);
+            out.head_valid = true;
+        }
+        for (int side = 0; side < 2; ++side) {
+            const vr::TrackedDeviceIndex_t d = ctl_dev[side];
+            if (d >= vr::k_unMaxTrackedDeviceCount || !poses[d].bDeviceIsConnected || !poses[d].bPoseIsValid) continue;
             const auto &m = poses[d].mDeviceToAbsoluteTracking;
             const auto &v = poses[d].vVelocity;
             out.ctl[side].valid = true;
@@ -198,10 +226,9 @@ int main(int argc, char **argv) {
     uint16_t port = cli_port ? cli_port : ftpcvr::wire::kDefaultPort;
     uint16_t head_port = cli_head_port ? cli_head_port : ftpcvr::wire::kDefaultHeadPort;
 
-    uint32_t pc_ip_v4 = 0;
-    uint64_t pc_seen_ns = 0;
-    uint64_t pc_pose_ns = 0;
-    uint8_t pc_ctl_mask = 0;
+    ftpcvr::Discovery pc;       // the PC the beacons name
+    uint32_t named_ip = 0;      // HANDS_PCVR_HOST's address (0: auto, or not an address)
+    std::string bad_host;       // a HANDS_PCVR_HOST that isn't an address, once said
 
     uint64_t next_conf_ns = 0;
     uint64_t last_seq = 0;
@@ -218,6 +245,15 @@ int main(int argc, char **argv) {
             next_conf_ns = now_ns + 1'000'000'000ull;
             enabled = force_always || ft_conf::Setting("HANDS_PCVR", "0") == "1";
             if (cli_host.empty()) host_opt = ft_conf::Setting("HANDS_PCVR_HOST", "auto");
+            const bool named = host_opt != "auto" && !host_opt.empty();
+            const uint32_t ip = named ? ParseIpv4(host_opt) : 0;
+            if (named && !ip && host_opt != bad_host) {
+                std::printf("ft-handspcvr: HANDS_PCVR_HOST=%s is not an IPv4 address: nothing is sent\n", host_opt.c_str());
+                std::fflush(stdout);
+            }
+            bad_host = named && !ip ? host_opt : std::string{};
+            named_ip = ip;
+            if (enabled) vr.Refresh(now_ns);
             if (!cli_port) port = ParsePort(ft_conf::Setting("HANDS_PCVR_PORT", ""), ftpcvr::wire::kDefaultPort);
             if (!cli_head_port)
                 head_port = ParsePort(ft_conf::Setting("HANDS_PCVR_HEAD_PORT", ""), ftpcvr::wire::kDefaultHeadPort);
@@ -244,15 +280,7 @@ int main(int argc, char **argv) {
                 if (r <= 0) break;
                 const auto b = ftpcvr::ParseBeacon(buf, size_t(r));
                 if (!b.recognized) continue;
-                const uint32_t ip = ntohl(from.sin_addr.s_addr);
-                if (ip != 0 && (ip >> 24) != 127) {  // ignore loopback
-                    pc_ip_v4 = ip;
-                    pc_seen_ns = now_ns;
-                    if (b.is_head_pose) {
-                        pc_pose_ns = now_ns;
-                        pc_ctl_mask = b.pc_controllers;
-                    }
-                }
+                pc.Take(ntohl(from.sin_addr.s_addr), named_ip, b, now_ns);
             }
         }
 
@@ -266,13 +294,12 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        const auto vr_s = vr.Poll(now_ns);
-        const bool link_active = force_always || vr_s.is_link;
+        const bool link_active = force_always || vr.is_link;
         std::string target_ip;
         if (host_opt != "auto" && !host_opt.empty()) {
-            target_ip = host_opt;
-        } else if (pc_ip_v4 != 0 && now_ns - pc_seen_ns < 5'000'000'000ull) {
-            target_ip = FormatIpv4(pc_ip_v4);
+            if (named_ip) target_ip = FormatIpv4(named_ip);
+        } else if (const uint32_t ip = pc.Target(now_ns)) {
+            target_ip = FormatIpv4(ip);
         }
         const bool stream = ftpcvr::ShouldStream(enabled, link_active, !target_ip.empty());
         const int mode = stream ? 2 : (link_active ? 1 : 0);
@@ -303,13 +330,14 @@ int main(int argc, char **argv) {
         }
         last_seq = hands.v1.seq;
 
+        const auto vr_s = vr.Poll();
         fh_gestures_t gest{};
         const bool have_gest = gest_shm.Read(&gest, sizeof gest, offsetof(fh_gestures_t, seq));
 
         // Update physical controller handover per side using room-space palm positions.
         const double now_s = double(now_ns) * 1e-9;
         uint8_t held_mask = 0;
-        const uint8_t pc_ctl = (pc_pose_ns != 0 && now_ns - pc_pose_ns < 2'000'000'000ull) ? pc_ctl_mask : 0;
+        const uint8_t pc_ctl = pc.Controllers(now_ns);
         const auto pkt_pre = ftpcvr::BuildPacket(hands, hands_shm.Size(), have_gest ? &gest : nullptr,
                                                  vr_s.head_valid ? &vr_s.head : nullptr, vr_s.head_valid, 0, pc_ctl,
                                                  out_seq, now_ns);

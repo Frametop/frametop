@@ -121,6 +121,51 @@ Item {
         }
     }
 
+    // A look's card: the hand model drawn in it, and its name.
+    component LookCard: Controls.ItemDelegate {
+        id: lookCard
+        required property var modelData
+        width: Kirigami.Units.gridUnit * 6.5
+        height: Kirigami.Units.gridUnit * 7
+        highlighted: modelData.current
+        Accessible.name: modelData.text
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+            // On a dark ground, as in VR: the see-through and outline looks are pale on a light theme.
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 4
+                color: "#1b1d22"
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: Kirigami.Units.smallSpacing
+                    fillMode: Image.PreserveAspectFit
+                    // (not asynchronous: the cards are made anew when a look is picked, and a small
+                    // picture read at once doesn't blink)
+                    source: lookCard.modelData.thumb
+                    visible: lookCard.modelData.thumb !== ""
+                }
+                Kirigami.Icon {
+                    anchors.centerIn: parent
+                    width: Kirigami.Units.iconSizes.medium
+                    height: width
+                    source: "color-picker"
+                    opacity: 0.4
+                    visible: lookCard.modelData.thumb === ""
+                }
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: lookCard.modelData.text
+                font.bold: lookCard.modelData.current
+            }
+        }
+    }
+
     Component {
         id: appearancePage
         Kirigami.ScrollablePage {
@@ -259,27 +304,49 @@ Item {
                     text: "Experimental: shows your avatar's body below your view while the mirror is active. It may lag slightly when walking or leaning."
                 }
 
+                // Every look as a card (hand_looks.py), so none waits below a list's fold.
+                Kirigami.Heading {
+                    level: 3
+                    text: "Look"
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+
+                    Repeater {
+                        objectName: "handLooks"
+                        model: backend.looks.items
+                        delegate: LookCard {
+                            objectName: "handLook-" + modelData.value
+                            onClicked: backend.looks.pick(modelData.value)
+                        }
+                    }
+                }
+                Controls.Label {
+                    objectName: "handLooksNote"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    opacity: 0.7
+                    font: Kirigami.Theme.smallFont
+                    textFormat: Text.PlainText
+                    text: backend.looks.note
+                    visible: text !== ""
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    opacity: 0.7
+                    font: Kirigami.Theme.smallFont
+                    textFormat: Text.PlainText
+                    text: "The glove looks move: clouds drift, stars twinkle, lights run up the fingers. Make a fist to charge the palm."
+                }
+
                 Kirigami.FormLayout {
                     Layout.fillWidth: true
 
                     Kirigami.Separator {
                         Kirigami.FormData.isSection: true
-                        Kirigami.FormData.label: "Look"
-                    }
-                    Controls.ComboBox {
-                        id: styleBox
-                        objectName: "styleBox"
-                        Kirigami.FormData.label: "Style:"
-                        model: backend.styles
-                        textRole: "text"
-                        valueRole: "value"
-                        implicitContentWidthPolicy: Controls.ComboBox.WidestText
-                        Component.onCompleted: currentIndex = indexOfValue(backend.style)
-                        onActivated: backend.setStyle(currentValue)
-                        Connections {
-                            target: backend
-                            function onChanged() { styleBox.currentIndex = styleBox.indexOfValue(backend.style) }
-                        }
+                        Kirigami.FormData.label: "Room View"
                     }
                     Controls.Switch {
                         objectName: "inRoomSwitch"

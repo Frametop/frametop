@@ -69,6 +69,23 @@ ColumnLayout {
             onClicked: box.view.resetButtons()
         }
 
+        Controls.Switch {
+            objectName: "touchMeetSwitch"
+            Kirigami.FormData.label: "On an avatar:"
+            text: "Make thumb and finger touches meet"
+            enabled: box.view.on
+            checked: box.view.touchMeet
+            onToggled: {
+                box.view.setTouchMeet(checked)
+                checked = Qt.binding(() => box.view.touchMeet)
+            }
+        }
+        Ft.Hint {
+            text: "In VRChat and other games that put your hand on an avatar, its fingers aren't your length, so a "
+                + "thumb touching a finger can stop short of it or go through it. On, the thumb (and a little of "
+                + "that finger) bends so the tips meet while yours are close. An open hand is left as tracked."
+        }
+
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand pose in games" }
         Controls.Switch {
             objectName: "poseGuideSwitch"

@@ -16,6 +16,10 @@ and the pose guide, arrows on each hand controller while the page shows it (poin
 up while $XDG_RUNTIME_DIR/frametop-hands/pose-guide is there and fresh: kept fresh here, removed when
 it's switched off or Settings quits).
 
+Its Touches meet switch: whether a thumb touching a finger is bent so the two tips meet on an avatar's
+hand too (HANDS_TOUCH_MEET, on by default; the driver reads it within a second:
+pointer/driver/hands/touch.h).
+
 The page sets chords for both hands at once. Lines for one hand (left. or right.) and comments
 written by hand stay in the file; the page says when there are any.
 """
@@ -28,6 +32,7 @@ from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, 
 
 PATH = os.path.join(os.path.expanduser("~"), ".config", "frametop", "hand-buttons.conf")
 CONF_KEY = "HANDS_CONTROLLERS"  # frametop.conf: 0 = off, on by default (input/game_pause.py)
+TOUCH_KEY = "HANDS_TOUCH_MEET"  # frametop.conf: 0 = the fingers as tracked, on by default (handcontrollers.cpp)
 GUIDE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "frametop-hands", "pose-guide")
 GUIDE_TOUCH_MS = 60 * 1000   # under poseguide.h's kStale
 GUIDE_STALE_S = 15 * 60      # poseguide.h's kStale, handcontrollers.cpp's kGuideStale
@@ -168,6 +173,15 @@ def save(text, path=None):
         raise
 
 
+def touch_meet(conf):
+    """Whether touches are made to meet, as the driver reads HANDS_TOUCH_MEET: any number but 0,
+    and on for none or one that isn't a number."""
+    try:
+        return float(conf.get(TOUCH_KEY, "").strip() or 1) != 0
+    except ValueError:
+        return True
+
+
 class HandButtons(QObject):
     """The page's state. read_conf() reads frametop.conf, write_conf(key, value) sets one of its
     keys, reload() tells the relay to read it again, say(text, problem) speaks in the window."""
@@ -195,6 +209,16 @@ class HandButtons(QObject):
         self._reload()
         self.changed.emit()
         self._say(f"Hand controllers in games: {'on' if on else 'off'}", False)
+
+    @Property(bool, notify=changed)
+    def touchMeet(self):
+        return touch_meet(self._read_conf())
+
+    @Slot(bool)
+    def setTouchMeet(self, on):
+        self._write_conf(TOUCH_KEY, "1" if on else "0")
+        self.changed.emit()
+        self._say("Touches meet on an avatar's hand" if on else "Fingers in games: as tracked", False)
 
     @Property("QVariantList", constant=True)
     def buttons(self):

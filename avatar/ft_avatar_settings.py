@@ -19,11 +19,13 @@ sys.path.insert(0, os.path.join(REPO, "conf"))
 import avatar_models  # noqa: E402  (the avatars and the mirror, without Qt)
 import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ftipc  # noqa: E402  (questions to the datagram sockets)
+import hand_looks  # noqa: E402  (the looks' cards: "backend.looks")
 import hand_models  # noqa: E402  (the models, without Qt)
 
 CONF = os.path.expanduser("~/.config/frametop.conf")
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "frametop", "hand-thumbs")
 AVATAR_CACHE = os.path.join(os.path.dirname(CACHE), "avatar-thumbs")
+LOOK_CACHE = os.path.join(os.path.dirname(CACHE), "hand-look-thumbs")
 VIEW = "ft_handview"
 MIRROR_UP_MS = 4000   # how long a started mirror gets before it is asked whether it came up
 
@@ -44,22 +46,29 @@ class Backend(QObject):
     message = Signal(str, bool)
     _ipcDone = Signal(object, object)  # a callback and its answer, from the ftipc worker
 
-    def __init__(self, conf=None, folder=None, cache=None, avatar_cache=None):
+    def __init__(self, conf=None, folder=None, cache=None, avatar_cache=None, look_cache=None):
         super().__init__()
         self._conf = conf or CONF
         self._folder = folder or hand_models.folder()
         self._cache = cache or CACHE
         self._avatar_cache = avatar_cache or AVATAR_CACHE
+        self._look_cache = look_cache or LOOK_CACHE
         self._avatars = []    # your models that are whole avatars, as avatar_models.listed() found them
         self._mirror = False  # the mirror stands in the room
         self._below = False   # ...and your own body is drawn below you (until Settings closes: an experiment)
         self._wear = ""       # a model just imported: worn once it's found to be an avatar
         self._listed = list(hand_models.FALLBACK)   # (name, kind), as ft-handview last listed them
+        self._answered = False   # ft-handview has listed its models: it's there to draw pictures
         self._busy = ""       # what is being imported, for the page
         self._jobs = []       # programs waiting to run: (argv, environment, then)
         self._running = None  # the one running
         self._ipcDone.connect(lambda then, answer: then(answer))
         self._ipc = ftipc.Worker(self._ipcDone.emit)
+        self._looks = hand_looks.HandLooks(
+            read_conf=lambda: ft_conf.read(self._conf), put=self._put, listed=lambda: self._listed,
+            picture=self._picture, can_draw=lambda: self._answered, cache=self._look_cache, folder=self._folder,
+            parent=self)
+        self.changed.connect(self._looks.draw)   # another model, or a picture of it that is ready
 
     # --- programs, one at a time ---
     def _run(self, argv, then, env=None, first=False):
@@ -110,6 +119,7 @@ class Backend(QObject):
     def _models_listed(self, code, out):
         listed = hand_models.parse_models(out) if code == 0 else []
         self._listed = listed or list(hand_models.FALLBACK)
+        self._answered = bool(listed)
         if listed:
             for name, kind in listed:
                 path = hand_models.thumb_path(self._cache, name, kind, self._folder)
@@ -162,12 +172,12 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def style(self):
-        style = self._setting("HANDS_VIEW_STYLE", "quest")
-        return style if any(style == s for s, _ in hand_models.STYLES) else "quest"
+        return hand_looks.style(ft_conf.read(self._conf))
 
-    @Property("QVariantList", constant=True)
-    def styles(self):
-        return [{"value": value, "text": text} for value, text in hand_models.STYLES]
+    @Property(QObject, constant=True)
+    def looks(self):
+        """The looks' cards (hand_looks.py, AvatarPages.qml's Look)."""
+        return self._looks
 
     @Property(bool, notify=changed)
     def inRoom(self):
@@ -202,19 +212,25 @@ class Backend(QObject):
         return True
 
     def _put(self, key, value, command):
-        if self._save(key, value):
-            self._send(command)
-            self.changed.emit()
+        """A setting written and ft-handview told. False when it couldn't be written."""
+        if not self._save(key, value):
+            return False
+        self._send(command)
+        self.changed.emit()
+        return True
 
     @Slot(str)
     def choose(self, name):
-        if any(name == n for n, _ in self._listed) and name != self.model:
-            self._put("HANDS_VIEW_MODEL", name, f"model {name}")
+        was = self.model
+        if not any(name == n for n, _ in self._listed) or name == was:
+            return
+        if name == hand_looks.CAMERA:   # the model to go back to from your real hands (the Hands page's switch, a look)
+            self._save(hand_looks.DRAWN_KEY, was)
+        self._put("HANDS_VIEW_MODEL", name, f"model {name}")
 
     @Slot(str)
     def setStyle(self, style):
-        if any(style == s for s, _ in hand_models.STYLES) and style != self.style:
-            self._put("HANDS_VIEW_STYLE", style, f"style {style}")
+        self._looks.pick(style)
 
     @Slot(bool)
     def setInRoom(self, on):
@@ -262,6 +278,8 @@ class Backend(QObject):
             return
         self._forget_pictures(self._cache, name)
         self._forget_pictures(self._avatar_cache, name)
+        for look in hand_looks.names():
+            self._forget_pictures(self._look_cache, hand_looks.picture_name(look, name))
         self._listed = [m for m in self._listed if m[0] != name]
         if name == self.avatar:   # nobody to show: the mirror goes, and the setting names no file
             self.setMirror(False)

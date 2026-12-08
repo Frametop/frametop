@@ -30,6 +30,7 @@ import hand_models  # noqa: E402
 try:
     from PySide6.QtCore import QCoreApplication
     import ft_avatar_settings
+    import hand_looks
 except ImportError as e:  # (a PC without PySide6)
     print(f"no PySide6 here: {e}")
     sys.exit(77)
@@ -140,7 +141,8 @@ class Page(unittest.TestCase):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, stand_in)
         self.starts = True
-        self.b = ft_avatar_settings.Backend(conf=str(self.conf), folder=str(self.folder), cache=str(self.cache), avatar_cache=str(tmp / "avatar-thumbs"))
+        self.b = ft_avatar_settings.Backend(conf=str(self.conf), folder=str(self.folder), cache=str(self.cache), avatar_cache=str(tmp / "avatar-thumbs"),
+                                            look_cache=str(tmp / "look-thumbs"))
         self.sent, self.said, self.told = [], [], []
         self.b._send = self.sent.append
         self.b._tell_mirror = self.told.append
@@ -175,7 +177,7 @@ class Page(unittest.TestCase):
             self.assertTrue(m["thumb"].startswith("file://"), m)
             self.assertEqual(m["current"], m["name"] == "ultraleap")
         drawn = len([c for c in self.ran if "--thumb" in c])
-        self.assertEqual(drawn, 6)
+        self.assertEqual(drawn, 6 + len(hand_models.STYLES))   # each model, and each look on the model drawn
         self.b.refresh()   # pictures are kept: none drawn again
         self.settle()
         self.assertEqual(len([c for c in self.ran if "--thumb" in c]), drawn)
@@ -198,6 +200,67 @@ class Page(unittest.TestCase):
         self.b.setStyle("quest")
         self.assertEqual((self.sent[-1], self.b.style), ("style quest", "quest"))
         self.assertIn("HANDS_VIEW_STYLE=quest", self.conf.read_text())
+
+    def looks(self):
+        return self.b.looks.property("items")
+
+    def test_every_look_is_a_card_with_its_picture(self):
+        self.assertEqual([i["thumb"] for i in self.looks()], [""] * 15)   # before ft-handview has answered
+        self.assertEqual([c for c in self.ran if "--thumb" in c], [])
+        self.b.refresh()
+        self.settle()
+        items = self.looks()
+        self.assertEqual([i["value"] for i in items], [s for s, _ in hand_models.STYLES])
+        self.assertEqual([i["value"] for i in items if i["current"]], ["quest"])
+        for i in items:   # drawn on the model chosen, in that look
+            self.assertEqual(Path(i["thumb"][len("file://"):]).read_bytes(), b"png ultraleap", i)
+        self.assertEqual(sorted(p.name.rsplit("-", 1)[0] for p in (Path(self.tmp.name) / "look-thumbs").iterdir()),
+                         sorted(s + "-ultraleap" for s, _ in hand_models.STYLES))
+        self.b.looks.pick("ninja")
+        self.b.looks.pick("ninja")   # no change: nothing sent
+        self.b.looks.pick("shiny")   # not a look
+        self.assertEqual((self.sent, self.b.style), (["style ninja"], "ninja"))
+        self.assertEqual([i["value"] for i in self.looks() if i["current"]], ["ninja"])
+        self.assertEqual(self.b.looks.property("note"), "")
+        drawn = len([c for c in self.ran if "--thumb" in c])
+        self.b.choose("robot")   # another model: its pictures, and a glove it doesn't wear
+        self.settle()
+        self.assertEqual(len([c for c in self.ran if "--thumb" in c]), drawn + 15)
+        self.assertEqual(Path(self.looks()[0]["thumb"][len("file://"):]).read_bytes(), b"png robot")
+        self.assertEqual(self.b.looks.property("note"), "Robot keeps the Ghost look under a glove. Pick another hand model to wear this one.")
+        self.b.looks.pick("solid")
+        self.assertEqual(self.b.looks.property("note"), "")
+        self.b.choose("ultraleap")   # back: its pictures are kept
+        self.settle()
+        self.assertEqual(len([c for c in self.ran if "--thumb" in c]), drawn + 15)
+
+    def test_a_look_brings_the_drawn_hands_back_from_your_real_ones(self):
+        self.b.refresh()
+        self.settle()
+        self.b._listed.append(("camera", "built"))   # (the made-up ft-handview has no cameras)
+        self.b.choose("godot")
+        self.b.choose("camera")
+        self.assertIn("HANDS_VIEW_MODEL_DRAWN=godot", self.conf.read_text())
+        self.assertEqual(self.sent, ["model godot", "model camera"])
+        self.assertIn("Picking one switches to the drawn hands (Godot XR)", self.b.looks.property("note"))
+        self.b.looks.pick("neon")
+        self.assertEqual(self.sent[2:], ["style neon", "model godot"])
+        self.assertEqual((self.b.model, self.b.style, self.b.looks.property("note")), ("godot", "neon", ""))
+        self.b.choose("camera")
+        self.b.looks.pick("neon")   # the look it has already: the drawn hands still come back
+        self.assertEqual((self.sent[4:], self.b.model), (["model camera", "model godot"], "godot"))
+
+    def test_the_model_a_look_is_drawn_on(self):
+        listed = [("ultraleap", "bundled"), ("godot", "bundled"), ("robot", "built"), ("camera", "built")]
+        for conf, model in (({}, "ultraleap"), ({"HANDS_VIEW_MODEL": "godot"}, "godot"), ({"HANDS_VIEW_MODEL": "gone"}, "ultraleap"),
+                            ({"HANDS_VIEW_MODEL": "camera"}, "ultraleap"),
+                            ({"HANDS_VIEW_MODEL": "camera", "HANDS_VIEW_MODEL_DRAWN": "robot"}, "robot"),
+                            ({"HANDS_VIEW_MODEL": "camera", "HANDS_VIEW_MODEL_DRAWN": "camera"}, "ultraleap"),
+                            ({"HANDS_VIEW_MODEL": "camera", "HANDS_VIEW_MODEL_DRAWN": "gone"}, "ultraleap")):
+            self.assertEqual(hand_looks.drawn_model(conf, listed), model, conf)
+        self.assertEqual([hand_looks.style(c) for c in ({}, {"HANDS_VIEW_STYLE": "xray"}, {"HANDS_VIEW_STYLE": "odd"})], ["quest", "xray", "quest"])
+        self.assertEqual([n for n in hand_looks.names() if hand_looks.is_glove(n)], [s for s, _ in hand_models.STYLES[3:]])
+        self.assertEqual(hand_looks.note({"HANDS_VIEW_MODEL": "capsules", "HANDS_VIEW_STYLE": "ghost"}, listed), "")
 
     def test_the_looks_are_ft_handviews(self):
         """The page offers the looks ft-handview has (screens/handstyle.h's kStyles), in its order."""

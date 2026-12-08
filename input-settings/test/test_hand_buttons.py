@@ -127,6 +127,18 @@ class Object(unittest.TestCase):
         self.v.setOn(True)
         self.assertEqual((self.conf["HANDS_CONTROLLERS"], self.v.on), ("1", True))
 
+    def test_touches_meet(self):
+        """On unless 0, as the driver reads HANDS_TOUCH_MEET (ft_conf::Double(..., 1) != 0), and no reload:
+        the driver reads frametop.conf itself."""
+        for value, on in (("", True), ("1", True), ("0", False), ("0.0", False), ("2", True), ("odd", True)):
+            self.assertEqual(hb.touch_meet({"HANDS_TOUCH_MEET": value}), on, value)
+        self.assertTrue(self.v.touchMeet)
+        self.v.setTouchMeet(False)
+        self.assertEqual((self.conf, self.v.touchMeet, self.reloads), ({"HANDS_TOUCH_MEET": "0"}, False, []))
+        self.v.setTouchMeet(True)
+        self.assertEqual((self.conf["HANDS_TOUCH_MEET"], self.v.touchMeet), ("1", True))
+        self.assertEqual(self.said, [("Fingers in games: as tracked", False), ("Touches meet on an avatar's hand", False)])
+
     def test_rows_and_set(self):
         rows = {r["chord"]: r for r in self.v.rows}
         self.assertEqual(len(rows), len(hb.CHORDS))
@@ -171,6 +183,8 @@ class Page(unittest.TestCase):
         self.assertEqual(pick.objectName(), "handButton_index+middle")
         self.assertEqual(pick.property("currentText"), dict(hb.BUTTONS)["stick"])
         self.assertIsNotNone(window.findChild(QObject, "poseGuideSwitch"))
+        touch = window.findChild(QObject, "touchMeetSwitch")
+        self.assertEqual(touch.property("checked"), b.handButtons.touchMeet)
         self.assertEqual(window.findChild(QObject, "handPoseRows").property("count"), len(hb.POSE))
 
 

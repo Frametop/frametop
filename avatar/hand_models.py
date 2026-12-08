@@ -21,18 +21,19 @@ MAX_NAME = 31   # modelfile.h's kMaxName
 TITLES = {
     "asset": "Generic", "babylon": "Babylon", "mrtk3": "Mixed Reality 3", "godot": "Godot XR",
     "mrtk2": "Mixed Reality 2", "ultraleap": "Ultraleap", "robot": "Robot", "capsules": "Tubes",
-    "camera": "Your real hands (cameras)",
+    "camera": "Your real hands",
 }
 # The hand drawn when the settings name none (or one that's gone): ft-handview's default too
 # (screens/handview.cpp), Ultraleap's GenericHand, the one UmeFrame draws.
 DEFAULT = "ultraleap"
 # Shown while ft-handview isn't built (a checkout without screens/build): the models every build has.
 FALLBACK = [(name, "built" if name in ("robot", "capsules", "camera") else "bundled") for name in TITLES]
-STYLES = [("ghost", "Ghost (see-through)"), ("solid", "Solid"), ("quest", "Quest (dark, outlined)"),
+# The looks, as their cards name them (hand_looks.py): the pictures show what each is.
+STYLES = [("ghost", "Ghost"), ("solid", "Solid"), ("quest", "Quest"),
           ("galaxy", "Galaxy glove"), ("cosmos", "Cosmos glove"), ("nebula", "Nebula glove"),
           ("blackhole", "Black hole glove"), ("celestial", "Celestial glove"), ("milkyway", "Milky Way glove"),
           ("rainbow", "Rainbow glove"), ("neon", "Neon outline"), ("chrome", "Chrome glove"),
-          ("xray", "X-ray (see-through)"), ("anime", "Anime glove"), ("ninja", "Ninja glove")]
+          ("xray", "X-ray"), ("anime", "Anime glove"), ("ninja", "Ninja glove")]
 SOURCES = "Models (*.vrm *.glb *.gltf *.fbx)"
 
 

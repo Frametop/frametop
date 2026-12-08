@@ -47,7 +47,7 @@ Each hand is a device of its own, `ft_hand_left` or `ft_hand_right` (`handdevice
 
 ### Touches that meet
 
-In VRChat and other games that put the skeleton on an avatar, the avatar gets the bones' turns but not your lengths, so a thumb touching a finger often stops short of it on the avatar, or goes through it. While your real thumb tip is within 45 mm of a fingertip, `touch.h` bends the skeleton's thumb (and a little of that finger, more for the ring and little fingers) so that on a typical adult hand the two tips meet 8 mm apart, and blends that in fully by 20 mm. Only the thumb's and the touched finger's turns change: the bones keep your lengths, and an open hand is left as it was. `HANDS_TOUCH_MEET=0` in `frametop.conf` turns it off (read within a second).
+In VRChat and other games that put the skeleton on an avatar, the avatar gets the bones' turns but not your lengths, so a thumb touching a finger often stops short of it on the avatar, or goes through it. While your real thumb tip is within 45 mm of a fingertip, `touch.h` bends the skeleton's thumb (and a little of that finger, more for the ring and little fingers) so that on a typical adult hand the two tips meet 8 mm apart, and blends that in fully by 20 mm. Only the thumb's and the touched finger's turns change: the bones keep your lengths, and an open hand is left as it was. `HANDS_TOUCH_MEET=0` in `frametop.conf` turns it off (read within a second); Frametop Settings' Hands page has it as a switch under Hands as controllers (On an avatar, `input-settings/hand_buttons.py`).
 
 ## Buttons
 

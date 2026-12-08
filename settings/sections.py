@@ -47,13 +47,14 @@ SECTIONS = [
      "ignored panels overlay fps performance pass through ignore"),
 
     ("hands", "input", "Hands, eyes & voice", "Hands", "transform-browse",
-     "hand tracking gestures pinch model touch typing cutout 60 fps"),
+     "hand tracking gestures pinch model touch typing cutout passthrough real hands cameras resync controllers vrchat avatar 60 fps"),
     ("gaze", "input", "Hands, eyes & voice", "Eye tracking", "view-visible",
      "gaze eye tracking calibrate calibration look mouse pupil tracker"),
     ("voice", "input", "Hands, eyes & voice", "Voice dictation", "audio-input-microphone",
      "voice dictation speech talk type wake word microphone"),
     ("appearance", "avatar", "Hands, eyes & voice", "Hands & avatar", "preferences-desktop-theme-global",
-     "appearance hand model look skin glove robot ghost solid quest outline avatar body wear mirror import vrm gltf glb fbx room view"),
+     "appearance hand model look skin glove robot ghost solid quest outline galaxy cosmos nebula black hole celestial milky way "
+     "rainbow neon chrome xray x-ray anime ninja avatar body wear mirror import vrm gltf glb fbx room view"),
 
     ("remote-displays", "remote", "PCs & sharing", "Remote displays", "network-workgroup",
      "pc mac computer windows monitor stream moonlight vibepollo sunshine dongle"),

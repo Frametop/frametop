@@ -135,7 +135,8 @@ HANDOFFS = ("vr_button", "vr_bind", "text_field", "host_message", "type_text", "
 def new_relay(gamepad_returns=None):
     r = relay.Relay(FakeVirtual(), FakeVirtual(), control, screens_sock, can_grab=False, stored={})
     calls = []
-    r.pause = Recorder("pause", calls, returns={"status": {"t": "pause", "paused": False}}, paused=False)
+    r.pause = Recorder("pause", calls, returns={"status": {"t": "pause", "paused": False}}, paused=False,
+                       game=False)
     r.gamepad = Recorder("gamepad", calls, returns=gamepad_returns)
     r.screens_sock = Recorder("screens_sock", calls)
     for name in HANDOFFS:
@@ -160,11 +161,12 @@ def state(r, pointer, sent):
     }
 
 
-def run(text, uid=UID, addr=ADDR, kb_addr=None, paused=False, no_pointer=False, gamepad_returns=None):
+def run(text, uid=UID, addr=ADDR, kb_addr=None, paused=False, game=False, no_pointer=False, gamepad_returns=None):
     """One datagram, text, on a new relay: what it did. gamepad_returns: what its gamepad mode's
     methods give back, by name (nothing, else)."""
     r, calls, pointer, sent = new_relay(gamepad_returns)
     r.pause.paused = paused
+    r.pause.game = game
     if kb_addr is not None:
         r.kb.addr = kb_addr
     if no_pointer:
@@ -272,6 +274,7 @@ CASES += [
     # Open Frametop: ft-screens adds it to the card without the desktop, with no line in the file
     ("palm desktop_start (the card's own)", "palm desktop_start", {"addr": b""}),
     ("palm desktop_start, paused", "palm desktop_start", {"paused": True}),
+    ("palm desktop_start, in a VR game (auto pause off)", "palm desktop_start", {"game": True}),
     ("palm desktop_start, other user", "palm desktop_start", {"uid": OTHER}),
 ]
 # Wrong word counts: each command with a word too many or too few.

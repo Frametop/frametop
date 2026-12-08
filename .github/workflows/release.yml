@@ -43,7 +43,11 @@ jobs:
           echo "VERSION=$v" >> "$GITHUB_ENV"
           echo "FT_IMAGE=localhost/frametop:$v" >> "$GITHUB_ENV"
 
+      # Full Keyboard's newest release comes from GitHub's API (keyboard/fetch.py). Without a
+      # token it shares the runner's address's 60 calls an hour, and a release failed on 403.
       - name: build the image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: ./ft dev build
 
       # The unit gate: Python (strict), C, and shell, inside the image, so what passes here is

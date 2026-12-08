@@ -4,6 +4,11 @@
 // to bring the upper cameras back in step (hands/ft-camwatch). Its look is noticeart.h's: a pill low in
 // view, 1 m out, that follows the head, so it stays put while head tracking is away. It takes no input:
 // lasers pass through. A new one replaces the one showing; nothing queues.
+//
+// ft-screens puts one up itself the moment SteamVR loses head tracking (NoticeHeadTracking: the screens
+// go out of view that tick, and the watcher only knows why some 3 s later: user, 2026-12-08, of its
+// notice, "still showed up after the headset had turned off"). It gives way to any other notice, and
+// goes when head tracking is back.
 #include "vr.h"
 #include "vrpanel.h"
 #include "overlaytex.h"
@@ -25,6 +30,15 @@ struct ViewNotice {
 constexpr const char *kNoticeKey = "frametop.notice";
 constexpr double kMpp = 0.0004;   // metres a pixel at 1 m, as dictation's pill (vrvoice.cpp)
 constexpr double kDown = 0.2;     // m under the view's centre at 1 m: over dictation's pill when both show
+constexpr char kLostTitle[] = "Head tracking lost";
+constexpr char kLostDetail[] = "Your screens come back with it";
+constexpr double kLostSeconds = 20;
+
+void Put(const noticeart::Notice &n) {
+    g_notice.now = n, g_notice.drawn = false;
+    g_notice.untilMs = NowMs() + int64_t(n.seconds * 1000);
+    std::printf("notice: %.1f s \"%s\"%s%s\n", n.seconds, n.title.c_str(), n.detail.empty() ? "" : " | ", n.detail.c_str());
+}
 
 void Hide() {
     if (g_notice.shown) PinHide(g_notice.overlay);
@@ -58,6 +72,22 @@ void UpdateNotice() {
     g_notice.shown = true;
 }
 
+// SteamVR lost head tracking (its temporary universe, vr.cpp's FollowUniverse), or has it back.
+void NoticeHeadTracking(bool lost) {
+    const bool showing = NowMs() < g_notice.untilMs, ours = showing && g_notice.now.title == kLostTitle;
+    if (lost && !showing) {   // (another notice says more: the watcher's, during its own repair)
+        noticeart::Notice n;
+        n.seconds = kLostSeconds, n.title = kLostTitle, n.detail = kLostDetail;
+        Put(n);
+    } else if (!lost && ours) {
+        g_notice.untilMs = 0;
+        std::printf("notice: off (head tracking is back)\n");
+    } else {
+        return;
+    }
+    std::fflush(stdout);
+}
+
 }  // namespace ftvr
 
 // The words after "notice ". False: not a notice (compositor.c answers with the usage).
@@ -69,9 +99,7 @@ bool ft_vr_notice(const char *words) {
         g_notice.untilMs = 0;
         std::printf("notice: off\n");
     } else {
-        g_notice.now = n, g_notice.drawn = false;
-        g_notice.untilMs = NowMs() + int64_t(n.seconds * 1000);
-        std::printf("notice: %.1f s \"%s\"%s%s\n", n.seconds, n.title.c_str(), n.detail.empty() ? "" : " | ", n.detail.c_str());
+        Put(n);
     }
     std::fflush(stdout);
     return true;

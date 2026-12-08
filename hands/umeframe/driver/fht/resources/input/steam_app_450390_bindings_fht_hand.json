@@ -1,0 +1,218 @@
+{
+  "action_manifest_version": 0,
+  "app_key": "steam.app.450390",
+  "controller_type": "fht_hand",
+  "category": "steamvr_input",
+  "name": "FHT hand: The Lab",
+  "description": "Pinch = interact / pick up, fist = grab, pinky pinch = menu; hand skeleton",
+  "bindings": {
+    "/actions/default": {
+      "poses": [
+        {
+          "output": "/actions/default/in/pose",
+          "path": "/user/hand/left/pose/raw"
+        },
+        {
+          "output": "/actions/default/in/pose",
+          "path": "/user/hand/right/pose/raw"
+        }
+      ],
+      "skeleton": [
+        {
+          "output": "/actions/default/in/skeletonlefthand",
+          "path": "/user/hand/left/input/skeleton/left"
+        },
+        {
+          "output": "/actions/default/in/skeletonrighthand",
+          "path": "/user/hand/right/input/skeleton/right"
+        }
+      ],
+      "sources": [
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/default/in/interactui"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/default/in/grabpinch"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/default/in/grabgrip"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/grip"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/default/in/menu"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/pinky_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/default/in/interactui"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/default/in/grabpinch"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/default/in/grabgrip"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/grip"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/default/in/menu"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/pinky_pinch"
+        }
+      ]
+    },
+    "/actions/longbow": {
+      "sources": [
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/longbow/in/nockarrow"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/longbow/in/nockarrow"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/index_pinch"
+        }
+      ]
+    },
+    "/actions/xortex": {
+      "poses": [
+        {
+          "output": "/actions/xortex/in/shippose",
+          "path": "/user/hand/left/pose/raw"
+        },
+        {
+          "output": "/actions/xortex/in/shippose",
+          "path": "/user/hand/right/pose/raw"
+        }
+      ],
+      "sources": [
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/xortex/in/chargedattack"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/xortex/in/chargedattack"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/index_pinch"
+        }
+      ]
+    },
+    "/actions/tool": {
+      "sources": [
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/tool/in/trigger"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/tool/in/trigger"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "pull": {
+              "output": "/actions/tool/in/triggerpos"
+            }
+          },
+          "mode": "trigger",
+          "path": "/user/hand/left/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "pull": {
+              "output": "/actions/tool/in/triggerpos"
+            }
+          },
+          "mode": "trigger",
+          "path": "/user/hand/right/input/index_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/tool/in/toolbutton"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/left/input/pinky_pinch"
+        },
+        {
+          "inputs": {
+            "click": {
+              "output": "/actions/tool/in/toolbutton"
+            }
+          },
+          "mode": "button",
+          "path": "/user/hand/right/input/pinky_pinch"
+        }
+      ]
+    }
+  }
+}

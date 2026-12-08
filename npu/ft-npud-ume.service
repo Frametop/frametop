@@ -1,0 +1,35 @@
+# ft-npud-ume: Hexagon v75 HMX offload for UmeTrack ("Leeroy's experimental" hand tracking).
+# Mutually exclusive with stock ft-npud.service (both use /dev/cdsp exclusively).
+# Installed by npu/ume-npu.sh as /etc/systemd/system/ft-npud-ume.service.
+[Unit]
+Description=Frametop NPU UmeTrack encoder (ft-npud-ume)
+After=dsp_service.service ft-npud.service
+Conflicts=ft-npud.service
+StartLimitIntervalSec=0
+RequiresMountsFor=/home/.steamos/offload/var/lib/ft-npud-ume
+
+[Service]
+Type=simple
+Environment=PATH=/usr/bin
+ExecStartPre=/usr/bin/python3 -I -S -B -c "import os, sys, runpy; p = '/var/lib/ft-npud-ume/app/npud/trust.py'; bad = [q for q in [p[:i] or '/' for i, c in enumerate(p) if c == '/'] + [p] if os.lstat(q).st_uid or os.lstat(q).st_mode & 0o022 or os.path.islink(q)]; sys.exit('ft-npud-ume preflight: trust.py not root-only: %%s' %% bad) if bad else None; sys.argv[:] = [p, '/var/lib/ft-npud-ume']; runpy.run_path(p, run_name='__main__')"
+ExecStart=/var/lib/ft-npud-ume/python/bin/python3 -I -B /var/lib/ft-npud-ume/app/npud/ume_serve.py \
+    --mode stage3 \
+    --graph /var/lib/ft-npud-ume/graphs/umetrack_hmx.npz \
+    --cpus 2-4 --uid @UID@ --dir /run/ft-npud --require-root-owned
+CPUAffinity=2-4
+RuntimeDirectory=ft-npud
+RuntimeDirectoryMode=0755
+KillSignal=SIGTERM
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=5
+RestartSteps=5
+RestartMaxDelaySec=120
+NoNewPrivileges=yes
+ProtectHome=yes
+BindReadOnlyPaths=/home/.steamos/offload/var/lib/ft-npud-ume:/var/lib/ft-npud-ume
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

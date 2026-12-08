@@ -34,13 +34,9 @@ class UpdatePage:
                   found, lambda error: then())
 
     def show_installer_update(self, update, own, then, error=""):
-        where = selfupdate.installation() or "user"
         widgets = [label("A newer Frametop Installer is available", css=("title-1",)),
                    label(f"You are running Frametop Installer {own}; version {update.version} is available. "
                          "Updating takes a few seconds and relaunches the app automatically.")]
-        if where == "system":
-            widgets.append(label("Installed system-wide: SteamOS will ask for your password to update it.",
-                                 css=("dim-label",)))
         if self.dry_run:
             widgets.append(label("Test run: the update is downloaded and verified, not installed.",
                                  css=("dim-label",)))
@@ -59,18 +55,13 @@ class UpdatePage:
             return
         self.busy = True
         dry_run = self.dry_run
-        where = selfupdate.installation() or "user"
-        widgets = [Gtk.Spinner(spinning=True, height_request=48),
-                   label(f"Updating to Frametop Installer {update.version}...", css=("title-3",), xalign=0.5)]
-        if where == "system" and not dry_run:
-            widgets.append(label("SteamOS may ask for your password to finish the update.",
-                                 css=("dim-label",), xalign=0.5))
-        self.page("loading", *widgets)
+        self.page("loading", Gtk.Spinner(spinning=True, height_request=48),
+                  label(f"Updating to Frametop Installer {update.version}...", css=("title-3",), xalign=0.5))
 
         def work():
             path = selfupdate.download(update)
             if not dry_run:
-                selfupdate.install(path, where)
+                selfupdate.install(path)
 
         def done(_):
             self.busy = False

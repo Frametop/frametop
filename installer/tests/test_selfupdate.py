@@ -1,5 +1,6 @@
 """The Frametop Installer's own update, offline: which release counts as a newer installer, the
-download and its checksum, the flatpak command that installs it, and opening the new one."""
+download and its checksum, the flatpak commands that install it for the user and remove a copy
+for every user, and opening the new one."""
 import hashlib
 import json
 import pathlib
@@ -196,38 +197,56 @@ class Download(unittest.TestCase):
 
 
 class Install(unittest.TestCase):
-    def test_it_installs_where_the_app_is(self):
-        ran = []
+    def host(self, code=0, system=False, remove=0):
+        """A host whose flatpak install answers code, with a copy for every user or not, that
+        it can remove or not."""
+        self.ran = []
 
         def run(argv, timeout=60):
-            ran.append((argv, timeout))
-            return 0, b"Installation complete.\n", b""
-        selfupdate.install("/c/FrametopInstaller.flatpak", "system", run)
-        selfupdate.install("/c/FrametopInstaller.flatpak", "user", run)
-        self.assertEqual([a[2] for a, _ in ran], ["--system", "--user"])
-        for argv, timeout in ran:
-            self.assertEqual(argv[:2] + argv[3:], ["flatpak", "install", "--bundle", "--or-update", "--assumeyes",
-                                                   "/c/FrametopInstaller.flatpak"])
-            self.assertNotIn("--noninteractive", argv)   # a system-wide install has to ask for the password
-            self.assertGreaterEqual(timeout, 300)        # ...and wait while it's typed
+            self.ran.append((argv, timeout))
+            if argv[1] == "install":
+                return code, b"Installation complete.\n", b"\nerror: Failed to install bundle: no space\n" if code else b""
+            if argv[1] == "info":
+                return (0, b"ID: io.github.frametop.Installer\n", b"") if system else (1, b"", b"not installed")
+            return remove, b"", b""
+        return run
 
-    def test_a_refused_install_says_what_flatpak_said(self):
-        def run(argv, timeout=60):
-            return 1, b"Installing...\n", b"\nerror: Failed to install bundle: Not authorized\n"
-        with self.assertRaisesRegex(selfupdate.UpdateError, "Not authorized"):
-            selfupdate.install("/c/x.flatpak", "system", run)
+    def test_it_installs_for_this_user_with_nothing_to_ask(self):
+        # A bundle for every user needs an admin's password (polkit's install-bundle), which a
+        # headset with no password, no agent or a dialog out of sight can't give: "Flatpak
+        # system operation InstallBundle not allowed for user". For one user polkit isn't asked.
+        selfupdate.install("/c/FrametopInstaller.flatpak", self.host())
+        (argv, timeout), (info, _) = self.ran
+        self.assertEqual(argv, ["flatpak", "install", "--user", "--bundle", "--or-update", "--noninteractive",
+                                "--assumeyes", "/c/FrametopInstaller.flatpak"])
+        self.assertNotIn("--system", argv)
+        self.assertGreaterEqual(timeout, 300)     # time for the runtime, should it need one
+        self.assertEqual(info, ["flatpak", "info", "--system", "io.github.frametop.Installer"])
+
+    def test_then_it_removes_the_copy_for_every_user_keeping_its_data(self):
+        selfupdate.install("/c/FrametopInstaller.flatpak", self.host(system=True))
+        self.assertEqual([a[1] for a, _ in self.ran], ["install", "info", "uninstall"])
+        argv = self.ran[2][0]
+        self.assertEqual(argv, ["flatpak", "uninstall", "--system", "--noninteractive", "--assumeyes",
+                                "io.github.frametop.Installer"])
+        self.assertNotIn("--delete-data", argv)   # the user's copy goes on using it
+
+    def test_a_copy_for_every_user_it_cant_remove_doesnt_fail_the_update(self):
+        selfupdate.install("/c/FrametopInstaller.flatpak", self.host(system=True, remove=1))
+        self.assertEqual([a[1] for a, _ in self.ran], ["install", "info", "uninstall"])
+        self.assertFalse(selfupdate.remove_system_copy(self.host(system=True, remove=1)))
+        self.assertTrue(selfupdate.remove_system_copy(self.host(system=True)))
+        self.assertTrue(selfupdate.remove_system_copy(self.host()))
+
+    def test_a_failed_install_says_what_flatpak_said_and_removes_nothing(self):
+        with self.assertRaisesRegex(selfupdate.UpdateError, "no space"):
+            selfupdate.install("/c/x.flatpak", self.host(code=1, system=True))
+        self.assertEqual([a[1] for a, _ in self.ran], ["install"])
         with self.assertRaisesRegex(selfupdate.UpdateError, r"flatpak install failed \(124\)"):
-            selfupdate.install("/c/x.flatpak", "system", lambda argv, timeout=60: (124, b"", b""))
+            selfupdate.install("/c/x.flatpak", lambda argv, timeout=60: (124, b"", b""))
 
-    def test_where_the_app_is(self):
-        with tempfile.TemporaryDirectory() as d:
-            home, info = pathlib.Path(d, "home"), pathlib.Path(d, "flatpak-info")
-            app = "app/io.github.frametop.Installer/aarch64/stable/abc/files"
-            info.write_text(f"[Application]\nname=x\n\n[Instance]\napp-path={home}/.local/share/flatpak/{app}\n")
-            self.assertEqual(selfupdate.installation(info, home), "user")
-            info.write_text(f"[Instance]\napp-path=/var/lib/flatpak/{app}\n")
-            self.assertEqual(selfupdate.installation(info, home), "system")
-            self.assertEqual(selfupdate.installation(pathlib.Path(d, "none"), home), "")   # run from the repo
+    def test_the_app_id_is_the_flatpak_s(self):
+        self.assertIn(f"ID={selfupdate.APP_ID}\n", (REPO / "installer/flatpak/build.sh").read_text())
 
 
 class Reopen(unittest.TestCase):

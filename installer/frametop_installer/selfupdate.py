@@ -9,11 +9,17 @@ GitHub's latest, the stable releases. That release is an update when its version
 the installer's own (VERSION, written by flatpak/build.sh).
 
 Updating downloads that release's bundle into ~/.cache/frametop-installer/update, checks it
-against the release's SHA256SUMS, and has the host's flatpak install it where this one is
-installed. That's the trust an install of Frametop already has: the same releases, over HTTPS.
-For every user of the headset (Discover's choice), flatpak asks for the password, as it did
-when the installer was installed; for this user alone it doesn't. The running window keeps the
-old files until it closes, so it opens the new version and quits.
+against the release's SHA256SUMS, and has the host's flatpak install it for this user. That's
+the trust an install of Frametop already has: the same releases, over HTTPS. It never asks for
+a password. Installing a bundle for every user of the headset (where Discover puts it) needs an
+admin's password: polkit's install-bundle, which SteamOS's flatpak rules don't waive. A headset
+may have no password set, no polkit agent (Game Mode), or a dialog the wearer can't see, and
+flatpak then fails with "Flatpak system operation InstallBundle not allowed for user". So the
+new version goes in for this user, which polkit has no say in, and the copy for every user is
+removed after it: SteamOS lets its user do that without a password (app-uninstall, allowed for
+the active wheel user). flatpak runs the user's copy first anyway, and the app's data in
+~/.var/app belongs to the user either way. The running window keeps the old files until it
+closes, so it opens the new version and quits.
 """
 import hashlib
 import os
@@ -25,6 +31,7 @@ from pathlib import Path
 
 from . import host, releases
 
+APP_ID = "io.github.frametop.Installer"
 BUNDLE = "FrametopInstaller.flatpak"
 SUMS = "SHA256SUMS"
 DOWNLOADS = f"https://github.com/{releases.SLUG}/releases/download/"
@@ -55,19 +62,6 @@ def own_version(path=None):
         if key == "VERSION":
             return value.strip()
     return ""
-
-
-def installation(info="/.flatpak-info", home=host.HOME):
-    """Where flatpak has this app: "user", "system", or "" outside a Flatpak."""
-    try:
-        text = Path(info).read_text()
-    except OSError:
-        return ""
-    for line in text.splitlines():
-        key, _, value = line.partition("=")
-        if key == "app-path":
-            return "user" if Path(value).is_relative_to(home) else "system"
-    return "system"
 
 
 def check(own, get=releases.fetch, experimental=False):
@@ -132,18 +126,37 @@ def download(update, folder=None, get=fetch_file):
     return folder / BUNDLE
 
 
-def install_args(path, where):
-    """The host's flatpak command that installs the bundle over this app. No --noninteractive:
-    with it flatpak may not ask for the password a system-wide install needs."""
-    return ["flatpak", "install", f"--{where}", "--bundle", "--or-update", "--assumeyes", str(path)]
+def install_args(path):
+    """The host's flatpak command that installs the bundle for this user, over this app or
+    beside a copy for every user. --noninteractive: nothing in it asks for a password, and a
+    runtime it lacks comes from the bundle's Flathub."""
+    return ["flatpak", "install", "--user", "--bundle", "--or-update", "--noninteractive", "--assumeyes", str(path)]
 
 
-def install(path, where, run=host.run):
-    """Install the downloaded bundle where this app is installed. Raises UpdateError."""
-    code, out, err = run(install_args(path, where), timeout=600)
+def remove_system_args():
+    """Removing the copy for every user. Its data in ~/.var/app stays: the user's copy uses it.
+    --noninteractive: where polkit would want a password, this fails rather than asks."""
+    return ["flatpak", "uninstall", "--system", "--noninteractive", "--assumeyes", APP_ID]
+
+
+def install(path, run=host.run):
+    """Install the downloaded bundle for this user, then remove a copy for every user. Raises
+    UpdateError when the install fails; a copy left for every user doesn't fail it."""
+    code, out, err = run(install_args(path), timeout=600)
     if code != 0:
         said = (err.strip() or out.strip()).decode("utf-8", "replace").splitlines()
         raise UpdateError(said[-1] if said else f"flatpak install failed ({code})")
+    remove_system_copy(run)
+
+
+def remove_system_copy(run=host.run):
+    """Remove the installer installed for every user, now that this user has the newer one.
+    Returns True when none is left. One that stays (a headset whose user may not remove it
+    without a password) does no harm: flatpak runs the user's copy, and the next update tries
+    again."""
+    if run(["flatpak", "info", "--system", APP_ID], timeout=30)[0] != 0:
+        return True
+    return run(remove_system_args(), timeout=120)[0] == 0
 
 
 def reopen(popen=subprocess.Popen):

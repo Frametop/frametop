@@ -971,11 +971,74 @@ void TestStyles() {
     NEAR(handstyle::TipsFor(quest, apart).weight[0], 0, 1e-6);
 }
 
+// handcut::Hands: uses fh_hands_v3_t FH_HEAD_VALID Standing pose when provided, and slerps HeadAt() otherwise.
+void TestHandCutHead() {
+    handcut::Hands hands;
+    hands.SetPrediction(false, 0);
+    const int64_t ms = 1'000'000;
+
+    // 1. Producer sets FH_HEAD_VALID with head translated to (1, 2, 3) and rotated +90 deg yaw (+Y).
+    handcut::Mat staleHead{};
+    staleHead.m[0][0] = staleHead.m[1][1] = staleHead.m[2][2] = 1;
+    fh_hands_v3_t v3{};
+    std::memcpy(v3.v1.magic, FH_HANDS_MAGIC, 8);
+    v3.v1.version = 3;
+    v3.v1.size = sizeof(v3);
+    v3.v1.seq = 2;
+    v3.v1.capture_ns = 100 * ms;
+    v3.v1.publish_ns = 110 * ms;
+    v3.v1.nhands = 1;
+    v3.v1.hands[0].id = 7;
+    v3.v1.hands[0].flags = FH_HAND_RIGHT | FH_HAND_STEREO;
+    for (int j = 0; j < 21; ++j) v3.v1.hands[0].pts[j][2] = -0.4f;
+    v3.src.head_flags = FH_HEAD_VALID;
+    v3.src.head_space = FH_SPACE_STANDING;
+    v3.src.head_ns = 100 * ms;
+    v3.src.head_p[0] = 1.0f, v3.src.head_p[1] = 2.0f, v3.src.head_p[2] = 3.0f;
+    const float s45 = float(std::sqrt(0.5));
+    v3.src.head_q[1] = s45, v3.src.head_q[3] = s45;   // +90 deg yaw about +Y: (0,0,-0.4) -> (-0.4,0,0)
+    CHECK(hands.Feed(&v3, sizeof(v3), nullptr, staleHead, 110 * ms));
+    CHECK(hands.shown().size() == 1);
+    NEAR(hands.shown()[0].p[0][0], 0.6, 1e-4);
+    NEAR(hands.shown()[0].p[0][1], 2.0, 1e-4);
+    NEAR(hands.shown()[0].p[0][2], 3.0, 1e-4);
+
+    // 2. Without FH_HEAD_VALID, HeadAt() interpolates (lerp + slerp) between bracketing history poses.
+    handcut::Hands h2;
+    h2.SetPrediction(false, 0);
+    handcut::Mat mA{}, mB{};
+    mA.m[0][0] = mA.m[1][1] = mA.m[2][2] = 1;
+    // +90 deg yaw about +Y: col0 = (0,0,-1), col1 = (0,1,0), col2 = (1,0,0)
+    mB.m[0][2] = 1.0f, mB.m[1][1] = 1.0f, mB.m[2][0] = -1.0f;
+    mB.m[0][3] = 2.0f;
+    fh_hands_v2_t v2{};
+    std::memcpy(v2.v1.magic, FH_HANDS_MAGIC, 8);
+    v2.v1.version = 2;
+    v2.v1.size = sizeof(v2);
+    v2.v1.seq = 2;
+    v2.v1.capture_ns = 100 * ms;
+    v2.v1.publish_ns = 100 * ms;
+    v2.v1.nhands = 1;
+    v2.v1.hands[0].id = 3;
+    v2.v1.hands[0].flags = FH_HAND_RIGHT | FH_HAND_STEREO;
+    for (int j = 0; j < 21; ++j) v2.v1.hands[0].pts[j][2] = -0.4f;
+    CHECK(h2.Feed(&v2, sizeof(v2), nullptr, mA, 100 * ms));
+    v2.v1.seq = 4;
+    v2.v1.capture_ns = 110 * ms;   // midpoint between 100 ms (mA) and 120 ms (mB): +45 deg yaw, x = 1.0
+    v2.v1.publish_ns = 120 * ms;
+    CHECK(h2.Feed(&v2, sizeof(v2), nullptr, mB, 120 * ms));
+    CHECK(h2.shown().size() == 1);
+    NEAR(h2.shown()[0].p[0][0], 1.0 - 0.4 * std::sqrt(0.5), 1e-4);
+    NEAR(h2.shown()[0].p[0][1], 0.0, 1e-4);
+    NEAR(h2.shown()[0].p[0][2], -0.4 * std::sqrt(0.5), 1e-4);
+}
+
 int main() {
     TestStyles();
     TestRoomView();
     TestHold();
     TestHoldMoving();
+    TestHandCutHead();
     TestTiming();
     TestReady();
     TestRobot();

@@ -3,6 +3,7 @@
 #include "handcut.h"
 
 #include "../conf/ft_conf.h"
+#include "../hands/include/fh_headpose.h"
 #include "../hands/include/fh_predict.h"
 
 #include <algorithm>
@@ -143,26 +144,27 @@ Hands::~Hands() = default;
 bool Hands::ReadFiles() {
     bool got = false;
     // A new frame: a new sequence number, or a new file (fh_shm.hpp).
-    static fh_hands_v2_t copy;
+    static fh_hands_v3_t copy;
     if (file_.Read(&copy, sizeof copy, offsetof(fh_hands_t, seq)) && (copy.v1.seq != seq_ || file_.opens != opens_)) {
         seq_ = copy.v1.seq, opens_ = file_.opens;
-        const bool v2 = copy.v1.version >= 2 && file_.Size() >= sizeof copy && copy.v1.size >= sizeof copy;
+        const bool v2 = copy.v1.version >= 2 && file_.Size() >= sizeof(fh_hands_v2_t) && copy.v1.size >= sizeof(fh_hands_v2_t);
+        const bool v3 = copy.v1.version >= 3 && file_.Size() >= sizeof(fh_hands_v3_t) && copy.v1.size >= sizeof(fh_hands_v3_t);
         version_ = int(copy.v1.version);
-        Ingest(copy.v1, v2 ? copy.fits : nullptr, nullptr);
+        Ingest(copy.v1, v2 ? copy.fits : nullptr, v3 ? &copy.src : nullptr, nullptr);
         got = true;
     }
     // the gestures file, written right after each hands update: version 2 (the grips) or later
     static fh_gestures_t g;
     if (gfile_.Read(&g, sizeof g, offsetof(fh_gestures_t, seq)) && (g.seq != gseq_ || gfile_.opens != gopens_)) {
         gseq_ = g.seq, gopens_ = gfile_.opens;
-        if (g.version >= 2) Ingest(copy.v1, nullptr, &g);
+        if (g.version >= 2) Ingest(copy.v1, nullptr, nullptr, &g);
     }
     return got;
 }
 
-void Hands::Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_gestures_t *g) {
+void Hands::Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_hands_src_t *src, const fh_gestures_t *g) {
     if (g) {   // gestures only
-        const Mat head = HeadAt(int64_t(g->capture_ns));
+        const Mat head = int64_t(g->capture_ns) == captureNs_ ? captureHead_ : HeadAt(int64_t(g->capture_ns));
         for (int k = 0; k < 4; ++k) {
             const fh_pinch_t &in = k < 2 ? g->pinch[k] : g->grip[k - 2];
             Gesture &o = k < 2 ? pinch_[k] : grip_[k - 2];
@@ -178,7 +180,8 @@ void Hands::Ingest(const fh_hands_t &v1, const fh_hand_fit_t *fits, const fh_ges
     ++frames_;
     const uint32_t nhands = std::min<uint32_t>(v1.nhands, kMaxHands), ncaps = std::min<uint32_t>(v1.ncapsules, kMaxCapsules);
     captureNs_ = int64_t(v1.capture_ns), publishNs_ = int64_t(v1.publish_ns);
-    const Mat head = captureHead_ = HeadAt(captureNs_);
+    Mat srcHead{};
+    const Mat head = captureHead_ = (src && fhhead::FromSrc(*src, srcHead)) ? srcHead : HeadAt(captureNs_);
 
     seen_.clear();
     std::vector<int> owners;   // the hand each capsule belongs to, in file order (-1: none kept)
@@ -278,10 +281,10 @@ void Hands::SetPrediction(bool on, double leadMs) {
 }
 
 Mat Hands::HeadAt(int64_t ns) const {
-    const Past *best = nullptr;
-    for (const Past &p : history_)
-        if (!best || std::llabs(p.ns - ns) < std::llabs(best->ns - ns)) best = &p;
-    return best ? best->head : Mat{};
+    Mat out{};
+    fhhead::At(
+        history_, ns, [](const Past &p) { return p.ns; }, [](const Past &p) -> const Mat & { return p.head; }, out);
+    return out;
 }
 
 bool Hands::Update(const Mat &head, int64_t nowNs) {
@@ -295,18 +298,19 @@ bool Hands::Update(const Mat &head, int64_t nowNs) {
 bool Hands::Feed(const void *hands, size_t size, const fh_gestures_t *gestures, const Mat &head, int64_t nowNs) {
     history_.push_back({nowNs, head});
     while (!history_.empty() && nowNs - history_.front().ns > kHistoryNs) history_.erase(history_.begin());
-    static fh_hands_v2_t copy;
+    static fh_hands_v3_t copy;
     std::memset(&copy, 0, sizeof copy);
     if (hands && size >= sizeof(fh_hands_t)) {
         std::memcpy(&copy, hands, std::min(size, sizeof copy));
         if (std::memcmp(copy.v1.magic, FH_HANDS_MAGIC, 8) == 0) {
-            const bool v2 = copy.v1.version >= 2 && size >= sizeof copy;
+            const bool v2 = copy.v1.version >= 2 && size >= sizeof(fh_hands_v2_t);
+            const bool v3 = copy.v1.version >= 3 && size >= sizeof(fh_hands_v3_t);
             version_ = int(copy.v1.version);
-            Ingest(copy.v1, v2 ? copy.fits : nullptr, nullptr);
+            Ingest(copy.v1, v2 ? copy.fits : nullptr, v3 ? &copy.src : nullptr, nullptr);
         }
     }
     if (gestures && std::memcmp(gestures->magic, FH_GESTURES_MAGIC, 8) == 0 && gestures->version >= 2)
-        Ingest(copy.v1, nullptr, gestures);
+        Ingest(copy.v1, nullptr, nullptr, gestures);
     Advance(nowNs);
     return !shown_.empty();
 }

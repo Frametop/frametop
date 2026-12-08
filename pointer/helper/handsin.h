@@ -12,6 +12,7 @@ extern "C" {
 #include "../../hands/include/fh_gestures.h"
 #include "../../hands/include/fh_hands.h"
 }
+#include "../../hands/include/fh_headpose.h"
 #include "../../hands/include/fh_shm.hpp"
 
 #include <algorithm>
@@ -59,15 +60,18 @@ public:
         poses_.push_back({t, m});
         while (poses_.size() > 128) poses_.pop_front();  // about a second
     }
-    // The pose at CLOCK_MONOTONIC time t_ns (steady_clock's), or the nearest kept.
+    // The pose at CLOCK_MONOTONIC time t_ns (steady_clock's), interpolated between bracketing
+    // poses (translation lerp + quaternion slerp) and clamped at the ends.
     bool At(uint64_t t_ns, vr::HmdMatrix34_t &out) const {
-        if (poses_.empty()) return false;
-        const std::chrono::steady_clock::time_point t{std::chrono::nanoseconds(t_ns)};
-        const auto *best = &poses_.front();
-        for (const auto &p : poses_)
-            if (std::chrono::abs(p.first - t) < std::chrono::abs(best->first - t)) best = &p;
-        out = best->second;
-        return true;
+        return fhhead::At(
+            poses_, int64_t(t_ns),
+            [](const std::pair<std::chrono::steady_clock::time_point, vr::HmdMatrix34_t> &p) {
+                return std::chrono::duration_cast<std::chrono::nanoseconds>(p.first.time_since_epoch()).count();
+            },
+            [](const std::pair<std::chrono::steady_clock::time_point, vr::HmdMatrix34_t> &p) -> const vr::HmdMatrix34_t & {
+                return p.second;
+            },
+            out);
     }
 
 private:
@@ -108,14 +112,17 @@ class HandsInRoom {
 public:
     // A new frame turned into the room: true. Keeps the last one otherwise.
     bool Update(const PoseHistory &poses) {
-        static fh_hands_v2_t f;
+        static fh_hands_v3_t f;
         if (!file_.Read(&f, sizeof f, offsetof(fh_hands_t, seq))) return false;
-        const bool v2 = f.v1.version >= 2 && file_.Size() >= sizeof f;
+        const bool v2 = f.v1.version >= 2 && file_.Size() >= sizeof(fh_hands_v2_t);
+        const bool v3 = f.v1.version >= 3 && file_.Size() >= sizeof(fh_hands_v3_t) &&
+                        (f.v1.size == 0 || f.v1.size >= sizeof(fh_hands_v3_t));
         if (f.v1.seq == seq_ && file_.opens == opens_) return false;
         seq_ = f.v1.seq, opens_ = file_.opens;
         publish_ns = f.v1.publish_ns;
-        vr::HmdMatrix34_t head;
-        if (!poses.At(f.v1.capture_ns, head)) return false;
+        vr::HmdMatrix34_t head{};
+        if (!(v3 && fhhead::FromSrc(f.src, head)) && !poses.At(f.v1.capture_ns, head)) return false;
+        capture_head = head, have_capture_head = true;
         std::vector<RoomHand> prev;
         prev.swap(hands);
         const uint64_t prevNs = capture_ns;
@@ -151,11 +158,18 @@ public:
         }
         return true;
     }
+    // The head pose used to place the current hands frame (producer's FH_HEAD_VALID when set, else poses).
+    bool CaptureHead(const PoseHistory &poses, vr::HmdMatrix34_t &out) const {
+        if (have_capture_head) return out = capture_head, true;
+        return poses.At(capture_ns, out);
+    }
     // ft-hands publishes (a file written within the last 1.5 s, or after nowNs: feedage.h).
     bool Live(uint64_t nowNs) const { return Fresh(nowNs, publish_ns, kLiveNs); }
     static constexpr uint64_t kLiveNs = 1'500'000'000ull;
     std::vector<RoomHand> hands;
     uint64_t capture_ns = 0, publish_ns = 0;
+    vr::HmdMatrix34_t capture_head{};
+    bool have_capture_head = false;
 
 private:
     ShmFile file_{"hands", FH_HANDS_MAGIC, sizeof(fh_hands_t)};

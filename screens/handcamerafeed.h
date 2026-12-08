@@ -1,7 +1,6 @@
 // The camera hands' feed (handcamera.h): the frames a hand is drawn from. It holds the calibrated
 // cameras (read once), ft-camd's ring of their frames, which ring camera each is (ft-hands'
-// sides.json, read again every 2 s), a texture per camera, the look (the camera command), and how
-// far past each tracked hand to draw (handcameraedge.h).
+// sides.json, read again every 2 s), a texture per camera and the look (the camera command).
 //
 // `Gpu` is ft-handview's GPU part: CamTexture(w, h) makes a grey texture and
 // Upload(tex, w, y0, y1, rows) puts rows of a frame into it. A template, so this file makes no GPU
@@ -9,7 +8,6 @@
 #pragma once
 
 #include "handcamera.h"
-#include "handcameraedge.h"
 
 namespace handcamera {
 
@@ -19,8 +17,6 @@ struct Feed {
     std::vector<Cam> cams;
     std::vector<unsigned> tex;
     int primary[2] = {-1, -1};   // each side's camera last drawn from
-    float behind[2] = {0, 0};    // how much of the picture round each side's fingertips the key keeps (Background, eased)
-    float grow[2] = {0, 0};      // how far past each side's tracked hand to draw this frame (m)
     int missed = 0;              // hands frames no camera had the picture of (the caller's count to clear)
     bool loaded = false, failed = false;
     int64_t namesAt = INT64_MIN / 2;
@@ -62,13 +58,10 @@ struct Feed {
     }
 
     // The two cameras that see h best (seen with the head at `head`), their frames taken nearest
-    // captureNs (CLOCK_MONOTONIC; rawOff = RAW - MONOTONIC) uploaded, and grow[side] set for them:
-    // false if no camera has it. `other`: the other hand, or null.
+    // captureNs (CLOCK_MONOTONIC; rawOff = RAW - MONOTONIC) uploaded: false if no camera has it.
     template <class Gpu>
-    bool Take(Gpu &gpu, int side, const handcut::Hand &h, const handcut::Hand *other, const Mat &head, int64_t captureNs,
-              int64_t rawOff, Use use[2]) {
-        // the rows to take hold the surface at its fattest and the probes round the fingertips
-        const float reach = std::max(params.grow, edge::kProbe) + 0.004f;
+    bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[2]) {
+        const float reach = params.grow + 0.004f;   // the rows to take hold the surface as fat as it's drawn
         int best[2] = {-1, -1}, span[4][2] = {};
         double score[2] = {-1, -1};
         for (int ci = 0; ci < int(cams.size()) && ci < 4; ++ci) {
@@ -79,7 +72,6 @@ struct Feed {
             if (sc > score[0]) best[1] = best[0], score[1] = score[0], best[0] = ci, score[0] = sc;
             else if (sc > score[1]) best[1] = ci, score[1] = sc;
         }
-        float kept[2] = {-1, -1};
         for (int k = 0; k < 2; ++k) {
             use[k] = Use{};
             if (best[k] < 0) continue;
@@ -97,15 +89,10 @@ struct Feed {
             u.rows[0] = float(y0), u.rows[1] = float(y1);
             u.palm = PalmBrightness(c, h, head, rows, y0);
             u.gain = Gain(params, u.palm);
-            kept[k] = Background(c, h, other, head, rows, y0, u.palm, params);
         }
-        if (!use[0].ok && use[1].ok) std::swap(use[0], use[1]), std::swap(best[0], best[1]), std::swap(kept[0], kept[1]);
+        if (!use[0].ok && use[1].ok) std::swap(use[0], use[1]), std::swap(best[0], best[1]);
         if (!use[0].ok) return ++missed, why = "no camera frame", false;
         primary[side] = best[0];
-        // eased over a few frames, so the outline doesn't jump as a probe crosses something
-        const float now = kept[0] >= 0 ? kept[0] : kept[1];
-        if (now >= 0) behind[side] += (now - behind[side]) * 0.25f;
-        grow[side] = Grow(params, behind[side]);
         return true;
     }
 };

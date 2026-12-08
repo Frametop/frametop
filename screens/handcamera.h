@@ -3,16 +3,19 @@
 // in handcamerashader.h; this is what it needs from the cameras: ft-camd's ring (hands/camd/fhring.h),
 // which ring camera is which calibrated one, how well a camera sees a hand and which of its rows
 // the hand takes, and the room -> camera transform for the head pose the hand was seen with.
-// handcameraedge.h judges how far past the tracked hand to draw, and handcamerafeed.h takes the
-// frames a hand is drawn from.
+// handcamerafeed.h takes the frames a hand is drawn from.
 //
 // How the picture is made: the hand's surface (handmesh::Build, from the tracked skeleton, a little
 // fatter: Params::grow) is drawn for each eye, and each point of it takes its colour from the camera
 // frame that skeleton came from: the point goes into the head's frame as it was at capture time,
 // then through the camera's fisheye (Kannala-Brandt) calibration into its image. So the picture is
-// the camera's own, reprojected at the hand's real depth for each eye. Its edge: the IR light makes
-// the hand much brighter than the room behind it, so pixels much darker than the palm are cut away
-// (Params::key), and the hand's own outline shows rather than a band of room round it. It ends at
+// the camera's own, reprojected at the hand's real depth for each eye. Its edge is two things. The
+// IR light makes the hand much brighter than a room a metre behind it, so pixels much darker than the
+// palm are cut away (Params::key), and the hand's own outline shows. That can't work with something
+// as near as the hand behind it (a desk, a keyboard, your lap: lit as brightly), so the picture also
+// fades out a few millimetres past the tracked hand whatever it shows (Params::grow, Params::soft):
+// there, a soft edge at the fingers instead of a band of desk round them (user, 2026-12-08: "the
+// glovey look"; the tracking is "good enough" to draw the edge from). It ends at
 // the wrist, with the palm (Params::wrist fades it out there): the forearm's stub the drawn hands
 // have points at a guessed elbow, and its picture broke up as the hand moved (user, 2026-12-08).
 //
@@ -48,16 +51,20 @@ using handcut::Mat;
 
 // How the camera hands look; the live commands (handview.cpp's `camera ...`) change them.
 struct Params {
-    float grow = 0.016f;    // m the surface is drawn past the tracked hand: the key decides the outline
-    float tight = 0.005f;   // ...and with something as bright as the hand right behind it (handcameraedge.h)
+    float grow = 0.006f;    // m past the tracked hand the picture reaches
+    float soft = 0.005f;    // ...fading out over the last this much (handcamerashader.h); 0: the surface's own hard edge
     float wrist[2] = {0.005f, 0.03f};   // the wrist's end: fading out from [0] to [1] m behind the wrist joint
-    float edge = 0.06f;     // how far in from the silhouette the soft edge reaches (by facing, 0..1)
     bool key = true;        // cut away what's much darker than the palm
     float keyLo = 0.5f, keyHi = 0.72f;   // ... the key ramps from lo to hi times the palm's brightness
     float gain = 0;         // brightness: 0 auto (the palm lifted to `bright`), else this
     float bright = 0.62f;
     float tint[3] = {1.0f, 0.95f, 0.9f};   // the grey picture times this
 };
+
+// Where the picture is still whole: this far past the tracked hand (m), the fade taking the rest out to
+// p.grow. Under the tracked surface when the fade is longer than the reach (4 mm at most: the thinnest
+// finger keeps a body).
+inline float Core(const Params &p) { return std::max(p.grow - p.soft, -0.004f); }
 
 inline std::string RunDir() { return "/run/user/" + std::to_string(getuid()) + "/frametop-hands"; }
 
@@ -258,7 +265,7 @@ inline bool Command(const char *s, Params &p) {
     float a = 0, b = 0, c = 0;
     char word[16];
     if (std::sscanf(s, "grow %f", &a) == 1) return p.grow = std::clamp(a, 0.f, 30.f) / 1000, true;
-    if (std::sscanf(s, "tight %f", &a) == 1) return p.tight = std::clamp(a, 0.f, 30.f) / 1000, true;
+    if (std::sscanf(s, "soft %f", &a) == 1) return p.soft = std::clamp(a, 0.f, 30.f) / 1000, true;
     if (std::sscanf(s, "wrist %f %f", &a, &b) == 2)
         return p.wrist[0] = std::clamp(a, -50.f, 100.f) / 1000, p.wrist[1] = std::clamp(b / 1000, p.wrist[0] + 0.002f, 0.11f), true;
     if (!std::strcmp(s, "key off")) return p.key = false, true;
@@ -266,7 +273,6 @@ inline bool Command(const char *s, Params &p) {
     if (std::sscanf(s, "gain %15s", word) == 1 && !std::strcmp(word, "auto")) return p.gain = 0, true;
     if (std::sscanf(s, "gain %f", &a) == 1) return p.gain = std::clamp(a, 0.1f, 8.f), true;
     if (std::sscanf(s, "bright %f", &a) == 1) return p.bright = std::clamp(a, 0.05f, 1.f), true;
-    if (std::sscanf(s, "edge %f", &a) == 1) return p.edge = std::clamp(a, 0.01f, 1.f), true;
     if (std::sscanf(s, "tint %f %f %f", &a, &b, &c) == 3)
         return p.tint[0] = std::clamp(a, 0.f, 2.f), p.tint[1] = std::clamp(b, 0.f, 2.f), p.tint[2] = std::clamp(c, 0.f, 2.f), true;
     return false;

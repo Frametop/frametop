@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace handmesh {
 namespace {
@@ -98,12 +99,36 @@ void AddHull(const std::vector<std::array<float, 3>> &pts, Mesh &out) {
                     above |= s > 1e-5, below |= s < -1e-5;
                 }
                 if (above && below) continue;
-                if ((mid - a).dot(nrm) > 0) nrm = nrm * -1;   // outward
+                const bool flip = (mid - a).dot(nrm) > 0;   // outward, and wound counterclockwise seen from there
+                if (flip) nrm = nrm * -1;
                 if (out.v.size() + 3 > 65535) return;
                 const uint16_t at = uint16_t(out.v.size());
-                Push(out, a, nrm), Push(out, b, nrm), Push(out, c, nrm);
+                Push(out, a, nrm), Push(out, flip ? c : b, nrm), Push(out, flip ? b : c, nrm);
                 out.idx.insert(out.idx.end(), {at, uint16_t(at + 1), uint16_t(at + 2)});
             }
+}
+
+void RoundHulls(Mesh &m) {
+    const size_t n = m.v.size();
+    std::vector<V> mean(n);
+    for (size_t i = m.hulls; i < n; ++i) {
+        // the faces' normals at this corner, each once (a face of more than 3 points is several triangles)
+        V seen[16];
+        int faces = 0;
+        for (size_t j = m.hulls; j < n; ++j) {
+            if (std::memcmp(m.v[i].p, m.v[j].p, sizeof m.v[i].p)) continue;
+            const V nj(m.v[j].n);
+            bool had = false;
+            for (int k = 0; k < faces && !had; ++k) had = seen[k].dot(nj) > 0.999;
+            if (!had && faces < 16) seen[faces++] = nj, mean[i] = mean[i] + nj;
+        }
+    }
+    for (size_t i = m.hulls; i < n; ++i) {
+        const double len = mean[i].norm();
+        if (len < 1e-6) continue;   // faces back to back (a piece with no thickness): as it was
+        const V u = mean[i] * (1 / len);
+        m.v[i].n[0] = float(u.x), m.v[i].n[1] = float(u.y), m.v[i].n[2] = float(u.z);
+    }
 }
 
 void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub) {
@@ -122,6 +147,7 @@ void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stu
         AddCapsule(c, out);
     }
     for (const handcut::Capsule &c : matte.caps) AddCapsule(c, out);
+    out.hulls = out.v.size();
     for (const handcut::Hull &hull : matte.hulls) AddHull(hull.v, out);
     // how far behind the wrist each point is, along the hand; the forearm's stub ends just past
     // where it has faded out (the matte's goes on to 18 cm), so its square isn't bigger than that.

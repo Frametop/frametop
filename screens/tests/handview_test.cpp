@@ -8,7 +8,6 @@
 //
 // Build and run: the justfile's test-c.
 #include "../handcamera.h"
-#include "../handcameraedge.h"
 #include "../handgloves.h"
 #include "../handmesh.h"
 #include "../../avatar/modelfile.h"
@@ -136,9 +135,31 @@ void TestMesh() {
         outward &= d > 0.4;
     }
     CHECK(outward);
+    // every triangle wound counterclockwise seen from outside (the camera hands tell a piece's far side by it)
+    const auto Wound = [](const handmesh::Mesh &mesh, const double mid[3]) {
+        bool ok = !mesh.idx.empty();
+        for (size_t t = 0; t + 2 < mesh.idx.size(); t += 3) {
+            const float *a = mesh.v[mesh.idx[t]].p, *b = mesh.v[mesh.idx[t + 1]].p, *c = mesh.v[mesh.idx[t + 2]].p;
+            const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+            const double n[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
+            const double out = n[0] * (a[0] - mid[0]) + n[1] * (a[1] - mid[1]) + n[2] * (a[2] - mid[2]);
+            if (std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) > 1e-9) ok &= out > 0;   // (a pole's triangles have no area)
+        }
+        return ok;
+    };
+    const double cubeMid[3] = {0.5, 0.5, 0.5}, capMid[3] = {0, 0.05, 0};
+    CHECK(Wound(m, cubeMid));
+    // its corners rounded: one normal a corner, along the cube's diagonal, so the faces stay joined
+    // when they're drawn fatter
+    handmesh::RoundHulls(m);
+    bool diagonal = true;
+    for (const handmesh::Vertex &v : m.v)
+        for (int i = 0; i < 3; ++i) diagonal &= std::fabs(v.n[i] - (v.p[i] > 0.5f ? 1 : -1) / std::sqrt(3.0)) < 1e-5;
+    CHECK(diagonal);
     // a capsule: every vertex at its radius from the axis' ends or side
     m.clear();
     handmesh::AddCapsule({{0, 0, 0}, {0, 0.1f, 0}, 0.01f, 0.01f}, m);
+    CHECK(Wound(m, capMid));
     bool round = !m.v.empty();
     for (const handmesh::Vertex &v : m.v) {
         const double y = std::clamp(double(v.p[1]), 0.0, 0.1);
@@ -157,6 +178,7 @@ void TestMesh() {
     for (const handmesh::Vertex &v : m.v) maxBack = std::max(maxBack, v.back), minBack = std::min(minBack, v.back);
     NEAR(maxBack, 0.11, 1e-4);  // the forearm's stub, to where it has faded out
     CHECK(minBack < -0.15);     // the fingertips
+    CHECK(m.hulls > 0 && m.hulls < m.v.size());   // the capsules first, then the palm's convex pieces
     // ...ending sooner, or none of it: the palm's pieces end the hand at the wrist (the camera hands)
     handmesh::Mesh cut;
     handmesh::Build(h, head, cut, 0.03f);
@@ -1007,12 +1029,13 @@ void TestCamera() {
     NEAR(handcamera::Gain(p, 0.31f), p.bright / 0.31f, 1e-5);
     CHECK(handcamera::Gain(p, 0.0f) == 4.0f && handcamera::Gain(p, 1.0f) == 0.62f);
     CHECK(handcamera::Command("tint 1 0.5 3", p) && p.tint[1] == 0.5f && p.tint[2] == 2.0f);
-    CHECK(handcamera::Command("edge 0.2", p) && p.edge == 0.2f && handcamera::Command("bright 0.5", p) && p.bright == 0.5f);
-    CHECK(handcamera::Command("tight 3", p) && std::fabs(p.tight - 0.003f) < 1e-6);
+    CHECK(handcamera::Command("bright 0.5", p) && p.bright == 0.5f && !handcamera::Command("edge 0.2", p));
+    CHECK(handcamera::Command("soft 3", p) && std::fabs(p.soft - 0.003f) < 1e-6);
+    CHECK(handcamera::Command("soft 99", p) && std::fabs(p.soft - 0.030f) < 1e-6);
     CHECK(handcamera::Command("wrist 0 25", p) && p.wrist[0] == 0 && std::fabs(p.wrist[1] - 0.025f) < 1e-6);
     CHECK(handcamera::Command("wrist 30 10", p) && p.wrist[1] > p.wrist[0]);   // it ends after it starts fading
     CHECK(handcamera::Command("wrist 40 900", p) && std::fabs(p.wrist[1] - 0.11f) < 1e-6);   // 11 cm at most
-    CHECK(!handcamera::Command("wrist 10", p) && !handcamera::Command("tight", p));
+    CHECK(!handcamera::Command("wrist 10", p) && !handcamera::Command("soft", p));
     CHECK(!handcamera::Command("colour on", p) && !handcamera::Command("grow", p) && !handcamera::Command("", p));
 }
 
@@ -1033,24 +1056,6 @@ handcut::Mat NoTurn() {
     handcut::Mat m{};
     m.m[0][0] = m.m[1][1] = m.m[2][2] = 1;
     return m;
-}
-
-// The camera's picture (all its rows): `room` everywhere, and each hand's bones painted `skin`, 2 mm
-// fatter than the hand's radii.
-std::vector<uint8_t> Picture(const handcamera::Cam &c, const std::vector<handcut::Hand> &hands, uint8_t room, uint8_t skin) {
-    std::vector<uint8_t> px(size_t(c.cal.width) * c.cal.height, room);
-    const handcut::Mat head = NoTurn();
-    for (const handcut::Hand &h : hands)
-        for (const auto &b : handcamera::edge::kBone) {
-            const handcamera::Spot a = handcamera::See(c, head, h.p[b[0]]), e = handcamera::See(c, head, h.p[b[1]]);
-            const handcamera::edge::Seg seg{a.x, a.y, e.x, e.y, 0.010 * std::max(a.perM, e.perM)};
-            const int x0 = std::max(0, int(std::min(a.x, e.x) - seg.r) - 1), x1 = std::min(c.cal.width - 1, int(std::max(a.x, e.x) + seg.r) + 1);
-            const int y0 = std::max(0, int(std::min(a.y, e.y) - seg.r) - 1), y1 = std::min(c.cal.height - 1, int(std::max(a.y, e.y) + seg.r) + 1);
-            for (int y = y0; y <= y1; ++y)
-                for (int x = x0; x <= x1; ++x)
-                    if (handcamera::edge::Dist(seg, x, y) <= seg.r) px[size_t(y) * c.cal.width + x] = skin;
-        }
-    return px;
 }
 
 void TestCameraRows() {
@@ -1092,55 +1097,17 @@ void TestCameraRows() {
 }
 
 void TestCameraEdge() {
-    const handcamera::Cam c = AheadCamera();
-    const handcut::Mat head = NoTurn();
+    // the picture is whole to grow - soft past the tracked hand, and fades out over the rest
     handcamera::Params p;
-    const uint8_t skin = 180;
-    const float palm = skin / 255.f;
-    NEAR(handcamera::Key(p, palm, palm), 1, 1e-6);
-    NEAR(handcamera::Key(p, palm * p.keyLo, palm), 0, 1e-6);
-    CHECK(handcamera::Key(p, palm * 0.6f, palm) > 0.05f && handcamera::Key(p, palm * 0.6f, palm) < 0.95f);
-
-    const handcut::Hand h = OpenHand(0, -0.1, 0.4);
-    // a dark room behind the hand: nothing kept round the fingertips, and the surface drawn at its fattest
-    std::vector<uint8_t> px = Picture(c, {h}, 25, skin);
-    float kept = handcamera::Background(c, h, nullptr, head, px, 0, palm, p);
-    NEAR(kept, 0, 1e-6);
-    NEAR(handcamera::Grow(p, kept), p.grow, 1e-7);
-    // a desk as bright as the hand: all of it kept, and the surface drawn tight
-    px = Picture(c, {h}, skin, skin);
-    kept = handcamera::Background(c, h, nullptr, head, px, 0, palm, p);
-    NEAR(kept, 1, 1e-6);
-    NEAR(handcamera::Grow(p, kept), p.tight, 1e-7);
-    // in between, in between; and the fatter it's allowed tight, the fatter
-    CHECK(handcamera::Grow(p, 0.3f) < p.grow && handcamera::Grow(p, 0.3f) > p.tight);
-    CHECK(handcamera::Grow(p, 0.2f) > handcamera::Grow(p, 0.4f));
-    handcamera::Params loose = p;
-    loose.tight = 0.03f;   // more than grow: never tighter
-    NEAR(handcamera::Grow(loose, 1), loose.grow, 1e-7);
-
-    // the same from part of the frame: rows 120 on (the hand's own rows)
-    const std::vector<uint8_t> part(px.begin() + 120 * c.cal.width, px.end());
-    NEAR(handcamera::Background(c, h, nullptr, head, part, 120, palm, p), 1, 1e-6);
-    // rows that miss the fingertips: nothing to probe
-    const std::vector<uint8_t> low(px.begin() + 300 * c.cal.width, px.end());
-    CHECK(handcamera::Background(c, h, nullptr, head, low, 300, palm, p) < 0);
-
-    // the other hand across the fingertips, a dark room behind both: bright round the fingertips, but
-    // it's a hand, so it isn't counted as what's behind
-    handcut::Hand across = OpenHand(0, 0.02, 0.4);
-    across.right = !h.right;
-    px = Picture(c, {h, across}, 25, skin);
-    CHECK(handcamera::Background(c, h, nullptr, head, px, 0, palm, p) > 0.3f);
-    const float both = handcamera::Background(c, h, &across, head, px, 0, palm, p);
-    CHECK(both < 0.05f);   // (few probes left, or none: no answer)
-
-    // a fist: the fingertips at the palm, every probe on the hand: no answer
-    handcut::Hand fist = h;
-    for (int f = 0; f < 5; ++f)
-        for (int i = 0; i < 3; ++i) fist.p[4 + 4 * f][i] = (h.p[0][i] + h.p[9][i]) / 2;
-    px = Picture(c, {fist}, skin, skin);
-    CHECK(handcamera::Background(c, fist, nullptr, head, px, 0, palm, p) < 0);
+    CHECK(p.soft > 0 && p.grow >= p.soft);
+    NEAR(handcamera::Core(p), p.grow - p.soft, 1e-7);
+    CHECK(handcamera::Command("grow 16", p) && handcamera::Command("soft 0", p));   // no fade: the surface's own edge
+    NEAR(handcamera::Core(p), 0.016, 1e-7);
+    // a fade longer than the reach starts under the tracked surface, by 4 mm at most
+    CHECK(handcamera::Command("grow 4", p) && handcamera::Command("soft 6", p));
+    NEAR(handcamera::Core(p), -0.002, 1e-7);
+    CHECK(handcamera::Command("soft 30", p));
+    NEAR(handcamera::Core(p), -0.004, 1e-7);
 }
 
 void TestStyles() {

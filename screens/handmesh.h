@@ -26,8 +26,9 @@ struct Vertex {
 
 struct Mesh {
     std::vector<Vertex> v;
-    std::vector<uint16_t> idx;   // triangles
-    void clear() { v.clear(), idx.clear(); }
+    std::vector<uint16_t> idx;   // triangles, counterclockwise seen from outside
+    size_t hulls = 0;            // Build: its convex pieces' points are v[hulls] on (the capsules' come first)
+    void clear() { v.clear(), idx.clear(), hulls = 0; }
 };
 
 // How far behind the wrist the forearm's stub goes (m): it has faded out by then (handview.cpp).
@@ -38,6 +39,10 @@ constexpr float kStub = 0.11f;
 void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub = kStub);
 // A convex hull's triangles, flat shaded (BuildMatte's convex pieces). Adds to out.
 void AddHull(const std::vector<std::array<float, 3>> &pts, Mesh &out);
+// The convex pieces' corners given one normal each, the mean of the faces' that meet there, for a
+// surface drawn fatter along its normals (the camera hands): with each face's own normal the faces
+// come apart at the piece's edges, and the gaps show through to nothing.
+void RoundHulls(Mesh &m);
 // A tapered capsule (round ends of radius ra at a, rb at b). Adds to out.
 void AddCapsule(const handcut::Capsule &c, Mesh &out);
 

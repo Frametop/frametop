@@ -6,24 +6,30 @@
 namespace handcamera {
 
 // The camera hands (handcamera.h): the tracked hand's mesh (handmesh.h), `grow` metres fatter, each
-// fragment coloured from the camera frame the hand was seen in. The body pass writes the colour
-// as it is and the opacity in alpha as 0.5 + 0.5 * opacity, so the rim pass still finds the hand
-// (alpha 0.5 and up) for the outline's antialiasing (kCameraRimFs).
+// fragment coloured from the camera frame the hand was seen in. The scratch buffer the body pass
+// draws into holds, per pixel: red, the picture's brightness; alpha, the opacity as
+// 0.5 + 0.5 * opacity, so the rim pass still finds the hand (alpha 0.5 and up) for the outline's
+// antialiasing; and green, the core (kCameraCoreFs): 1 where the hand's surface is, drawn only as
+// fat as the picture is still whole (handcamera::Core). The rim pass (kCameraRimFs) fades the
+// picture out by how far a pixel is from that core.
+// What's fading out at the wrist is put behind the rest of the hand in depth (up to halfway to
+// the far plane, the same place on screen): part clear, it still won the depth test in front of the
+// palm with the wrist toward you, and the screen showed through the heel of the hand.
 inline const char *kCameraVs = R"(
 attribute vec3 pos;
 attribute vec3 nrm;
 attribute float back;
 uniform mat4 mvp;
 uniform float grow;
+uniform vec2 fade;
 varying vec3 wp;
-varying vec3 wn;
 varying float vback;
 void main() {
     vec3 p = pos + nrm * grow;
     wp = p;
-    wn = nrm;
     vback = back;
     gl_Position = mvp * vec4(p, 1.0);
+    gl_Position.z += (gl_Position.w - gl_Position.z) * 0.5 * smoothstep(fade.x, fade.y, back);
 })";
 // Each fragment: the surface point (room) into each camera's image through its fisheye
 // (Kannala-Brandt) model; the first of the two cameras that sees it colours it. The key: pixels
@@ -34,16 +40,15 @@ void main() {
 //
 // What's cut away is discarded, not drawn clear: a clear fragment still wins the depth test, and
 // hid the hand behind it (a finger's grown surface in front of the palm, the wrist's faded end in
-// front of a hand held out along the arm). The far side of a piece is discarded too: it only shows
-// where the near side was cut away, and would put the picture's hand there a second time. And a
+// front of a hand held out along the arm). The far side of a piece (by its triangles' winding:
+// handmesh.h) is discarded too: it only shows where the near side was cut away, and would put the
+// picture's hand there a second time. And a
 // camera only colours what falls in the rows of its texture that are this frame's (`rows`): the
 // rest of the texture is whatever an older frame left there.
 inline const char *kCameraFs = R"(
 precision highp float;
 varying vec3 wp;
-varying vec3 wn;
 varying float vback;
-uniform vec3 eye;
 uniform sampler2D camA;
 uniform sampler2D camB;
 uniform mat4 toA;      // room -> camera A's frame (+z out of the lens)
@@ -55,9 +60,8 @@ uniform vec4 kB;
 uniform vec4 sA;       // width, height, usable radius (px), 1 if there's a frame
 uniform vec4 sB;
 uniform vec4 rows;     // the rows that are this frame's: A's first and one past its last, B's
-uniform vec4 look;     // gain A, gain B, edge, key on (1/0)
+uniform vec3 look;     // gain A, gain B, key on (1/0)
 uniform vec4 keyp;     // key lo, key hi, palm brightness A, B (0..1)
-uniform vec3 tint;
 uniform vec2 fade;     // the wrist's end: fading from fade.x to fade.y behind the wrist (m)
 vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
     vec3 c = (M * vec4(p, 1.0)).xyz;
@@ -73,9 +77,7 @@ vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
     return vec3((px + 0.5) / s.xy, ok);
 }
 void main() {
-    vec3 v = normalize(eye - wp);
-    float facing = dot(normalize(wn), v);
-    if (facing < 0.0 || vback > fade.y) discard;
+    if (!gl_FrontFacing || vback > fade.y) discard;
     float l = 0.0, ref = 1.0, g = 1.0;
     vec3 a = proj(toA, fA, kA, sA, rows.xy, wp);
     if (a.z > 0.5) {
@@ -89,36 +91,68 @@ void main() {
         ref = keyp.w;
         g = look.y;
     }
-    float alpha = smoothstep(0.0, look.z, facing) * (1.0 - smoothstep(fade.x, fade.y, vback));
+    float alpha = 1.0 - smoothstep(fade.x, fade.y, vback);
     float keyA = 1.0;
-    if (look.w > 0.5) {
+    if (look.z > 0.5) {
         keyA = smoothstep(keyp.x, keyp.y, l / max(ref, 0.02));
         keyA *= keyA;
         alpha *= keyA;
     }
     if (alpha < 0.03) discard;
     float le = mix(max(l, ref * 0.9), l, keyA);
-    gl_FragColor = vec4(clamp(le * g, 0.0, 1.0) * tint, 0.5 + 0.5 * clamp(alpha, 0.0, 1.0));
+    gl_FragColor = vec4(clamp(le * g, 0.0, 1.0), 0.0, 0.0, 0.5 + 0.5 * clamp(alpha, 0.0, 1.0));
 })";
 
-// The camera hands' second pass: the body's colour as it is, its opacity, and the outline's
-// antialiasing (how much of the pixel's neighbourhood is hand), as kRimFs does it.
+// The core: the same surface (kCameraVs, a smaller `grow`), every pixel of it, into green alone
+// (the colour mask) and without depth. It ends where the wrist's fade does.
+inline const char *kCameraCoreFs = R"(
+precision highp float;
+varying float vback;
+uniform vec2 fade;
+void main() {
+    if (vback > fade.y) discard;
+    gl_FragColor = vec4(1.0);
+})";
+
+// The camera hands' second pass: the picture tinted, its opacity, the outline's antialiasing (how
+// much of the pixel's neighbourhood is hand), as kRimFs does it, and the soft edge. The edge: how
+// much of a disc `soft` texels wide round the pixel the core covers (two rings of taps, weighted by
+// the area each stands for; the scratch buffer is sampled smoothly for this pass). Half of it at
+// the core's own outline, none a disc's radius out, so the picture is whole to the core's outline
+// and gone `soft` past it, with no line anywhere: unlike the surface's own edge, which showed as a
+// bubble round the fingers over anything bright. A fingertip's round end covers a little less than
+// a straight side does, so "whole" is 0.45 of the disc, not half.
 inline const char *kCameraRimFs = R"(
 precision highp float;
 uniform sampler2D tex;
 uniform vec4 box;
 uniform vec2 texel;
+uniform vec3 hue;      // the grey picture times this
+uniform float soft;    // the edge's width in texels; under 0.5: none
 varying vec2 uv;
-float hand(vec2 d) { return step(0.25, texture2D(tex, clamp(uv + d * texel, box.xy, box.zw)).a); }
+vec4 at(vec2 d) { return texture2D(tex, clamp(uv + d * texel, box.xy, box.zw)); }
 void main() {
     vec4 c = texture2D(tex, uv);
     if (c.a < 0.25) discard;
     float cov = 2.0;
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;
-        cov += hand(vec2(cos(a), sin(a)) * 0.7);
+        cov += step(0.25, at(vec2(cos(a), sin(a)) * 0.7).a);
     }
-    gl_FragColor = vec4(c.rgb, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0));
+    float whole = 1.0;
+    if (soft >= 0.5) {
+        float inner = 0.0, outer = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            float a = (float(i) + 0.5) * 0.7853982;
+            inner += at(vec2(cos(a), sin(a)) * soft * 0.42).g;
+        }
+        for (int i = 0; i < 12; ++i) {
+            float a = float(i) * 0.5235988;
+            outer += at(vec2(cos(a), sin(a)) * soft * 0.85).g;
+        }
+        whole = smoothstep(0.0, 0.45, 0.06 * c.g + 0.36 * inner / 8.0 + 0.58 * outer / 12.0);
+    }
+    gl_FragColor = vec4(c.r * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole);
 })";
 
 }  // namespace handcamera

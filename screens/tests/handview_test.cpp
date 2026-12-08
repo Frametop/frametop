@@ -2,10 +2,12 @@
 // shared state, the rendered hand's mesh and square (handmesh.cpp), the hand model's posing
 // (handskin.cpp) for the bundled models and a person's own (handmodels.cpp), the robot hand's
 // (handrobot.cpp), the drawn hand between and past the tracking's frames (handhold.h), and when it
-// reaches the eyes (handtiming.h), and the looks' fingertip glow (handstyle.h). No
+// reaches the eyes (handtiming.h), the looks' fingertip glow (handstyle.h), and the glove looks'
+// hand frame and fist (handgloves.h). No
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
+#include "../handgloves.h"
 #include "../handmesh.h"
 #include "../../avatar/modelfile.h"
 #include "../handmodels.h"
@@ -938,7 +940,7 @@ void TestTiming() {
 // The looks: every fingertip glows in ghost and solid; in quest only the thumb and index finger,
 // and only as they close into a pinch with the index finger out, not in a fist.
 void TestStyles() {
-    CHECK(handstyle::Names() == "ghost|solid|quest");
+    CHECK(handstyle::Names() == "ghost|solid|quest|galaxy|cosmos|nebula|blackhole|celestial|milkyway|rainbow|neon|chrome|xray|anime|ninja");
     CHECK(handstyle::Find("quest") && !handstyle::Find("Quest") && !handstyle::Find(""));
     const double at[3] = {0.1, -0.2, -0.4}, palm[3] = {-0.3, 0.2, 1}, up[3] = {0.2, 1, -0.2};
     const handstyle::Style &ghost = *handstyle::Find("ghost"), &quest = *handstyle::Find("quest");
@@ -1033,8 +1035,47 @@ void TestHandCutHead() {
     NEAR(h2.shown()[0].p[0][2], -0.4 * std::sqrt(0.5), 1e-4);
 }
 
+// The glove looks: each style's glove is handgloves' name for it; the hand's frame is square, along
+// the hand and out of its back (away from where the palm faces), for either hand; a fist charges, an
+// open hand doesn't.
+void TestGloves() {
+    int gloves = 0;
+    for (const handstyle::Style &st : handstyle::kStyles) {
+        CHECK(st.glove == handgloves::Find(st.name));
+        gloves += st.glove >= 0;
+    }
+    CHECK(gloves == handgloves::kCount);
+    const double at[3] = {0.1, -0.2, -0.4}, palm[3] = {-0.3, 0.2, 1}, up[3] = {0.2, 1, -0.2};
+    const double pn = std::sqrt(0.09 + 0.04 + 1);
+    for (int right = 0; right < 2; ++right) {
+        handcut::Hand h;
+        CHECK(handskin::DemoPose("open", right, at, palm, up, 0, h));
+        const handgloves::Frame f = handgloves::FrameOf(h.p, right);
+        CHECK(f.ok);
+        auto dot = [](const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        NEAR(dot(f.along, f.along), 1, 1e-5);
+        NEAR(dot(f.across, f.across), 1, 1e-5);
+        NEAR(dot(f.back, f.back), 1, 1e-5);
+        NEAR(dot(f.along, f.across), 0, 1e-5);
+        NEAR(dot(f.along, f.back), 0, 1e-5);
+        NEAR(dot(f.across, f.back), 0, 1e-5);
+        float toIndex[3], toMiddle[3];
+        for (int i = 0; i < 3; ++i) toIndex[i] = h.p[5][i] - h.p[17][i], toMiddle[i] = h.p[9][i] - h.p[0][i];
+        CHECK(dot(f.across, toIndex) > 0 && dot(f.along, toMiddle) > 0);
+        double facing = 0;
+        for (int i = 0; i < 3; ++i) facing += f.back[i] * palm[i] / pn;
+        CHECK(facing < -0.7);   // the back faces away from where the palm does
+        CHECK(handgloves::Charge(h.p) < 0.2f);
+        CHECK(handskin::DemoPose("fist", right, at, palm, up, 0, h));
+        CHECK(handgloves::Charge(h.p) > 0.8f);
+    }
+    float flat[21][3] = {};
+    CHECK(!handgloves::FrameOf(flat, true).ok && handgloves::Charge(flat) == 0);
+}
+
 int main() {
     TestStyles();
+    TestGloves();
     TestRoomView();
     TestHold();
     TestHoldMoving();

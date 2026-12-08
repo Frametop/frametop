@@ -27,7 +27,11 @@ TITLES = {
 DEFAULT = "ultraleap"
 # Shown while ft-handview isn't built (a checkout without screens/build): the models every build has.
 FALLBACK = [(name, "built" if name in ("robot", "capsules") else "bundled") for name in TITLES]
-STYLES = [("ghost", "Ghost (see-through)"), ("solid", "Solid"), ("quest", "Quest (dark, outlined)")]
+STYLES = [("ghost", "Ghost (see-through)"), ("solid", "Solid"), ("quest", "Quest (dark, outlined)"),
+          ("galaxy", "Galaxy glove"), ("cosmos", "Cosmos glove"), ("nebula", "Nebula glove"),
+          ("blackhole", "Black hole glove"), ("celestial", "Celestial glove"), ("milkyway", "Milky Way glove"),
+          ("rainbow", "Rainbow glove"), ("neon", "Neon outline"), ("chrome", "Chrome glove"),
+          ("xray", "X-ray (see-through)"), ("anime", "Anime glove"), ("ninja", "Ninja glove")]
 SOURCES = "Models (*.vrm *.glb *.gltf *.fbx)"
 
 

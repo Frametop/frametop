@@ -23,6 +23,7 @@
 #include "motion.h"
 #include "palmup.h"
 #include "rayaim.h"
+#include "touch.h"
 #include "tracking.h"
 #include "typinggate.h"
 
@@ -84,6 +85,7 @@ private:
     bool guide_ = false;     // .../pose-guide: the Hands page shows the pose guide (held aim everywhere)
     TypingGate typing_;      // .../typing: the hands the pointer helper's typing guard holds back or quiets
     PoseTrim trim_;          // frametop.conf's HANDS_GAME_* (heldpose.h)
+    TouchSettings touch_;    // frametop.conf's HANDS_TOUCH_MEET (touch.h)
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
     Other others_[vr::k_unMaxTrackedDeviceCount];

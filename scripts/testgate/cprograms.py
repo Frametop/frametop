@@ -263,6 +263,7 @@ def items(root, env=os.environ):
         P("npuheads-test", "hands/tests/npuheads_test.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter"),
         P("npuclient-test", "hands/tests/npuclient_test.cpp", "hands/track/npuclient.cpp", "hands/track/npuserver.cpp",
           "hands/track/npusession.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter", libs="-lpthread"),
+        P("pcvr-test", "hands/pcvr/pcvr-test.cpp", flags=ASAN),
     ]
     # ft-powerd itself has no test (its standby rules do: power/standby-test.cpp); it talks to
     # SteamVR and the display, so it's only compiled, against the pinned OpenVR header

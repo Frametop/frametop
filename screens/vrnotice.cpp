@@ -8,7 +8,7 @@
 // ft-screens puts one up itself the moment SteamVR loses head tracking (NoticeHeadTracking: the screens
 // go out of view that tick, and the watcher only knows why some 3 s later: user, 2026-12-08, of its
 // notice, "still showed up after the headset had turned off"). It gives way to any other notice, and
-// goes when head tracking is back.
+// goes when head tracking is back. Not while the headset is off: taking it off drops head tracking too.
 #include "vr.h"
 #include "vrpanel.h"
 #include "overlaytex.h"
@@ -75,7 +75,10 @@ void UpdateNotice() {
 // SteamVR lost head tracking (its temporary universe, vr.cpp's FollowUniverse), or has it back.
 void NoticeHeadTracking(bool lost) {
     const bool showing = NowMs() < g_notice.untilMs, ours = showing && g_notice.now.title == kLostTitle;
-    if (lost && !showing) {   // (another notice says more: the watcher's, during its own repair)
+    // Taking the headset off drops head tracking too (SteamVR's standby, 2026-12-08): nobody to tell
+    const auto level = vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd);
+    const bool worn = level == vr::k_EDeviceActivityLevel_UserInteraction || level == vr::k_EDeviceActivityLevel_UserInteraction_Timeout;
+    if (lost && !showing && worn) {   // (another notice says more: the watcher's, during its own repair)
         noticeart::Notice n;
         n.seconds = kLostSeconds, n.title = kLostTitle, n.detail = kLostDetail;
         Put(n);

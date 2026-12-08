@@ -1398,7 +1398,8 @@ int main(int argc, char **argv) {
             }
         }
 
-        const auto hands = gate.filter(tracker.step(images, int64_t(tmin)), int64_t(tmin));
+        // the gate sees every hand, held back or not (Tracker::published)
+        const auto hands = tracker.published(gate.filter(tracker.step(images, int64_t(tmin)), int64_t(tmin)));
         for (const std::string &line : gate.log) std::printf("gate: %s\n", line.c_str());
         gate.log.clear();
         const uint64_t capture = uint64_t(int64_t(tmin) - raw_off);   // CLOCK_MONOTONIC

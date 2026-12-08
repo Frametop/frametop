@@ -611,7 +611,7 @@ int main(int argc, char **argv) {
                 }
                 drop_next = ts + drop_every;
             }
-            const auto out = tracker.step(images, int64_t(t));
+            const auto out = tracker.published(tracker.step(images, int64_t(t)));
             if (drop_end >= 0 && ts >= drop_end && out.size() >= 2) {
                 reacq.push_back(ts - drop_end);
                 if (tl) std::fprintf(tl, "%.3f reacquired after %.2f s\n", ts, ts - drop_end);

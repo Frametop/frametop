@@ -127,8 +127,12 @@ public:
     // Meta's points, until the model is unsure and the landmark model takes the hand back.
     void set_quest(QuestHands *q, bool lead = false) { quest_ = q, quest_lead_ = q && lead; }
     // With lead: also publish the hands the model doesn't have, from Frametop's models (HANDS_QUEST_FALLBACK=1).
-    // Off, step() returns only the model's hands (questhands.h's publish_hand).
+    // Off, published() keeps only the model's hands (questhands.h's publish_hand).
     void set_quest_fallback(bool on) { quest_fallback_ = on; }
+    // Of HANDS (the last step()'s, or what the publish gate passed of them), the ones to publish. step() returns
+    // every hand, held back or not, so the gate keeps judging a hand while the model has let go of it: a gate that
+    // never saw it took it for new when the model took it again, and kept it out until two cameras saw it.
+    std::vector<const Hand *> published(const std::vector<const Hand *> &hands);
     Stats stats;
     size_t views() const { return views_.size(); }
     std::vector<Seen> views_now() const;   // the views this step updated
@@ -288,6 +292,7 @@ private:
     bool skeleton_on_ = true;
     QuestHands *quest_ = nullptr;
     bool quest_lead_ = false, quest_fallback_ = false;
+    std::set<int> quest_led_;   // the last step()'s hands with Meta's points
     skel::Skeleton skel_;
     bool user_scale_on_ = false;
     profile::Running prior_scale_[2];  // left, right (loaded prior; read-only during a run)

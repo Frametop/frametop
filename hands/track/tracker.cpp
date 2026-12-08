@@ -927,18 +927,22 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         rounds_->end_step(images);
         stats.det_ms += rounds_->blocked_ms - det_blocked;
     }
-    // what goes out: while Meta's model leads, only its hands (publish_hand). The rest stay tracked above, so the
-    // palm search leaves them be and the model is tried on them again next step.
-    out.erase(std::remove_if(out.begin(), out.end(),
-                             [&](const Hand *h) {
-                                 if (publish_hand(quest_lead_, led.count(h->id) > 0, quest_fallback_)) return false;
-                                 ++stats.held_back;
-                                 note("quest-held-back %d", h->id);
-                                 return true;
-                             }),
-              out.end());
+    quest_led_ = std::move(led);   // for published()
     last_ns_ = t_ns;
     stats.step_ms += ms_since(t_step);
+    return out;
+}
+
+std::vector<const Hand *> Tracker::published(const std::vector<const Hand *> &hands) {
+    std::vector<const Hand *> out;
+    for (const Hand *h : hands) {
+        if (publish_hand(quest_lead_, quest_led_.count(h->id) > 0, quest_fallback_)) {
+            out.push_back(h);
+        } else {
+            ++stats.held_back;
+            note("quest-held-back %d", h->id);
+        }
+    }
     return out;
 }
 

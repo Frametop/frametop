@@ -71,6 +71,7 @@
 #define SEAM_LIMIT    2.0   /* seam_score above this: the frame carries the half-size copy */
 #define STALE_RELEARN 30    /* consecutive unchanged frames: the mapping changed      */
 #define MAX_RELEARNS  5     /* then assume XRService has new buffers, and exit        */
+#define MAX_LEARN_RESETS 6  /* "still learning" this often (~30 s): look at XRService again */
 /*
  * A mono camera that has delivered frames and then stays silent for SILENT_S while another
  * keeps going: XRService has moved it to another device. Unplugging or plugging in the colour
@@ -108,6 +109,7 @@ typedef struct {
     int             slot_pos[MAX_SLOTS];
     int             fd[MAX_SLOTS];      /* kept for DMA_BUF_IOCTL_SYNC       */
     const uint8_t  *map[MAX_SLOTS];
+    size_t          mapsz[MAX_SLOTS];
     uint64_t        samp[MAX_SLOTS][NSAMP];
 
     /* index -> buffer learning */
@@ -121,6 +123,9 @@ typedef struct {
     bool            shared;             /* its buffers sit among another camera's  */
     bool            exact;              /* its own run, bound to indices by VIDIOC_QUERYBUF */
     bool            each;               /* mapped one by one (resolve_each)        */
+    bool            queried;            /* each index's buffer named by VIDIOC_QUERYBUF (map_queried) */
+    int             unchanged_run;      /* queried: frames in a row whose buffer didn't change */
+    int             learn_resets;       /* "still learning" since it was last mapped */
 
     double          recent[8];          /* means of the last frames, for dark detection */
     int             nrecent;
@@ -250,6 +255,67 @@ static cam_t *cam_by_minor(int64_t minor)
 
 /* ---------------------------------------------------------------- setup */
 
+/* Borrows XRService's buffer xfd and maps it read-only as the camera's next slot. */
+static bool add_slot(cam_t *c, int pidfd, int xfd, size_t size, int group, int pos)
+{
+    int fd = (int)syscall(SYS_pidfd_getfd, pidfd, xfd, 0u);
+
+    if (fd < 0) {
+        fprintf(stderr, "pidfd_getfd(%d): %s\n", xfd, strerror(errno));
+        return false;
+    }
+
+    void *m = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+
+    if (m == MAP_FAILED) {
+        fprintf(stderr, "mmap(xfd %d): %s\n", xfd, strerror(errno));
+        close(fd);
+        return false;
+    }
+
+    int s = c->nslots++;
+    c->slot_group[s] = group;
+    c->slot_pos[s]   = pos;
+    c->fd[s]         = fd;
+    c->map[s]        = m;
+    c->mapsz[s]      = size;
+
+    sample_words(c->map[s], c->need, c->samp[s]);
+    return true;
+}
+
+/*
+ * XRService holds two descriptors for each camera buffer: the one it queues, and another of the
+ * same memory further along the same run (measured 2026-12-07 with the colour module in: index
+ * k's buffer and the one 15 past it held the same bytes, in all four mono runs). Change votes
+ * can't tell the two apart. resolve_each sees a tie at every index and gives up, and
+ * resolve_block can land a block one off (index 0 on index 15's twin, put right frame after
+ * frame by find_fresh). Through the ISP (colour module out), with the dark frames all zeros,
+ * neither mapped the side cameras at all: on 2026-12-07 they stayed "still learning" until the
+ * module went back in. VIDIOC_QUERYBUF names each index's buffer outright, so where it names
+ * all of them, they're mapped as named and nothing is learned. Its buffers are its own, so
+ * frames are told bright from dark by their pixels (resolve_each's exact case).
+ */
+static bool map_queried(cam_t *c, int pidfd)
+{
+    const xr_camera_t *cam = c->cam;
+
+    for (int k = 0; k < cam->nqbuf; k++)
+        if (!add_slot(c, pidfd, cam->qbuf_xfd[k], cam->qbuf_size[k], -1, k)) {
+            for (int s = 0; s < c->nslots; s++)
+                munmap((void *)c->map[s], c->mapsz[s]), close(c->fd[s]);
+            c->nslots = 0;
+            return false;
+        }
+
+    for (int k = 0; k < cam->nqbuf; k++)
+        c->slot_of[k] = k;
+
+    c->maxindex = cam->nqbuf - 1;
+    c->mapped = c->exact = c->each = c->queried = true;
+    return true;
+}
+
 /* Candidate buffers for a camera: the queues xr_group_serves gives it (xrcams.h). */
 static void setup_camera(cam_t *c, xr_camera_t *cam, int pidfd)
 {
@@ -269,6 +335,13 @@ static void setup_camera(cam_t *c, xr_camera_t *cam, int pidfd)
     xr_slugify(cam->sensor, sensor, sizeof(sensor));
     snprintf(c->slug, sizeof(c->slug), "%.20s_video%d", sensor, cam->node);
 
+    /* the colour cameras keep learning: their pausing and relearning is built on it */
+    if (!c->color && c->vfd >= 0 && cam->nqbuf <= MAX_INDEX && xr_camera_queried(cam, c->need) && map_queried(c, pidfd)) {
+        printf("  %-24s %-12s %ux%u pitch %u, %d buffers named by VIDIOC_QUERYBUF, mapped as named\n", c->slug,
+               cam->path, c->lay.width, c->lay.height, c->lay.pitch, c->nslots);
+        return;
+    }
+
     bool exact = false;
     bool own = xr_camera_owns(&xr, cam, c->need, &exact);
     c->exact = own && exact;
@@ -280,31 +353,8 @@ static void setup_camera(cam_t *c, xr_camera_t *cam, int pidfd)
         if (!xr_group_serves(&xr, grp, cam, c->need))
             continue;
 
-        for (int b = 0; b < grp->nbufs && c->nslots < MAX_SLOTS; b++) {
-
-            int fd = (int)syscall(SYS_pidfd_getfd, pidfd, grp->buf[b].xfd, 0u);
-
-            if (fd < 0) {
-                fprintf(stderr, "pidfd_getfd(%d): %s\n", grp->buf[b].xfd, strerror(errno));
-                continue;
-            }
-
-            void *m = mmap(NULL, grp->buf[b].size, PROT_READ, MAP_SHARED, fd, 0);
-
-            if (m == MAP_FAILED) {
-                fprintf(stderr, "mmap(xfd %d): %s\n", grp->buf[b].xfd, strerror(errno));
-                close(fd);
-                continue;
-            }
-
-            int s = c->nslots++;
-            c->slot_group[s] = g;
-            c->slot_pos[s]   = b;
-            c->fd[s]         = fd;
-            c->map[s]        = m;
-
-            sample_words(c->map[s], c->need, c->samp[s]);
-        }
+        for (int b = 0; b < grp->nbufs && c->nslots < MAX_SLOTS; b++)
+            add_slot(c, pidfd, grp->buf[b].xfd, grp->buf[b].size, g, b);
     }
 
     printf("  %-24s %-12s %ux%u pitch %u, %d candidate buffers%s\n", c->slug, cam->path,
@@ -454,8 +504,20 @@ static void resolve_map(cam_t *c)
     c->mapped = resolve_block(c) || (!shared && (c->each = resolve_each(c)));
 
     if (c->mapped) {
+        c->learn_resets = 0;
         fflush(stdout);
     } else if (c->learn_events > 20 * depth) {
+        /*
+         * Discovery can catch XRService halfway through moving its cameras (colour module
+         * plugged in or out): runs of 12 and 64 buffers where each camera has 32, which no
+         * amount of learning maps (on 2026-12-07 a side camera stayed this way for an hour).
+         * A mono camera gives it about 30 s, then ft-camd exits and looks again.
+         */
+        if (!c->color && ++c->learn_resets >= MAX_LEARN_RESETS) {
+            fprintf(stderr, "%s: still can't tell which buffers are this camera's; exiting to look at "
+                    "XRService's buffers again\n", c->slug);
+            exit(3);
+        }
         fprintf(stderr, "%s: can't tell which buffers are this camera's yet; still learning\n", c->slug);
         reset_learning(c);
     }
@@ -525,6 +587,21 @@ static double sample_distance(const uint64_t *a, const uint64_t *b)
         sum += (uint64_t)abs((int)x[i] - (int)y[i]);
 
     return (double)sum / (NSAMP * 8);
+}
+
+/*
+ * A queried camera (map_queried) learned nothing, so a buffer that stops changing may be its
+ * frames all being zeros (the ISP's dark ones, or a covered lens), or XRService queueing other
+ * buffers now. VIDIOC_QUERYBUF tells which: if it names others, ft-camd exits and starts on them.
+ */
+static void requery_or_exit(cam_t *c, const char *why)
+{
+    if (xr_camera_requery(c->vfd, c->cam))
+        return;
+
+    fprintf(stderr, "%s: %s, and VIDIOC_QUERYBUF names other buffers now: XRService has new ones; exiting\n",
+            c->slug, why);
+    exit(3);
 }
 
 static uint64_t *filled_at(const cam_t *c, int s)
@@ -701,7 +778,10 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
     }
 
     if (index > c->maxindex) {
-        reset_learning(c);     /* the queue grew */
+        if (c->queried)
+            requery_or_exit(c, "a frame at an index VIDIOC_QUERYBUF didn't name");
+        else
+            reset_learning(c);     /* the queue grew */
         return;
     }
 
@@ -735,6 +815,10 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
         buf_sync(c->fd[slot], DMA_BUF_SYNC_END);
         c->dark++;
         c->rc->dropped++;
+        if (c->queried && ++c->unchanged_run >= STALE_RELEARN) {
+            c->unchanged_run = 0;
+            requery_or_exit(c, "frames unchanged");
+        }
         return;
     }
 
@@ -794,12 +878,14 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
     }
 
     c->stale_run = 0;
+    c->unchanged_run = 0;
     if (c->color && ++c->good_run >= 600)   /* about a minute at the idle rate: trouble forgotten */
         c->relearns = 0, c->pause_s = 0, c->good_run = 0;
     memcpy(c->samp[slot], cur, sizeof(cur));
     memcpy(c->hist[1], c->hist[0], sizeof(cur));
     memcpy(c->hist[0], cur, sizeof(cur));
-    *filled_at(c, slot) = ++nfilled;
+    if (c->slot_group[slot] >= 0)  /* map_queried's buffers sit in no run; find_fresh never looks at them */
+        *filled_at(c, slot) = ++nfilled;
 
     if (c->color) {     /* no dark frames here; skip the ones carrying the half-size copy */
         if (seam_score(c, c->map[slot]) > SEAM_LIMIT) {

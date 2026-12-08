@@ -556,7 +556,8 @@ static void probe_cameras(xr_state_t *st)
             c->planesize[0] = fmt.fmt.pix.sizeimage;
         }
 
-        query_buffers(fd, c, fmt.type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+        c->mplane = fmt.type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+        query_buffers(fd, c, c->mplane);
 
         struct stat sb;
 
@@ -714,6 +715,43 @@ static const fdent_t *fdent_of(int xfd)
             return &fdents[i];
 
     return NULL;
+}
+
+/* Each buffer VIDIOC_QUERYBUF named, as XRService's fd table has it (xr_camera_queried). */
+static void size_qbufs(xr_state_t *st)
+{
+    for (int c = 0; c < st->ncameras; c++)
+        for (int k = 0; k < st->cameras[c].nqbuf; k++) {
+            const fdent_t *e = fdent_of(st->cameras[c].qbuf_xfd[k]);
+            st->cameras[c].qbuf_size[k] = e && e->kind == FD_DMABUF ? e->size : 0;
+        }
+}
+
+bool xr_camera_queried(const xr_camera_t *cam, size_t need)
+{
+    if (cam->nqbuf < 1)
+        return false;
+
+    for (int k = 0; k < cam->nqbuf; k++) {
+
+        if (!cam->qbuf_size[k] || cam->qbuf_size[k] < need)
+            return false;
+
+        for (int j = 0; j < k; j++)
+            if (cam->qbuf_xfd[j] == cam->qbuf_xfd[k])
+                return false;
+    }
+
+    return true;
+}
+
+bool xr_camera_requery(int fd, const xr_camera_t *cam)
+{
+    static xr_camera_t now;
+
+    query_buffers(fd, &now, cam->mplane);
+
+    return now.nqbuf == cam->nqbuf && !memcmp(now.qbuf_xfd, cam->qbuf_xfd, (size_t)cam->nqbuf * sizeof(int));
 }
 
 /*
@@ -979,6 +1017,7 @@ bool xr_discover(xr_state_t *st, const char *process, char *err, size_t errn)
     if (ok) {
         probe_cameras(st);
         build_groups(st);
+        size_qbufs(st);
     }
 
     topo_free_all();

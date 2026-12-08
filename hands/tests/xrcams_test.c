@@ -1,7 +1,8 @@
 /*
  * hands/camd/xrcams.c's camera maps, offline: which role a sensor's name gives
  * (role_for_sensor), where the image really sits in plane 0 (xr_camera_stride,
- * xr_camera_layout) for the cameras measured on the Frame, and xr_slugify. Pinned as they
+ * xr_camera_layout) for the cameras measured on the Frame, xr_slugify, and when the buffers
+ * VIDIOC_QUERYBUF names can be mapped as named (size_qbufs, xr_camera_queried). Pinned as they
  * behave now; no device, no XRService, nothing opened. xrcams.c is included to reach its
  * static role_for_sensor.
  *
@@ -23,6 +24,14 @@ static xr_camera_t cam(unsigned w, unsigned h, uint32_t fmt, unsigned bpl, size_
     snprintf(c.sensor, sizeof c.sensor, "%s", sensor);
     c.role = role;
     return c;
+}
+
+/* XRService's fd table as scan_xr_fds leaves it: one DMA-BUF of size bytes at each of xfds */
+static void fake_fds(const int *xfds, int n, size_t size)
+{
+    nfdents = 0;
+    for (int i = 0; i < n; i++)
+        fdents[nfdents++] = (fdent_t){ .xfd = xfds[i], .kind = FD_DMABUF, .size = size };
 }
 
 static void check_layout(const char *what, const xr_camera_t *c, xr_fmt_t fmt, unsigned pitch,
@@ -72,6 +81,46 @@ int main(void)
     CHECK(!strcmp(xr_fmt_name(XR_FMT_GREY8), "grey8") && !strcmp(xr_fmt_name(XR_FMT_NV12), "nv12") &&
           !strcmp(xr_fmt_name(XR_FMT_YUV420_10P), "yuv420_10p") && !strcmp(xr_fmt_name((xr_fmt_t)99), "?"),
           "format names");
+
+    /* the side camera as measured 2026-12-07: sixteen indices, each its own DMA-BUF */
+    static xr_state_t st;
+    int xfds[16];
+    for (int k = 0; k < 16; k++)
+        xfds[k] = 233 + 2 * k;
+    fake_fds(xfds, 16, 1769472);
+    st.ncameras = 1;
+    st.cameras[0].nqbuf = 16;
+    memcpy(st.cameras[0].qbuf_xfd, xfds, sizeof xfds);
+    size_qbufs(&st);
+    const xr_camera_t *qc = &st.cameras[0];
+    CHECK(qc->qbuf_size[0] == 1769472 && qc->qbuf_size[15] == 1769472, "sizes from the fd table");
+    CHECK(xr_camera_queried(qc, (size_t)1056 * 1024), "all sixteen named and big enough: mapped as named");
+    CHECK(xr_camera_queried(qc, 1769472), "exactly big enough");
+    CHECK(!xr_camera_queried(qc, 1769473), "too small for the image: learned instead");
+
+    /* one index's descriptor isn't a DMA-BUF in XRService's table (closed, or reused) */
+    fdents[5].kind = FD_VIDEO;
+    size_qbufs(&st);
+    CHECK(qc->qbuf_size[5] == 0 && !xr_camera_queried(qc, 1024), "a named fd that isn't a DMA-BUF");
+    /* ...or isn't in the table at all */
+    fake_fds(xfds, 15, 1769472);
+    size_qbufs(&st);
+    CHECK(qc->qbuf_size[15] == 0 && !xr_camera_queried(qc, 1024), "a named fd that's gone");
+
+    /* two indices naming one buffer can't both be right */
+    fake_fds(xfds, 16, 1769472);
+    st.cameras[0].qbuf_xfd[7] = xfds[3];
+    size_qbufs(&st);
+    CHECK(!xr_camera_queried(qc, 1024), "one buffer at two indices");
+    st.cameras[0].qbuf_xfd[7] = xfds[7];
+
+    /* nothing named (QUERYBUF failed, or XRService hasn't queued yet) */
+    st.cameras[0].nqbuf = 0;
+    CHECK(!xr_camera_queried(qc, 1024), "nothing named");
+
+    /* no device to ask: the buffers count as changed, so ft-camd looks again */
+    st.cameras[0].nqbuf = 16;
+    CHECK(!xr_camera_requery(-1, qc), "a failed VIDIOC_QUERYBUF names other buffers");
 
     char out[8];
     xr_slugify("og01a1b 2/0060", out, sizeof out);

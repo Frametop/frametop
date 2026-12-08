@@ -7,6 +7,7 @@
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
+#include "../handcamera.h"
 #include "../handgloves.h"
 #include "../handmesh.h"
 #include "../../avatar/modelfile.h"
@@ -939,6 +940,61 @@ void TestTiming() {
 
 // The looks: every fingertip glows in ghost and solid; in quest only the thumb and index finger,
 // and only as they close into a pinch with the index finger out, not in a fist.
+// The camera hands (handcamera.h): which ring camera each calibrated one is, the room -> camera
+// transform the shader uses (against calib's own projection), and the live command.
+void TestCamera() {
+    auto names = handcamera::RingNames(R"({"cameras": {"cameras": {"slam_left": {"ring": "cam0"}, "slam_right": {"ring": "cam1"},
+                                           "upper_left": {"ring": "cam2"}}}, "names_swapped": false})");
+    CHECK(names.size() == 3 && names["slam_left"] == "cam0" && names["slam_right"] == "cam1" && names["upper_left"] == "cam2");
+    names = handcamera::RingNames(R"({"cameras": {"cameras": {"slam_left": {"ring": "cam0"}, "slam_right": {"ring": "cam1"}}},
+                                      "names_swapped": true})");
+    CHECK(names["slam_left"] == "cam1" && names["slam_right"] == "cam0");
+    CHECK(handcamera::RingNames("not json").empty() && handcamera::RingNames("[1]").empty() && handcamera::RingNames("{}").empty());
+
+    // a camera turned 30 degrees about y, off the head's centre; the head turned and moved in the room
+    Camera c;
+    c.width = 640, c.height = 480, c.fx = 270, c.fy = 271, c.cx = 318, c.cy = 242;
+    c.k[0] = 0.05, c.k[1] = -0.01, c.k[2] = 0.002, c.k[3] = -0.0003;
+    const double a = 30 * M_PI / 180;
+    const double R[3][3] = {{std::cos(a), 0, std::sin(a)}, {0, 1, 0}, {-std::sin(a), 0, std::cos(a)}};
+    std::memcpy(c.R, R, sizeof R);
+    c.origin = {0.04, 0.01, -0.05};
+    handcut::Mat head{};
+    const double b = -50 * M_PI / 180;
+    const double H[3][3] = {{std::cos(b), -std::sin(b), 0}, {std::sin(b), std::cos(b), 0}, {0, 0, 1}};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) head.m[i][j] = float(H[i][j]);
+    head.m[0][3] = 0.3f, head.m[1][3] = 1.6f, head.m[2][3] = -0.2f;
+    float to[16];
+    handcamera::RoomToCamera(c, head, to);
+    CHECK(to[3] == 0 && to[7] == 0 && to[11] == 0 && to[15] == 1);
+    const float points[2][3] = {{0.1f, 1.4f, -0.6f}, {0.5f, 1.2f, -0.4f}};
+    for (const float *p : points) {
+        double cam[3];
+        for (int r = 0; r < 3; ++r) cam[r] = to[r] * p[0] + to[4 + r] * p[1] + to[8 + r] * p[2] + to[12 + r];
+        double depth = 0;
+        const V2 want = c.project(handcamera::RoomToHead(head, p), &depth);
+        const V2 got = c.project_cam({cam[0], cam[1], cam[2]});
+        NEAR(cam[2], depth, 1e-5);
+        NEAR(got[0], want[0], 1e-2);
+        NEAR(got[1], want[1], 1e-2);
+    }
+
+    handcamera::Params p;
+    CHECK(handcamera::Command("grow 10", p) && std::fabs(p.grow - 0.010f) < 1e-6);
+    CHECK(handcamera::Command("grow 99", p) && std::fabs(p.grow - 0.030f) < 1e-6);
+    CHECK(handcamera::Command("key off", p) && !p.key);
+    CHECK(handcamera::Command("key 0.4 0.6", p) && p.key && p.keyLo == 0.4f && p.keyHi == 0.6f);
+    CHECK(handcamera::Command("key 0.6 0.2", p) && p.keyHi > p.keyLo);
+    CHECK(handcamera::Command("gain 2", p) && p.gain == 2.0f && handcamera::Gain(p, 0.1f) == 2.0f);
+    CHECK(handcamera::Command("gain auto", p) && p.gain == 0);
+    NEAR(handcamera::Gain(p, 0.31f), p.bright / 0.31f, 1e-5);
+    CHECK(handcamera::Gain(p, 0.0f) == 4.0f && handcamera::Gain(p, 1.0f) == 0.62f);
+    CHECK(handcamera::Command("tint 1 0.5 3", p) && p.tint[1] == 0.5f && p.tint[2] == 2.0f);
+    CHECK(handcamera::Command("edge 0.2", p) && p.edge == 0.2f && handcamera::Command("bright 0.5", p) && p.bright == 0.5f);
+    CHECK(!handcamera::Command("colour on", p) && !handcamera::Command("grow", p) && !handcamera::Command("", p));
+}
+
 void TestStyles() {
     CHECK(handstyle::Names() == "ghost|solid|quest|galaxy|cosmos|nebula|blackhole|celestial|milkyway|rainbow|neon|chrome|xray|anime|ninja");
     CHECK(handstyle::Find("quest") && !handstyle::Find("Quest") && !handstyle::Find(""));
@@ -1076,6 +1132,7 @@ void TestGloves() {
 int main() {
     TestStyles();
     TestGloves();
+    TestCamera();
     TestRoomView();
     TestHold();
     TestHoldMoving();

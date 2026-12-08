@@ -505,29 +505,9 @@ void BuildMatte(const std::vector<Hand> &hands, const std::vector<Capsule> &file
         for (const V &q : {P[1], P[2], P[5] + (P[6] - P[5]) * 0.15, P[5]})
             for (double s : {-wh, wh}) web.v.push_back(F3(q + normal * s));
         out.hulls.push_back(web), out.hullMargin.push_back(float(m));
-        // the forearm: a stub of a tapered tube from the wrist toward the elbow (flatter than
-        // round). A stub, as the capsules' (16 cm): the elbow is a guess (13-15 degrees off in
-        // the forearm probe), and a longer piece costs a bigger redraw for little.
-        V dir = V(h.elbow) - P[0];
-        double len = dir.norm();
-        if (len < 0.05) continue;
-        dir = dir * (1 / len);
-        len = std::min(len, 0.18 * k);
-        V a = across - dir * across.dot(dir);
-        if (a.norm() < 1e-6) a = normal.cross(dir);
-        a = a.unit();
-        const V b = dir.cross(a).unit();
-        Hull arm;
-        const double rw[2] = {0.027 * k, 0.019 * k}, re[2] = {0.032 * k, 0.025 * k};
-        for (int ring = 0; ring < 2; ++ring) {
-            const V c = P[0] + dir * (ring ? len : 0.0);
-            const double *r = ring ? re : rw;
-            for (int i = 0; i < 8; ++i) {
-                const double t = i * M_PI / 4;
-                arm.v.push_back(F3(c + a * (r[0] * std::cos(t)) + b * (r[1] * std::sin(t))));
-            }
-        }
-        out.hulls.push_back(arm), out.hullMargin.push_back(float(m));
+        // No forearm (user, 2026-12-08: "we don't really need the whole wrist to come into view"):
+        // the hole ends with the palm at the wrist joint. Until then an 18 cm stub of it toward the
+        // elbow showed the wrist and forearm through the screens.
     }
 }
 

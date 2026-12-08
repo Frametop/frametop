@@ -11,8 +11,8 @@
 // The matte (what's cut out) is built from the hands each tick (BuildMatte): a round hole per
 // hand (the default: a disk facing the eye, wide enough for the whole hand), the capsules
 // ft-hands publishes, or a hand-shaped one of convex pieces: a tapered capsule per finger
-// bone, the palm as a slab through the wrist and knuckles, the thumb's web, and the forearm
-// toward the elbow as a tapered tube. Project() finds where each eye sees them on a panel, and Renderer draws the panel's client buffer into a side-by-side buffer (left eye |
+// bone, the palm as a slab through the wrist and knuckles, and the thumb's web (no forearm: the
+// hole ends at the wrist joint). Project() finds where each eye sees them on a panel, and Renderer draws the panel's client buffer into a side-by-side buffer (left eye |
 // right eye) with those spots transparent and the glows of hand input (fingertip, pinch point)
 // on top. A panel shows that buffer, with the overlay's SideBySide_Parallel flag, only while a
 // hand is in front of it.
@@ -170,7 +170,7 @@ struct Shift {
 
 enum class MatteShape {
     Circle,     // a round hole per hand
-    Mesh,       // the hand-shaped matte: a hole per finger bone, the palm, the web and the forearm
+    Mesh,       // the hand-shaped matte: a hole per finger bone, the palm and the web
     Capsules,   // ft-hands' capsules
 };
 const char *ShapeName(MatteShape s);

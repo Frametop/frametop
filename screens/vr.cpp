@@ -3532,6 +3532,8 @@ void StopCutting(Screen &s) {
 // buffer of the whole output doesn't match: its cutout buffer is that crop only (CutBounds). Its
 // popups stay their own crops of the client buffer, without cutouts.
 
+constexpr int64_t kCutLingerMs = 2000;   // Screen::cutUntil
+
 void UpdateCutouts() {
     Mat head;
     const bool haveHead = DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head);
@@ -3565,6 +3567,8 @@ void UpdateCutouts() {
                 spots[0].glows = spots[1].glows = g->second;   // on the surface: the same texture point for both eyes
                 cut = true;
             }
+            if (g_cutouts && (!spots[0].empty() || !spots[1].empty())) s.cutUntil = NowMs() + kCutLingerMs;
+            else if (g_cutouts && s.cutting && NowMs() < s.cutUntil) cut = true;   // still cutting, nothing cut out
         }
         const handcut::Crop crop = s.floating ? handcut::Crop{s.cropX, s.cropY, s.cropW, s.cropH} : handcut::Crop{};
         const handcut::Output *out = cut && CutterReady() ? g_cutter.Composite(i, s.key, s.frames, s.buf, spots, crop) : nullptr;

@@ -106,6 +106,27 @@ Kirigami.ApplicationWindow {
             function has(hay, w) {
                 return hay.indexOf(w) >= 0 || (w.length > 3 && w.endsWith("s") && hay.indexOf(w.slice(0, -1)) >= 0)
             }
+            // The line to show under a section the page's text found: the shortest with every word (a
+            // label or switch before a long hint), else with any; a long one cut to show the first word.
+            function hitLine(e, words) {
+                let best = -1
+                for (const all of [true, false]) {
+                    e.lines.forEach((l, i) => {
+                        if ((all ? words.every(w => has(l, w)) : words.some(w => has(l, w)))
+                                && (best < 0 || l.length < e.lines[best].length))
+                            best = i
+                    })
+                    if (best >= 0)
+                        break
+                }
+                if (best < 0)
+                    return ""
+                const line = e.s.text[best], low = e.lines[best]
+                const at = words.map(w => low.indexOf(w) >= 0 ? low.indexOf(w) : low.indexOf(w.slice(0, -1))).filter(i => i >= 0)
+                const first = at.length ? Math.min(...at) : 0
+                const shown = first > 24 ? "\u2026" + line.slice(line.lastIndexOf(" ", first - 12) + 1) : line
+                return shown.replace(/:$/, "")   // a form label's colon
+            }
             readonly property var found: {
                 const words = search.text.trim().toLowerCase().replace(/[\u2018\u2019]/g, "'").split(/\s+/).filter(w => w !== "")
                 const out = []
@@ -113,11 +134,8 @@ Kirigami.ApplicationWindow {
                     if (!words.every(w => has(e.name, w) || has(e.page, w)))
                         continue
                     let hit = ""
-                    if (words.length && !words.every(w => has(e.name, w))) {
-                        const i = e.lines.findIndex(l => words.every(w => has(l, w)))
-                        const j = i >= 0 ? i : e.lines.findIndex(l => words.some(w => has(l, w)))
-                        hit = j >= 0 ? e.s.text[j] : ""
-                    }
+                    if (words.length && !words.every(w => has(e.name, w)))
+                        hit = side.hitLine(e, words)
                     out.push(Object.assign({ hit: hit }, e.s))
                 }
                 return out

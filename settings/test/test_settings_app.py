@@ -168,13 +168,13 @@ class App(unittest.TestCase):
         search.setProperty("text", "align steam bar")
         w.spin(0.05)
         self.assertEqual([(s["name"], s["hit"]) for s in sections.property("model")],
-                         [("visibility", "Align with Steam bar:")])
+                         [("visibility", "Align with Steam bar")])
         def items(item):  # a view's delegates are its content's child items, not QObject children
             for c in item.childItems():
                 yield c
                 yield from items(c)
         hits = [o.property("text") for o in items(sections.property("contentItem")) if o.objectName() == "hit"]
-        self.assertIn("Align with Steam bar:", hits)
+        self.assertIn("Align with Steam bar", hits)
         search.setProperty("text", "vnc")  # found by its title's words: no line under it
         w.spin(0.05)
         self.assertEqual([s["hit"] for s in sections.property("model")], [""])

@@ -61,8 +61,8 @@ def block(src, start):
 
 
 # Strings that are names, not text: lowercase keys and ids ("view-visible", "steam", "dash_tile"),
-# constants (DASH_TILE_AT_BAR), colours, paths and URLs.
-_NAME = re.compile(r"^([a-z0-9_.:/\-]+|[A-Z0-9_]+|#[0-9a-fA-F]+|\w+://\S*|[./~]\S*)$")
+# property names (steamKeyboardHint), constants (DASH_TILE_AT_BAR), colours, paths and URLs.
+_NAME = re.compile(r"^([a-z0-9_.:/\-]+|[a-z]\w*[A-Z]\w*|[A-Z0-9_]+|#[0-9a-fA-F]+|\w+://\S*|[./~]\S*)$")
 
 
 def readable(s):

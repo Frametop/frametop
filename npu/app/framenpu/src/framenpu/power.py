@@ -20,6 +20,24 @@ _HELD = (
     ("s", tuple(range(0x550, 0x680, 4))),
 )
 
+# Frametop's change (not upstream framenpu): the HMX clock. framenpu's own setting, kept as the default
+# (mhz=None), locks the PLL at L 20 (384 MHz from the 19.2 MHz reference) and sets the clock root's CFG to
+# 0x203: source 2 through its divide-by-2, so HMX runs at about 192 MHz (364.8 MHz is faster on the headset,
+# 2026-12-09, which 384 undivided would not be). The other choices are the HMX
+# operating points of the shipped BSP's table, as Hexecutor sets them (Futuremappermydud/hexecutor-frame,
+# hexecutor/native/qd_hmx_power.h and docs/hexecutor/clocks.md): the PLL's L with its calibration L values
+# (0x44 each, the Lucid OLE PLL's), and the root undivided (CFG 0x200).
+HMX_MHZ = {364.8: 19, 499.2: 26, 672.0: 35, 806.4: 42, 979.2: 51}
+
+
+def hmx_clock(mhz=None):
+    """-> (PLL L_VAL word, clock root CFG word) for one of HMX_MHZ, or framenpu's own for None"""
+    if mhz is None:
+        return 20, 0x203
+    if mhz not in HMX_MHZ:
+        raise ValueError(f"HMX clock {mhz} MHz is not one of the shipped operating points {sorted(HMX_MHZ)}")
+    return 0x44440000 | HMX_MHZ[mhz], 0x200
+
 
 class _NativeVerify:
     """verify()'s register reads through the host library's fnpu_read32: the same
@@ -65,11 +83,13 @@ class _NativeVerify:
 
 
 class HmxPower:
-    def __init__(self, profile=PROFILE, mmio_factory=None, *, native=None, ro_factory=None):
+    def __init__(self, profile=PROFILE, mmio_factory=None, *, native=None, ro_factory=None, mhz=None):
         """native: a _native.Host for the read-only verify path (default: the bundled
         library when this maps /dev/mem itself; False: always Python). ro_factory(address)
-        gives read-only page buffers instead of /dev/mem (tests)."""
+        gives read-only page buffers instead of /dev/mem (tests). mhz: the HMX clock
+        (hmx_clock; None keeps framenpu's own)."""
         self.profile = profile
+        self.l_val, self.cfg = hmx_clock(mhz)
         self._factory = mmio_factory
         self._native, self._ro_factory = native, ro_factory
         self._fast = None
@@ -167,14 +187,14 @@ class HmxPower:
                     raise RuntimeError("HMX program upload failed")
             self._w(self.s, 0x4BC, 4)
             self._w(self.s, 0x4C0, 40)
-            self._w(self.p, 0x10, 20)
+            self._w(self.p, 0x10, self.l_val)
             self._w(self.p, 0x14, 0)
             self._w(self.p, 4, 1)
             self._w(self.p, 0, self.bp[0] | 4)
             if not self._poll(self.p, 0, 1 << 31, 1 << 31):
                 raise RuntimeError("HMX PLL did not lock")
             self._w(self.p, 0, self._r(self.p, 0) | 1)
-            self._w(self.c, 0x184, 0x203)
+            self._w(self.c, 0x184, self.cfg)
             self._w(self.c, 0x180, self._r(self.c, 0x180) | 1)
             if not self._poll(self.c, 0x180, 1, 0):
                 raise RuntimeError("HMX clock root update did not complete")

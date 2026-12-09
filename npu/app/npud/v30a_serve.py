@@ -325,12 +325,34 @@ class Service:
             self.phases.clear()
 
 
+# HMX's clock while ft-npud holds it. framenpu's own (about 192 MHz) leaves the Quest backbone 1 ms a request
+# slower on the DSP (10.6 against 9.7 ms for four views, 2026-12-09), at the same NSP rail power and voltage; the
+# gain stops at 672 MHz (9.6 ms), so the lowest shipped operating point that takes nearly all of it.
+HMX_MHZ = 499.2
+
+
+def hmx_mhz(raw):
+    """NPUD_HMX_MHZ: unset or '' -> HMX_MHZ; 'own' -> None (framenpu's own clock); else one of power.HMX_MHZ"""
+    from framenpu.power import hmx_clock
+    if not raw:
+        return HMX_MHZ
+    if raw == 'own':
+        return None
+    try:
+        mhz = float(raw)
+        hmx_clock(mhz)
+    except ValueError as e:
+        raise SystemExit('NPUD_HMX_MHZ: %s' % e)
+    return mhz
+
+
 def main(a, log):
     """ft_npud.main's arguments (a.graph a v30a graph file); root, cores already set"""
     import v30a_device as D       # framenpu on sys.path, and HL's 20 KiB reservation
     from framenpu import Device, RecoveryRequired
     from framenpu import _mercury_common as C
     from framenpu.errors import DeviceBusy
+    from framenpu.power import HmxPower
     from framenpu.resident_gemm import _lease, RECORD
     from framenpu.resident_landmark import CONTROL, ARENA_START, ARENA_END
     from hardware_hmx import PowerSnapshot, audited_device
@@ -353,6 +375,8 @@ def main(a, log):
     if type(chunk) is not int or chunk not in CHUNKS:
         raise SystemExit('v30a link: max_crops %r' % (chunk,))
     log('v30a: %d crops a job' % chunk)
+    mhz = hmx_mhz(os.environ.get('NPUD_HMX_MHZ'))
+    log('HMX clock: %s' % ('framenpu\'s own' if mhz is None else '%g MHz' % mhz))
     model = load_model(a.graph)
     s = Served(model, image, chunk)
     heads = heads_file.pack_float(s.gid)
@@ -400,7 +424,8 @@ def main(a, log):
             unsafe, retired = False, True
             audits = {'restored_jobs': 0, 'restored_hmx_jobs': 0}
             try:
-                with audited_device(power, audits)(dispatch='direct') as dev:
+                with audited_device(power, audits)(
+                        dispatch='direct', _power_factory=lambda: HmxPower(mhz=mhz)) as dev:
                     runner = Runner(dev, dev._transport.memory, loader, image)
                     runner.mem[C.WIN_LO:C.WIN_HI_WIDE] = bytes(C.WIN_HI_WIDE - C.WIN_LO)
                     runner.install(s.mp)      # the table and the resident images; a fresh residency tag

@@ -101,6 +101,16 @@ class DashTiles(unittest.TestCase):
         self.assertTrue(self.t.atBar)
         self.assertEqual(self.asked[-1], "handsetting DASH_TILE_AT_BAR 1")
 
+    def test_follow_on_unless_off(self):
+        self.assertTrue(self.t.follow)
+        self.t.setFollow(False)
+        self.assertIn("DASH_TILE_FOLLOW=0", self.conf())
+        self.assertFalse(self.t.follow)
+        self.assertEqual(self.asked[-1], "handsetting DASH_TILE_FOLLOW 0")
+        self.t.setFollow(True)
+        self.assertTrue(self.t.follow)
+        self.assertEqual(self.asked[-1], "handsetting DASH_TILE_FOLLOW 1")
+
     def test_new_windows_tiled_unless_off(self):
         self.assertTrue(self.t.newWindowsTiled)
         self.t.setNewWindowsTiled(False)

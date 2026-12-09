@@ -45,6 +45,7 @@ tilekeep::Steady g_tileSteady;            // the headset worn and the head still
 int64_t g_tileWornReadMs = 0;             // the headset's activity level, read this often (it's a call to vrserver)
 bool g_tileWorn = false;
 bool g_tileLeft = false;                  // the last opening left them where they were (KeepPut), not brought them round
+bool g_tileFollow = true;                 // DASH_TILE_FOLLOW: an opening far from them brings them round you (0: only a reset does)
 bool g_tileStayTheater = false;           // DASH_TILE_STAY_THEATER: staying ones stay over a game in SteamVR's theater too
 bool g_newWindowsTiled = true;            // NEW_WINDOWS_TILED: a window with no place of its own comes on the tiles (0: in the room)
 // The wall: at Steam's bar (DASH_TILE_AT_BAR, tileframe.h's AtBar), or where DASH_TILE_RADIUS and
@@ -383,7 +384,7 @@ bool Regroup(bool atHead = false) {
 bool KeepPut() {
     Mat head;
     if (!g_tileGroupSet || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) ||
-        !g_tilePut.KeepsOnOpen(SteamDashIndex() >= 0, head, g_tileWorld, g_tiles.params.radius))
+        !g_tilePut.KeepsOnOpen(SteamDashIndex() >= 0, g_tileFollow, head, g_tileWorld, g_tiles.params.radius))
         return false;
     // (nothing put yet, as round a guessed bar: from here, so the bar settling holds them, tilekeep.h's Kept)
     if (!g_tilePut.on) g_tilePut.At(head, g_tileWorld, false);
@@ -398,7 +399,7 @@ bool KeepPut() {
     g_tileSteamOverBar = steam >= 0 && g_tiles.Tiled(steam);   // (nothing more to wait for: UpdateDashTiles)
     RetileDash();
     std::printf("dashboard tiles: left where they %s; Steam's bar %.0f degrees round\n",
-                SteamDashIndex() < 0 ? "are (Steam's windows its own)" : g_tilePut.byHand ? "were put (Move All Windows)" : "last came round you",
+                SteamDashIndex() < 0 ? "are (Steam's windows its own)" : !g_tileFollow ? "are (DASH_TILE_FOLLOW off)" : g_tilePut.byHand ? "were put (Move All Windows)" : "last came round you",
                 barAz);
     return true;
 }
@@ -459,6 +460,7 @@ void SetTileStayDefault(bool on) {
     g_tiles.stayDefault = on;   // (each one that follows it: shown or hidden next tick)
 }
 void SetTileStayTheater(bool on) { g_tileStayTheater = on; }
+void SetTileFollow(bool on) { g_tileFollow = on; }
 void SetNewWindowsTiled(bool on) { g_newWindowsTiled = on; }   // (the next window to come: those here stay)
 void SetTileAtBar(bool on) {
     if (on == g_tileAtBar) return;

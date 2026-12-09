@@ -58,10 +58,11 @@ int main() {
     check("the dashboard dragged off: they come", !put.Holds(spot, moved, wall));
     // Steam's windows its own (STEAM_DASH_PANEL off): an opening never moves them
     const M away = in(headAt(3, 0, 2, 180));   // walked off and turned your back
-    check("Steam's windows ours, walked off: an opening brings them", !put.KeepsOnOpen(true, away, group, wall));
-    check("Steam's windows ours, still there: they stay", put.KeepsOnOpen(true, spot, group, wall));
-    check("Steam's windows its own, walked off: they stay", put.KeepsOnOpen(false, away, group, wall));
-    check("Steam's windows its own, nothing put (a guessed bar): they stay", tilekeep::Put{}.KeepsOnOpen(false, away, group, wall));
+    check("Steam's windows ours, walked off: an opening brings them", !put.KeepsOnOpen(true, true, away, group, wall));
+    check("Steam's windows ours, still there: they stay", put.KeepsOnOpen(true, true, spot, group, wall));
+    check("Steam's windows its own, walked off: they stay", put.KeepsOnOpen(false, true, away, group, wall));
+    check("Steam's windows its own, nothing put (a guessed bar): they stay", tilekeep::Put{}.KeepsOnOpen(false, true, away, group, wall));
+    check("not following (DASH_TILE_FOLLOW=0), walked off: they stay", put.KeepsOnOpen(true, false, away, group, wall));
     // an opening that left them holds them a moment
     check("put: not held yet", !put.Settling(5000));
     put.Kept(5000);

@@ -5678,6 +5678,7 @@ bool SetHandSetting(const char *key, bool on) {
     else if (n == "DASH_TILE_STAY_THEATER") SetTileStayTheater(on);
     else if (n == "DASH_TILE_LOOK") SetTileLookFocus(on);
     else if (n == "DASH_TILE_AT_BAR") SetTileAtBar(on);
+    else if (n == "DASH_TILE_FOLLOW") SetTileFollow(on);
     else if (n == "NEW_WINDOWS_TILED") SetNewWindowsTiled(on);
     else if (n == "GSAPP_PANELS") ForwardApps(on && !g_quickOnly);   // (Quick Access alone: never, below)
     else if (n == "STEAM_DASH_PANEL") ForwardSteam(on && !g_quickOnly);
@@ -6087,6 +6088,7 @@ bool ft_vr_init(void) {
     SetTileStayTheater(handcut::Setting("DASH_TILE_STAY_THEATER", "0") == "1");
     SetTileLookFocus(handcut::Setting("DASH_TILE_LOOK", "1") != "0");
     SetTileAtBar(handcut::Setting("DASH_TILE_AT_BAR", "1") != "0");   // the wall at Steam's bar
+    SetTileFollow(handcut::Setting("DASH_TILE_FOLLOW", "1") != "0");   // an opening far from them brings them round you
     SetNewWindowsTiled(handcut::Setting("NEW_WINDOWS_TILED", "1") != "0");   // a new window: on the tiles, or in the room
     LoadTileMemory();
     LoadBarSides();
@@ -7312,7 +7314,7 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
     switch (verb) {
     case vrcmd::HandSetting: {
         if (!std::strncmp(key, "DASH_TILE_", 10) && std::strcmp(key, "DASH_TILE_STAY") != 0 && std::strcmp(key, "DASH_TILE_STAY_THEATER") != 0 &&
-            std::strcmp(key, "DASH_TILE_AT_BAR") != 0 && std::strcmp(key, "DASH_TILE_LOOK") != 0) {
+            std::strcmp(key, "DASH_TILE_AT_BAR") != 0 && std::strcmp(key, "DASH_TILE_LOOK") != 0 && std::strcmp(key, "DASH_TILE_FOLLOW") != 0) {
             double value;
             if (!ft_conf_number(word, &value) || !SetTileSetting(key, value))
                 return (void)std::snprintf(reply, size, "error invalid dashboard tile setting");

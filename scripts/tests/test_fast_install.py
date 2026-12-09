@@ -473,6 +473,7 @@ class Builds(Release):
     def test_caps_installs_camd_and_gives_its_capabilities(self):
         self.commit({'hands/camd/camd.c': 'camd2\n', 'hands/track/main.cpp': 'track2\n'})
         self.outputs = {'hands/build/ft-hands': b'hands2', 'hands/build/ft-camd': b'camd2'}
+        self.assertEqual(self.install(), 3)   # held back first: a step left
         given = []
         with mock.patch.object(fi, 'give_caps', lambda tree: given.append(tree) or True):
             self.assertEqual(self.install(caps=True), 0)

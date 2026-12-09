@@ -625,8 +625,10 @@ def install(rev, dry, restart_units, worn_ok, partial, caps=False):
     state.update(commit=target, at=time.strftime('%Y-%m-%dT%H:%M:%S%z'))
     del state['installing']
     save_state(tree, state)
-    if CAMD in puts and not give_caps(tree):
-        state['steps'][CAMD] = 'hands/run.sh caps from the live tree (sudo): its capabilities failed'
+    if CAMD in puts:   # an earlier run's step for it is done now, or this one's failed
+        state['steps'].pop(CAMD, None)
+        if not give_caps(tree):
+            state['steps'][CAMD] = 'hands/run.sh caps from the live tree (sudo): its capabilities failed'
         save_state(tree, state)
 
     restarted, left, ok = restart(tree, state.pop('restart'), restart_units, worn_ok)

@@ -57,6 +57,9 @@ void main() {
 // at different moments, and a pixel-sharp key punched holes in the colour picture wherever the IR
 // one was dark (a knuckle's shadow, noise), the panel behind showing through as dots that came and
 // went (user, 2026-12-08: "little white dots on the back of my hand", "flashing").
+// The key only shapes the outline: inside the tracked hand (Params::solid in from its surface, drawn
+// first into the core buffer's green) it never cuts. Over a panel a key hole showed the panel, in
+// grey too (with the hand cut-outs on, a hole showed the room, your hand, so it went unseen).
 inline const char *kCameraFs = R"(
 precision highp float;
 varying vec3 wp;
@@ -92,6 +95,8 @@ uniform vec4 sIB;
 uniform vec4 rowsI;
 uniform vec2 palmI;    // the palm's brightness in each
 uniform float spreadI; // ...and the brightest pixel this far round (px) is the key's
+uniform sampler2D solid; // .g: 1 where the hand's solid middle is (the tracked surface, Params::solid inside it)
+uniform vec3 solidp;     // 1 / its width, 1 / its height, on (1/0)
 vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
     vec3 c = (M * vec4(p, 1.0)).xyz;
     float r = length(c.xy);
@@ -138,7 +143,8 @@ void main() {
     }
     float alpha = 1.0 - smoothstep(fade.x, fade.y, vback);
     float keyA = 1.0;
-    if (look.z > 0.5) {
+    bool inside = solidp.z > 0.5 && texture2D(solid, gl_FragCoord.xy * solidp.xy).g > 0.5;
+    if (look.z > 0.5 && !inside) {
         float kl = l, kref = ref;
         if (yuv.x > 0.5) {
             kref = -1.0;

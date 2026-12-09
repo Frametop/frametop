@@ -70,7 +70,7 @@
 //                             avatars folder again first, so a model just imported is there
 //   models                    reads the folder again -> "ok <every model's name, | between>"
 //   state                     -> "ok <the status line>"
-//   camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|gain <x>|gain auto|
+//   camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|
 //          bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off
 //                             the camera hands' look, live (handcamera::Params) -> "ok"
 //   backing <n> ...           ft-screens' word: the panels a camera hand is drawn over with Room View on
@@ -780,9 +780,41 @@ void Gpu::UploadOf(GLenum format, GLuint tex, int w, int y0, int y1, const uint8
 
 void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[handcamera::kUses],
                      const handcamera::Params &p, const std::vector<float> *behind) {
+    const GLsizei stride = sizeof(handmesh::Vertex);
+    auto mesh = [&] {
+        glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.v.size() * sizeof(handmesh::Vertex)), m.v.data(), GL_STREAM_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(m.idx.size() * sizeof(uint16_t)), m.idx.data(), GL_STREAM_DRAW);
+        glEnableVertexAttribArray(0), glEnableVertexAttribArray(1), glEnableVertexAttribArray(2);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(handmesh::Vertex, p)));
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(handmesh::Vertex, n)));
+        glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(handmesh::Vertex, back)));
+    };
+    // the hand's solid middle first, into the core buffer's green: where the key never cuts
+    const bool solid = p.key && p.solid >= 0;
+    if (solid) {
+        mesh();
+        glBindFramebuffer(GL_FRAMEBUFFER, core_);
+        glViewport(0, 0, 2 * eye_, eye_);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glColorMask(GL_FALSE, GL_TRUE, GL_FALSE, GL_FALSE);
+        glUseProgram(cameraCore_);
+        glUniform2f(glGetUniformLocation(cameraCore_, "fade"), p.wrist[0], p.wrist[1]);
+        glUniform1f(glGetUniformLocation(cameraCore_, "grow"), -p.solid);
+        Eyes(q, eyes, cameraCore_, GLsizei(m.idx.size()));
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
     Body(camera_, handstyle::Tips{});
     const handcamera::Use &a = use[0], &b = use[1].ok ? use[1] : use[0];
     auto U = [&](const char *n) { return glGetUniformLocation(camera_, n); };
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, coreTex_);
+    glUniform1i(U("solid"), 6);
+    glUniform3f(U("solidp"), 1.f / float(2 * eye_), 1.f / float(eye_), solid ? 1.f : 0.f);
     // colour cameras' frames: their Cb,Cr planes too, made RGB as the look says, and shown as they are
     const bool colour = a.colour && b.colour;
     float range[3], k[4];
@@ -834,16 +866,11 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glUniform4f(U("keyp"), p.keyLo, p.keyHi, a.palm, b.palm);
     glUniform2f(U("fade"), p.wrist[0], p.wrist[1]);
     glUniform1f(U("grow"), p.grow);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.v.size() * sizeof(handmesh::Vertex)), m.v.data(), GL_STREAM_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(m.idx.size() * sizeof(uint16_t)), m.idx.data(), GL_STREAM_DRAW);
-    const GLsizei stride = sizeof(handmesh::Vertex);
-    glEnableVertexAttribArray(0), glEnableVertexAttribArray(1), glEnableVertexAttribArray(2);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(handmesh::Vertex, p)));
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(handmesh::Vertex, n)));
-    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(handmesh::Vertex, back)));
+    if (!solid) mesh();
     Eyes(q, eyes, camera_, GLsizei(m.idx.size()));
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, 0);   // the core pass below draws into it
+    glActiveTexture(GL_TEXTURE0);
     // the core, into its own buffer: where the picture is whole, for the rim pass to fade it out from
     const float core = handcamera::Core(p), soft = float((p.grow - core) * eye_ / std::max(q.size, 1e-3));   // texels
     if (soft >= 0.5f) {
@@ -1586,7 +1613,7 @@ int main(int argc, char **argv) {
             } else if (!std::strncmp(buf, "camera ", 7)) {
                 reply = handcamera::Command(buf + 7, camHands.params)
                             ? "ok"
-                            : "error camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|gain <x>|gain auto|"
+                            : "error camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|"
                               "bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off";
             } else if (double secs = 0; std::sscanf(buf, "poses %lf", &secs) == 1) {
                 reply = "ok";

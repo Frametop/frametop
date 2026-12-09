@@ -1024,6 +1024,9 @@ void TestCamera() {
     CHECK(handcamera::Command("key off", p) && !p.key);
     CHECK(handcamera::Command("key 0.4 0.6", p) && p.key && p.keyLo == 0.4f && p.keyHi == 0.6f);
     CHECK(handcamera::Command("key 0.6 0.2", p) && p.keyHi > p.keyLo);
+    CHECK(handcamera::Command("solid 6", p) && std::fabs(p.solid - 0.006f) < 1e-6);
+    CHECK(handcamera::Command("solid off", p) && p.solid < 0);
+    CHECK(handcamera::Command("solid 99", p) && std::fabs(p.solid - 0.015f) < 1e-6);
     CHECK(handcamera::Command("gain 2", p) && p.gain == 2.0f && handcamera::Gain(p, 0.1f) == 2.0f);
     CHECK(handcamera::Command("gain auto", p) && p.gain == 0);
     NEAR(handcamera::Gain(p, 0.31f), p.bright / 0.31f, 1e-5);

@@ -52,7 +52,11 @@ void main() {
 // comes from the tracking cameras' frames the hand's pose was found in (irA, irB: handcamera::kUses),
 // the same surface point through them; where neither sees it, no key. Unkeyed, the room showed
 // round the fingers wherever the drawn hand was fatter than the real one (user, 2026-12-08: the
-// black and white hands "are more accurate").
+// black and white hands "are more accurate"). That key takes the brightest tracking-camera pixel
+// within `spreadI` px (camera key spread): the two cameras see the hand from a few cm apart and
+// at different moments, and a pixel-sharp key punched holes in the colour picture wherever the IR
+// one was dark (a knuckle's shadow, noise), the panel behind showing through as dots that came and
+// went (user, 2026-12-08: "little white dots on the back of my hand", "flashing").
 inline const char *kCameraFs = R"(
 precision highp float;
 varying vec3 wp;
@@ -87,6 +91,7 @@ uniform vec4 sIA;
 uniform vec4 sIB;
 uniform vec4 rowsI;
 uniform vec2 palmI;    // the palm's brightness in each
+uniform float spreadI; // ...and the brightest pixel this far round (px) is the key's
 vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
     vec3 c = (M * vec4(p, 1.0)).xyz;
     float r = length(c.xy);
@@ -99,6 +104,19 @@ vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
                 px.x > 1.0 && px.y > 1.0 && px.x < s.x - 2.0 && px.y < s.y - 2.0 &&
                 px.y >= rw.x && px.y <= rw.y - 1.0) ? 1.0 : 0.0;
     return vec3((px + 0.5) / s.xy, ok);
+}
+float irmax(sampler2D t, vec2 uv, vec4 s, vec2 rw) {
+    float m = texture2D(t, uv).r;
+    if (spreadI < 0.5) return m;
+    vec2 d = spreadI / s.xy;
+    float lo = (rw.x + 0.5) / s.y, hi = (rw.y - 0.5) / s.y;   // this frame's rows only
+    for (int i = 0; i < 8; ++i) {
+        float a = float(i) * 0.7853982;
+        vec2 q = uv + vec2(cos(a), sin(a)) * d;
+        q.y = clamp(q.y, lo, hi);
+        m = max(m, texture2D(t, q).r);
+    }
+    return m;
 }
 void main() {
     if (!gl_FrontFacing || vback > fade.y) discard;
@@ -127,10 +145,10 @@ void main() {
             vec3 ia = proj(toIA, fIA, kIA, sIA, rowsI.xy, wp);
             vec3 ib = proj(toIB, fIB, kIB, sIB, rowsI.zw, wp);
             if (ia.z > 0.5) {
-                kl = texture2D(irA, ia.xy).r;
+                kl = irmax(irA, ia.xy, sIA, rowsI.xy);
                 kref = palmI.x;
             } else if (ib.z > 0.5) {
-                kl = texture2D(irB, ib.xy).r;
+                kl = irmax(irB, ib.xy, sIB, rowsI.zw);
                 kref = palmI.y;
             }
         }

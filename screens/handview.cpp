@@ -70,7 +70,7 @@
 //                             avatars folder again first, so a model just imported is there
 //   models                    reads the folder again -> "ok <every model's name, | between>"
 //   state                     -> "ok <the status line>"
-//   camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|gain <x>|gain auto|
+//   camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|gain <x>|gain auto|
 //          bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off
 //                             the camera hands' look, live (handcamera::Params) -> "ok"
 //   backing <n> ...           ft-screens' word: the panels a camera hand is drawn over with Room View on
@@ -806,6 +806,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glUniform4f(U("sIB"), ib.s[0], ib.s[1], ib.s[2], use[3].ok ? 1.f : 0.f);
     glUniform4f(U("rowsI"), ia.rows[0], ia.rows[1], ib.rows[0], ib.rows[1]);
     glUniform2f(U("palmI"), ia.palm, ib.palm);
+    glUniform1f(U("spreadI"), p.keySpread);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, colour ? b.tex2 : b.tex);
     glActiveTexture(GL_TEXTURE2);
@@ -1585,7 +1586,7 @@ int main(int argc, char **argv) {
             } else if (!std::strncmp(buf, "camera ", 7)) {
                 reply = handcamera::Command(buf + 7, camHands.params)
                             ? "ok"
-                            : "error camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|gain <x>|gain auto|"
+                            : "error camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|gain <x>|gain auto|"
                               "bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off";
             } else if (double secs = 0; std::sscanf(buf, "poses %lf", &secs) == 1) {
                 reply = "ok";

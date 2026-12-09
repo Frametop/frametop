@@ -1,0 +1,43 @@
+/*
+ * Telling the moment XRService closes a camera's node (xrclose.c): so ft-camd lets go of the
+ * buffers it borrowed from XRService at once, rather than when XRService exits.
+ *
+ * XRService closes and opens its cameras again whenever the colour module is plugged in or
+ * unplugged (or another app takes the colour cameras). Twice (2026-12-07 21:23 and 12-08 17:20),
+ * unplugging the module with ft-camd attached ended with XRService unable to reset its camera
+ * links ("Failed to disable link during reset: Device or resource busy"), aborting at
+ * VIDIOC_STREAMON ("Link has been severed"), and every XRService after it doing the same until
+ * the headset restarted. The unplugs with no ft-camd attached went fine. ft-camd still held
+ * XRService's buffers then: it only noticed XRService's exit, a few seconds later. The link
+ * reset comes some 75 ms after XRService closes its cameras, so the watch has to be prompt.
+ *
+ * An inotify watch on each node reports every close of it (XRService's, ft-camd's own short
+ * questions, any other reader's); a close counts as XRService's when XRService no longer holds
+ * the node (/proc/PID/fd, readable as the same user without privileges).
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <sys/types.h>
+
+#define XRCLOSE_MAX 16
+
+typedef struct {
+    int   fd;                           /* the inotify descriptor (-1: none) */
+    int   n;
+    int   wd[XRCLOSE_MAX];
+    char  path[XRCLOSE_MAX][64];
+    pid_t pid;
+    char  proc[64];                     /* "/proc" (tests: a made-up one) */
+} xrclose_t;
+
+/* Watches the n nodes XRService (pid) has open. False (and errno) if inotify can't. */
+bool xrclose_open(xrclose_t *w, pid_t pid, const char *const *paths, int n, const char *proc);
+
+/* Reads the closes reported so far (never blocks). The node XRService has let go of, or NULL. */
+const char *xrclose_check(xrclose_t *w);
+
+/* Whether pid holds path open, by its descriptors in proc. */
+bool xrclose_holds(const char *proc, pid_t pid, const char *path);
+
+void xrclose_close(xrclose_t *w);

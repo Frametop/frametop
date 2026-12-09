@@ -9,8 +9,8 @@
  * Then it gives up its privileges for good, creates the frame ring in the
  * user's runtime folder (/run/user/UID/frametop-hands/cam-ring, fhring.h), learns
  * which buffer holds which V4L2 index, and copies each complete bright frame
- * into the ring. It exits when XRService exits, reallocates its buffers or moves
- * a camera to another device (SILENT_S);
+ * into the ring. It exits when XRService exits, closes a camera's node (xrclose.h: letting go of
+ * its buffers at once), reallocates its buffers or moves a camera to another device (SILENT_S);
  * start it again (or let systemd) to re-attach.
  *
  * XRService itself runs as the same user. The privileges are needed only
@@ -32,6 +32,7 @@
 #include "fhring.h"
 #include "tp.h"
 #include "xrcams.h"
+#include "xrclose.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -45,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -307,6 +309,17 @@ static bool map_queried(cam_t *c, int pidfd)
     c->maxindex = cam->nqbuf - 1;
     c->mapped = c->exact = c->each = c->queried = true;
     return true;
+}
+
+/* Every buffer borrowed from XRService, unmapped and closed (they would be at exit too: this is sooner). */
+static void release_buffers(void)
+{
+    for (int i = 0; i < ncams; i++) {
+        cam_t *c = &cams[i];
+        for (int s = 0; s < c->nslots; s++)
+            munmap((void *)c->map[s], c->mapsz[s]), close(c->fd[s]);
+        c->nslots = 0;
+    }
 }
 
 /*
@@ -1413,6 +1426,18 @@ int main(int argc, char **argv)
     if (!tp_open(&tp, evs, 1, err, sizeof(err)))
         die("%s", err);
 
+    /* XRService closing a camera: let go of its buffers at once (xrclose.h) */
+    static xrclose_t closes;
+    const char *nodes[MAX_CAMS];
+    for (int i = 0; i < ncams; i++)
+        nodes[i] = cams[i].cam->path;
+    if (xrclose_open(&closes, xr.pid, nodes, ncams, NULL)) {
+        struct epoll_event wake = { .events = EPOLLIN };
+        epoll_ctl(tp.epfd, EPOLL_CTL_ADD, closes.fd, &wake);   /* wakes tp_poll, read below */
+    } else {
+        fprintf(stderr, "inotify: %s (XRService's camera restarts are caught by its exit only)\n", strerror(errno));
+    }
+
     if (root)
         drop_root(uid, gid);
     else
@@ -1434,6 +1459,15 @@ int main(int argc, char **argv)
 
         if (tp_poll(&tp, 100, on_sample, NULL) < 0) {
             rc = 1;
+            break;
+        }
+
+        const char *closed = xrclose_check(&closes);
+        if (closed) {
+            fprintf(stderr, "XRService closed %s (restarting its cameras: colour module plugged in or unplugged, "
+                    "or another app took the colour cameras): letting go of its buffers at once; exiting so "
+                    "ft-camd starts on the cameras it opens next\n", closed);
+            rc = 4;
             break;
         }
 
@@ -1486,6 +1520,8 @@ int main(int argc, char **argv)
         }
     }
 
+    release_buffers();          /* before anything else: XRService may be resetting its camera links */
+    xrclose_close(&closes);
     tp_close(&tp);
     ring->heartbeat_ns = 0;     /* tells readers the writer is gone */
 

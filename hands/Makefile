@@ -24,7 +24,7 @@ LDLIBS    = $(NCNN)/lib/libncnn.a -ljsoncpp -fopenmp -lpthread -ldl
 # The standalone Hand Recorder's release build passes LDFLAGS=-static (it runs on the host).
 LDFLAGS  ?=
 
-CAMD  = camd/camd.c camd/camstart.c camd/tp.c camd/xrcams.c
+CAMD  = camd/camd.c camd/camstart.c camd/tp.c camd/xrcams.c camd/xrclose.c
 TRACK = track/calib.cpp track/nets.cpp track/tracker.cpp track/io.cpp track/record.cpp track/pinch.cpp track/sides.cpp track/skeleton.cpp track/trust.cpp track/separate.cpp track/flagbuf.cpp track/calibfile.cpp track/profile.cpp \
         track/npuheads.cpp track/npuclient.cpp track/npuserver.cpp track/npusession.cpp track/npulandmarks.cpp track/npurequests.cpp track/npudetector.cpp track/detrounds.cpp track/park.cpp track/pidfile.cpp \
         track/ortrun.cpp track/questgeom.cpp track/questhands.cpp track/questfeatures.cpp track/questfilter.cpp track/trackerquest.cpp
@@ -34,7 +34,7 @@ HDR   = $(wildcard track/*.h) camd/fhring.h include/fh_hands.h include/fh_gestur
 all: build/ft-camd build/ft-hands
 tools: build/ft-handreplay build/ft-fitreplay build/ft-ringplay build/ft-questtune
 
-build/ft-camd: $(CAMD) camd/camstart.h camd/tp.h camd/xrcams.h camd/colorpic.h camd/fhring.h ../conf/ft_conf.h
+build/ft-camd: $(CAMD) camd/camstart.h camd/tp.h camd/xrcams.h camd/xrclose.h camd/colorpic.h camd/fhring.h ../conf/ft_conf.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -static -o $@ $(CAMD) -lm
 

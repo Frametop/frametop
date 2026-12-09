@@ -67,6 +67,7 @@ struct Params {
     float wrist[2] = {0.005f, 0.03f};   // the wrist's end: fading out from [0] to [1] m behind the wrist joint
     bool key = true;        // cut away what's much darker than the palm
     float keyLo = 0.5f, keyHi = 0.72f;   // ... the key ramps from lo to hi times the palm's brightness
+    float keySpread = 3;    // a colour picture's key: the brightest tracking-camera pixel this many px round
     float gain = 0;         // brightness: 0 auto (the palm lifted to `bright`), else this
     float bright = 0.62f;
     float tint[3] = {1.0f, 0.95f, 0.9f};   // the grey picture times this
@@ -360,6 +361,7 @@ inline bool Command(const char *s, Params &p) {
     if (std::sscanf(s, "wrist %f %f", &a, &b) == 2)
         return p.wrist[0] = std::clamp(a, -50.f, 100.f) / 1000, p.wrist[1] = std::clamp(b / 1000, p.wrist[0] + 0.002f, 0.11f), true;
     if (!std::strcmp(s, "key off")) return p.key = false, true;
+    if (std::sscanf(s, "key spread %f", &a) == 1) return p.keySpread = std::clamp(a, 0.f, 12.f), true;
     if (std::sscanf(s, "key %f %f", &a, &b) == 2) return p.key = true, p.keyLo = std::clamp(a, 0.f, 2.f), p.keyHi = std::max(b, p.keyLo + 0.01f), true;
     if (std::sscanf(s, "gain %15s", word) == 1 && !std::strcmp(word, "auto")) return p.gain = 0, true;
     if (std::sscanf(s, "gain %f", &a) == 1) return p.gain = std::clamp(a, 0.1f, 8.f), true;

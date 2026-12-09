@@ -1487,6 +1487,9 @@ int main(int argc, char **argv)
     for (int i = 0; i < ncams; i++)
         nodes[i] = cams[i].cam->path;
     if (xrclose_open(&closes, xr.pid, nodes, ncams, NULL)) {
+        for (int i = 0; i < ncams; i++)
+            if (cams[i].color)      /* another app may keep them: wait for the mono ones only */
+                xrclose_spare(&closes, cams[i].cam->path);
         struct epoll_event wake = { .events = EPOLLIN };
         epoll_ctl(tp.epfd, EPOLL_CTL_ADD, closes.fd, &wake);   /* wakes tp_poll, read below */
     } else {
@@ -1584,10 +1587,10 @@ int main(int argc, char **argv)
     }
 
     release_buffers();          /* before anything else: XRService may be resetting its camera links */
-    if (xr_closed) {            /* ...and stay off its cameras until it has them all again (xrclose.h) */
+    if (xr_closed) {            /* ...and stay off its cameras until it has the mono ones again (xrclose.h) */
         ring->heartbeat_ns = 0;
-        static const char *how[] = { "XRService has its cameras again; starting again", "XRService exited; starting again",
-                                     "XRService hasn't all its cameras after 30 s; starting again",
+        static const char *how[] = { "XRService has its tracking cameras again; starting again", "XRService exited; starting again",
+                                     "XRService hasn't its tracking cameras after 30 s; starting again",
                                      "stopped while waiting for XRService's cameras" };
         xrclose_settle_t s = xrclose_settle(&closes, 3000, 30000, 100, &stop);
         fprintf(stderr, "%s\n", how[s]);

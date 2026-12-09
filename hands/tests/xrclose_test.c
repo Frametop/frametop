@@ -67,6 +67,12 @@ int main(void)
     xrclose_t other = w;
     other.pid = 7;
     CHECK(xrclose_settle(&other, 20, 200, 10, NULL) == XRCLOSE_GONE, "an exited XRService isn't waited for");
+    unlink(link1);           /* another app keeps video3 (the colour cameras, Camera Control) */
+    CHECK(xrclose_settle(&w, 20, 60, 10, NULL) == XRCLOSE_TIMEOUT, "video3 waited for until spared");
+    xrclose_spare(&w, node1);
+    xrclose_spare(&w, "/dev/video9");  /* not watched: nothing */
+    CHECK(xrclose_settle(&w, 20, 200, 10, NULL) == XRCLOSE_SETTLED, "a spared node isn't waited for");
+    CHECK(!symlink(node1, link1), "symlink again");
     volatile sig_atomic_t quit = 1;
     CHECK(xrclose_settle(&w, 20, 60000, 10, &quit) == XRCLOSE_STOPPED, "a stop ends the wait at once");
 

@@ -28,6 +28,7 @@ typedef struct {
     int   n;
     int   wd[XRCLOSE_MAX];
     char  path[XRCLOSE_MAX][64];
+    bool  spare[XRCLOSE_MAX];           /* not waited for by xrclose_settle (xrclose_spare) */
     pid_t pid;
     char  proc[64];                     /* "/proc" (tests: a made-up one) */
 } xrclose_t;
@@ -46,6 +47,15 @@ const char *xrclose_check(xrclose_t *w);
  * pair out of step 8 times in 23 against 0 in 7 without (10315c07's log count).
  */
 typedef enum { XRCLOSE_SETTLED, XRCLOSE_GONE, XRCLOSE_TIMEOUT, XRCLOSE_STOPPED } xrclose_settle_t;
+/*
+ * A watched node the settle doesn't wait for. The colour cameras: when another app (Arcturus
+ * Vision Camera's Camera Control) takes them, XRService closes everything, opens the mono
+ * cameras again at once and leaves the colour ones to that app, so a wait on all of them ran
+ * the full 30 s every switch with hand tracking off (2026-12-09 12:58:11-12:58:43). Their
+ * return is caught after the restart (camd.c color_came).
+ */
+void xrclose_spare(xrclose_t *w, const char *path);
+
 /* QUIT (may be NULL): the wait ends at once, XRCLOSE_STOPPED, when it is set (SIGTERM: systemd
  * stopping ft-camd waits only 5 s before it kills it). */
 xrclose_settle_t xrclose_settle(const xrclose_t *w, int settle_ms, int max_ms, int step_ms,

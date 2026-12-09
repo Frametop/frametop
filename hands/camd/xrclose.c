@@ -31,6 +31,13 @@ bool xrclose_open(xrclose_t *w, pid_t pid, const char *const *paths, int n, cons
     return true;
 }
 
+void xrclose_spare(xrclose_t *w, const char *path)
+{
+    for (int i = 0; i < w->n; i++)
+        if (!strcmp(w->path[i], path))
+            w->spare[i] = true;
+}
+
 bool xrclose_holds(const char *proc, pid_t pid, const char *path)
 {
     char dir[96], link[PATH_MAX], target[PATH_MAX];
@@ -96,7 +103,7 @@ xrclose_settle_t xrclose_settle(const xrclose_t *w, int settle_ms, int max_ms, i
             return XRCLOSE_GONE;
         bool all = true;
         for (int i = 0; i < w->n && all; i++)
-            all = xrclose_holds(w->proc, w->pid, w->path[i]);
+            all = w->spare[i] || xrclose_holds(w->proc, w->pid, w->path[i]);
         held_for = all ? held_for + step_ms : 0;
         if (held_for > settle_ms)
             return XRCLOSE_SETTLED;

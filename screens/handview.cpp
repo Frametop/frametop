@@ -94,6 +94,7 @@
 #include "handmesh.h"
 #include "handskin.h"
 #include "handstyle.h"
+#include "handglide.h"
 #include "handtiming.h"
 #include "handmodels.h"
 #include "handrobot.h"
@@ -444,6 +445,7 @@ unsigned Program(const char *vs, const char *fs, std::initializer_list<const cha
 struct Output : vroutput::Buffer {
     GLuint tex = 0;        // an offscreen one's
     handmesh::Quad quad;   // what it was drawn for
+    int64_t captureNs = 0;   // a camera hand's: when the cameras saw its picture (0: moved by handglide.h only then)
 };
 
 // A look (HANDS_VIEW_STYLE): handstyle.h.
@@ -1035,9 +1037,12 @@ struct Side {
     float flash = 0;                   // the flash's pulse it was last drawn with
     const char *why = "not tracked";   // why it's hidden
     handhold::Side hold;               // between frames, a lost hand held, jumps refused (handhold.h)
+    handglide::Glide glide;            // a camera hand's picture moved along between frames (handglide.h)
+    double glided[3] = {};             // ...by this much, as the overlay was last placed
     // since the last status line
     int draws = 0, busy = 0;
-    double cpuMs = 0, worstMs = 0, meshMs = 0, gpuMs = 0;
+    double cpuMs = 0, worstMs = 0, meshMs = 0, gpuMs = 0, glideMm = 0;
+    int glides = 0;
     int64_t drawnAt = 0;
     // the buffer being drawn: shown when up (the hand's still to be drawn), its tick, the camera frame it
     // comes from, and when it was drawn to be seen
@@ -1268,6 +1273,7 @@ handcamera::Params ReadCameraLook() {
     handcamera::Params p;
     p.colour = handcut::Setting("HANDS_VIEW_COLOR", "0") != "0";
     p.room = handcut::Setting("HANDS_VIEW_CAMERA_ROOM", "0") == "1";
+    p.glide = handcut::Setting("HANDS_VIEW_CAMERA_GLIDE", "1") != "0";
     const std::pair<const char *, const char *> keys[] = {{"HANDS_VIEW_CAMERA_GROW", "grow"}, {"HANDS_VIEW_CAMERA_SOFT", "soft"},
                                                                {"HANDS_VIEW_CAMERA_BRIGHT", "bright"}};
     for (const auto &[name, word] : keys) {
@@ -1545,19 +1551,31 @@ int main(int argc, char **argv) {
         return haveVsync;
     };
     // a finished buffer goes up, with the square it was drawn for (shown unless the hand went)
+    // a side's overlay where its shown buffer goes; a camera hand's moved along to where the hand is a
+    // steady time before the photons at PHOTON_NS (handglide.h)
+    auto place = [&](Side &s, int64_t photonNs) {
+        const Output &o = s.out[s.shown];
+        double d[3] = {};
+        if (o.captureNs > 0 && camHands.params.glide) s.glide.Shift(o.captureNs, photonNs, d);
+        Mat pose = o.quad.pose;
+        for (int i = 0; i < 3; ++i) pose.m[i][3] += float(d[i]), s.glided[i] = d[i];
+        vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &pose);
+        if (o.captureNs > 0) s.glideMm += 1000 * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), ++s.glides;
+    };
     auto submit = [&](Side &s) {
         Output &o = s.out[s.drawing];
         vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(o.quad.size));
-        vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &o.quad.pose);
         vr::Texture_t tex = {&o.handle, vr::TextureType_SharedTextureHandle, vr::ColorSpace_Gamma};
         vr::VROverlay()->SetOverlayTexture(s.overlay, &tex);
         s.before = s.shown, s.shown = s.drawing, s.drawing = -1;
         const int64_t up = MonoNs();
+        const int64_t photon = readVsync(up) ? up + int64_t(handtiming::Photons(vsync, 0) * 1e9) : s.photonNs;
+        place(s, photon);
         s.gpuMs += (up - s.drawnAt) / 1e6;
         if (!s.visible && s.show) vr::VROverlay()->ShowOverlay(s.overlay), s.visible = true;
         // how long the draws take is followed (up fast, down slowly) so they start in time; and when it's seen
         ready.Add((up - s.tickNs) / 1e9);
-        stages.Up(s.captureNs, s.tickNs, up, s.photonNs, readVsync(up) ? up + int64_t(handtiming::Photons(vsync, 0) * 1e9) : s.photonNs);
+        stages.Up(s.captureNs, s.tickNs, up, s.photonNs, photon);
     };
 
     while (!g_stop && (seconds <= 0 || (MonoNs() - start) / 1e9 < seconds)) {
@@ -1709,9 +1727,13 @@ int main(int argc, char **argv) {
             if (why) {
                 s.why = why;
                 if (s.visible) vr::VROverlay()->HideOverlay(s.overlay), s.visible = false;
+                s.glide.Reset();
                 continue;
             }
             s.why = s.hold.frozen() ? "held" : "shown";
+            // a camera hand's picture moved along to this display frame's photons (handglide.h)
+            if (camera && camHands.params.glide && s.visible && s.shown >= 0 && s.out[s.shown].captureNs > 0 && haveVsync)
+                place(s, now + int64_t(handtiming::Photons(vsync, 0) * 1e9));
             // draw on a new hands frame, and every display frame while it moves (half a millimetre or more:
             // it's predicted on) or a frame blends in; a held hand stays as it was drawn
             const double moved = std::sqrt((palm[0] - s.lastPalm[0]) * (palm[0] - s.lastPalm[0]) +
@@ -1757,6 +1779,8 @@ int main(int argc, char **argv) {
                 s.flash = 0;
                 s.drawing = pick, s.drawnAt = MonoNs();
                 s.tickNs = now, s.captureNs = hands.captureNs(), s.photonNs = now + int64_t(photonS * 1e9);
+                s.out[pick].captureNs = s.captureNs;
+                s.glide.Frame(palm, s.captureNs, s.photonNs);
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
                 s.lastFrame = frame, s.lastDraw = now;
@@ -1778,6 +1802,7 @@ int main(int argc, char **argv) {
             s.flash = flash;
             s.drawing = pick, s.drawnAt = MonoNs();
             s.tickNs = now, s.captureNs = demo || held ? 0 : hands.captureNs(), s.photonNs = now + int64_t(photonS * 1e9);
+            s.out[pick].captureNs = 0;
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
             s.lastFrame = frame, s.lastDraw = now;
@@ -1804,11 +1829,20 @@ int main(int argc, char **argv) {
                                    !roomOn ? "whole (Room View off)" : camHands.params.room ? "over the room too"
                                    : !behind.fresh(now / 1000000) ? "whole (no panels from ft-screens)"
                                    : ("only over " + std::to_string(behind.panels()) + " panels").c_str());
+            if (look.model == kCamera) {
+                const int n = sides[0].glides + sides[1].glides;
+                if (!camHands.params.glide) k += std::snprintf(line + k, sizeof line - k, ", not glided");
+                else
+                    k += std::snprintf(line + k, sizeof line - k, ", glided %.1f mm avg to %.0f ms after the cameras",
+                                       n ? (sides[0].glideMm + sides[1].glideMm) / n : 0.0,
+                                       1000 * std::max(sides[0].glide.lagS, sides[1].glide.lagS));
+            }
             camHands.missed = camHands.inColour = 0;
             k += std::snprintf(line + k, sizeof line - k, "; %s", stages.Line().c_str());
             statusLine = line;
             if (statusS > 0) std::printf("%s\n", line);
-            for (Side &s : sides) s.draws = s.busy = s.hold.holds = s.hold.jumps = 0, s.cpuMs = s.worstMs = s.meshMs = s.gpuMs = 0;
+            for (Side &s : sides)
+                s.draws = s.busy = s.hold.holds = s.hold.jumps = s.glides = 0, s.cpuMs = s.worstMs = s.meshMs = s.gpuMs = s.glideMm = 0;
             lastStatus = now, cpu0 = cpu1;
         }
         // once a display frame while a hand shows, just in time for the next frame composed (handtiming.h),

@@ -88,8 +88,7 @@ class Page(unittest.TestCase):
         self.assertIn("# mine", Path(fis.CONF_PATH).read_text())
 
     def test_rate_switch_shows_the_camera_mode_and_runs_handsrate(self):
-        # Off until the cameras are in the no-dark mode; the warning about the controllers always
-        # there. The switch runs handsrate.py on the host with --now, shows what was asked while it
+        # Off until the cameras are in the 60 Hz mode; the warning about head tracking always there. The switch runs handsrate.py on the host with --now, shows what was asked while it
         # runs, says what handsrate.py said, and stays busy for RATE_COOLDOWN after (each switch
         # stops XRService, and SteamVR gives up on one that stops too often).
         self.assertTrue(fis.handsrate.XR_PATH.startswith(HOME + os.sep))   # the files below are the test's
@@ -97,7 +96,8 @@ class Page(unittest.TestCase):
         fis.RATE_COOLDOWN = 0.3
         st = self.b.handsRate
         self.assertEqual((st["on"], st["busy"], st["note"]), (False, False, ""))
-        self.assertIn("controllers don't track", st["warning"])
+        self.assertIn("head tracking", st["warning"])
+        self.assertIn("controllers keep tracking", st["warning"])
         fis.handsrate.write_cameras(fis.handsrate.HIGH)
         self.addCleanup(fis.handsrate.write_cameras, {})
         self.assertTrue(self.b.handsRate["on"])
@@ -282,7 +282,7 @@ class Page(unittest.TestCase):
         self.assertIsNotNone(dialog)
         self.assertIsNotNone(confirm)
         self.assertIsNotNone(cancel)
-        self.assertIn("disables VR controller tracking", dialog.property("subtitle"))
+        self.assertIn("controllers keep tracking", dialog.property("subtitle"))
         switch.setProperty("checked", True)
         switch.toggled.emit()
         for _ in range(5):

@@ -63,7 +63,7 @@ bashrc_mark='# Frametop commands as shell aliases'  # ...and ~/.bashrc's two lin
 eye_rate=$HOME/.local/state/frametop/gaze/steamvr-eye-rate  # gaze/eye-rate.py turned the setting on
 dash_debugger=$HOME/.local/state/frametop/pointer/dashboard-debugger  # pointer/dashpatch/ft-dashpatch.py turned it on
 xr_settings=$HOME/.config/openvr/config/cv/xrservice/XRServiceSettings.json  # SteamVR's; hands/handsrate.py sets the cameras' mode in it
-hands_rate=  # 1 when that mode is on (the 60 fps switch: the controllers don't track) and handsrate.py can take it out
+hands_rate=  # 1 when that mode is on (the 60 fps switch) and handsrate.py can take it out
 eyegrab_files=(/etc/systemd/system/frametop-eyegrab.service /etc/frametop/ft-eyegrab
                /etc/atomic-update.conf.d/frametop-eyegrab.conf)
 # NPU hand tracking (npu/root.sh's ETCUNIT and TREE; npu/tests/test_root.py checks they match): its unit, and its
@@ -405,7 +405,7 @@ main() {
     fi
     if [ -n "$hands_rate" ]; then
       run python3 "$repo/hands/handsrate.py" off ||
-        echo "warning: the tracking cameras stay in 60 fps hand tracking's mode, where the controllers don't track. Put SteamVR's own back with: python3 $repo/hands/handsrate.py off" >&2
+        echo "warning: the tracking cameras stay in 60 fps hand tracking's mode. Put SteamVR's own back with: python3 $repo/hands/handsrate.py off" >&2
     elif [ -n "$hands_rate_standalone" ]; then
       run revert_xr_tracking_standalone "$xr_settings" ||
         echo "warning: couldn't revert 60 fps hand tracking in $xr_settings; remove streamingMode and slamFrameFPSMode under captureSessionSettings.trackingCameras" >&2

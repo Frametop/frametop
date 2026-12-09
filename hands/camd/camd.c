@@ -1594,6 +1594,12 @@ int main(int argc, char **argv)
                                      "stopped while waiting for XRService's cameras" };
         xrclose_settle_t s = xrclose_settle(&closes, 3000, 30000, 100, &stop);
         fprintf(stderr, "%s\n", how[s]);
+        /* 5: XRService has held its cameras for 3 s, so start again at once. The service does that
+         * itself (frametop-camd.service's ExecStopPost) rather than through Restart=, whose delay
+         * grows to 5 s and resets only when SteamVR starts it: with Room View switched a few times
+         * every switch waited the whole 5 s. Each such exit waited 3 s first, so it can't loop fast. */
+        if (s == XRCLOSE_SETTLED)
+            rc = 5;
     }
     xrclose_close(&closes);
     tp_close(&tp);

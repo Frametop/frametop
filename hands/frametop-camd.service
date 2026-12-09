@@ -27,6 +27,12 @@ Restart=always
 RestartSec=1
 RestartSteps=3
 RestartMaxDelaySec=5
+# Exit 5: XRService restarted its cameras (Room View between colour and black and white, a colour
+# module plugged in) and has held them for 3 s, so ft-camd starts again at once: a start asked for
+# here skips RestartSec and resets RestartSteps' count, which otherwise reached its 5 s after a few
+# switches and stayed there until SteamVR's next start (2026-12-09: 5 of the 10 s without hands).
+RestartPreventExitStatus=5
+ExecStopPost=/bin/sh -c '[ "$$EXIT_STATUS" != 5 ] || exec /usr/bin/systemctl --user --no-block start frametop-camd.service'
 TimeoutStopSec=5
 
 [Install]

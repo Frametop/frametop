@@ -22,7 +22,7 @@ With `HANDS_CONTROLLERS` on, the input relay keeps hand tracking running through
 
 - A controller the hand is seen holding (the palm within 15 cm), or one moving faster than 0.1 m/s with no hand seen, is held, and that side's hand controller goes (priority -1000, reported disconnected). The 3D mouse and bare hands (UmeFrame's too) aren't real controllers (`conf/vrdevices.h`).
 - A held controller stays held until it's put down: it lies within 2 mm and 1 degree for 0.75 s, and then the hand is seen away from it for 0.3 s, or no hand is seen for 4 s. A hand seen elsewhere while the controller still moves doesn't count: that's often the other hand or a false find.
-- One that loses tracking stops being held 1.5 s later. With Frametop's 60 fps hand tracking (`hands/handsrate.py`) the Frame's controllers don't track at all.
+- One that loses tracking stops being held 1.5 s later. Frametop's 60 fps hand tracking (`hands/handsrate.py`) keeps the controllers tracking; its older mode, from before 2026-12-09, didn't.
 
 ### Frametop's panels and SteamVR's
 

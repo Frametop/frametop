@@ -93,7 +93,9 @@ class Uninstall(unittest.TestCase):
                 ("no settings file", None, here, "[0]"),
                 ("SteamVR's own mode", '{"captureSessionSettings": {"eyeCameras": {}}}', here, "[0]"),
                 ("the switch on", '{"captureSessionSettings": {"trackingCameras": '
-                                  '{"streamingMode": 0, "slamFrameFPSMode": 3}}}', here, "1\n[0]"),
+                                  '{"slamFrameFPSMode": 3}}}', here, "1\n[0]"),
+                ("the switch's older mode on", '{"captureSessionSettings": {"trackingCameras": '
+                                               '{"streamingMode": 0, "slamFrameFPSMode": 3}}}', here, "1\n[0]"),
                 ("the switch on, the code gone", '{"captureSessionSettings": {"trackingCameras": '
                                                  '{"streamingMode": 0, "slamFrameFPSMode": 3}}}', gone, "manual\n[0]"),
                 ("the switch on, the code there but broken", '{"captureSessionSettings": {"trackingCameras": '

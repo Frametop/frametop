@@ -1241,34 +1241,44 @@ def check_eye_rate():
     report(state, "eye cameras", detail)
 
 
-def hands_rate_verdict(hands, pending, rates):
+def hands_rate_verdict(hands, pending, rates, legacy=False):
     """What the 60 fps hand tracking check says with the switch on: (state, detail). hands:
     "running", "stopped" or "missing" (ft-camd, which measures the cameras); pending: the camera
     mode was written after XRService started, so it doesn't count yet; rates:
-    handsrate.camera_rates since XRService started."""
+    handsrate.camera_rates since XRService started; legacy: the cameras are in the switch's older
+    mode, without controller frames (handsrate.LEGACY)."""
     off = "python3 hands/handsrate.py off --now"
     again = "find the mode again with hands/tools/slam-rate.py and fix HIGH in hands/handsrate.py"
+    if legacy:
+        return "warn", ("on in the older mode without controller frames, so the controllers don't track: "
+                        "turn it off, then on again, in Frametop Settings' Hands page")
     if hands == "missing":
-        return "warn", f"on, so the controllers don't track, but hand tracking isn't installed: turn it off ({off})"
+        return "warn", f"on, but hand tracking isn't installed, so nothing uses the faster frames: turn it off ({off})"
     if pending:
         return "warn", "on, but SteamVR started before that, so the cameras are in their old mode: restart SteamVR"
     if hands == "stopped":
-        return "skip", ("on, but hand tracking isn't running, so the cameras aren't measured (and the controllers "
-                        f"don't track meanwhile): check again while it runs, or turn it off ({off})")
+        return "skip", ("on, but hand tracking isn't running, so the cameras aren't measured: check again while "
+                        f"it runs, or turn it off ({off})")
     best, minutes, dark = rates["best"], rates["minutes"], rates["dark"]
-    # Measured 2026-11-23 over 47 runs of ft-camd: 0 to 1.3% in the mode, 30 to 51% in SteamVR's own.
-    if dark is not None and dark >= 0.05:
-        return "FAIL", (f"on, but {dark:.0%} of the tracking cameras' frames are dark: this SteamVR doesn't run "
-                        "slamFrameFPSMode 3 without dark frames, so hand tracking loses those frames and the "
-                        f"mode may do something else. Turn it off ({off}), then {again}")
+    ran = best >= 50 or minutes >= 3
+    # Worn 2026-12-09: the side pair 60 bright + 30 dark a second, the uppers 30 + 30, so 40% of
+    # all four cameras' frames are dark; 0 to 1.3% without controller frames (2026-11-23).
+    if ran and dark is not None and dark < 0.05:
+        return "FAIL", (f"on, but only {dark:.1%} of the tracking cameras' frames are dark: this SteamVR runs "
+                        "slamFrameFPSMode 3 without controller frames, so the controllers don't track. "
+                        f"Turn it off ({off}), then {again}")
     if best > 75:
         return "warn", (f"on, and the tracking cameras give {best:g} frames a second, not 60: this SteamVR runs "
                         f"slamFrameFPSMode 3 faster, and ft-hands tracks at most 60 (HANDS_MAX_HZ): {again}")
     if best >= 50:
-        return "ok", f"on: {best:g} bright frames a second, {dark or 0:.1%} dark (the controllers don't track)"
+        return "ok", f"on: {best:g} bright frames a second, {dark or 0:.1%} dark (the controllers track)"
     if minutes >= 3:
-        return "warn", (f"on, but in {minutes} full minutes the tracking cameras gave at most {best:g} bright frames a "
-                        f"second, not 60: this SteamVR may run slamFrameFPSMode 3 slower: {again}")
+        # SteamVR's own 30 + 30 is what XRService falls back to for a mode it can't run with
+        # controller frames (it does for slamFrameFPSMode 4 and 5).
+        return "FAIL" if best <= 35 else "warn", (
+            f"on, but in {minutes} full minutes the tracking cameras gave at most {best:g} bright frames a second, "
+            f"not 60: this SteamVR doesn't run slamFrameFPSMode 3 with controller frames, so the switch gains "
+            f"nothing. Turn it off ({off}), then {again}")
     return "skip", ("on; the tracking cameras haven't run long enough since SteamVR started to be measured (with "
                     "the headset off they idle): wear it for a few minutes and check again")
 
@@ -1277,8 +1287,8 @@ def check_hands_rate(hr=None):
     """hands/handsrate.py, the 60 fps hand tracking switch: its camera mode is two numbers in
     SteamVR's XRServiceSettings.json that Valve doesn't document (measured on SteamOS 0.5.9), and
     XRService reads them as it starts. With the switch on, ft-camd's status lines since XRService
-    started say whether the cameras still give 60 bright frames a second and no dark ones.
-    hr: handsrate, for tests."""
+    started say whether the side cameras still give 60 bright frames a second, with the dark
+    (controller) frames still there. hr: handsrate, for tests."""
     try:
         hr = hr or repo_module("handsrate", "hands", "handsrate.py")
         if not hr.state()["on"]:
@@ -1294,7 +1304,7 @@ def check_hands_rate(hr=None):
         # Loaded, not enabled: hands/handsmode.py starts the units by HANDS_MODE.
         unit = systemctl("show", "-p", "LoadState,ActiveState", "--value", "frametop-camd.service").split()
         hands = "missing" if unit[:1] != ["loaded"] else "running" if unit[1:] == ["active"] else "stopped"
-        said = hands_rate_verdict(hands, pending, hr.camera_rates(status))
+        said = hands_rate_verdict(hands, pending, hr.camera_rates(status), hr.read_cameras() == hr.LEGACY)
     except Exception as e:  # a broken checkout, or an answer that doesn't parse: say so rather than stop the whole check
         said = "warn", f"couldn't check it: {e}"
     report(said[0], "60 fps hand tracking", said[1])

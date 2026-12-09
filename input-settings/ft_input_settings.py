@@ -41,8 +41,8 @@ to the input relay over its control socket (@frametop_relay):
     Frametop's panels (HANDS_NEAR, sent live to ft-screens: "handinput on|off"), and the hand
     models (HANDS_MODEL, from hands/models.json: latest, a version, or stock MediaPipe), the same way.
     Its engine (quest_engine.py, HANDS_ENGINE) is Frametop's models or the wearer's own Quest 3 model.
-    Its 60 fps switch (hands/handsrate.py on the host) puts the tracking cameras in their no-dark
-    mode, which stops the controllers, and has ft-hands track every frame. Its Runs on choice
+    Its 60 fps switch (hands/handsrate.py on the host) runs the side tracking cameras at 60 bright
+    frames a second, controller frames kept, and has ft-hands track every frame. Its Runs on choice
     (hands/handsnpu.py on the host, HANDS_NPU) is the NPU, with the CPU where its service isn't,
     or the CPU only.
   - Bluetooth: paired devices, and re-applying the Bluetooth LE fixes after pairing.
@@ -2223,7 +2223,7 @@ class Backend(QObject):
     # --- 60 fps hand tracking (hands/handsrate.py) ---
     @Property("QVariantMap", notify=handsChanged)
     def handsRate(self):
-        """The 60 fps switch: "on" (the cameras are in the no-dark mode; while it's being set, what
+        """The 60 fps switch: "on" (the cameras are in the 60 Hz mode; while it's being set, what
         was asked), "switching" (being set: head tracking is restarting), "busy" (being set, or
         just set: RATE_COOLDOWN), "note" (what doesn't match) and "warning" (what it costs)."""
         st = handsrate.state(read_conf())

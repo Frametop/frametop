@@ -221,24 +221,38 @@ class HandsRate(unittest.TestCase):
     def setUpClass(cls):
         cls.m = load()
 
-    def verdict(self, best=59.9, minutes=2, dark=0.003, hands="running", pending=False):
-        return self.m.hands_rate_verdict(hands, pending, {"best": best, "minutes": minutes, "dark": dark})
+    def verdict(self, best=59.9, minutes=2, dark=0.40, hands="running", pending=False, legacy=False):
+        return self.m.hands_rate_verdict(hands, pending, {"best": best, "minutes": minutes, "dark": dark}, legacy)
 
-    def test_sixty_and_no_dark_frames_is_ok(self):
+    def test_sixty_with_the_controller_frames_is_ok(self):
+        # Worn 2026-12-09: the side pair 60 bright + 30 dark, the uppers 30 + 30: 40% dark.
         state, detail = self.verdict()
         self.assertEqual(state, "ok")
         self.assertIn("59.9", detail)
-        self.assertIn("0.3% dark", detail)
-        # The most the mode gave in a run of ft-camd (1.25%), and the least SteamVR's own did (30%).
-        self.assertEqual(self.verdict(dark=0.0125)[0], "ok")
-        self.assertEqual(self.verdict(dark=0.299)[0], "FAIL")
+        self.assertIn("40.0% dark", detail)
+        self.assertIn("controllers track", detail)
+        self.assertEqual(self.verdict(dark=0.05)[0], "ok")
 
-    def test_dark_frames_mean_the_mode_no_longer_holds(self):
-        # SteamVR's own mode, as a SteamOS update that renumbers the modes would leave it.
-        state, detail = self.verdict(best=40.4, minutes=5, dark=0.30)
+    def test_no_dark_frames_mean_the_controllers_stopped(self):
+        # What the mode without controller frames gave (0 to 1.3%, 2026-11-23).
+        state, detail = self.verdict(dark=0.0125)
         self.assertEqual(state, "FAIL")
+        self.assertIn("controllers don't track", detail)
         self.assertIn("handsrate.py off --now", detail)
         self.assertIn("slam-rate.py", detail)
+
+    def test_steamvrs_own_rate_means_the_mode_fell_back(self):
+        # XRService falls back to 30 + 30 for a mode it can't run with controller frames (4 and 5,
+        # 2026-12-09), as a SteamOS update that renumbers the modes would leave it.
+        state, detail = self.verdict(best=30.0, minutes=5, dark=0.50)
+        self.assertEqual(state, "FAIL")
+        self.assertIn("gains nothing", detail)
+        self.assertIn("slam-rate.py", detail)
+
+    def test_the_older_mode_says_switch_again(self):
+        state, detail = self.verdict(dark=0.0, legacy=True)
+        self.assertEqual(state, "warn")
+        self.assertIn("off, then on again", detail)
 
     def test_the_headset_off_is_a_skip_not_a_failure(self):
         # 2026-11-23: the cameras idle at 0 to 5.1 a second with the headset off, and the first
@@ -254,10 +268,10 @@ class HandsRate(unittest.TestCase):
         self.assertEqual(self.verdict(best=30.5, minutes=2, dark=0.0)[0], "skip")
 
     def test_minutes_at_a_lower_rate_warn(self):
-        state, detail = self.verdict(best=45.0, minutes=4, dark=0.0)
+        state, detail = self.verdict(best=45.0, minutes=4)
         self.assertEqual(state, "warn")
         self.assertIn("45", detail)
-        self.assertEqual(self.verdict(best=45.0, minutes=3, dark=0.0)[0], "warn")   # three is enough
+        self.assertEqual(self.verdict(best=45.0, minutes=3)[0], "warn")   # three is enough
 
     def test_a_faster_mode_warns(self):
         self.assertEqual(self.verdict(best=114.4)[0], "warn")
@@ -281,7 +295,8 @@ class HandsRate(unittest.TestCase):
         self.addCleanup(settings.close)
         os.utime(settings.name, (time.time() - written_ago,) * 2)
         hr = types.SimpleNamespace(state=lambda: {"on": on, "note": ""}, XRSERVICE=real.XRSERVICE,
-                                   XR_PATH=settings.name, camera_rates=real.camera_rates)
+                                   XR_PATH=settings.name, camera_rates=real.camera_rates,
+                                   read_cameras=lambda: real.HIGH, LEGACY=real.LEGACY)
         journal = "\n".join(self.LINE.format(*line) for line in lines)
         # Two XRServices, 500 s and 20 s old: the settings count from the newer one's start.
         answers = {"pgrep": (0 if pids else 1, pids), "ps": (0, ages), "journalctl": (0, journal)}
@@ -298,7 +313,8 @@ class HandsRate(unittest.TestCase):
         m.check_hands_rate(hr)
         return said, asked
 
-    WORN = ((60, "12.9", 0), (120, "59.9", 7), (180, "59.9", 7))
+    # A side camera in the mode: 60 bright a second, and the running dark count grows 1800 a minute.
+    WORN = ((60, "12.9", 0), (120, "59.9", 1800), (180, "59.9", 3600))
 
     def test_off_reports_nothing_and_asks_nothing(self):
         self.assertEqual(self.check(False, self.WORN, pids="41\n"), ([], []))
@@ -314,8 +330,15 @@ class HandsRate(unittest.TestCase):
         self.assertNotIn("-n", journal)   # with -g, -n gives the lines newest first
 
     def test_steamvrs_own_mode_fails(self):
-        own = ((9242, "2.1", 3952), (9302, "30.0", 5752), (9362, "29.6", 7535), (9422, "30.0", 9335))
+        own = ((9242, "2.1", 3952), (9302, "30.0", 5752), (9362, "29.6", 7535), (9422, "30.0", 9335),
+               (9482, "30.0", 11135), (9542, "30.0", 12935))
         self.assertEqual(self.check(True, own, pids="41\n")[0][0][0], "FAIL")
+
+    def test_no_controller_frames_fails(self):
+        nodark = ((60, "12.9", 0), (120, "59.9", 7), (180, "59.9", 7))
+        (state, _, detail), = self.check(True, nodark, pids="41\n")[0]
+        self.assertEqual(state, "FAIL")
+        self.assertIn("controllers don't track", detail)
 
     def test_the_headset_off_skips(self):
         idle = ((240, "5.1", 0), (300, "0.0", 0), (360, "5.1", 0), (420, "0.0", 0))

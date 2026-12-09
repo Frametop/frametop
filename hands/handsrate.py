@@ -5,10 +5,15 @@ SteamVR runs the tracking cameras at 60 Hz with every other frame dark: the dark
 controllers' lights, and ft-hands gets the 30 bright ones, tracking a fast hand at 30 Hz and a
 slow one at 15. On, three settings change together:
 
-  - XRService runs the cameras at 60 Hz with no dark frames: streamingMode 0 and slamFrameFPSMode 3
-    in captureSessionSettings.trackingCameras of SteamVR's XRServiceSettings.json (the file's
-    other keys are kept; hands/tools/slam-rate.py has the measured modes). With no dark frames
-    the controllers stop tracking, and SteamVR says so in the headset while it's on.
+  - XRService runs the side cameras (slam_left and slam_right, the ones hand tracking leans on)
+    at 90 Hz, two bright frames to each dark one: 60 bright and 30 dark a second, while the upper
+    pair stays at 30 and 30. That's slamFrameFPSMode 3 alone in
+    captureSessionSettings.trackingCameras of SteamVR's XRServiceSettings.json, with streamingMode
+    left to SteamVR (its 4, controller frames on; the file's other keys are kept;
+    hands/tools/slam-rate.py has the measured modes). The controllers keep tracking (worn,
+    2026-12-09). Until then the switch also wrote streamingMode 0, which drops the dark frames
+    and the controllers with them, for no measurable gain: ft-hands tracked 57.9 to 59.3 sets a
+    second at 19 to 21 ms either way (LEGACY: status calls it on and says so; on or off rewrites it).
   - ft-hands tracks every camera set with a hand in view: HANDS_MAX_HZ=60 and HANDS_FULL_RATE=1
     in ~/.config/frametop.conf.
 
@@ -32,12 +37,14 @@ five times in a minute, so Frametop Settings holds the switch for a while after 
 The settings file is SteamVR's: this reads it without leaving anything next to it, writes it by a
 temp file and a rename, and never writes over one that doesn't read. The mode numbers and
 XRService's command line are the SteamOS image's (measured on 0.5.9): scripts/update-check.py
-checks, with the switch on, that the cameras still give 60 frames a second and no dark ones
-(camera_rates here reads them from ft-camd's status lines).
+checks, with the switch on, that the side cameras still give 60 bright frames a second and the
+dark ones are still there (camera_rates here reads them from ft-camd's status lines).
 
-Known (2026-11-23): with no dark frames, changing Room View between colour and black and white
-restarts the cameras out of step, and head tracking falls to 3DoF until SteamVR restarts
-XRService, about 15 s later.
+Known: with no dark frames (LEGACY, 2026-11-23), changing Room View between colour and black and
+white restarted the cameras out of step, and head tracking fell to 3DoF until SteamVR restarted
+XRService, about 15 s later. With the dark frames kept (2026-12-09) the switches were clean. In
+this mode XRService logs "Frame type mismatch ... replaced with a dummy frame" for each upper
+camera 30 times a second, on the side pair's extra frames: about 30 MB of log an hour.
 
   python3 hands/handsrate.py status [--json]   # on or off, and what doesn't match
   python3 hands/handsrate.py on|off [--now]    # write the three settings, and apply them now
@@ -64,7 +71,9 @@ import handsmode  # noqa: E402  (the units' names, and systemctl --user on the u
 XR_PATH = os.path.expanduser("~/.config/openvr/config/cv/xrservice/XRServiceSettings.json")
 CONF_PATH = handsmode.CONF_PATH
 SECTION, CAMERAS = "captureSessionSettings", "trackingCameras"
-HIGH = {"streamingMode": 0, "slamFrameFPSMode": 3}  # 60 Hz, no dark frames
+KEYS = ("streamingMode", "slamFrameFPSMode")       # what the switch owns in trackingCameras
+HIGH = {"slamFrameFPSMode": 3}                      # side pair 60 bright + 30 dark, uppers 30 + 30
+LEGACY = {"streamingMode": 0, "slamFrameFPSMode": 3}  # the switch before 2026-12-09: no dark frames
 CONF_ON = {"HANDS_MAX_HZ": "60", "HANDS_FULL_RATE": "1"}
 CONF_OFF = {"HANDS_MAX_HZ": "30", "HANDS_FULL_RATE": "0"}  # ft-hands' defaults
 TRACKING_UNITS = handsmode.TRACKING
@@ -73,11 +82,9 @@ CAMD_UNIT = TRACKING_UNITS[0]
 HANDS_UNIT = TRACKING_UNITS[1]
 # By its command line, as scripts/update-check.py finds it: XRService renames its main thread.
 XRSERVICE = "^(/[^ ]*/)?XRService( |$)"
-WARNING = ("While it's on the controllers don't track: the cameras stop taking the dark frames that "
-           "show their lights, and SteamVR says so in the headset. Switching it restarts head tracking "
-           "and hand tracking: for about 15 seconds the view only turns with your head, and if your "
-           "screens aren't in front of you afterwards, open the Steam dashboard. Changing Room View "
-           "between colour and black and white drops head tracking for about 15 seconds while it's on.")
+WARNING = ("Switching it restarts head tracking and hand tracking: for about 15 seconds the view only "
+           "turns with your head, and if your screens aren't in front of you afterwards, open the Steam "
+           "dashboard. The controllers keep tracking.")
 # How long --now waits for SteamVR's new XRService: its own timer is 15 s (16.5 s from the stop,
 # worn 2026-11-23). Frametop Settings gives the whole switch twice this.
 RESTART_WAIT = 30.0
@@ -113,9 +120,9 @@ def read_settings(path=XR_PATH):
 
 
 def cameras_of(data):
-    """The camera mode in XRService's settings: the keys of HIGH that are set ({}: SteamVR's own)."""
+    """The camera mode in XRService's settings: the KEYS that are set ({}: SteamVR's own)."""
     cameras = data.get(SECTION, {}).get(CAMERAS, {})
-    return {k: cameras[k] for k in HIGH if k in cameras}
+    return {k: cameras[k] for k in KEYS if k in cameras}
 
 
 def read_cameras(path=XR_PATH):
@@ -124,11 +131,11 @@ def read_cameras(path=XR_PATH):
 
 
 def with_cameras(data, mode):
-    """data with the camera mode MODE (HIGH, or {} for SteamVR's own): only HIGH's keys change,
+    """data with the camera mode MODE (HIGH, or {} for SteamVR's own): only KEYS change,
     and a section this leaves empty is taken out, so off leaves the file as SteamVR wrote it."""
     section = data.setdefault(SECTION, {})
     cameras = section.setdefault(CAMERAS, {})
-    for key in HIGH:
+    for key in KEYS:
         cameras.pop(key, None)
     cameras.update(mode)
     if not cameras:
@@ -151,17 +158,20 @@ def write_cameras(mode, path=XR_PATH):
 
 
 def state(conf=None, xr_path=XR_PATH, conf_path=CONF_PATH):
-    """{"on", "note"}: on while the cameras are in the no-dark mode (what stops the controllers);
-    note says what doesn't match it, or why the camera settings can't be read. Reads only."""
+    """{"on", "note"}: on while the cameras are in the 60 Hz mode (HIGH, or LEGACY, which the note
+    names); note says what doesn't match it, or why the camera settings can't be read. Reads only."""
     conf = ft_conf.read(conf_path) if conf is None else conf
     try:
         cameras = read_cameras(xr_path)
     except RateError as e:
         return {"on": False, "note": f"SteamVR's camera settings can't be used: {e}."}
-    on = cameras == HIGH
+    on = cameras in (HIGH, LEGACY)
     tracker = all(conf.get(k, CONF_OFF[k]) == v for k, v in CONF_ON.items())
     note = ""
-    if cameras and not on:
+    if cameras == LEGACY:
+        note = ("The cameras are in the older 60 Hz mode without controller frames, so the controllers "
+                "don't track: turn it off, then on again, to keep them.")
+    elif cameras and not on:
         note = (f"The cameras are in another mode ({json.dumps(cameras)}), set outside this switch: "
                 "turning it on replaces that mode.")
     elif on and not tracker:
@@ -394,8 +404,7 @@ def switch(on, host=None, conf_path=CONF_PATH, xr_path=XR_PATH):
             kept = (f"and what was written couldn't be put back ({again}): the switch reads {now} now, "
                     "so set it again once the files can be written")
         raise RateError(f"{conf_path} couldn't be written ({e}); {kept}") from None
-    said = ("60 fps hand tracking on: the controllers don't track." if on
-            else "60 fps hand tracking off: the controllers track again.")
+    said = ("60 fps hand tracking on." if on else "60 fps hand tracking off.")
     if host is None:
         return said + " It counts from SteamVR's next start."
     running, problem = host.running_tracking()

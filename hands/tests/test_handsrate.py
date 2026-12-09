@@ -178,10 +178,23 @@ class Cameras(Files):
         self.assertEqual(os.listdir(self.xr_dir), ["XRServiceSettings.json"])   # no lock, no temp file
 
     def test_the_mode_it_already_has_is_not_written_again(self):
-        self.write_xr('{"captureSessionSettings": {"trackingCameras": {"slamFrameFPSMode": 3, "streamingMode": 0}}}')
+        self.write_xr('{"captureSessionSettings": {"trackingCameras": {"slamFrameFPSMode": 3}}}')
         with mock.patch.object(hr.ft_store, "write_json") as write:
             hr.write_cameras(hr.HIGH, self.xr_path)
         write.assert_not_called()
+
+    def test_the_mode_keeps_the_controller_frames(self):
+        # streamingMode is left to SteamVR (its 4, controller frames on): with 0 the controllers stop.
+        self.assertEqual(hr.HIGH, {"slamFrameFPSMode": 3})
+        self.assertNotIn("streamingMode", hr.HIGH)
+
+    def test_on_and_off_take_the_older_modes_streaming_key_out(self):
+        self.write_xr(json.dumps({"captureSessionSettings": {"trackingCameras": dict(hr.LEGACY, exposure=7)}}))
+        hr.write_cameras(hr.HIGH, self.xr_path)
+        self.assertEqual(self.xr()["captureSessionSettings"]["trackingCameras"], dict(hr.HIGH, exposure=7))
+        self.write_xr(json.dumps({"captureSessionSettings": {"trackingCameras": dict(hr.LEGACY)}}))
+        hr.write_cameras({}, self.xr_path)
+        self.assertEqual(self.xr(), {})
 
     def test_a_file_that_does_not_read_is_left_alone(self):
         for bad in ("{not json", "[1, 2]", '{"captureSessionSettings": 3}',
@@ -246,6 +259,16 @@ class State(Files):
         self.assertIn("turn it on to finish", st["note"])
         self.assertNotIn("turn it off", st["note"])   # it is off: that can't be done
 
+    def test_the_older_mode_is_on_and_says_the_controllers_dont_track(self):
+        hr.write_cameras(hr.LEGACY, self.xr_path)
+        st = self.state(dict(hr.CONF_ON))
+        self.assertTrue(st["on"])
+        self.assertIn("controllers don't track", st["note"])
+        self.assertIn("turn it off, then on again", st["note"])
+        self.switch(False)
+        self.switch(True)
+        self.assertEqual((hr.read_cameras(self.xr_path), self.state()), (hr.HIGH, {"on": True, "note": ""}))
+
     def test_another_camera_mode_is_off_and_says_on_replaces_it(self):
         hr.write_cameras(FAST, self.xr_path)
         st = self.state({"HANDS_MAX_HZ": "120", "HANDS_FULL_RATE": "1"})
@@ -260,7 +283,7 @@ class Switch(Files):
     def test_on_and_off_write_all_three(self):
         self.write_conf("# mine\nHANDS_MAX_HZ=120   # tried\nHANDS_MODE=frametop\n")
         said = self.switch(True)
-        self.assertIn("controllers don't track", said)
+        self.assertNotIn("controllers", said)
         self.assertIn("next start", said)
         self.assertEqual(self.state(), {"on": True, "note": ""})
         self.assertEqual((self.conf()["HANDS_MAX_HZ"], self.conf()["HANDS_FULL_RATE"]), ("60", "1"))

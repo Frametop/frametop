@@ -150,7 +150,7 @@ Runs on the headset's tracking cameras with optional **NPU offload** (`ft-npud`,
 | Open hand at a far screen → fist & pull back | Pull screen to arm's reach (*Grab that*) |
 | Turn palm toward face and look at it | **Quick Access** menu (customizable tiles, live CPU/GPU/RAM/temp/battery readouts, and Quick Settings toggles) |
 
-Configure tracking mode (*with Frametop*, *always*, *off*), NPU vs. CPU, 3D hand models or your real hands from the cameras, optional **60 fps mode** (disables controller tracking while enabled), and individual gestures in **Frametop Settings → Hands** and **Hands & avatar**. See [hands/README.md](hands/README.md) and [npu/README.md](npu/README.md).
+Configure tracking mode (*with Frametop*, *always*, *off*), NPU vs. CPU, 3D hand models or your real hands from the cameras, optional **60 fps mode** (controllers keep tracking), and individual gestures in **Frametop Settings → Hands** and **Hands & avatar**. See [hands/README.md](hands/README.md) and [npu/README.md](npu/README.md).
 
 ### Eye tracking / Gaze mode (experimental)
 

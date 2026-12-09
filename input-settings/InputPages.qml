@@ -2011,15 +2011,16 @@ Item {
                               : "The CPU reads the finger positions."
                     }
 
-                    // 60 tracked frames a second (hands/handsrate.py): the cameras' no-dark mode, which stops
-                    // the controllers, and ft-hands tracking every frame. Each way asks first: on stops the
-                    // controllers, and back to 30 fps can leave the displays dark for up to a minute (user, 2026-12-08).
+                    // 60 tracked frames a second (hands/handsrate.py): the side cameras at 60 bright frames
+                    // with the controller frames kept, and ft-hands tracking every frame. Each way asks first:
+                    // both restart head tracking, and back to 30 fps can leave the displays dark for up to a
+                    // minute (user, 2026-12-08).
                     Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Frame rate" }
                     Controls.Switch {
                         id: handsRateSwitch
                         objectName: "handsRateSwitch"
                         Kirigami.FormData.label: "60 fps hand tracking:"
-                        text: "Smoother tracking (disables VR controller tracking)"
+                        text: "Smoother, quicker hand tracking"
                         checked: !!hpage.rate.on
                         enabled: !hpage.rate.busy && (!!hpage.rate.on || hpage.rateUsable)
                         onToggled: {
@@ -2036,7 +2037,7 @@ Item {
                         id: handsRateConfirmDialog
                         objectName: "handsRateConfirmDialog"
                         title: "Enable 60 fps hand tracking?"
-                        subtitle: "Turning on 60 fps hand tracking disables VR controller tracking until you turn this switch back off to re-enable 30 fps tracking. Head tracking will also restart for about 15 seconds."
+                        subtitle: "Head tracking restarts for about 15 seconds while the cameras switch to 60 fps. VR controllers keep tracking."
                         standardButtons: Kirigami.Dialog.NoButton
                         customFooterActions: [
                             Kirigami.Action {
@@ -2060,7 +2061,7 @@ Item {
                         id: handsRateOffDialog
                         objectName: "handsRateOffDialog"
                         title: "Switch back to 30 fps hand tracking?"
-                        subtitle: "VR controller tracking comes back, but head tracking restarts, and the displays can go dark for up to 1 minute while it does."
+                        subtitle: "Head tracking restarts, and the displays can go dark for up to 1 minute while it does."
                         standardButtons: Kirigami.Dialog.NoButton
                         customFooterActions: [
                             Kirigami.Action {

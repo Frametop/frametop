@@ -143,8 +143,8 @@ OUT = {"state": "out", "id": "1@2", "at": 0.0, "cause": "taken", "text": ""}
 IN = dict(OUT, state="in")
 OFF_HEAD = {"steamvr": True, "worn": False, "camd": True, "camera_control": False}
 WORN = dict(OFF_HEAD, worn=True)
-CONF = dict(cs.DEFAULTS)
-OFF_ONLY = dict(CONF, CAMWATCH_RESYNC_WORN="0")   # the repair only with the headset off
+CONF = dict(cs.DEFAULTS, CAMWATCH_RESYNC_WORN="1")   # the repair on the wearer's head too (opt-in)
+OFF_ONLY = dict(cs.DEFAULTS)                        # the repair only with the headset off: the default
 
 
 def kinds(acts):

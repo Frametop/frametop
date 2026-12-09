@@ -85,10 +85,13 @@ static bool alive(const xrclose_t *w)
     return access(dir, F_OK) == 0;
 }
 
-xrclose_settle_t xrclose_settle(const xrclose_t *w, int settle_ms, int max_ms, int step_ms)
+xrclose_settle_t xrclose_settle(const xrclose_t *w, int settle_ms, int max_ms, int step_ms,
+                                const volatile sig_atomic_t *quit)
 {
     int held_for = 0;
     for (int waited = 0; waited <= max_ms; waited += step_ms) {
+        if (quit && *quit)
+            return XRCLOSE_STOPPED;
         if (!alive(w))
             return XRCLOSE_GONE;
         bool all = true;

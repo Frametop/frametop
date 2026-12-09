@@ -24,10 +24,13 @@ ft-camd attached came back in step (7 of 7), and 8 of 23 with one.
   python3 hands/camsync.py [--json] [--log FILE]   # the state now, and the last restarts
   hands/ft-camwatch --resync                       # the way back (refuses while the headset is worn)
 
-The watcher takes that way by itself: once the headset has been off for a while, and while it is
-worn too (CAMWATCH_RESYNC_WORN=0: not then), as soon as the pair has settled out of step. The
-wearer is told first and given CAMWATCH_RESYNC_WARN_S to read it, and it holds off while a game
-runs (decide() below).
+The watcher takes that way by itself once the headset has been off for a while. Only with
+CAMWATCH_RESYNC_WORN=1 does it while the headset is worn too, as soon as the pair has settled out of
+step (the wearer is told first and given CAMWATCH_RESYNC_WARN_S to read it, and it holds off while
+a game runs: decide() below). That is off by default (user, 2026-12-08): a new XRService started
+under a wearer doesn't always hear from SteamVR that someone wears the headset, and then never
+turns head tracking on (18:00, after the colour module was unplugged: dark until SteamVR was
+restarted). Started while the headset is off, it hears so when the headset is next put on.
 
 On the host, system Python, standard library only. ft-camwatch follows the log with SyncState
 and decides with decide() here.
@@ -74,7 +77,7 @@ WORN_TEXT = ("The headset's upper cameras fell out of step with the side ones wh
              "hands get lost near the edge of the view. Repairing it in a few seconds: the view will stop "
              "following your head for about 15 seconds. Frametop Settings' Hands page turns this off.")
 DEFAULTS = {"CAMWATCH_RESYNC": "1", "CAMWATCH_RESYNC_IDLE_S": "20", "CAMWATCH_RESYNC_COOLDOWN_MIN": "5",
-            "CAMWATCH_RESYNC_WORN": "1", "CAMWATCH_RESYNC_WARN_S": "5"}
+            "CAMWATCH_RESYNC_WORN": "0", "CAMWATCH_RESYNC_WARN_S": "5"}
 
 
 def stamp(line):
@@ -223,7 +226,7 @@ def decide(now, verdict, env, mem, conf):
     Returns [("log", text) | ("notify-sync", cause text) | ("notify-resync", cause text) | ("resync", id)]: each restart's outcome is logged once (with whether ft-camd ran, as it is
     when the watcher first sees it), an out-of-step pair is told once, and resynced once, at most
     every CAMWATCH_RESYNC_COOLDOWN_MIN: while the headset has been off for CAMWATCH_RESYNC_IDLE_S,
-    or on the wearer's head (unless CAMWATCH_RESYNC_WORN=0), CAMWATCH_RESYNC_WARN_S after telling
+    or on the wearer's head (with CAMWATCH_RESYNC_WORN=1), CAMWATCH_RESYNC_WARN_S after telling
     them that head tracking is about to stop for a while ("notify-resync"), and not while a game runs (it would lose
     its head for 15 s). A wearer whose head tracking is gone already (env "head_lost": SteamVR fell back to
     its dummy universe when the cameras restarted, and their screens are out of view) has nothing to be

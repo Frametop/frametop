@@ -17,6 +17,7 @@
  */
 #pragma once
 
+#include <signal.h>
 #include <stdbool.h>
 #include <sys/types.h>
 
@@ -44,8 +45,11 @@ const char *xrclose_check(xrclose_t *w);
  * order", 2026-12-08 17:36:52), and a restart with ft-camd attached came back with the upper
  * pair out of step 8 times in 23 against 0 in 7 without (10315c07's log count).
  */
-typedef enum { XRCLOSE_SETTLED, XRCLOSE_GONE, XRCLOSE_TIMEOUT } xrclose_settle_t;
-xrclose_settle_t xrclose_settle(const xrclose_t *w, int settle_ms, int max_ms, int step_ms);
+typedef enum { XRCLOSE_SETTLED, XRCLOSE_GONE, XRCLOSE_TIMEOUT, XRCLOSE_STOPPED } xrclose_settle_t;
+/* QUIT (may be NULL): the wait ends at once, XRCLOSE_STOPPED, when it is set (SIGTERM: systemd
+ * stopping ft-camd waits only 5 s before it kills it). */
+xrclose_settle_t xrclose_settle(const xrclose_t *w, int settle_ms, int max_ms, int step_ms,
+                                const volatile sig_atomic_t *quit);
 
 /* Whether pid holds path open, by its descriptors in proc. */
 bool xrclose_holds(const char *proc, pid_t pid, const char *path);

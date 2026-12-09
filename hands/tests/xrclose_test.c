@@ -61,12 +61,14 @@ int main(void)
     const char *gone = xrclose_check(&w);
     CHECK(gone && !strcmp(gone, node1), "XRService's close of video3 is told: %s", gone ? gone : "(none)");
     CHECK(xrclose_check(&w) == NULL, "told once");
-    CHECK(xrclose_settle(&w, 20, 60, 10) == XRCLOSE_TIMEOUT, "not settled while video3 is still closed");
+    CHECK(xrclose_settle(&w, 20, 60, 10, NULL) == XRCLOSE_TIMEOUT, "not settled while video3 is still closed");
     CHECK(!symlink(node1, link1), "symlink again");   /* XRService opens video3 again */
-    CHECK(xrclose_settle(&w, 20, 200, 10) == XRCLOSE_SETTLED, "settled once it holds both again");
+    CHECK(xrclose_settle(&w, 20, 200, 10, NULL) == XRCLOSE_SETTLED, "settled once it holds both again");
     xrclose_t other = w;
     other.pid = 7;
-    CHECK(xrclose_settle(&other, 20, 200, 10) == XRCLOSE_GONE, "an exited XRService isn't waited for");
+    CHECK(xrclose_settle(&other, 20, 200, 10, NULL) == XRCLOSE_GONE, "an exited XRService isn't waited for");
+    volatile sig_atomic_t quit = 1;
+    CHECK(xrclose_settle(&w, 20, 60000, 10, &quit) == XRCLOSE_STOPPED, "a stop ends the wait at once");
 
     xrclose_close(&w);
     CHECK(xrclose_check(&w) == NULL, "closed: nothing");

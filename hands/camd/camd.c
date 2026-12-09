@@ -1525,9 +1525,11 @@ int main(int argc, char **argv)
     release_buffers();          /* before anything else: XRService may be resetting its camera links */
     if (xr_closed) {            /* ...and stay off its cameras until it has them all again (xrclose.h) */
         ring->heartbeat_ns = 0;
-        static const char *how[] = { "has its cameras again", "exited", "hasn't all its cameras after 30 s" };
-        xrclose_settle_t s = xrclose_settle(&closes, 3000, 30000, 100);
-        fprintf(stderr, "XRService %s; starting again\n", how[s]);
+        static const char *how[] = { "XRService has its cameras again; starting again", "XRService exited; starting again",
+                                     "XRService hasn't all its cameras after 30 s; starting again",
+                                     "stopped while waiting for XRService's cameras" };
+        xrclose_settle_t s = xrclose_settle(&closes, 3000, 30000, 100, &stop);
+        fprintf(stderr, "%s\n", how[s]);
     }
     xrclose_close(&closes);
     tp_close(&tp);

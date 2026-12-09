@@ -2065,9 +2065,13 @@ class Relay:
         (combo, action), the action None when it does nothing now."""
         combo = "+".join(str(c) for c in sorted(self.held.modifiers) + [code])
         game = self.game_keys.for_combo(combo, self.pause.game)
-        if game and self.rules["key_bindings"].get(combo) != "release_keys" \
-                and not release_combo(self.rules["key_bindings"], self.held.modifiers, code):
-            return combo, game  # a VR game runs: the game keys come first, but never before release_keys
+        if game:
+            # A VR game runs: the game keys come first, but never before release_keys, where it would
+            # fire below (its own combination, or one with more modifiers held and none of its own).
+            bound = self.rules["key_bindings"].get(combo)
+            if bound != "release_keys" and (known_action(bound)
+                                            or not release_combo(self.rules["key_bindings"], self.held.modifiers, code)):
+                return combo, game
         if not self.rules["key_bindings"]:
             return self.pc_combo(combo, time.monotonic()) or (combo, None)
         action = self.rules["key_bindings"].get(combo)

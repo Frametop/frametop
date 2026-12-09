@@ -107,23 +107,29 @@ class GamePoses(QObject):
             self._seen = now
             self.changed.emit()
 
-    def _update(self, change):
+    def _update(self, change, refresh=False):
         """Change the poses file (ft_game_poses.update). True when it was written. A change from
         elsewhere since the page last looked (a game key's nudge) is shown now: the write keeps it,
-        and the page's rows would miss it otherwise."""
-        missed = self._stamps() != self._seen
-        result = []
+        and the page's rows would miss it otherwise. Looked at under the file's lock, and the page
+        takes the file as written there, so a nudge just after isn't taken for our own write.
+        refresh: the page shows it whatever happened, once the caller is done (a row going away)."""
+        result, before = [], []
 
         def run(games):
+            before.append(self._stamps())
             result.append(change(games))
             return result[0]
         try:
-            gp.update(run, self._path)
+            st = gp.update(run, self._path)
         except (OSError, ft_store.StoreError) as e:
             self._say(f"Couldn't save the game's hand pose: {getattr(e, 'strerror', None) or e}", True)
             return False
-        self._seen = self._stamps()   # (our own write: the rows the page shows already say it)
-        if missed:
+        missed = before[0] != self._seen
+        mine = (st.st_ino, st.st_mtime_ns, st.st_size) if st else before[0][0]
+        self._seen = (mine,) + before[0][1:]   # (our own write: the rows the page shows already say it)
+        if refresh:
+            QTimer.singleShot(0, self.changed.emit)   # (not while QML is tearing the rows down)
+        elif missed:
             self.changed.emit()
         return result[0] is not False
 
@@ -173,6 +179,16 @@ class GamePoses(QObject):
 
     @Slot(str, str, str, int)
     def setValue(self, key, side, axis, value):
+        # (no changed: the page already shows it, and new rows would take the focus from a slider mid-drag)
+        self._set(key, side, axis, value, False)
+
+    @Slot(str, str, str, int)
+    def flushValue(self, key, side, axis, value):
+        """A row going away (the page rebuilding it) saves the value still waiting to go: the
+        rebuilt rows are read before it lands, so the page is shown again once it has."""
+        self._set(key, side, axis, value, True)
+
+    def _set(self, key, side, axis, value, refresh):
         if side not in gp.SIDES or axis not in gp.AXES:
             return
 
@@ -180,8 +196,7 @@ class GamePoses(QObject):
             if key not in games:
                 return False
             gp.set_value(games[key], side, axis, value)
-        # (no changed: the page already shows it, and new rows would take the focus from a slider mid-drag)
-        self._update(change)
+        self._update(change, refresh)
 
     @Slot(str)
     def remove(self, key):

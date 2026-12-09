@@ -34,8 +34,12 @@ inline bool Number(const std::string &s, double *out) {
     double whole = 0, part = 0, scale = 1;
     int digits = 0;
     for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i, ++digits) whole = whole * 10 + (s[i] - '0');
-    if (i < s.size() && s[i] == '.')
-        for (++i; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i, ++digits) part = part * 10 + (s[i] - '0'), scale *= 10;
+    if (i < s.size() && s[i] == '.') {
+        // (past 17 places a digit can't change a double: 330 of them would make part and scale inf)
+        ++i;
+        for (int n = 0; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i, ++digits, ++n)
+            if (n < 17) part = part * 10 + (s[i] - '0'), scale *= 10;
+    }
     if (i != s.size() || digits == 0) return false;
     const double v = whole + part / scale;
     if (!std::isfinite(v)) return false;

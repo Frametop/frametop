@@ -207,6 +207,12 @@ static void CheckGamePoseFile() {
     for (const char *ok : {"12", "-4", "+3", "2.5", ".5", "-.5", "2."}) CHECK(reads(ok), ok);
     for (const char *bad : {"0x10", "1_0", "1e3", "inf", "nan", ".", "-", "1,5", "--1"}) CHECK(!reads(bad), bad);
     CHECK(FindGamePose("k L -.5 0 0 0 0 0 R 0 0 0 0 0 0\n", "k").hand[0].tilt == -0.5, "-.5 reads as -0.5");
+    CHECK(!reads(std::string(400, '9').c_str()), "400 nines are too big for a double");
+    CHECK(reads(("1." + std::string(330, '5')).c_str()), "330 places still read");
+    CHECK(std::fabs(FindGamePose("k L 1." + std::string(330, '5') + " 0 0 0 0 0 R 0 0 0 0 0 0\n", "k").hand[0].tilt - 1.5555555555555556) < 1e-12,
+          "330 places read as their first 17");
+    CHECK(!FindGamePose("x\rk L 1 0 0 0 0 0 R 0 0 0 0 0 0\n", "k").found, "a lone CR doesn't start a line");
+    CHECK(FindGamePose("k L 1 0 0 0 0 0\rR 0 0 0 0 0 0\n", "k").found, "a CR inside a line is a space");
     CHECK(GameAppKey("#steam.app.1\tx\n") == "" && GameAppKey("a\vb\tx\n") == "" && GameAppKey("caf\xc3\xa9\tx\n") == "",
           "a key is printable ASCII and not a comment");
     CHECK(!FindGamePose("#g L 0 0 0 0 0 0 R 0 0 0 0 0 0\n", "#g").found, "a comment is never a game");

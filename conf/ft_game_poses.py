@@ -24,6 +24,7 @@ there while a VR game on the Frame is SteamVR's scene app). It counts only while
 flag beside it is there, as the driver reads it: one a helper left behind names no game. Writers
 change the file under its lock (update). Standard library only.
 """
+import math
 import os
 import re
 import sys
@@ -124,7 +125,10 @@ def _number(text):
     """A plain decimal (_DECIMAL, as gamepose.h's Number takes them), or ValueError."""
     if not _DECIMAL.fullmatch(text):
         raise ValueError(text)
-    return float(text)
+    v = float(text)
+    if not math.isfinite(v):   # (400 nines: gamepose.h's Number says no too)
+        raise ValueError(text)
+    return v
 
 
 def parse(text):
@@ -168,8 +172,8 @@ def app_key_ok(key):
 def _read(path):
     """The file's games; {} when there's no file, OSError when it's there and doesn't read. A byte
     that isn't UTF-8 reads as U+FFFD: a damaged name never stops a nudge."""
-    try:
-        with open(path or PATH, encoding="utf-8", errors="replace") as f:
+    try:   # (newline="": a lone CR stays in its line, as getline leaves it)
+        with open(path or PATH, encoding="utf-8", errors="replace", newline="") as f:
             return parse(f.read())
     except FileNotFoundError:
         return {}
@@ -183,16 +187,19 @@ def load(path=None):
         return {}
 
 
-def update(change, path=None):
+def update(change, path=None, timeout=10.0):
     """Change the games under the file's lock: change(games) edits them in place and returns
     False to leave the file as it is. The file is read strictly, so one that is there but doesn't
-    read is an OSError and isn't written over; ft_store.StoreError when the lock is kept. Written
-    whole, flushed, then renamed over: the driver never reads half a file."""
+    read is an OSError and isn't written over; ft_store.StoreError when the lock is kept past
+    timeout seconds. Written whole, flushed, then renamed over: the driver never reads half a file.
+    Returns the file's os.stat as written, taken under the lock, or None when it wasn't written."""
     path = path or PATH
-    with ft_store.locked(path):
+    with ft_store.locked(path, timeout):
         games = _read(path)
-        if change(games) is not False:
-            ft_store.write_text(path, format_games(games))
+        if change(games) is False:
+            return None
+        ft_store.write_text(path, format_games(games))
+        return os.stat(path)
 
 
 def global_trim(conf):
@@ -200,7 +207,7 @@ def global_trim(conf):
     out = []
     for axis, key in zip(AXES, CONF_KEYS):
         try:
-            v = _number(str(conf.get(key) or 0).strip() or 0)
+            v = _number(str(conf.get(key) or "0").strip() or "0")
         except ValueError:
             v = 0
         out.append(_limit(axis, v))
@@ -214,8 +221,8 @@ def current_game(path=None):
     if not os.path.exists(os.path.join(os.path.dirname(path), IN_GAME)):
         return None
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            first = f.readline().rstrip("\n")
+        with open(path, encoding="utf-8", errors="replace", newline="") as f:
+            first = f.read().split("\n", 1)[0]   # (as gamepose.h's GameAppKey takes it)
     except OSError:
         return None
     key, _, name = first.partition("\t")

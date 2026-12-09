@@ -77,6 +77,20 @@ class View(unittest.TestCase):
         self.v._watch()   # (its own write: nothing more)
         self.assertEqual(seen, [1])
 
+    def test_a_row_going_away_shows_its_value(self):
+        """A row the page rebuilds saves its waiting value (flushValue): the page is shown again
+        once QML is done tearing the rows down, not in the middle of it."""
+        self.run_game()
+        self.v.addCurrent()
+        self.v.refresh()
+        seen = []
+        self.v.changed.connect(lambda: seen.append(1))
+        self.v.flushValue("steam.app.7", "left", "turn", 5)
+        self.assertEqual(gp.load(self.path)["steam.app.7"]["left"][1], 5)
+        self.assertEqual(seen, [])
+        QGuiApplication.processEvents()
+        self.assertEqual(seen, [1])
+
     def test_no_game(self):
         self.assertEqual(self.v.current, {})
         self.assertEqual(self.v.games, [])

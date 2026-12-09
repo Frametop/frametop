@@ -90,8 +90,11 @@ ColumnLayout {
                             Kirigami.FormData.label: modelData.label + ":"
                             function save() { box.view.setValue(row.gameKey, row.side, row.axis, row.v) }
                             // A game key's nudge or a game starting rebuilds the rows: a value still
-                            // waiting to go is saved first, not dropped.
-                            Component.onDestruction: if (send.running) { send.stop(); row.save() }
+                            // waiting to go is saved first, not dropped, and the rebuilt rows show it.
+                            Component.onDestruction: if (send.running) {
+                                send.stop()
+                                box.view.flushValue(row.gameKey, row.side, row.axis, row.v)
+                            }
                             function put(x) {
                                 x = Math.max(-row.modelData.range, Math.min(row.modelData.range, Math.round(x)))
                                 if (x === v) return

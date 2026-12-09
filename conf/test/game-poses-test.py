@@ -101,6 +101,21 @@ class Agree(unittest.TestCase):
         for bad in ("0x10", "1_0", "1e3", "inf", "nan", ".", "-", "1,5", "--1", "\u0661\u0662"):
             self.assertFalse(self.reads(bad), bad)
 
+    def test_long_numbers(self):
+        self.assertFalse(self.reads("9" * 400))   # (inf as a float: the driver says no too)
+        self.assertTrue(self.reads("1." + "5" * 330))
+
+    def test_carriage_returns(self):
+        # Read from a file as the driver reads it: a lone CR doesn't start a line, and inside one it's a space.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "poses.conf")
+            with open(path, "w", newline="") as f:
+                f.write("x\rk L 1 0 0 0 0 0 R 0 0 0 0 0 0\n")
+            self.assertNotIn("k", gp.load(path))
+            with open(path, "w", newline="") as f:
+                f.write("k L 1 0 0 0 0 0\rR 0 0 0 0 0 0\n")
+            self.assertIn("k", gp.load(path))
+
     def test_keys(self):
         for bad in ("#steam.app.1", "a\vb", "caf\u00e9", "a\u00a0b", "a\x01b", "a\x1cb", "a\u2028b"):
             self.assertFalse(gp.app_key_ok(bad), repr(bad))
@@ -116,6 +131,7 @@ class Agree(unittest.TestCase):
     def test_global_trim(self):
         conf = {"HANDS_GAME_TILT": "4", "HANDS_GAME_TURN": "x", "HANDS_GAME_UP": "999"}
         self.assertEqual(gp.global_trim(conf), [4, 0, 0, 0, 0, 200])
+        self.assertEqual(gp.global_trim({"HANDS_GAME_ROLL": " "}), [0, 0, 0, 0, 0, 0])
 
     def test_current_game(self):
         with tempfile.TemporaryDirectory() as d:

@@ -540,6 +540,11 @@ def tests():
     check("Meta+Alt+W with release_keys on Meta+W: released, not nudged", poses.load()["steam.app.1"]["left"],
           [8, 0, 0, 0, 0, 0])
     check("... the relay says release_keys", any("release_keys" in line for line in LOG[-6:]), True)
+    # Meta+Alt+W bound to an action of its own: release_keys wouldn't fire on it, so the game key does.
+    use({"42+125+32": "desktopless_toggle", "125+17": "release_keys", "56+125+17": "pause_toggle"})
+    key(META, 1); key(ALT, 1); key(W, 1); key(W, 0); key(ALT, 0); key(META, 0)
+    check("Meta+Alt+W bound to pause_toggle, release_keys on Meta+W: nudged", poses.load()["steam.app.1"]["left"],
+          [6, 0, 0, 0, 0, 0])
     use({"42+125+32": "desktopless_toggle"})
     typed()
     stub["pause"].game = False

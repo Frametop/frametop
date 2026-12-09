@@ -20,6 +20,10 @@ import ft_game_poses  # noqa: E402
 import ft_store  # noqa: E402
 
 
+# How long a nudge waits for the file's lock (Settings writing it): the relay's keys wait with it.
+LOCK_WAIT = 0.3
+
+
 def is_action(action):
     return ft_game_poses.parse_action(action) is not None
 
@@ -58,7 +62,7 @@ class GameKeys:
         def change(games):
             done.extend(ft_game_poses.nudge(ft_game_poses.ensure(games, key, name, seed), side, which))
         try:
-            ft_game_poses.update(change, self._poses_path)
+            ft_game_poses.update(change, self._poses_path, LOCK_WAIT)
         except (OSError, ft_store.StoreError) as e:
             return f"{action}: couldn't save the game's hand pose (nothing changed): {e}"
         axis, value = done

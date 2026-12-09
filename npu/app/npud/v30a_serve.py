@@ -15,9 +15,11 @@ Startup and teardown are v30a_device.py's protections with ft_npud.py's serving 
 the arena saved, audited direct dispatch, the window zeroed, the image sealed, HMX power held, and the self-test
 before the socket opens: 4 crops alone (no stray padding halves, no FP16 overflow lanes, crop 0's outputs within
 SELFTEST of the host FP32 graph), then 4-, 3-, 2- and 1-crop requests through the serving path, which must
-reproduce the single-crop outputs bit for bit. On SIGTERM/SIGINT or any error: power released (abandoned if the
-session is unsafe), image retired, window and reservation restored, the arena compared with its start, lease
-released. Never a retry or a recovery.
+reproduce the single-crop outputs bit for bit. After the self-test HMX power is held only while a client is
+connected: released when it leaves (and before the first one comes), held again when the next one connects, each
+under the operation gate (device._hold_power, _release_power), so HMX is off while hand tracking is off or parked.
+On SIGTERM/SIGINT or any error: power released if held (abandoned if the session is unsafe), image retired, window
+and reservation restored, the arena compared with its start, lease released. Never a retry or a recovery.
 """
 import hashlib, os, signal, struct, sys, time
 from pathlib import Path
@@ -165,6 +167,34 @@ class Service:
         if self.stopping:
             raise Stop()
 
+    # HMX power: held while a client is connected, off between clients
+
+    def hold_power(self, runner):
+        """-> ms the hold took (0 if it was still held: a release that found the gate busy)"""
+        if runner.held_power is not None:
+            return 0.0
+        t0 = time.perf_counter()
+        runner.held_power = runner.dev._hold_power()
+        return (time.perf_counter() - t0) * 1e3
+
+    def release_power(self, runner):
+        """-> whether HMX is off. A release that fails in the power sequence poisons the session and abandons the
+        power (RecoveryRequired, raised: held_power is cleared first so main's teardown doesn't release it again);
+        one that couldn't claim the gate (DeviceBusy: another CDSP user) left it untouched, so the hold is kept,
+        and the next client's end, or the teardown, releases it"""
+        if runner.held_power is None:
+            return True
+        held, runner.held_power = runner.held_power, None
+        try:
+            runner.dev._release_power(held)
+        except Exception as e:
+            if runner.dev._transport.poisoned:
+                raise
+            runner.held_power = held
+            self.log('HMX power left on: %s' % e)
+            return False
+        return True
+
     def crops(self, runner, crops, done=None):
         """crops (u8 224 x 224 arrays) through the DSP, the plan's chunk at a time: (f32 [n, FLOATS], DSP ms). done(outs, dsp
         ms) runs from the last job's early answer; a stray padding half or an overflow lane raises ValueError"""
@@ -240,6 +270,8 @@ class Service:
             self.phases.clear()       # the self-test's
         self._header(0, 0, 0)
         joined = 0
+        if self.release_power(runner):     # the self-test's: nobody is connected yet
+            self.log('HMX power off until a client connects')
         server.listen()
         while True:
             self.idle = True
@@ -249,17 +281,17 @@ class Service:
             finally:
                 self.idle = False
             if ev == 'joined':
-                self.log('client connected')
+                self.log('client connected, HMX power held (%.1f ms)' % self.hold_power(runner))
                 joined = stats['frames']
                 continue
             if ev == 'left':
-                self._left(stats['frames'] - joined)
+                self._left(runner, stats['frames'] - joined)
                 continue
             req = T.parse(b, (0,), ())
             if req is None:
                 stats['errors'] += 1
                 if not server.reply(T.BAD):
-                    self._left(stats['frames'] - joined)
+                    self._left(runner, stats['frames'] - joined)
                 continue
             _, n, _ = req
             t0 = time.perf_counter()
@@ -278,13 +310,15 @@ class Service:
                 stats['errors'] += 1
                 self.log('request refused: %s' % e)
                 if 'sent' not in answer and not server.reply(T.BAD):
-                    self._left(stats['frames'] - joined)
+                    self._left(runner, stats['frames'] - joined)
                 continue
             if answer.get('sent') is False:
-                self._left(stats['frames'] - joined)
+                self._left(runner, stats['frames'] - joined)
 
-    def _left(self, nframes):
-        self.log('client left after %d frames' % nframes)
+    def _left(self, runner, nframes):
+        """the client's session ended (it left, or server.reply dropped it): HMX power off until the next one"""
+        off = self.release_power(runner)
+        self.log('client left after %d frames%s' % (nframes, ', HMX power off' if off else ''))
         if self.phases:
             self.log('phases ms a request: ' + ', '.join('%s %.3f' % (k, v / max(nframes, 1))
                                                        for k, v in self.phases.items()))
@@ -372,7 +406,7 @@ def main(a, log):
                     runner.install(s.mp)      # the table and the resident images; a fresh residency tag
                     try:
                         runner.seal()
-                        runner.held_power = dev._hold_power()
+                        svc.hold_power(runner)
                         log('image sealed, power held: self-test')
                         errs = svc.selftest(runner, model, selftest_crops)
                         svc.check_stop()

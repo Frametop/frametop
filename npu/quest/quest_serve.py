@@ -2,8 +2,9 @@
 [--require-root-owned]: ft-npud serving the Quest hand model's image backbone (hands/quest/convert.py's
 quest_backbone.npz, made from the wearer's own Quest firmware; nothing of Meta's ships with Frametop).
 
-It is app/npud/v30a_serve.py's session unchanged (the lease, the seal, HMX power held, the paced wait, the early
-answer, the request loop, the teardown), with the model-specific parts replaced, as app/npud/hnet_serve.py does:
+It is app/npud/v30a_serve.py's session unchanged (the lease, the seal, HMX power held while a client is connected,
+the paced wait, the early answer, the request loop, the teardown), with the model-specific parts replaced, as
+app/npud/hnet_serve.py does:
 
   the graph file   quest_backbone.npz: its ops and float weights; quest_plan.py quantizes and plans them
   the link         the quest kernel (build_link.py: plain ReLU clips, int8 parameter images expanded on the DSP),

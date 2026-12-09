@@ -3,8 +3,8 @@ flat H-net served like v30a.
 
 A prototype, to measure a flat H-net (train/hnet.py, folded by train/fold.py) through ft-npud's real socket and
 with Frametop's own hands client. It is v30a_serve.py's session unchanged (the lease, the seal, HMX power
-held, the paced wait, the early answer, the request loop, the teardown) with the three model-specific parts
-replaced:
+held while a client is connected, the paced wait, the early answer, the request loop, the teardown) with the
+three model-specific parts replaced:
 
   the graph file   train/fold.py's npz: the nine device convolutions, the CPU heads, and 48 evaluation crops
                    with the float model's outputs for them

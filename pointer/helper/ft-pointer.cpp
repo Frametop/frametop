@@ -2529,6 +2529,12 @@ struct Pointer {
         return r >= 0 ? r : s;
     }
     auto canRay(int rs) { return rays[rs].CanShowForPinch(secsOf(fr.tnow), rayGrace); }
+    // Ray rs is up and lands on a panel.
+    auto aimsAtPanel(int rs) {
+        if (!rays[rs].Shown()) return false;
+        const fhray::Ray r = rays[rs].Current();
+        return !nearest({r.origin.x, r.origin.y, r.origin.z}, Normalize({r.dir.x, r.dir.y, r.dir.z})).key.empty();
+    }
     // The chord (see "Gaze pinch" at the top): an index pinch by the other hand during a gaze pinch.
     auto chordable(int side, int kind) {
         return gazeChord && kind != 1 && hold.src == Src::Hand &&
@@ -4116,6 +4122,12 @@ void Pointer::GestureEdges(const fh_pinch_t *const slots[3], bool allowed, bool 
             // Ray or gaze is decided once, here, from the state at the begin: a ray pinch when the
             // pinching hand's ray is up, or may come up for it (fh_ray.h's ShowForPinch).
             const bool ray = canRay(rayFor(s, g));
+            // The other hand has the laser, up: this one takes it only with its own ray up on a panel
+            // (rayowner.h's "Guarded"), so a resting hand's pinch neither moves it nor holds a press.
+            if (ray && rayOwner.Guarded(rayFor(s, g)) && !aimsAtPanel(rayFor(s, g))) {
+                if (k != 1) pinchLog(s, k, "ignored (the other hand has the laser: point this hand's at a panel to take it)");
+                continue;
+            }
             if (screensNear && nearNs < g.begin_ns) {
                 PendingBegin p{s, k, g, ray, fr.tnow + std::chrono::milliseconds(60)};
                 p.ended = !(g.flags & FH_PINCH_DOWN), p.lost = lost;

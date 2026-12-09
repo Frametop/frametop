@@ -263,6 +263,19 @@ void TestOffLeavesAtOnce() {
     CHECK(v.o.Side() == -1 && !v.changes.back().off && v.changes.back().why == "near a panel", "near: leaves at once");
 }
 
+// Guarded: the other hand's pinch is checked (its ray on a panel) only while the owner's ray is up.
+void TestGuarded() {
+    World w;
+    CHECK(!w.o.Guarded(0) && !w.o.Guarded(1), "no owner: nothing guarded");
+    w.shown[1] = true;
+    w.Step();
+    CHECK(w.o.Side() == 1, "the right takes it: %d", w.o.Side());
+    CHECK(w.o.Guarded(0) && !w.o.Guarded(1), "its ray up: the left's pinch is checked, the owner's isn't");
+    w.shown[1] = false;
+    w.Step();
+    CHECK(!w.o.Guarded(0), "the owner's ray down (the grace): the left's pinch takes it as before");
+}
+
 void TestPinches() {
     World w;
     w.shown[0] = w.shown[1] = true;
@@ -465,6 +478,7 @@ int main() {
     TestFreshRaiseTakesAtOnce();
     TestOffLeavesAtOnce();
     TestPinches();
+    TestGuarded();
     TestSlots();
     TestAimLock();
     TestShowForPinch();

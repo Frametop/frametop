@@ -28,6 +28,11 @@
 // grace). A pinch on the other hand is a ray pinch when that hand's ray is up or can come up: it
 // takes the ray, and the click is where its own ray pointed (not where the old owner's did).
 // Otherwise it isn't one (the helper's gaze-style hold).
+//   Guarded: while the owner's ray is up, the other hand takes it only by pinching with its own ray
+// up and on a panel (the helper's check). A hand resting low read as pinched, took the laser from
+// the hand in use, and held a three-finger scroll for 12 s, so every pinch of the hand in use was
+// "ignored (a press is already held)" (a 2026-12-09 report: "hand laser keeps swapping from one hand
+// to the other", "clicks don't register anywhere for a few seconds").
 //
 // Slots: which of ft-hands' hands each side's ray follows. ft-hands calls each hand left or right
 // per frame, and a call can flip for a few frames (or a pair swap): following the call, a ray's
@@ -144,6 +149,9 @@ public:
             Set(up ? other : -1, b, false);
         }
     }
+
+    // A pinch on side s would take the ray from an owner whose ray is up (see "Guarded" at the top).
+    bool Guarded(int s) const { return side_ >= 0 && s != side_ && downSince_ < 0 && was_[side_]; }
 
     enum class Pinch { Ray, Take, None };
     // A pinch began on side s; canRay: its ray is up or may come up for it (fh_ray's CanShowForPinch).

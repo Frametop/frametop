@@ -18,6 +18,7 @@ ft-npud is a root system service: the DSP's device, `/dev/cdsp`, is root's, and 
 - starts after `dsp_service` and, if the DSP isn't ready yet at boot or `dsp_service` restarts, tries again from 5 s to 2 min apart, for as long as it takes (it never gives up for the boot);
 - runs the tree's own CPython 3.14 and numpy, not the host's `python3`, so a SteamOS update that changes the host's Python can't stop it;
 - runs a self-test on the DSP before it serves, checked bit for bit against the numbers the CPU gets.
+- keeps the DSP's matrix unit (HMX) powered only while a client is connected: it powers it off when ft-hands lets go (hand tracking off, parked or lent) and on again, under the DSP's operation gate, when the next client connects (`client connected, HMX power held` and `client left after N frames, HMX power off` in its journal). The model stays loaded on the DSP in between, so a client that connects is served at once.
 
 ## The tree
 

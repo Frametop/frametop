@@ -231,6 +231,10 @@ inline std::map<std::string, std::string> RingNames(const std::string &json) {
 // The ring's two colour cameras (the Arcturus module's, FH_CAM_COLOR as FH_FMT_NV12): which is the
 // wearer's left and which the right, as camrec's recordings name them (the one on sensor ...001a
 // is the left; failing that, the lower video node). False unless there are exactly two of one size.
+//   One alone counts too, with the other -1: ft-camd leaves out a colour camera whose buffers it
+// can't map (camd.c's setup_camera), and the hands then stayed black and white with the colour
+// switch on (a 2026-12-09 report: video3 in the ring, video0 left out). Its side is its sensor's
+// (...001a the left, else the right); both eyes draw from it.
 inline bool ColourPair(const fh_ring_hdr_t *h, int *left, int *right) {
     int found[2] = {-1, -1}, n = 0;
     for (uint32_t i = 0; i < h->ncams && i < FH_RING_MAX_CAMS; ++i) {
@@ -239,10 +243,16 @@ inline bool ColourPair(const fh_ring_hdr_t *h, int *left, int *right) {
         if (n < 2) found[n] = int(i);
         ++n;
     }
+    auto is1a = [](const fh_ring_cam_t &c) { return std::string(c.sensor, strnlen(c.sensor, sizeof c.sensor)).find("001a") != std::string::npos; };
+    if (n == 1) {
+        const fh_ring_cam_t &a = h->cams[found[0]];
+        if (a.width % 2 || a.height % 2) return false;
+        *left = is1a(a) ? found[0] : -1, *right = is1a(a) ? -1 : found[0];
+        return true;
+    }
     if (n != 2) return false;
     const fh_ring_cam_t &a = h->cams[found[0]], &b = h->cams[found[1]];
     if (a.width != b.width || a.height != b.height || a.width % 2 || a.height % 2) return false;
-    auto is1a = [](const fh_ring_cam_t &c) { return std::string(c.sensor, strnlen(c.sensor, sizeof c.sensor)).find("001a") != std::string::npos; };
     const bool aLeft = is1a(a) != is1a(b) ? is1a(a) : a.node < b.node;
     *left = found[aLeft ? 0 : 1], *right = found[aLeft ? 1 : 0];
     return true;

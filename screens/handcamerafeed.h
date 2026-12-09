@@ -21,6 +21,11 @@ struct Feed {
     std::vector<Cam> cams;                 // the tracking cameras first, then the colour pair
     std::vector<unsigned> tex, tex2;       // each camera's texture; a colour one's Cb,Cr (0: none)
     int primary[2][2] = {{-1, -1}, {-1, -1}};   // each side's camera last drawn from: [0] tracking, [1] colour
+    // Each side's gain for its two pictures, eased (SmoothGain): the palm's brightness read off one
+    // frame jumps (a finger over the patch, another camera taking over), and with it the whole hand's
+    // brightness flickered (a 2026-12-09 report: "the hand passthrough image's brightness flickers").
+    float gainNow[2][2] = {{0, 0}, {0, 0}};
+    int64_t gainAt[2][2] = {{0, 0}, {0, 0}};
     int missed = 0;              // hands frames no camera had the picture of (the caller's count to clear)
     int inColour = 0;            // ...and those drawn from the colour cameras (the same)
     bool loaded = false, failed = false;
@@ -79,8 +84,9 @@ struct Feed {
     template <class Gpu>
     void Colour(Gpu &gpu) {
         int left = -1, right = -1;
-        const bool pair = ColourPair(ring.hdr(), &left, &right);
-        const int w = pair ? int(ring.hdr()->cams[left].width) : 0, h = pair ? int(ring.hdr()->cams[left].height) : 0;
+        const bool pair = ColourPair(ring.hdr(), &left, &right);   // (or one alone: the other -1)
+        const int one = left >= 0 ? left : right;
+        const int w = pair ? int(ring.hdr()->cams[one].width) : 0, h = pair ? int(ring.hdr()->cams[one].height) : 0;
         if (pair && !colourW && !colourFailed) {
             std::map<std::string, Camera> cal;
             std::string err, how;
@@ -147,6 +153,19 @@ struct Feed {
     }
 
 private:
+    // The gain eased toward this frame's over about kGainTau (a quarter second); a side's first
+    // picture, or one after a second without, takes it at once.
+    float SmoothGain(int side, int k, float target, int64_t now) {
+        static constexpr double kGainTau = 0.25;
+        float &g = gainNow[side & 1][k & 1];
+        int64_t &at = gainAt[side & 1][k & 1];
+        const double dt = (now - at) / 1e9;
+        if (g <= 0 || dt < 0 || dt > 1.0) g = target;
+        else g += float((target - g) * (1 - std::exp(-dt / kGainTau)));
+        at = now;
+        return g;
+    }
+
     // When XRService dequeued the tracking cameras' frames taken at captureNs: what a colour frame
     // is matched by (its own capture time is on another clock).
     bool Dequeued(int64_t captureNs, int64_t rawOff, int64_t *dequeued) const {
@@ -196,7 +215,7 @@ private:
             u.rows[0] = float(y0), u.rows[1] = float(y1);
             // a colour picture is shown as it is: no IR lights the hand in it, so there's no palm to go by
             u.palm = colour ? 0.5f : PalmBrightness(c, h, head, rows, y0);
-            u.gain = colour ? params.colourGain : Gain(params, u.palm);
+            u.gain = colour ? params.colourGain : SmoothGain(side, k, Gain(params, u.palm), captureNs);
         }
         if (!use[0].ok && use[1].ok) std::swap(use[0], use[1]), std::swap(best[0], best[1]);
         if (!use[0].ok) return false;

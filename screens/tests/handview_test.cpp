@@ -1258,8 +1258,10 @@ void TestCameraColour() {
         CHECK(handcamera::ColourPair(r.hdr(), &left, &right) && left == 1 && right == 2);
         r.hdr()->cams[2].height = 320;   // not a pair
         CHECK(!handcamera::ColourPair(r.hdr(), &left, &right));
-        r.hdr()->cams[2].height = 480, r.hdr()->cams[1].format = FH_FMT_GREY8;   // one alone
-        CHECK(!handcamera::ColourPair(r.hdr(), &left, &right));
+        r.hdr()->cams[2].height = 480, r.hdr()->cams[1].format = FH_FMT_GREY8;   // one alone: drawn from by both eyes
+        CHECK(handcamera::ColourPair(r.hdr(), &left, &right) && left == -1 && right == 2);
+        std::snprintf(r.hdr()->cams[2].sensor, sizeof r.hdr()->cams[2].sensor, "imx616 0-001a");
+        CHECK(handcamera::ColourPair(r.hdr(), &left, &right) && left == 2 && right == -1);
         r.hdr()->cams[1].format = FH_FMT_NV12, r.hdr()->cams[0] = r.hdr()->cams[1];   // three
         CHECK(!handcamera::ColourPair(r.hdr(), &left, &right));
     }

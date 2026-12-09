@@ -28,7 +28,7 @@ Item {
         return ws.filter(w => w.length >= 2)
     }
 
-    onPageChanged: later.restart()
+    onPageChanged: { boxes = []; marks.model = []; later.restart() }   // (the old page's boxes go with it)
     onWordsChanged: later.restart()
     Connections {
         target: hl.page && hl.page.flickable ? hl.page.flickable : null
@@ -49,10 +49,12 @@ Item {
     }
 
     function clear() {
-        for (const b of boxes)
-            if (b) b.destroy()
-        boxes = []
         marks.model = []
+        // A box on a page that's gone went with its Text: what's left of it can't be destroyed again.
+        for (const b of boxes)
+            if (b && typeof b.destroy === "function")
+                try { b.destroy() } catch (e) {}
+        boxes = []
     }
 
     // The visible Text items under it (not those under a hidden item, nor ones drawn transparent).

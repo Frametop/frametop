@@ -1,10 +1,13 @@
 #include <cstdlib>
 #include "calib.h"
+#include "coloralign.h"
 
 #include <json/json.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 
 #include <fstream>
 #include <iterator>
@@ -136,7 +139,8 @@ bool load_calibration(std::map<std::string, Camera> &out, std::string &err) {
 }
 
 bool load_color_calibration(std::map<std::string, Camera> &out, const std::string &left_node,
-                            const std::string &right_node, bool crop_subtract, int scale, std::string &err) {
+                            const std::string &right_node, bool crop_subtract, int width, int height, std::string &err,
+                            std::string *how) {
     // The module's EEPROM: some binary, then the calibration as JSON (world-readable)
     const std::string path = device_path("/sys/devices/platform/soc@0/ac15000.cci/i2c-0/0-0050/eeprom");
     std::ifstream f(path, std::ios::binary);
@@ -152,7 +156,6 @@ bool load_color_calibration(std::map<std::string, Camera> &out, const std::strin
     double cad_from_head[4][4], head_from_cad[4][4];
     pose(dev["head"], 1.0, cad_from_head);
     invert_rigid(cad_from_head, head_from_cad);
-    constexpr int kValidWidth = 1972;   // pixels per row XRService's buffers deliver (of 2464)
     int n = 0;
     for (const Json::Value &c : rig["cameras"]) {
         const std::string source = c["sourceCamera"].asString();
@@ -160,13 +163,16 @@ bool load_color_calibration(std::map<std::string, Camera> &out, const std::strin
         if (name.empty()) continue;
         Camera cam;
         cam.name = name;
-        cam.width = kValidWidth / scale, cam.height = c["height"].asInt() / scale;
+        if (width <= 0 || height <= 0 || c["width"].asInt() <= 0 || c["height"].asInt() <= 0) continue;
+        cam.width = width, cam.height = height;
+        // how much smaller the image is than the sensor's picture, each way
+        const double sx = c["width"].asDouble() / width, sy = c["height"].asDouble() / height;
         const double dx = crop_subtract ? c["cropRegion"]["x"].asDouble() : 0, dy = crop_subtract ? c["cropRegion"]["y"].asDouble() : 0;
         for (const Json::Value &in : c["intrinsics"]) {
             if (in["cameraModel"].asString() != "kb") continue;
             // integer pixel centres: sensor u -> image (u - crop + 0.5) / scale - 0.5
-            cam.fx = in["fx"].asDouble() / scale, cam.fy = in["fy"].asDouble() / scale;
-            cam.cx = (in["cx"].asDouble() - dx + 0.5) / scale - 0.5, cam.cy = (in["cy"].asDouble() - dy + 0.5) / scale - 0.5;
+            cam.fx = in["fx"].asDouble() / sx, cam.fy = in["fy"].asDouble() / sy;
+            cam.cx = (in["cx"].asDouble() - dx + 0.5) / sx - 0.5, cam.cy = (in["cy"].asDouble() - dy + 0.5) / sy - 0.5;
             cam.k[0] = in["k1"].asDouble(), cam.k[1] = in["k2"].asDouble();
             cam.k[2] = in["k3"].asDouble(), cam.k[3] = in["k4"].asDouble();
         }
@@ -180,8 +186,46 @@ bool load_color_calibration(std::map<std::string, Camera> &out, const std::strin
         out[name] = cam;
         ++n;
     }
-    if (n != 2) err = path + ": expected passthrough_left and passthrough_right";
-    return n == 2;
+    if (n != 2) {
+        err = path + ": expected passthrough_left and passthrough_right";
+        return false;
+    }
+    // Where XRService found them on this headset (coloralign.h), when it has: the EEPROM's places
+    // are on a nominal one
+    if (how) *how = "the module's own placing (no alignment from XRService)";
+    const char *home = std::getenv("HOME");
+    Json::Value history;
+    std::map<std::string, Camera> ir;
+    std::string e2;
+    double front[4][4], stereo[4][4];
+    if (!home || !read_json((std::string(home) + coloralign::kHistory).c_str(), history, e2) ||
+        !coloralign::Parse(history, rig["metadata"]["device_serial"].asString(), front, stereo) || !load_calibration(ir, e2) ||
+        !ir.count("slam_right"))
+        return true;
+    const Camera &sr = ir["slam_right"];
+    double head_from_slam[4][4] = {}, head_from[2][4][4];
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) head_from_slam[i][j] = sr.R[i][j];
+        head_from_slam[i][3] = sr.origin[i];
+    }
+    head_from_slam[3][3] = 1;
+    mul(head_from_slam, front, head_from[0]);       // passthrough_right
+    mul(head_from[0], stereo, head_from[1]);        // passthrough_left
+    double turned = 0;
+    for (int k = 0; k < 2; ++k) {
+        Camera &cam = out[k == 0 ? right_node : left_node];
+        double tr = 0;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) tr += cam.R[i][j] * head_from[k][i][j], cam.R[i][j] = head_from[k][i][j];
+        for (int i = 0; i < 3; ++i) cam.origin[i] = head_from[k][i][3];
+        turned = std::max(turned, std::acos(std::clamp((tr - 1) / 2, -1.0, 1.0)) * 180 / M_PI);
+    }
+    if (how) {
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "XRService's alignment (%.1f degrees from the module's own)", turned);
+        *how = buf;
+    }
+    return true;
 }
 
 V3 triangulate(const V3 *origins, const V3 *dirs, const double *weights, int n, double *rms) {

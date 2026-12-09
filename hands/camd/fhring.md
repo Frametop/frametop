@@ -37,7 +37,7 @@ A camera (`fh_ring_cam_t`, 160 bytes):
 | 0 | 32 | `sensor` | the media entity, e.g. `og01a1b 4-0060` |
 | 32 | 32 | `name` | a slug of the sensor, plus `-dark` for a dark-frame camera; not the calibration's name |
 | 64 | 4 | `node` | N of `/dev/videoN` |
-| 68 | 4 | `format` | 0 = 8-bit grey |
+| 68 | 4 | `format` | 0 = 8-bit grey; 1 = NV12 (a colour camera: below) |
 | 72 | 4 | `width` | pixels |
 | 76 | 4 | `height` | |
 | 80 | 4 | `stride` | bytes per row in the ring (today `width`) |
@@ -47,11 +47,11 @@ A camera (`fh_ring_cam_t`, 160 bytes):
 | 104 | 8 | `latest` | the newest published frame number, 0 for none yet |
 | 112 | 8 | `published` | frames published |
 | 120 | 8 | `dropped` | dark, stale or torn frames not published |
-| 128 | 4 | `flags` | `FH_CAM_DARK` 1: the near-black exposures between a camera's frames; `FH_CAM_COLOR` 2: an Arcturus colour camera's luma, downscaled |
+| 128 | 4 | `flags` | `FH_CAM_DARK` 1: the near-black exposures between a camera's frames; `FH_CAM_COLOR` 2: an Arcturus colour camera, downscaled (format 1) |
 | 132 | 4 | `dark_mean` | mono: the mean luma of its latest near-black frame, 0 before the first |
 | 136 | 24 | reserved | zero |
 
-Slot s of camera c starts at `slot_offset + s * slot_bytes` and holds a 64-byte header (`fh_ring_slot_t`), then `height` rows of `stride` bytes:
+Slot s of camera c starts at `slot_offset + s * slot_bytes` and holds a 64-byte header (`fh_ring_slot_t`), then `height` rows of `stride` bytes. A colour camera's (format 1, NV12) are its brightness (Y), and `height / 2` more rows of `stride` bytes follow them: `width / 2` pairs of Cb, Cr each, one pair for a 2 x 2 block of Y. A reader after the brightness alone takes the first `height` rows, as for a grey camera. The header:
 
 | Offset | Size | Field | |
 | --- | --- | --- | --- |

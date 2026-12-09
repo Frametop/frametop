@@ -14,7 +14,7 @@
  * file. A camera's frame has +z along the optical axis, +x right and +y down in the image.
  * R's columns are the camera's axes in the head frame and t its centre there, in metres, so a
  * point c in the camera frame is at R c + t in the head frame. Intrinsics are for the ring's
- * images as they are (a colour camera's downscaled luma included), with pixel centres at
+ * images as they are (a colour camera's downscaled picture included), with pixel centres at
  * integer coordinates. The whole format: include/fh_calib.md.
  */
 

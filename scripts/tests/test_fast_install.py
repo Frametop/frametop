@@ -470,6 +470,45 @@ class Builds(Release):
         self.assertNotIn('hands', fi.load_state(self.tree)['built'])
         self.assertNotIn('hands', self.builds)
 
+    def test_caps_installs_camd_and_gives_its_capabilities(self):
+        self.commit({'hands/camd/camd.c': 'camd2\n', 'hands/track/main.cpp': 'track2\n'})
+        self.outputs = {'hands/build/ft-hands': b'hands2', 'hands/build/ft-camd': b'camd2'}
+        self.assertEqual(self.install(), 3)   # held back first: a step left
+        given = []
+        with mock.patch.object(fi, 'give_caps', lambda tree: given.append(tree) or True):
+            self.assertEqual(self.install(caps=True), 0)
+            self.assertEqual((self.tree / 'hands/build/ft-camd').read_bytes(), b'camd2')
+            self.assertEqual((self.tree / 'hands/build/ft-hands').read_bytes(), b'hands2')
+            self.assertEqual(given, [self.tree])
+            self.assertNotIn('hands/build/ft-camd', fi.load_state(self.tree)['steps'])
+            self.commit({'hands/track/main.cpp': 'track3\n'})   # a later install without --caps
+            self.outputs = {'hands/build/ft-hands': b'hands3', 'hands/build/ft-camd': b'camd2-other-path'}
+            self.assertEqual(self.install(), 0)   # keeps the ft-camd --caps put in, and lists no step
+            self.assertEqual((self.tree / 'hands/build/ft-camd').read_bytes(), b'camd2')
+            self.assertEqual((self.tree / 'hands/build/ft-hands').read_bytes(), b'hands3')
+            self.assertEqual(fi.undo(False, False), 0)   # the old ft-camd gets its capabilities back too
+        self.assertEqual((self.tree / 'hands/build/ft-camd').read_bytes(), b'camd1')
+        self.assertEqual(given, [self.tree, self.tree])
+
+    def test_caps_again_records_what_it_put_in(self):
+        self.commit({'hands/camd/camd.c': 'camd2\n'})
+        self.outputs = {'hands/build/ft-camd': b'camd2'}
+        with mock.patch.object(fi, 'give_caps', lambda tree: True):
+            self.assertEqual(self.install(caps=True), 0)
+            state = fi.load_state(self.tree)
+            del state['caps']   # as a run before the caps record had it
+            fi.save_state(self.tree, state)
+            self.assertEqual(self.install(caps=True), 0)
+        self.assertIn('caps', fi.load_state(self.tree))
+        self.assertEqual(self.install(), 0)
+
+    def test_failed_caps_is_a_step(self):
+        self.commit({'hands/camd/camd.c': 'camd2\n'})
+        self.outputs = {'hands/build/ft-camd': b'camd2'}
+        with mock.patch.object(fi, 'give_caps', lambda tree: False):
+            self.assertEqual(self.install(caps=True), 3)
+        self.assertIn('hands/build/ft-camd', fi.load_state(self.tree)['steps'])
+
     def test_camd_docs_dont_hold_hands_back(self):
         self.commit({'hands/camd/fhring.md': 'ring spec\n', 'hands/camd/LICENSE.x': 'l\n',
                      'hands/track/main.cpp': 'track2\n', 'hands/include/fh_hands.h': 'api2\n'})
@@ -524,11 +563,13 @@ class Arguments(unittest.TestCase):
             self.assertEqual(fi.main(['status']), 0)
             self.assertEqual(fi.main(['done', '--all']), 0)
             self.assertEqual(fi.main(['done', 'a.service']), 0)
+            self.assertEqual(fi.main(['--caps']), 0)
             for bad in (['undo', '--dry-run'], ['status', '--partial'], ['done'], ['done', 'x', '--all'],
                         ['a', 'b'], ['--force']):
                 self.assertEqual(fi.main(bad), 2, bad)
-        self.assertEqual(calls[0], ('install', ('HEAD', False, True, False, False)))
-        self.assertEqual(calls[1], ('install', ('abc123', True, True, False, False)))
+        self.assertEqual(calls[0], ('install', ('HEAD', False, True, False, False, False)))
+        self.assertEqual(calls[1], ('install', ('abc123', True, True, False, False, False)))
+        self.assertEqual(calls[6], ('install', ('HEAD', False, True, False, False, True)))
         self.assertEqual(calls[2], ('undo', (True, True)))
         self.assertEqual(calls[4], ('done', ([], True)))
 

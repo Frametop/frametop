@@ -32,12 +32,13 @@
 // own IR and track well in dim rooms, but in bright light (a sunny room, a window behind the
 // hands) they expose for the room and the hands come out dark. The two Arcturus colour
 // cameras (the passthrough pair, forward-facing, 145 degrees) are the other way round: dark
-// and grainy in a dim room, clear in a lit one. auto (the default) picks by how bright the
-// colour cameras' frames are: at HANDS_BRIGHT_ON (mean luma) or over for 2 s, it tracks with
-// HANDS_BRIGHT (all: every camera, so hands low at the sides stay in the side cameras; or
-// color); under HANDS_BRIGHT_OFF for 2 s, with the mono cameras again. ft-camd runs the colour
-// cameras at 2 fps, enough to tell the light, until ft-hands asks for 30
-// (/run/user/UID/frametop-hands/color-fps). The colour frames' capture times are on their
+// and grainy in a dim room, clear in a lit one. mono (the default) tracks with the four alone.
+// auto picks by how bright the colour cameras' frames are: at HANDS_BRIGHT_ON (mean luma) or
+// over for 2 s, it tracks with HANDS_BRIGHT (all: every camera, so hands low at the sides stay
+// in the side cameras; or color); under HANDS_BRIGHT_OFF for 2 s, with the mono cameras again.
+// ft-camd copies the colour cameras' frames only as often as it's asked
+// (/run/user/UID/frametop-hands/color-fps): 2 a second, enough to tell the light, and 30 while
+// tracking with them. The colour frames' capture times are on their
 // own clock, so they're placed on the mono cameras' by when they were dequeued, less the
 // mono cameras' measured delay.
 //
@@ -56,7 +57,7 @@
 // options override both): HANDS_SWAP_SIDES (auto, 0 or 1), HANDS_CPUS (as --cpus),
 // HANDS_CAMERAS, HANDS_BRIGHT, HANDS_BRIGHT_ON, HANDS_BRIGHT_OFF, HANDS_COLOR_LEFT (which
 // colour camera is passthrough_left: color_video0 or color_video3), HANDS_COLOR_CROP
-// (subtract or none: tools/check_color.py tells both), HANDS_MISREAD_GUARD (0 or 1: the
+// (none, or subtract: tools/check_color.py tells both), HANDS_MISREAD_GUARD (0 or 1: the
 // tracker's guards for fine-tuned landmark models, Tracker::set_misread_guard), HANDS_MODEL (latest,
 // stock, or a version's name: models/catalog.py), HANDS_MODELS (as --models: a folder with palm.ncnn.*
 // and hand.ncnn.*, used instead of HANDS_MODEL), HANDS_NPU (as --npu: ft-npud's folder, /run/ft-npud unless set, found at /run/host/run/ft-npud from the container: landmarks
@@ -305,10 +306,10 @@ int main(int argc, char **argv) {
     // Which cameras (see the top).
     std::string cams_arg = setting("HANDS_CAMERAS"), bright_arg = setting("HANDS_BRIGHT");
     std::string color_left = setting("HANDS_COLOR_LEFT"), color_crop = setting("HANDS_COLOR_CROP");
-    if (cams_arg.empty()) cams_arg = "auto";
+    if (cams_arg.empty()) cams_arg = "mono";
     if (bright_arg.empty()) bright_arg = "all";
     if (color_left.empty()) color_left = "color_video0";
-    if (color_crop.empty()) color_crop = "subtract";
+    if (color_crop.empty()) color_crop = "none";
     Lighting light;
     setting_number("HANDS_BRIGHT_ON", light.on);
     setting_number("HANDS_BRIGHT_OFF", light.off);
@@ -440,8 +441,8 @@ int main(int argc, char **argv) {
                         "          [--profile FILE|0] (the wearer's hand size and shape, kept between runs: track/profile.h;\n"
                         "          0: none, the default; HANDS_PROFILE=1 keeps it in ~/.local/state/frametop/hands/profile)\n"
                         "          [--flag-buffer 0|1] (1: keep the last seconds for `ft-handsctl flag`; HANDS_FLAG_BUFFER)\n"
-                        "          [--cams auto|mono|color|all] (auto) [--bright all|color] (all) [--bright-on L] (40) [--bright-off L] (25)\n"
-                        "          [--color-left color_video0|color_video3] [--color-crop subtract|none]\n"
+                        "          [--cams mono|auto|color|all] (mono) [--bright all|color] (all) [--bright-on L] (40) [--bright-off L] (25)\n"
+                        "          [--color-left color_video0|color_video3] [--color-crop none|subtract] (none)\n"
                         "          [--pinch-begin M] (0.020) [--pinch-end M] (0.045) [--pinch-triangulated] [--pinch-palm-down MAX] (1: off)\n"
                         "          [--pinch-dip 0|1] (0; 1: also on a sharp dip, see PinchParams::dip; HANDS_PINCH_DIP)\n"
                         "          [--pinch-early S] (0: off; a pinch begins S seconds before closing fingers meet, see\n"
@@ -639,12 +640,13 @@ int main(int argc, char **argv) {
     if (color.size() == 2 && (automatic || fixed != Cams::Mono)) {
         const std::string left = color.count(color_left) ? color_left : color.begin()->first;
         const std::string right = color.begin()->first == left ? std::next(color.begin())->first : color.begin()->first;
-        const int scale = int(std::lround(1972.0 / ring.camera(color[left]).width));
+        const fh_ring_cam_t &lc = ring.camera(color[left]);
         std::map<std::string, Camera> cc;
-        std::string e;
-        if (load_color_calibration(cc, left, right, color_crop == "subtract", scale, e)) {
+        std::string e, how;
+        if (load_color_calibration(cc, left, right, color_crop == "subtract", int(lc.width), int(lc.height), e, &how)) {
             for (auto &[name, cam] : cc) used[name] = cam;
-            std::printf("colour cameras: %s is passthrough_left, crop %s, 1/%d size\n", left.c_str(), color_crop.c_str(), scale);
+            std::printf("colour cameras: %s is passthrough_left, crop %s, %u x %u, placed by %s\n", left.c_str(), color_crop.c_str(), lc.width,
+                        lc.height, how.c_str());
         } else {
             std::fprintf(stderr, "colour cameras left out: %s\n", e.c_str());
             color.clear();
@@ -1238,8 +1240,9 @@ int main(int argc, char **argv) {
         const bool want_color = !color.empty() && (mode != Cams::Mono || rec || g_record);
         if (!color.empty() && now0 - t_want > 1'000'000'000) {
             t_want = now0;
-            if (want_color) {
-                if (FILE *f = std::fopen(want_file.c_str(), "w")) std::fputs("30\n", f), std::fclose(f);
+            // ...and a couple a second for telling the light by them (ft-camd sends none unasked)
+            if (want_color || switching) {
+                if (FILE *f = std::fopen(want_file.c_str(), "w")) std::fputs(want_color ? "30\n" : "2\n", f), std::fclose(f);
             } else {
                 unlink(want_file.c_str());
             }

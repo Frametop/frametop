@@ -7,7 +7,7 @@
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
-#include "../handcamera.h"
+#include "../handcamerafeed.h"
 #include "../handgloves.h"
 #include "../handmesh.h"
 #include "../../avatar/modelfile.h"
@@ -1024,10 +1024,13 @@ void TestCamera() {
     CHECK(handcamera::Command("key off", p) && !p.key);
     CHECK(handcamera::Command("key 0.4 0.6", p) && p.key && p.keyLo == 0.4f && p.keyHi == 0.6f);
     CHECK(handcamera::Command("key 0.6 0.2", p) && p.keyHi > p.keyLo);
+    CHECK(handcamera::Command("solid 6", p) && std::fabs(p.solid - 0.006f) < 1e-6);
+    CHECK(handcamera::Command("solid off", p) && p.solid < 0);
+    CHECK(handcamera::Command("solid 99", p) && std::fabs(p.solid - 0.015f) < 1e-6);
     CHECK(handcamera::Command("gain 2", p) && p.gain == 2.0f && handcamera::Gain(p, 0.1f) == 2.0f);
     CHECK(handcamera::Command("gain auto", p) && p.gain == 0);
     NEAR(handcamera::Gain(p, 0.31f), p.bright / 0.31f, 1e-5);
-    CHECK(handcamera::Gain(p, 0.0f) == 4.0f && handcamera::Gain(p, 1.0f) == 0.62f);
+    CHECK(handcamera::Gain(p, 0.0f) == 4.0f && handcamera::Gain(p, 1.0f) == std::max(p.bright, 0.6f));
     CHECK(handcamera::Command("tint 1 0.5 3", p) && p.tint[1] == 0.5f && p.tint[2] == 2.0f);
     CHECK(handcamera::Command("bright 0.5", p) && p.bright == 0.5f && !handcamera::Command("edge 0.2", p));
     CHECK(handcamera::Command("soft 3", p) && std::fabs(p.soft - 0.003f) < 1e-6);
@@ -1036,7 +1039,14 @@ void TestCamera() {
     CHECK(handcamera::Command("wrist 30 10", p) && p.wrist[1] > p.wrist[0]);   // it ends after it starts fading
     CHECK(handcamera::Command("wrist 40 900", p) && std::fabs(p.wrist[1] - 0.11f) < 1e-6);   // 11 cm at most
     CHECK(!handcamera::Command("wrist 10", p) && !handcamera::Command("soft", p));
-    CHECK(!handcamera::Command("colour on", p) && !handcamera::Command("grow", p) && !handcamera::Command("", p));
+    CHECK(!handcamera::Command("color on", p) && !handcamera::Command("grow", p) && !handcamera::Command("", p));
+    // the colour cameras' pictures: off unless told (black and white lines up best), BT.601 over the whole range, as bright as they are
+    CHECK(!p.colour && p.matrix == 601 && !p.tv && p.colourGain == 1 && p.lagMs == 0);
+    CHECK(handcamera::Command("colour off", p) && !p.colour && handcamera::Command("colour on", p) && p.colour);
+    CHECK(handcamera::Command("yuv 709 tv", p) && p.matrix == 709 && p.tv && !handcamera::Command("yuv 2020 tv", p) &&
+          !handcamera::Command("yuv 601 wide", p) && !handcamera::Command("yuv 601", p));
+    CHECK(handcamera::Command("cgain 1.5", p) && p.colourGain == 1.5f && handcamera::Command("lag -8", p) && p.lagMs == -8 &&
+          handcamera::Command("lag 900", p) && p.lagMs == 50);
 }
 
 // A camera looking straight ahead from the head (640x480, a mild fisheye), the head at the room's origin.
@@ -1096,10 +1106,206 @@ void TestCameraRows() {
     CHECK(handcamera::Score(c, OpenHand(0.9, 0, 0.3), head, grow, back, &y0, &y1) < 0);
 }
 
-void TestCameraEdge() {
-    // the picture is whole to grow - soft past the tracked hand, and fades out over the rest
+// What the shader does with a colour camera's Y, Cb, Cr (handcamerashader.h), with YuvToRgb's numbers.
+void Rgb(const handcamera::Params &p, int y, int cb, int cr, float out[3]) {
+    float range[3], k[4];
+    handcamera::YuvToRgb(p, range, k);
+    const float l = (y / 255.f - range[0]) * range[1], u = (cb / 255.f - 0.50196f) * range[2], v = (cr / 255.f - 0.50196f) * range[2];
+    out[0] = l + k[0] * v, out[1] = l + k[1] * u + k[2] * v, out[2] = l + k[3] * u;
+}
+
+// A ring file as ft-camd writes it: `cams` (their name, sensor, node, format, flags and size set),
+// two slots each. Frame n's Y rows hold their row's number (mod 251), its Cb,Cr rows 100 + theirs
+// (mod 100), all plus n.
+struct TestRing {
+    std::string path;
+    std::vector<uint8_t> bytes;
+    fh_ring_hdr_t *hdr() { return reinterpret_cast<fh_ring_hdr_t *>(bytes.data()); }
+    TestRing(const std::string &dir, std::vector<fh_ring_cam_t> cams) : path(dir + "/cam-ring") {
+        size_t at = sizeof(fh_ring_hdr_t);
+        for (fh_ring_cam_t &c : cams) {
+            c.stride = c.width, c.nslots = 2, c.slot_offset = at;
+            c.slot_bytes = (sizeof(fh_ring_slot_t) + size_t(c.stride) * (c.format == FH_FMT_NV12 ? c.height * 3 / 2 : c.height) + 63) & ~size_t(63);
+            at += c.nslots * c.slot_bytes;
+        }
+        bytes.assign(at, 0);
+        std::memcpy(hdr()->magic, FH_RING_MAGIC, 8);
+        hdr()->version = FH_RING_VERSION, hdr()->header_bytes = sizeof(fh_ring_hdr_t), hdr()->ncams = uint32_t(cams.size()), hdr()->file_bytes = at;
+        for (size_t i = 0; i < cams.size(); ++i) hdr()->cams[i] = cams[i];
+    }
+    // Frame n of camera i, taken at captureNs (the camera's clock) and dequeued at dequeuedNs; `whole`: finished.
+    void Frame(int i, uint64_t n, uint64_t captureNs, uint64_t dequeuedNs, bool whole = true) {
+        fh_ring_cam_t &c = hdr()->cams[i];
+        auto *s = reinterpret_cast<fh_ring_slot_t *>(bytes.data() + c.slot_offset + (n % c.nslots) * c.slot_bytes);
+        s->seq = whole ? 2 * n + 2 : 2 * n + 1, s->frame = n, s->capture_ns = captureNs, s->dqbuf_ns = dequeuedNs;
+        uint8_t *px = reinterpret_cast<uint8_t *>(s + 1);
+        for (uint32_t y = 0; y < c.height; ++y) std::memset(px + size_t(y) * c.stride, int((y + n) % 251), c.stride);
+        if (c.format == FH_FMT_NV12)
+            for (uint32_t r = 0; r < c.height / 2; ++r) std::memset(px + size_t(c.height + r) * c.stride, int(100 + (r + n) % 100), c.stride);
+        if (n > c.latest) c.latest = n;
+    }
+    void Write() {
+        FILE *f = std::fopen(path.c_str(), "wb");
+        CHECK(f && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size());
+        if (f) std::fclose(f);
+    }
+};
+
+fh_ring_cam_t RingCam(const char *name, const char *sensor, int node, bool colour, uint32_t w, uint32_t h) {
+    fh_ring_cam_t c{};
+    std::snprintf(c.name, sizeof c.name, "%s", name);
+    std::snprintf(c.sensor, sizeof c.sensor, "%s", sensor);
+    c.node = node, c.width = w, c.height = h;
+    c.format = colour ? FH_FMT_NV12 : FH_FMT_GREY8, c.flags = colour ? FH_CAM_COLOR : 0;
+    return c;
+}
+
+// ft-handview's GPU part, for the feed: what was uploaded where.
+struct FakeGpu {
+    struct Up {
+        unsigned tex;
+        int w, y0, y1, first;   // first: the first byte of the rows
+        bool pairs;
+    };
+    std::vector<Up> ups;
+    unsigned next = 1;
+    unsigned CamTexture(int, int) { return next++; }
+    unsigned CamTexture2(int, int) { return next++; }
+    void Upload(unsigned tex, int w, int y0, int y1, const uint8_t *rows) { ups.push_back({tex, w, y0, y1, rows[0], false}); }
+    void Upload2(unsigned tex, int w, int y0, int y1, const uint8_t *rows) { ups.push_back({tex, w, y0, y1, rows[0], true}); }
+};
+
+// The camera hands in colour: the colour module's pair in the ring, a colour frame read by when it
+// was dequeued, and a hand drawn from the colour cameras when they have it, else from the tracking ones.
+void TestCameraColour() {
+    // Y, Cb, Cr -> RGB: grey stays grey, and the primaries come out as their standard says
     handcamera::Params p;
-    CHECK(p.soft > 0 && p.grow >= p.soft);
+    float c[3];
+    Rgb(p, 255, 128, 128, c);
+    NEAR(c[0], 1, 2e-3), NEAR(c[1], 1, 2e-3), NEAR(c[2], 1, 2e-3);
+    Rgb(p, 76, 85, 255, c);   // BT.601's red, the whole range
+    NEAR(c[0], 1, 0.01), NEAR(c[1], 0, 0.01), NEAR(c[2], 0, 0.01);
+    CHECK(handcamera::Command("yuv 709 tv", p));
+    Rgb(p, 16, 128, 128, c);
+    NEAR(c[0], 0, 2e-3), NEAR(c[1], 0, 2e-3), NEAR(c[2], 0, 2e-3);
+    Rgb(p, 235, 128, 128, c);
+    NEAR(c[0], 1, 2e-3), NEAR(c[1], 1, 2e-3), NEAR(c[2], 1, 2e-3);
+    Rgb(p, 32, 240, 118, c);   // BT.709's blue, the TV range
+    NEAR(c[0], 0, 0.012), NEAR(c[1], 0, 0.012), NEAR(c[2], 1, 0.012);
+
+    char tmpl[] = "/tmp/handview-colour-XXXXXX";
+    const std::string dir = mkdtemp(tmpl);
+    // which of the pair is the left: the one on sensor ...001a, else the lower node
+    {
+        TestRing r(dir, {RingCam("cam0", "og01a1b 4-0060", 2, false, 640, 480), RingCam("color_video0", "imx616 0-0010", 0, true, 640, 480),
+                         RingCam("color_video3", "imx616 0-001a", 3, true, 640, 480)});
+        int left = -1, right = -1;
+        CHECK(handcamera::ColourPair(r.hdr(), &left, &right) && left == 2 && right == 1);
+        std::snprintf(r.hdr()->cams[2].sensor, sizeof r.hdr()->cams[2].sensor, "imx616 0-0036");
+        CHECK(handcamera::ColourPair(r.hdr(), &left, &right) && left == 1 && right == 2);
+        r.hdr()->cams[2].height = 320;   // not a pair
+        CHECK(!handcamera::ColourPair(r.hdr(), &left, &right));
+        r.hdr()->cams[2].height = 480, r.hdr()->cams[1].format = FH_FMT_GREY8;   // one alone
+        CHECK(!handcamera::ColourPair(r.hdr(), &left, &right));
+        r.hdr()->cams[1].format = FH_FMT_NV12, r.hdr()->cams[0] = r.hdr()->cams[1];   // three
+        CHECK(!handcamera::ColourPair(r.hdr(), &left, &right));
+    }
+
+    // the tracking camera's frame taken at T (its clock runs rawOff ahead) and dequeued at D; colour
+    // frames dequeued 20 ms before and 9 ms after
+    const int64_t T = 5'000'000'000, rawOff = 1000, D = T + 4'000'000;
+    TestRing r(dir, {RingCam("cam0", "og01a1b 4-0060", 2, false, 640, 480), RingCam("color_video0", "imx616 0-0010", 0, true, 640, 480),
+                     RingCam("color_video3", "imx616 0-001a", 3, true, 640, 480)});
+    r.Frame(0, 1, T + rawOff, D);
+    for (int i : {1, 2}) r.Frame(i, 1, 77, D - 20'000'000), r.Frame(i, 2, 99, D + 9'000'000);
+    r.Write();
+    handcamera::Ring ring;
+    CHECK(ring.Check(r.path));
+    std::vector<uint8_t> rows;
+    int64_t at = 0, dq = 0;
+    CHECK(ring.Read(0, T, rawOff, 10, 12, &rows, &at, &dq) && at == T && dq == D && rows.size() == 2 * 640 && rows[0] == 11 && rows[640] == 12);
+    CHECK(ring.Read(0, T, rawOff, 0, 0, nullptr, &at) && !ring.Read(0, T + 13'000'000, rawOff, 0, 0, nullptr, &at));
+    // the nearest by when it was dequeued: the one after; 25 ms earlier, the one before; neither within 25 ms of far off
+    CHECK(ring.ReadColour(1, D, 100, 104, rows, &at) && at == D + 9'000'000 && rows.size() == 4 * 640 + 2 * 640);
+    CHECK(rows[0] == 102 && rows[3 * 640] == 105 && rows[4 * 640] == 100 + 52 && rows[5 * 640] == 100 + 53);
+    CHECK(ring.ReadColour(1, D - 25'000'000, 100, 104, rows, &at) && at == D - 20'000'000 && rows[0] == 101 && rows[4 * 640] == 100 + 51);
+    CHECK(!ring.ReadColour(1, D + 40'000'000, 100, 104, rows, &at) && !ring.ReadColour(1, D - 50'000'000, 100, 104, rows, &at));
+    // whole pairs of rows inside the picture, of a colour camera
+    CHECK(!ring.ReadColour(1, D, 101, 104, rows, &at) && !ring.ReadColour(1, D, 100, 103, rows, &at) &&
+          !ring.ReadColour(1, D, 478, 482, rows, &at) && !ring.ReadColour(1, D, 104, 104, rows, &at) && !ring.ReadColour(0, D, 100, 104, rows, &at));
+    CHECK(ring.ReadColour(1, D, 478, 480, rows, &at) && rows[640 * 2] == 100 + (239 + 2) % 100);
+
+    // a hand ahead, which every camera sees: from the colour pair, its Y rows and the Cb,Cr rows that go with them
+    handcamera::Feed feed;
+    FakeGpu gpu;
+    feed.loaded = true;
+    feed.params.colour = true;   // HANDS_VIEW_COLOR=1
+    for (int i = 0; i < 3; ++i) {
+        handcamera::Cam cam = AheadCamera();
+        cam.name = i == 0 ? "slam_left" : i == 1 ? "passthrough_right" : "passthrough_left", cam.ring = i, cam.colour = i > 0;
+        feed.cams.push_back(cam);
+        feed.tex.push_back(gpu.CamTexture(640, 480));
+        feed.tex2.push_back(i > 0 ? gpu.CamTexture2(320, 240) : 0);
+    }
+    CHECK(feed.ring.Check(r.path) && feed.HasColour());
+    const handcut::Hand h = OpenHand(0, -0.1, 0.4);
+    const handcut::Mat head = NoTurn();
+    handcamera::Use use[handcamera::kUses];
+    CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 1 && feed.missed == 0);
+    CHECK(use[0].ok && use[1].ok && use[0].colour && use[1].colour && use[0].tex2 && use[0].tex2 != use[0].tex && use[0].gain == 1);
+    // keyed by the tracking camera's frame from then
+    CHECK(use[2].ok && !use[2].colour && use[2].tex == feed.tex[0] && !use[3].ok);
+    CHECK(gpu.ups.size() == 5 && gpu.ups[4].tex == feed.tex[0] && !gpu.ups[0].pairs && gpu.ups[1].pairs && gpu.ups[0].tex == use[0].tex && gpu.ups[1].tex == use[0].tex2);
+    const int y0 = gpu.ups[0].y0, y1 = gpu.ups[0].y1;
+    CHECK(y0 % 2 == 0 && y1 % 2 == 0 && y1 > y0 && y1 <= 480 && use[0].rows[0] == y0 && use[0].rows[1] == y1);
+    CHECK(gpu.ups[0].w == 640 && gpu.ups[0].first == (y0 + 2) % 251);
+    CHECK(gpu.ups[1].w == 320 && gpu.ups[1].y0 == y0 / 2 && gpu.ups[1].y1 == y1 / 2 && gpu.ups[1].first == 100 + (y0 / 2 + 2) % 100);
+    // told to stay grey, or with no colour frame from then: from the tracking camera, as before
+    for (int pass = 0; pass < 2; ++pass) {
+        gpu.ups.clear();
+        feed.inColour = 0;
+        if (pass == 0) feed.params.colour = false;
+        else feed.params.colour = true, feed.params.lagMs = 50;
+        CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 0 && use[0].ok && !use[1].ok && !use[0].colour && !use[2].ok);
+        CHECK(gpu.ups.size() == 1 && !gpu.ups[0].pairs && gpu.ups[0].tex == feed.tex[0]);
+    }
+    feed.params.lagMs = 0;
+    // no tracking frame from then: nothing to place a colour one by, and nothing to draw
+    CHECK(!feed.Take(gpu, 0, h, head, T + 40'000'000, rawOff, use) && feed.missed == 1);
+    // a colour frame half written is passed over for the one before, if that's near enough
+    r.Frame(1, 2, 99, D + 9'000'000, false), r.Frame(2, 2, 99, D + 9'000'000, false);
+    r.Write();
+    CHECK(feed.ring.Check(r.path));
+    CHECK(feed.ring.ReadColour(1, D - 5'000'000, 100, 104, rows, &at) && at == D - 20'000'000 && !feed.ring.ReadColour(1, D + 9'000'000, 100, 104, rows, &at));
+
+    // the ask: while the camera hands are on and one was drawn in the last 10 s
+    feed.askFile = dir + "/color-fps.view";
+    const int64_t s = 1'000'000'000;
+    feed.Ask(100 * s, true, true);
+    CHECK(handcamera::ReadFile(feed.askFile) == "30\n");
+    unlink(feed.askFile.c_str());
+    feed.Ask(100 * s + s / 2, true, false);   // (once a second)
+    CHECK(access(feed.askFile.c_str(), F_OK) != 0);
+    feed.Ask(109 * s, true, false);
+    CHECK(handcamera::ReadFile(feed.askFile) == "30\n");
+    feed.Ask(111 * s, true, false);
+    CHECK(access(feed.askFile.c_str(), F_OK) != 0);
+    feed.Ask(112 * s, true, true);
+    feed.Ask(113 * s, false, true);   // another model
+    CHECK(access(feed.askFile.c_str(), F_OK) != 0);
+    feed.Ask(114 * s, true, true);
+    feed.params.colour = false;       // told to stay grey
+    feed.Ask(115 * s, true, true);
+    CHECK(access(feed.askFile.c_str(), F_OK) != 0);
+    unlink(r.path.c_str());
+    rmdir(dir.c_str());
+}
+
+void TestCameraEdge() {
+    // the picture is whole to grow - soft past the tracked hand, and fades out over the rest (the
+    // defaults, 5 and 6 mm, start the fade 1 mm inside the tracked surface: the look Daenon picked)
+    handcamera::Params p;
+    CHECK(p.soft > 0 && p.grow > 0);
     NEAR(handcamera::Core(p), p.grow - p.soft, 1e-7);
     CHECK(handcamera::Command("grow 16", p) && handcamera::Command("soft 0", p));   // no fade: the surface's own edge
     NEAR(handcamera::Core(p), 0.016, 1e-7);
@@ -1249,6 +1455,7 @@ int main() {
     TestGloves();
     TestCamera();
     TestCameraRows();
+    TestCameraColour();
     TestCameraEdge();
     TestRoomView();
     TestHold();

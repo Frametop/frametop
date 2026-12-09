@@ -47,7 +47,7 @@ A reader checks `ring_cam`'s `node` and size against the ring's camera before us
 - The head frame is the hands file's: OpenVR's HMD frame, +x right, +y up, -z forward, metres.
 - A camera's frame has +z along the optical axis, +x to the right of the image and +y down it.
 - `R`'s columns are the camera's axes in the head frame (`R[i][j]` is axis j's component i) and `t` is the camera's centre there: a point c in the camera frame is at `R c + t` in the head frame, and a head-frame point p is at `Rᵀ (p - t)` in the camera's.
-- The intrinsics are for the ring's images as they are, a colour camera's downscaled luma included, with pixel centres at integer coordinates.
+- The intrinsics are for the ring's images as they are, a colour camera's downscaled picture included, with pixel centres at integer coordinates.
 - KB4 (`model` 1) is Kannala-Brandt, OpenCV's fisheye model, with `k[0..3]` = k1..k4. A camera-frame point (x, y, z) is at θ = atan2(√(x² + y²), z) from the axis; θd = θ (1 + k1 θ² + k2 θ⁴ + k3 θ⁶ + k4 θ⁸); its pixel is u = fx · θd · x / r + cx, v = fy · θd · y / r + cy with r = √(x² + y²) (the principal point when r = 0).
 
 `tests/calibfile_test.cpp` checks these conventions with a projection written from this page.

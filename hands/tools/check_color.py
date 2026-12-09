@@ -22,8 +22,8 @@ from tools.show_set import index, read_set  # noqa: E402
 from tools import calib  # noqa: E402
 
 
-def load_color(crop):
-    return calib.load_color(crop=crop)
+def load_color(crop, size):
+    return calib.load_color(crop=crop, size=size)
 
 
 def main():
@@ -41,8 +41,9 @@ def main():
     print('%d sets, %d matches between %s and %s' % (len(sets), sum(len(p[0]) for p in pairs), *nodes))
 
     best = None
-    for crop, left in itertools.product(['subtract', 'none'], nodes):
-        cams = load_color(crop)
+    size = sets[0][nodes[0]][0].shape[1::-1]   # the recorded images' width and height
+    for crop, left in itertools.product(['none', 'subtract'], nodes):
+        cams = load_color(crop, size)
         right = nodes[1] if left == nodes[0] else nodes[0]
         cam = {left: cams['passthrough_left'], right: cams['passthrough_right']}
         s = np.mean([score(cam[nodes[0]], cam[nodes[1]], ua, ub) for ua, ub in pairs])

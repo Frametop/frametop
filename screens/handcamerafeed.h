@@ -1,10 +1,14 @@
 // The camera hands' feed (handcamera.h): the frames a hand is drawn from. It holds the calibrated
-// cameras (read once), ft-camd's ring of their frames, which ring camera each is (ft-hands'
-// sides.json, read again every 2 s), a texture per camera and the look (the camera command).
+// cameras (the tracking ones read once, the colour module's two when ft-camd's ring has them),
+// ft-camd's ring of their frames, which ring camera each is (ft-hands' sides.json and the ring's own
+// colour pair, read again every 2 s), a texture per camera (two for a colour one) and the look (the
+// camera command). It also asks ft-camd for the colour cameras' frames while hands are drawn
+// (Ask): ft-camd copies none unasked.
 //
 // `Gpu` is ft-handview's GPU part: CamTexture(w, h) makes a grey texture and
-// Upload(tex, w, y0, y1, rows) puts rows of a frame into it. A template, so this file makes no GPU
-// call of its own and the tests can hand it a stand-in.
+// Upload(tex, w, y0, y1, rows) puts rows of a frame into it; CamTexture2 and Upload2 are the same
+// for a texture of two-byte pixels (a colour frame's Cb,Cr pairs). A template, so this file makes
+// no GPU call of its own and the tests can hand it a stand-in.
 #pragma once
 
 #include "handcamera.h"
@@ -14,14 +18,24 @@ namespace handcamera {
 struct Feed {
     Params params;
     Ring ring;
-    std::vector<Cam> cams;
-    std::vector<unsigned> tex;
-    int primary[2] = {-1, -1};   // each side's camera last drawn from
+    std::vector<Cam> cams;                 // the tracking cameras first, then the colour pair
+    std::vector<unsigned> tex, tex2;       // each camera's texture; a colour one's Cb,Cr (0: none)
+    int primary[2][2] = {{-1, -1}, {-1, -1}};   // each side's camera last drawn from: [0] tracking, [1] colour
     int missed = 0;              // hands frames no camera had the picture of (the caller's count to clear)
+    int inColour = 0;            // ...and those drawn from the colour cameras (the same)
     bool loaded = false, failed = false;
     int64_t namesAt = INT64_MIN / 2;
     std::vector<uint8_t> rows;
     const char *why = "no camera ring (ft-camd)";
+    // the colour pair: the size its calibration was read for, and the ask
+    int colourW = 0, colourH = 0;
+    bool colourFailed = false, asking = false;
+    int64_t askedAt = INT64_MIN / 2, drawnAt = INT64_MIN / 2;
+    std::string askFile = RunDir() + "/color-fps.view";
+
+    ~Feed() {
+        if (asking) unlink(askFile.c_str());
+    }
 
     // Ready to draw: the calibration, the ring and its names.
     template <class Gpu>
@@ -41,6 +55,7 @@ struct Feed {
                 c.usable = 0.47 * std::min(c.cal.width, c.cal.height);
                 cams.push_back(c);
                 tex.push_back(gpu.CamTexture(c.cal.width, c.cal.height));
+                tex2.push_back(0);
             }
             loaded = true;
         }
@@ -50,49 +65,142 @@ struct Feed {
             namesAt = now;
             const auto names = RingNames(ReadFile(RunDir() + "/sides.json"));
             for (Cam &c : cams) {
+                if (c.colour) continue;
                 const auto it = names.find(c.name);
                 c.ring = it == names.end() ? -1 : ring.Find(it->second);
             }
+            Colour(gpu);
         }
         return true;
     }
 
+    // The colour pair: which ring cameras they are now (-1: not there), calibrated for the size
+    // the ring has them at when first seen.
+    template <class Gpu>
+    void Colour(Gpu &gpu) {
+        int left = -1, right = -1;
+        const bool pair = ColourPair(ring.hdr(), &left, &right);
+        const int w = pair ? int(ring.hdr()->cams[left].width) : 0, h = pair ? int(ring.hdr()->cams[left].height) : 0;
+        if (pair && !colourW && !colourFailed) {
+            std::map<std::string, Camera> cal;
+            std::string err, how;
+            if (!load_color_calibration(cal, "passthrough_left", "passthrough_right", false, w, h, err, &how)) {
+                std::fprintf(stderr, "handview: camera hands: no colour (%s)\n", err.c_str());
+                colourFailed = true;
+            } else {
+                for (const char *n : {"passthrough_left", "passthrough_right"}) {
+                    Cam c;
+                    c.name = n, c.cal = cal[n], c.colour = true;
+                    // the lens's circle is wider than the picture: its edges end it (the shader's own check)
+                    c.usable = 0.75 * std::max(w, h);
+                    cams.push_back(c);
+                    tex.push_back(gpu.CamTexture(w, h));
+                    tex2.push_back(gpu.CamTexture2(w / 2, h / 2));
+                }
+                colourW = w, colourH = h;
+                std::printf("handview: camera hands: the colour cameras too, %d x %d, placed by %s\n", w, h, how.c_str());
+            }
+        }
+        // (another size than they were calibrated for: ft-camd restarted with another --color-scale)
+        const bool fits = pair && w == colourW && h == colourH;
+        for (Cam &c : cams)
+            if (c.colour) c.ring = !fits ? -1 : c.name == "passthrough_left" ? left : right;
+    }
+
+    // The colour cameras are in the ring, and wanted.
+    bool HasColour() const {
+        if (!params.colour) return false;
+        for (const Cam &c : cams)
+            if (c.colour && c.ring >= 0) return true;
+        return false;
+    }
+
+    // Asks ft-camd for the colour cameras' frames (color-fps.view, 30 a second) once a second
+    // while the camera hands are on and a hand was drawn in the last 10 s (`drawing`: one is now),
+    // and takes the ask back otherwise. `on`: the camera hands are what's drawn.
+    void Ask(int64_t now, bool on, bool drawing) {
+        if (drawing) drawnAt = now;
+        const bool want = on && HasColour() && now - drawnAt < 10'000'000'000;
+        if (want && now - askedAt >= 1'000'000'000) {
+            askedAt = now;
+            if (FILE *f = std::fopen(askFile.c_str(), "w")) std::fputs("30\n", f), std::fclose(f), asking = true;
+        } else if (!want && asking) {
+            unlink(askFile.c_str());
+            asking = false, askedAt = INT64_MIN / 2;
+        }
+    }
+
     // The two cameras that see h best (seen with the head at `head`), their frames taken nearest
     // captureNs (CLOCK_MONOTONIC; rawOff = RAW - MONOTONIC) uploaded: false if no camera has it.
+    // From the colour cameras when one of them sees the hand and has a frame from then, else from
+    // the tracking cameras: never one of each for a hand's picture. A colour picture is keyed by the
+    // tracking cameras' frame from captureNs (use[2] and [3], when they have it).
     template <class Gpu>
-    bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[2]) {
+    bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[kUses]) {
+        use[2] = use[3] = Use{};
+        if (HasColour() && From(gpu, true, side, h, head, captureNs, rawOff, use)) {
+            if (params.key) From(gpu, false, side, h, head, captureNs, rawOff, use + 2);
+            return ++inColour, true;
+        }
+        if (From(gpu, false, side, h, head, captureNs, rawOff, use)) return true;
+        return ++missed, why = "no camera frame", false;
+    }
+
+private:
+    // When XRService dequeued the tracking cameras' frames taken at captureNs: what a colour frame
+    // is matched by (its own capture time is on another clock).
+    bool Dequeued(int64_t captureNs, int64_t rawOff, int64_t *dequeued) const {
+        int64_t at = 0;
+        for (const Cam &c : cams)
+            if (!c.colour && c.ring >= 0 && ring.Read(c.ring, captureNs, rawOff, 0, 0, nullptr, &at, dequeued)) return true;
+        return false;
+    }
+
+    template <class Gpu>
+    bool From(Gpu &gpu, bool colour, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[2]) {
         const float reach = params.grow + 0.004f;   // the rows to take hold the surface as fat as it's drawn
-        int best[2] = {-1, -1}, span[4][2] = {};
+        int best[2] = {-1, -1}, span[FH_RING_MAX_CAMS][2] = {};
         double score[2] = {-1, -1};
-        for (int ci = 0; ci < int(cams.size()) && ci < 4; ++ci) {
-            if (cams[ci].ring < 0) continue;
+        for (int ci = 0; ci < int(cams.size()) && ci < FH_RING_MAX_CAMS; ++ci) {
+            if (cams[ci].ring < 0 || cams[ci].colour != colour) continue;
             double sc = Score(cams[ci], h, head, reach, params.wrist[1], &span[ci][0], &span[ci][1]);
             if (sc < 0) continue;
-            if (ci == primary[side]) sc += 2;   // stay with the camera it had unless another is clearly better
+            if (ci == primary[colour][side]) sc += 2;   // stay with the camera it had unless another is clearly better
             if (sc > score[0]) best[1] = best[0], score[1] = score[0], best[0] = ci, score[0] = sc;
             else if (sc > score[1]) best[1] = ci, score[1] = sc;
         }
+        int64_t dequeued = 0;
+        if (colour && (best[0] < 0 || !Dequeued(captureNs, rawOff, &dequeued))) return false;
         for (int k = 0; k < 2; ++k) {
             use[k] = Use{};
             if (best[k] < 0) continue;
             const Cam &c = cams[best[k]];
-            const int y0 = span[best[k]][0], y1 = span[best[k]][1];
+            int y0 = span[best[k]][0], y1 = span[best[k]][1];
             int64_t at = 0;
-            if (!ring.Read(c.ring, captureNs, rawOff, y0, y1, rows, &at)) continue;
-            gpu.Upload(tex[best[k]], c.cal.width, y0, y1, rows.data());
+            if (colour) {
+                // whole pairs of rows: a row of Cb,Cr goes with two of Y
+                y0 &= ~1, y1 = std::min(y1 + 1, c.cal.height) & ~1;
+                if (!ring.ReadColour(c.ring, dequeued + int64_t(params.lagMs * 1e6), y0, y1, rows, &at)) continue;
+                gpu.Upload(tex[best[k]], c.cal.width, y0, y1, rows.data());
+                gpu.Upload2(tex2[best[k]], c.cal.width / 2, y0 / 2, y1 / 2, rows.data() + size_t(y1 - y0) * c.cal.width);
+            } else {
+                if (!ring.Read(c.ring, captureNs, rawOff, y0, y1, &rows, &at)) continue;
+                gpu.Upload(tex[best[k]], c.cal.width, y0, y1, rows.data());
+            }
             Use &u = use[k];
-            u.ok = true, u.tex = tex[best[k]];
+            u.ok = true, u.tex = tex[best[k]], u.tex2 = tex2[best[k]], u.colour = colour;
             RoomToCamera(c.cal, head, u.to);
             u.f[0] = float(c.cal.fx), u.f[1] = float(c.cal.fy), u.f[2] = float(c.cal.cx), u.f[3] = float(c.cal.cy);
             for (int i = 0; i < 4; ++i) u.k[i] = float(c.cal.k[i]);
             u.s[0] = float(c.cal.width), u.s[1] = float(c.cal.height), u.s[2] = float(c.usable);
             u.rows[0] = float(y0), u.rows[1] = float(y1);
-            u.palm = PalmBrightness(c, h, head, rows, y0);
-            u.gain = Gain(params, u.palm);
+            // a colour picture is shown as it is: no IR lights the hand in it, so there's no palm to go by
+            u.palm = colour ? 0.5f : PalmBrightness(c, h, head, rows, y0);
+            u.gain = colour ? params.colourGain : Gain(params, u.palm);
         }
         if (!use[0].ok && use[1].ok) std::swap(use[0], use[1]), std::swap(best[0], best[1]);
-        if (!use[0].ok) return ++missed, why = "no camera frame", false;
-        primary[side] = best[0];
+        if (!use[0].ok) return false;
+        primary[colour][side] = best[0];
         return true;
     }
 };

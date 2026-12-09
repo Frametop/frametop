@@ -51,7 +51,7 @@
 //             gets its events and each side's finger curl per set.
 // --cams mono|color|all: which cameras to track with (default mono). color and all need a
 //             recording made with ft-camd --with-color; --color-left NODE (color_video0 or
-//             color_video3) and --color-crop subtract|none say how its calibration maps
+//             color_video3) and --color-crop none|subtract (none) say how its calibration maps
 //             (tools/check_color.py).
 // --contrast: how the palm search's and the landmark model's crops are equalized
 //             (default clahe:2/none, as ft-hands).
@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
     std::string profile_in, profile_out;   // the hand profile to start from, and where to write this replay's
     PinchParams pinch_params;
     GripParams grip_params;
-    std::string use = "mono", color_left = "color_video0", color_crop = "subtract", sides = "file";
+    std::string use = "mono", color_left = "color_video0", color_crop = "none", sides = "file";
     std::string ray_out, tips_out;
     double fixed_rate = 0, want_hz = 0;
     bool full_rate = false;
@@ -363,7 +363,10 @@ int main(int argc, char **argv) {
             if (std::string(c.name).rfind("color_video", 0) == 0) nodes.push_back(c.name);
         if (nodes.size() != 2) return std::fprintf(stderr, "%s: no color cameras (ft-camd --with-color)\n", dir.c_str()), 1;
         const std::string right = nodes[0] == color_left ? nodes[1] : nodes[0];
-        if (!load_color_calibration(calib, color_left, right, color_crop == "subtract", 2, err))
+        int cw = 0, ch = 0;   // the recorded images' size (986 wide before 2026-12-08: squeezed)
+        for (auto &c : cams)
+            if (c.name == color_left) cw = int(c.width), ch = int(c.height);
+        if (!load_color_calibration(calib, color_left, right, color_crop == "subtract", cw, ch, err))
             return std::fprintf(stderr, "%s\n", err.c_str()), 1;
     }
     std::map<std::string, Camera> used;

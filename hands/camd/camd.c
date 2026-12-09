@@ -9,8 +9,8 @@
  * Then it gives up its privileges for good, creates the frame ring in the
  * user's runtime folder (/run/user/UID/frametop-hands/cam-ring, fhring.h), learns
  * which buffer holds which V4L2 index, and copies each complete bright frame
- * into the ring. It exits when XRService exits, reallocates its buffers or moves
- * a camera to another device (SILENT_S);
+ * into the ring. It exits when XRService exits, closes a camera's node (xrclose.h: letting go of
+ * its buffers at once), reallocates its buffers or moves a camera to another device (SILENT_S);
  * start it again (or let systemd) to re-attach.
  *
  * XRService itself runs as the same user. The privileges are needed only
@@ -28,9 +28,11 @@
 
 #include "../../conf/ft_conf.h"
 #include "camstart.h"
+#include "colorpic.h"
 #include "fhring.h"
 #include "tp.h"
 #include "xrcams.h"
+#include "xrclose.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -44,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -68,7 +71,6 @@
 #define MAX_SLOTS   64
 #define MAX_INDEX   32
 #define NSAMP      512
-#define SEAM_LIMIT    2.0   /* seam_score above this: the frame carries the half-size copy */
 #define STALE_RELEARN 30    /* consecutive unchanged frames: the mapping changed      */
 #define MAX_RELEARNS  5     /* then assume XRService has new buffers, and exit        */
 #define MAX_LEARN_RESETS 6  /* "still learning" this often (~30 s): look at XRService again */
@@ -85,17 +87,14 @@
  */
 #define SILENT_S      3
 #define RESUME_GRACE_S 10
+#define FORMAT_ASK_NS 100000000ull  /* a node is asked its format only this soon after a frame of its (format_moved) */
 /*
- * The color cameras never take the mono ones down with them. Each color buffer is ~9 MB,
- * and every probe for a fresh one syncs a whole buffer's cache, so a color camera looks
- * at no more than COLOR_PROBES buffers a frame. One that keeps going stale (on 2026-09-30
- * it did while the headset was worn, never while it lay unused) is paused for
- * COLOR_PAUSE_S, doubling each time up to COLOR_PAUSE_MAX_S, then learned again; ft-camd
- * doesn't exit over it.
+ * The color cameras' buffers are mapped as VIDIOC_QUERYBUF names them, as camrec/grab does,
+ * or the camera is left out: nothing is learned. Learning took a frame for stale whenever its
+ * last rows hadn't changed, and a half-size picture's never do (colorpic.h), so until
+ * 2026-12-08 the colour cameras went stale and were paused for as long as the headset was
+ * worn. The tracepoint names the buffer XRService was just handed, and that is the picture.
  */
-#define COLOR_PROBES       4
-#define COLOR_PAUSE_S      10
-#define COLOR_PAUSE_MAX_S  160
 
 typedef struct {
     xr_camera_t    *cam;
@@ -136,15 +135,12 @@ typedef struct {
     uint8_t        *ring_slots;
     uint64_t        frame_no;
     fh_ring_cam_t  *rc_dark;            /* --with-dark: its near-black frames */
-    bool            color;              /* Arcturus color: luma, downscaled, published */
+    bool            color;              /* Arcturus color: NV12, downscaled, published */
+    colorpic_t      pic;                /* ... what its buffers hold (colorpic.h)     */
     unsigned        out_w, out_h;       /* image size in the ring                     */
     uint64_t        last_pub_ns;        /* --color-fps pacing                         */
-    uint64_t        paced, seams;       /* color frames skipped: pacing, the half-size copy */
+    uint64_t        paced, undecided;   /* color frames skipped: pacing, what the buffers hold not known yet */
     uint64_t        idled;              /* mono frames skipped while ft-hands is parked (hands_want) */
-    uint64_t        paused_until;       /* color: going stale, left alone until then  */
-    unsigned        pause_s;            /* ... for this long the next time            */
-    uint64_t        pauses;
-    unsigned        good_run;           /* color frames in a row that were fresh      */
     uint8_t        *ring_dark;
     uint64_t        dark_no;
 
@@ -152,7 +148,6 @@ typedef struct {
     uint64_t        sync_ns, copy_ns, nsync;    /* cost of cache sync and copy */
     uint64_t        last_bright;        /* for the status line */
     uint64_t        last_event_ns;      /* its last v4l2_dqbuf, 0 before the first (see SILENT_S) */
-    int             vfd;                /* our own handle on its node, for format_moved, or -1 */
 } cam_t;
 
 static cam_t       cams[MAX_CAMS];
@@ -168,15 +163,15 @@ static const char *opt_sensor = "";
 static double      opt_dark   = 0.4;
 static bool        opt_with_dark;       /* also publish the near-black frames */
 static bool        opt_with_color;      /* also publish the Arcturus color cameras */
-static unsigned    opt_color_scale = 2; /* ... at 1/N size */
+static unsigned    opt_color_scale = 2; /* ... at 1/N of the sensor's size */
 static double      opt_color_fps = 30;  /* ... at most this often */
-static double      opt_color_idle = 2;  /* ... and this often while no reader asks for more */
+static double      opt_color_idle = 0;  /* ... and this often while no reader asks for more */
 /*
  * The color rate readers ask for (see color_want): ft-hands tracks with the color cameras
- * only in bright light, and otherwise needs just their brightness now and then, which
- * saves most of the decoding (about 11% of a core at 30 fps).
+ * only in bright light, and ft-handview draws from them only while they see a hand. With
+ * nobody asking, no picture is synced or copied.
  */
-static double      color_fps = 2;
+static double      color_fps = 0;
 static bool        hands_parked = false;  /* ft-hands is parked: the mono frames aren't copied (hands_want) */
 static double      opt_status = 10.0;
 
@@ -316,30 +311,63 @@ static bool map_queried(cam_t *c, int pidfd)
     return true;
 }
 
-/* Candidate buffers for a camera: the queues xr_group_serves gives it (xrcams.h). */
-static void setup_camera(cam_t *c, xr_camera_t *cam, int pidfd)
+/* Every buffer borrowed from XRService, unmapped and closed (they would be at exit too: this is sooner). */
+static void release_buffers(void)
+{
+    for (int i = 0; i < ncams; i++) {
+        cam_t *c = &cams[i];
+        for (int s = 0; s < c->nslots; s++)
+            munmap((void *)c->map[s], c->mapsz[s]), close(c->fd[s]);
+        c->nslots = 0;
+    }
+}
+
+/*
+ * Our own handle on a camera's node, for one question (VIDIOC_QUERYBUF, VIDIOC_G_FMT), closed
+ * again at once. ft-camd used to keep one per camera for as long as it ran. XRService closes
+ * and opens its cameras again whenever the colour cameras change hands (the module plugged in
+ * or out, or another app taking them for black-and-white Room View), and of those restarts in
+ * two days' logs (2026-12-07 and 08) the upper pair came back in step with the side pair 7
+ * times of 7 with no ft-camd attached and 8 times of 23 with one ("Set upper camera driver not
+ * in-sync", for good). The likely reason, not proven: with a handle of ours still open,
+ * XRService's close wasn't the device's last, so the sensor never powered down between the two.
+ * hands/ft-camwatch logs how each restart comes back and whether ft-camd ran. The nodes are the
+ * user's to open (group video), so this works after the privileges are gone.
+ */
+static int node_open(const cam_t *c)
+{
+    return open(c->cam->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+}
+
+/*
+ * Candidate buffers for a camera: the queues xr_group_serves gives it (xrcams.h). False for a
+ * colour camera whose buffers VIDIOC_QUERYBUF doesn't name: it's left out.
+ */
+static bool setup_camera(cam_t *c, xr_camera_t *cam, int pidfd)
 {
     memset(c, 0, sizeof(*c));
     c->cam  = cam;
-    c->vfd  = open(cam->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);   /* opened while privileged */
     xr_camera_layout(cam, &c->lay);
-    c->color = c->lay.fmt == XR_FMT_YUV420_10P;
-    /* Color: just the luma rows, not the chroma after them. Whether a frame is new is judged
-     * by the last rows sampled changing, and in a lit room the chroma has too little noise to
-     * change between frames, so every frame looked stale and the buffers kept being relearned. */
-    c->need = (size_t)c->lay.pitch * (c->color ? c->lay.height : c->lay.rows);
+    c->color = c->lay.fmt == XR_FMT_NV12_WIDE;
+    c->need = (size_t)c->lay.pitch * c->lay.rows;
     c->out_w = c->color ? c->lay.width / opt_color_scale : c->lay.width;
     c->out_h = c->color ? c->lay.height / opt_color_scale : c->lay.height;
+    if (c->color)
+        colorpic_init(&c->pic, c->lay.width, c->lay.height, c->lay.pitch);
 
     char sensor[XR_SENSOR_LEN];
     xr_slugify(cam->sensor, sensor, sizeof(sensor));
     snprintf(c->slug, sizeof(c->slug), "%.20s_video%d", sensor, cam->node);
 
-    /* the colour cameras keep learning: their pausing and relearning is built on it */
-    if (!c->color && c->vfd >= 0 && cam->nqbuf <= MAX_INDEX && xr_camera_queried(cam, c->need) && map_queried(c, pidfd)) {
+    if (cam->nqbuf <= MAX_INDEX && xr_camera_queried(cam, c->need) && map_queried(c, pidfd)) {
         printf("  %-24s %-12s %ux%u pitch %u, %d buffers named by VIDIOC_QUERYBUF, mapped as named\n", c->slug,
                cam->path, c->lay.width, c->lay.height, c->lay.pitch, c->nslots);
-        return;
+        return true;
+    }
+
+    if (c->color) {
+        printf("  %-24s %-12s VIDIOC_QUERYBUF doesn't name its buffers: left out\n", c->slug, cam->path);
+        return false;
     }
 
     bool exact = false;
@@ -360,6 +388,7 @@ static void setup_camera(cam_t *c, xr_camera_t *cam, int pidfd)
     printf("  %-24s %-12s %ux%u pitch %u, %d candidate buffers%s\n", c->slug, cam->path,
            c->lay.width, c->lay.height, c->lay.pitch, c->nslots,
            !own ? " (shared run)" : exact ? ", bound by VIDIOC_QUERYBUF" : ", bound by open order");
+    return true;
 }
 
 /* ------------------------------------------------------ index -> buffer */
@@ -513,7 +542,7 @@ static void resolve_map(cam_t *c)
          * amount of learning maps (on 2026-12-07 a side camera stayed this way for an hour).
          * A mono camera gives it about 30 s, then ft-camd exits and looks again.
          */
-        if (!c->color && ++c->learn_resets >= MAX_LEARN_RESETS) {
+        if (++c->learn_resets >= MAX_LEARN_RESETS) {
             fprintf(stderr, "%s: still can't tell which buffers are this camera's; exiting to look at "
                     "XRService's buffers again\n", c->slug);
             exit(3);
@@ -596,7 +625,21 @@ static double sample_distance(const uint64_t *a, const uint64_t *b)
  */
 static void requery_or_exit(cam_t *c, const char *why)
 {
-    if (xr_camera_requery(c->vfd, c->cam))
+    int fd = node_open(c);
+
+    if (fd < 0) {           /* can't ask (the node went, or isn't ours to open): the other checks still watch it */
+        static bool said;
+        if (!said)
+            fprintf(stderr, "%s: %s, and %s can't be asked which buffers it has: %s\n", c->slug, why,
+                    c->cam->path, strerror(errno));
+        said = true;
+        return;
+    }
+
+    bool same = xr_camera_requery(fd, c->cam);
+
+    close(fd);
+    if (same)
         return;
 
     fprintf(stderr, "%s: %s, and VIDIOC_QUERYBUF names other buffers now: XRService has new ones; exiting\n",
@@ -633,7 +676,7 @@ static int find_fresh(cam_t *c, uint64_t *out)
             int t = order[j]; order[j] = order[j - 1]; order[j - 1] = t;
         }
 
-    for (int k = 0; k < c->nslots && (!c->color || k < COLOR_PROBES); k++) {
+    for (int k = 0; k < c->nslots; k++) {
 
         int s = order[k];
 
@@ -661,60 +704,6 @@ static int find_fresh(cam_t *c, uint64_t *out)
 
 /* ------------------------------------------------------------- publishing */
 
-/*
- * A color frame's luma into the ring: the top 8 bits of every Nth pixel of every Nth row
- * (MIPI RAW10 packs 4 pixels in 5 bytes, the high bytes first). Returns the mean of a
- * sparse grid of the output.
- */
-static double decode_luma(const cam_t *c, const uint8_t *src, uint8_t *dst, unsigned stride)
-{
-    unsigned s = opt_color_scale;
-    uint64_t sum = 0, n = 0;
-
-    for (unsigned y = 0; y < c->out_h; y++) {
-
-        const uint8_t *row = src + (size_t)y * s * c->lay.pitch;
-        uint8_t *out = dst + (size_t)y * stride;
-
-        for (unsigned x = 0; x < c->out_w; x++) {
-            unsigned sx = x * s;
-            out[x] = row[(sx >> 2) * 5 + (sx & 3)];
-        }
-
-        if (y % 8 == 0)
-            for (unsigned x = 0; x < c->out_w; x += 8, n++)
-                sum += out[x];
-    }
-
-    return n ? (double)sum / (double)n : 0.0;
-}
-
-/*
- * The color module sometimes writes a warped half-size copy of the image into the
- * top-left quarter of its buffers. Its bottom edge is a seam between the middle rows
- * in the left half: this is ~1 for a clean frame and well above for one carrying the
- * copy (measured with frame-hands' camera probe).
- */
-static double seam_score(const cam_t *c, const uint8_t *p)
-{
-    const xr_layout_t *l = &c->lay;
-    unsigned r = l->height / 2 - 1;
-    double across = 0, below = 0;
-    int n = 0;
-
-    for (unsigned x = 8; x < l->width / 2 - 8; x += 2, n++) {
-
-        size_t off = (x / 4) * 5 + (x % 4);
-        int a = p[(size_t)r * l->pitch + off], b = p[(size_t)(r + 1) * l->pitch + off];
-        int d = p[(size_t)(r + 2) * l->pitch + off];
-
-        across += abs(a - b);
-        below  += abs(b - d);
-    }
-
-    return n ? (across / n + 0.5) / (below / n + 0.5) : 0;
-}
-
 /* Copy a frame into ring camera rc (the camera's own, or its dark twin). */
 static void publish(cam_t *c, fh_ring_cam_t *rc, uint8_t *slots, uint64_t *frame_no,
                     const uint8_t *src, uint32_t seq, uint64_t ts, uint64_t evtime, double mean)
@@ -730,7 +719,7 @@ static void publish(cam_t *c, fh_ring_cam_t *rc, uint8_t *slots, uint64_t *frame
     sample_words(src, c->need, before);
 
     if (c->color)
-        mean = decode_luma(c, src, dst, rc->stride);
+        mean = colorpic_copy(&c->pic, src, opt_color_scale, dst);
     else
         for (unsigned y = 0; y < c->lay.height; y++)
             memcpy(dst + (size_t)y * rc->stride, src + (size_t)y * c->lay.pitch, c->lay.width);
@@ -757,6 +746,46 @@ static void publish(cam_t *c, fh_ring_cam_t *rc, uint8_t *slots, uint64_t *frame
     rc->published++;
 }
 
+/*
+ * A colour camera's picture. Its buffer is the one the tracepoint named, so nothing is judged
+ * fresh or stale: colorpic tells whole pictures from half-size ones, and either goes into the
+ * ring once that's known. Pictures that stop changing altogether (the dark does that too) have
+ * VIDIOC_QUERYBUF asked whether XRService queues other buffers now.
+ */
+static void on_color_frame(cam_t *c, int slot, int index, uint32_t seq, uint64_t ts, uint64_t evtime)
+{
+    uint64_t t0 = mono_ns();
+
+    buf_sync(c->fd[slot], DMA_BUF_SYNC_START);
+    c->sync_ns += mono_ns() - t0;
+    c->nsync++;
+    c->last_pub_ns = evtime;    /* paced from here whether or not it's published */
+
+    int kind = colorpic_look(&c->pic, index, c->map[slot]);
+
+    if (!c->pic.changed) {
+        c->stale++;
+        c->rc->dropped++;
+        if (++c->unchanged_run >= STALE_RELEARN) {
+            c->unchanged_run = 0;
+            requery_or_exit(c, "pictures unchanged");
+        }
+    } else if (kind == COLORPIC_UNKNOWN) {
+        c->unchanged_run = 0;
+        c->undecided++;
+        c->rc->dropped++;
+    } else {
+        uint64_t t1 = mono_ns();
+
+        c->unchanged_run = 0;
+        publish(c, c->rc, c->ring_slots, &c->frame_no, c->map[slot], seq, ts, evtime, 0);
+        c->copy_ns += mono_ns() - t1;
+        c->bright++;
+    }
+
+    buf_sync(c->fd[slot], DMA_BUF_SYNC_END);
+}
+
 static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_t evtime)
 {
     c->events++;
@@ -764,15 +793,12 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
     if (index < 0 || index >= MAX_INDEX || c->nslots == 0)
         return;
 
-    if (c->color && evtime < c->paused_until)
-        return;
-
     if (!c->mapped) {
         learn(c, (int)index);
         return;
     }
 
-    if (hands_parked && !c->color) {    /* nobody tracks: no copies (the colour ones still tell the light) */
+    if (hands_parked && !c->color) {    /* nobody tracks: no copies (the colour ones go by who asks: color_want) */
         c->idled++;
         return;
     }
@@ -794,8 +820,11 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
     }
 
     /* color runs at 60 fps: skip frames early enough that the asked rate holds, before any sync */
-    if (c->color && color_fps > 0 && evtime - c->last_pub_ns < (uint64_t)(1e9 / color_fps) - 3000000) {
-        c->paced++;
+    if (c->color) {
+        if (color_fps <= 0 || evtime - c->last_pub_ns < (uint64_t)(1e9 / color_fps) - 3000000)
+            c->paced++;
+        else
+            on_color_frame(c, slot, (int)index, seq, ts, evtime);
         return;
     }
 
@@ -834,38 +863,9 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
 
     if (found < 0 && !fresh(cur, c->samp[slot], &nchanged)) {
         buf_sync(c->fd[slot], DMA_BUF_SYNC_END);
-        if (c->color && getenv("FT_CAMD_DEBUG")) {
-            /* which candidate buffers changed since this camera last looked, whole and tail */
-            static uint64_t d[NSAMP];
-            fprintf(stderr, "stale %s t %.3f index %lld seq %u slot %d changed %d:", c->slug, evtime / 1e9,
-                    (long long)index, seq, slot, nchanged);
-            for (int s = 0; s < c->nslots; s++) {
-                int n, tail = 0;
-                buf_sync(c->fd[s], DMA_BUF_SYNC_START);
-                sample_words(c->map[s], c->need, d);
-                buf_sync(c->fd[s], DMA_BUF_SYNC_END);
-                fresh(d, c->samp[s], &n);
-                for (int i = NSAMP - NSAMP / 8; i < NSAMP; i++)
-                    tail += d[i] != c->samp[s][i];
-                fprintf(stderr, " %d/%d", n, tail);
-            }
-            fprintf(stderr, "\n");
-        }
         c->stale++;
         c->rc->dropped++;
-        c->good_run = 0;
-        if (++c->stale_run >= STALE_RELEARN && c->color && c->relearns >= 1) {
-            /* the second time in a row: leave it alone for a while (see COLOR_PAUSE_S) */
-            c->pause_s = c->pause_s ? (c->pause_s * 2 > COLOR_PAUSE_MAX_S ? COLOR_PAUSE_MAX_S : c->pause_s * 2)
-                                    : COLOR_PAUSE_S;
-            c->paused_until = evtime + (uint64_t)c->pause_s * 1000000000ull;
-            c->pauses++;
-            fprintf(stderr, "%s: %d frames in a row unchanged again; color paused for %u s\n", c->slug,
-                    c->stale_run, c->pause_s);
-            c->stale_run = 0;
-            c->relearns = 0;
-            reset_learning(c);
-        } else if (c->stale_run >= STALE_RELEARN) {
+        if (++c->stale_run >= STALE_RELEARN) {
             if (++c->relearns > MAX_RELEARNS) {
                 fprintf(stderr, "%s: its buffers keep going stale; XRService must have new ones\n", c->slug);
                 exit(3);
@@ -879,28 +879,11 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
 
     c->stale_run = 0;
     c->unchanged_run = 0;
-    if (c->color && ++c->good_run >= 600)   /* about a minute at the idle rate: trouble forgotten */
-        c->relearns = 0, c->pause_s = 0, c->good_run = 0;
     memcpy(c->samp[slot], cur, sizeof(cur));
     memcpy(c->hist[1], c->hist[0], sizeof(cur));
     memcpy(c->hist[0], cur, sizeof(cur));
     if (c->slot_group[slot] >= 0)  /* map_queried's buffers sit in no run; find_fresh never looks at them */
         *filled_at(c, slot) = ++nfilled;
-
-    if (c->color) {     /* no dark frames here; skip the ones carrying the half-size copy */
-        if (seam_score(c, c->map[slot]) > SEAM_LIMIT) {
-            c->seams++;
-            c->rc->dropped++;
-        } else {
-            uint64_t t1 = mono_ns();
-            publish(c, c->rc, c->ring_slots, &c->frame_no, c->map[slot], seq, ts, evtime, 0);
-            c->copy_ns += mono_ns() - t1;
-            c->bright++;
-            c->last_pub_ns = evtime;
-        }
-        buf_sync(c->fd[slot], DMA_BUF_SYNC_END);
-        return;
-    }
 
     /*
      * The cameras alternate a normal exposure with a near-black one, so judge
@@ -984,14 +967,21 @@ static const cam_t *silent_camera(uint64_t now)
  * ISP nodes (video0/3) and puts the colour cameras there; the nodes keep streaming, so
  * silent_camera never sees it (2026-10-13: tracker fed 2464x2464 NV12 as side frames).
  */
-static const cam_t *format_moved(void)
+static const cam_t *format_moved(uint64_t now)
 {
     for (int i = 0; i < ncams; i++) {
 
         const cam_t *c = &cams[i];
         struct v4l2_format fmt;
 
-        if (c->vfd < 0)
+        /* Only a node that is streaming: one XRService has closed, or is opening again, is left
+         * alone, so nothing of ours is open on it then (node_open). */
+        if (!c->last_event_ns || now - c->last_event_ns > FORMAT_ASK_NS)
+            continue;
+
+        int fd = node_open(c);
+
+        if (fd < 0)
             continue;
 
         memset(&fmt, 0, sizeof(fmt));
@@ -1000,20 +990,24 @@ static const cam_t *format_moved(void)
         unsigned w, h, bpl;
         uint32_t pix;
 
-        if (ioctl(c->vfd, VIDIOC_G_FMT, &fmt) == 0) {
+        if (ioctl(fd, VIDIOC_G_FMT, &fmt) == 0) {
             w = fmt.fmt.pix_mp.width, h = fmt.fmt.pix_mp.height;
             pix = fmt.fmt.pix_mp.pixelformat, bpl = fmt.fmt.pix_mp.plane_fmt[0].bytesperline;
         } else {
             memset(&fmt, 0, sizeof(fmt));
             fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-            if (ioctl(c->vfd, VIDIOC_G_FMT, &fmt) < 0) {
-                if (errno == ENODEV)
+            if (ioctl(fd, VIDIOC_G_FMT, &fmt) < 0) {
+                const bool gone = errno == ENODEV;
+
+                close(fd);
+                if (gone)
                     return c;
                 continue;
             }
             w = fmt.fmt.pix.width, h = fmt.fmt.pix.height;
             pix = fmt.fmt.pix.pixelformat, bpl = fmt.fmt.pix.bytesperline;
         }
+        close(fd);
 
         if (w != c->cam->width || h != c->cam->height || pix != c->cam->pixfmt || bpl != c->cam->bytesperline)
             return c;
@@ -1043,18 +1037,20 @@ static int ring_layout(int cam_of[], bool dark_of[], int max)
 static char ring_dir[64], ring_file[96];
 
 /*
- * The color rate readers want: a number of frames a second in ring_dir/color-fps, which
- * ft-hands rewrites every second while it tracks with the color cameras. A file newer than
- * 3 s holds (up to --color-fps); otherwise the color cameras run at --color-idle.
+ * The color rate readers want: a number of frames a second in ring_dir/color-fps (ft-hands,
+ * while it tracks with the color cameras or tells the light by them) and in
+ * ring_dir/color-fps.view (ft-handview, while it draws a hand from them), each rewritten every
+ * second. The larger of those newer than 3 s holds (up to --color-fps); with neither, the color
+ * cameras run at --color-idle (0: no pictures are copied at all).
  */
-static void color_want(void)
+static double color_asked(const char *name)
 {
     char path[128], buf[32] = "";
     struct stat st;
     struct timespec now;
-    double want = opt_color_idle;
+    double want = 0;
 
-    snprintf(path, sizeof(path), "%s/color-fps", ring_dir);
+    snprintf(path, sizeof(path), "%s/%s", ring_dir, name);
     clock_gettime(CLOCK_REALTIME, &now);
 
     if (stat(path, &st) == 0 && now.tv_sec - st.st_mtim.tv_sec <= 3) {
@@ -1065,6 +1061,16 @@ static void color_want(void)
             fclose(f);
         }
     }
+    return want;
+}
+
+static void color_want(void)
+{
+    double tracking = color_asked("color-fps"), view = color_asked("color-fps.view");
+    double want = tracking > view ? tracking : view;
+
+    if (want <= 0)
+        want = opt_color_idle;
 
     if (want > opt_color_fps)
         want = opt_color_fps;
@@ -1115,6 +1121,12 @@ static void setting(const char *key, char *out, size_t n)
     ft_conf_setting(key, out, n);
 }
 
+/* A camera's image in the ring: its rows, and for a colour camera the Cb,Cr rows after them. */
+static size_t image_bytes(const cam_t *c)
+{
+    return c->color ? colorpic_bytes(c->out_w, c->out_h) : (size_t)c->out_w * c->out_h;
+}
+
 /* Created once privileges are gone, as the user, in a folder only the user can write. */
 static uint8_t *ring_create(size_t *len_out)
 {
@@ -1136,8 +1148,7 @@ static uint8_t *ring_create(size_t *len_out)
 
     for (int i = 0; i < nring; i++) {
         cam_t *c = &cams[cam_of[i]];
-        size_t slot = sizeof(fh_ring_slot_t) + (size_t)c->out_w * c->out_h;
-        len += FH_RING_SLOTS * ((slot + 63) & ~(size_t)63);
+        len += FH_RING_SLOTS * ((sizeof(fh_ring_slot_t) + image_bytes(c) + 63) & ~(size_t)63);
     }
 
     if (unlink(ring_file) < 0 && errno != ENOENT)
@@ -1170,13 +1181,13 @@ static uint8_t *ring_create(size_t *len_out)
         snprintf(rc->name, sizeof(rc->name), "%.26s%s", c->slug, dark ? "-dark" : "");
         rc->flags       = dark ? FH_CAM_DARK : c->color ? FH_CAM_COLOR : 0;
         rc->node        = c->cam->node;
-        rc->format      = FH_FMT_GREY8;
+        rc->format      = c->color ? FH_FMT_NV12 : FH_FMT_GREY8;
         rc->width       = c->out_w;
         rc->height      = c->out_h;
         rc->stride      = c->out_w;
         rc->nslots      = FH_RING_SLOTS;
         rc->slot_offset = off;
-        rc->slot_bytes  = (sizeof(fh_ring_slot_t) + (size_t)rc->stride * rc->height + 63) & ~(size_t)63;
+        rc->slot_bytes  = (sizeof(fh_ring_slot_t) + image_bytes(c) + 63) & ~(size_t)63;
         off += rc->nslots * rc->slot_bytes;
 
         if (dark) {
@@ -1265,13 +1276,13 @@ static void status(double secs)
     for (int i = 0; i < ncams; i++) {
         cam_t *c = &cams[i];
         if (c->color) {
-            printf("  %s %s%s%.1f fps (paced %llu half-size copy %llu stale %llu torn %llu paused %llu, sync %.2f ms "
-                   "decode %.2f ms)",
-                   c->slug, mono_ns() < c->paused_until ? "PAUSED " : "", c->mapped ? "" : "learning ",
-                   (double)(c->bright - c->last_bright) / opt_status, (unsigned long long)c->paced,
-                   (unsigned long long)c->seams, (unsigned long long)c->stale, (unsigned long long)c->torn,
-                   (unsigned long long)c->pauses, c->nsync ? c->sync_ns / 1e6 / c->nsync : 0.0,
-                   c->bright ? c->copy_ns / 1e6 / c->bright : 0.0);
+            const char *kind = c->pic.kind == COLORPIC_WHOLE ? "whole pictures"
+                               : c->pic.kind != COLORPIC_HALF ? "pictures not told yet"
+                               : c->pic.uv == COLORPIC_UV_UNKNOWN ? "half-size pictures, grey" : "half-size pictures";
+            printf("  %s %.1f fps (%s, paced %llu undecided %llu unchanged %llu torn %llu, sync %.2f ms copy %.2f ms)",
+                   c->slug, (double)(c->bright - c->last_bright) / opt_status, kind, (unsigned long long)c->paced,
+                   (unsigned long long)c->undecided, (unsigned long long)c->stale, (unsigned long long)c->torn,
+                   c->nsync ? c->sync_ns / 1e6 / c->nsync : 0.0, c->bright ? c->copy_ns / 1e6 / c->bright : 0.0);
             c->last_bright = c->bright;
             continue;
         }
@@ -1300,13 +1311,15 @@ static void usage(const char *argv0)
            "  --sensor S     only cameras whose sensor name contains S (default: all mono cameras)\n"
            "  --dark R       a frame dimmer than R x the camera's recent brightest is dark (default 0.4)\n"
            "  --with-dark    also publish the dark frames, as extra ring cameras flagged FH_CAM_DARK\n"
-           "  --with-color   also publish the Arcturus color cameras' luma, flagged FH_CAM_COLOR\n"
-           "  --color-scale N  ... at 1/N size (default 2: 986x1232)\n"
+           "  --with-color   also publish the Arcturus color cameras, flagged FH_CAM_COLOR, as NV12\n"
+           "  --color-scale N  ... at 1/N of the sensor's size (2, the default: 1232x1232; or 4, 6...)\n"
            "  --color-fps F  ... at most F frames a second (default 30; they run at 60), as readers ask\n"
-           "                 in /run/user/UID/frametop-hands/color-fps (ft-hands does when it tracks with them)\n"
-           "  --color-idle F ... and F a second while no reader asks (default 2: enough to tell the light)\n"
+           "                 in /run/user/UID/frametop-hands/color-fps (ft-hands, when it tracks with them)\n"
+           "                 and color-fps.view (ft-handview, when it draws a hand from them)\n"
+           "  --color-idle F ... and F a second while no reader asks (default 0: none)\n"
            "  --status S     print a status line every S seconds, 0 for never (default 10)\n"
-           "HANDS_CAMERAS=mono in ~/.config/frametop.conf (or FT_HANDS_CAMERAS) turns --with-color off.\n"
+           "HANDS_CAMERAS=mono with HANDS_VIEW_COLOR=0 in ~/.config/frametop.conf (or FT_...) turns\n"
+           "--with-color off: then neither hand tracking nor the camera hands would use them.\n"
            "Frames go to /run/user/UID/" FH_RING_NAME " (layout in fhring.h).\n", argv0);
 }
 
@@ -1322,7 +1335,7 @@ int main(int argc, char **argv)
             opt_with_dark = true;
         else if (!strcmp(argv[i], "--with-color"))
             opt_with_color = true;
-        else if (!strcmp(argv[i], "--color-scale") && i + 1 < argc && atoi(argv[i + 1]) >= 1)
+        else if (!strcmp(argv[i], "--color-scale") && i + 1 < argc && atoi(argv[i + 1]) >= 2 && atoi(argv[i + 1]) % 2 == 0)
             opt_color_scale = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--color-fps") && i + 1 < argc)
             opt_color_fps = atof(argv[++i]);
@@ -1336,10 +1349,13 @@ int main(int argc, char **argv)
         }
     }
 
-    char cams_setting[32];
+    /* Nobody could ask for them: hand tracking on the mono cameras (HANDS_CAMERAS, as ft-hands
+     * reads it) and the camera hands grey (HANDS_VIEW_COLOR unset or 0, as ft-handview reads it) */
+    char cams_setting[32], view_setting[8];
     setting("HANDS_CAMERAS", cams_setting, sizeof(cams_setting));
-    if (opt_with_color && !strcmp(cams_setting, "mono")) {
-        printf("HANDS_CAMERAS=mono: no color cameras\n");
+    setting("HANDS_VIEW_COLOR", view_setting, sizeof(view_setting));
+    if (opt_with_color && (!cams_setting[0] || !strcmp(cams_setting, "mono")) && (!view_setting[0] || !strcmp(view_setting, "0"))) {
+        printf("HANDS_CAMERAS=mono and HANDS_VIEW_COLOR=0: no color cameras\n");
         opt_with_color = false;
     }
     color_fps = opt_color_idle < opt_color_fps ? opt_color_idle : opt_color_fps;
@@ -1389,8 +1405,8 @@ int main(int argc, char **argv)
 
         if (lay.fmt == XR_FMT_GREY8 && strstr(cam->sensor, opt_sensor))
             setup_camera(&cams[ncams++], cam, pidfd), nmono++;
-        else if (lay.fmt == XR_FMT_YUV420_10P && opt_with_color)
-            setup_camera(&cams[ncams++], cam, pidfd);
+        else if (lay.fmt == XR_FMT_NV12_WIDE && opt_with_color && setup_camera(&cams[ncams], cam, pidfd))
+            ncams++;
     }
 
     if (!nmono)
@@ -1410,6 +1426,18 @@ int main(int argc, char **argv)
     if (!tp_open(&tp, evs, 1, err, sizeof(err)))
         die("%s", err);
 
+    /* XRService closing a camera: let go of its buffers at once (xrclose.h) */
+    static xrclose_t closes;
+    const char *nodes[MAX_CAMS];
+    for (int i = 0; i < ncams; i++)
+        nodes[i] = cams[i].cam->path;
+    if (xrclose_open(&closes, xr.pid, nodes, ncams, NULL)) {
+        struct epoll_event wake = { .events = EPOLLIN };
+        epoll_ctl(tp.epfd, EPOLL_CTL_ADD, closes.fd, &wake);   /* wakes tp_poll, read below */
+    } else {
+        fprintf(stderr, "inotify: %s (XRService's camera restarts are caught by its exit only)\n", strerror(errno));
+    }
+
     if (root)
         drop_root(uid, gid);
     else
@@ -1426,6 +1454,7 @@ int main(int argc, char **argv)
 
     uint64_t start = mono_ns(), last_status = start, last_want = 0, last_hands = 0, last_fmt = start;
     int rc = 0;
+    bool xr_closed = false;
 
     while (!stop) {
 
@@ -1434,10 +1463,20 @@ int main(int argc, char **argv)
             break;
         }
 
+        const char *closed = xrclose_check(&closes);
+        if (closed) {
+            fprintf(stderr, "XRService closed %s (restarting its cameras: colour module plugged in or unplugged, "
+                    "or another app took the colour cameras): letting go of its buffers at once; exiting so "
+                    "ft-camd starts on the cameras it opens next\n", closed);
+            rc = 4;
+            xr_closed = true;
+            break;
+        }
+
         uint64_t now = mono_ns();
         __atomic_store_n(&ring->heartbeat_ns, now, __ATOMIC_RELEASE);
 
-        if (opt_with_color && now - last_want >= 500000000ull) {
+        if (opt_with_color && now - last_want >= 200000000ull) {   /* often: a hand shown waits for its colour */
             color_want();
             last_want = now;
         }
@@ -1459,7 +1498,7 @@ int main(int argc, char **argv)
 
         if (now - last_fmt >= 1000000000ull) {
             last_fmt = now;
-            const cam_t *moved = format_moved();
+            const cam_t *moved = format_moved(now);
             if (moved) {
                 fprintf(stderr, "%s (video%d): its node has another format now: XRService has moved the "
                         "cameras (colour module plugged in or unplugged?); exiting so ft-camd starts on the "
@@ -1483,6 +1522,16 @@ int main(int argc, char **argv)
         }
     }
 
+    release_buffers();          /* before anything else: XRService may be resetting its camera links */
+    if (xr_closed) {            /* ...and stay off its cameras until it has them all again (xrclose.h) */
+        ring->heartbeat_ns = 0;
+        static const char *how[] = { "XRService has its cameras again; starting again", "XRService exited; starting again",
+                                     "XRService hasn't all its cameras after 30 s; starting again",
+                                     "stopped while waiting for XRService's cameras" };
+        xrclose_settle_t s = xrclose_settle(&closes, 3000, 30000, 100, &stop);
+        fprintf(stderr, "%s\n", how[s]);
+    }
+    xrclose_close(&closes);
     tp_close(&tp);
     ring->heartbeat_ns = 0;     /* tells readers the writer is gone */
 

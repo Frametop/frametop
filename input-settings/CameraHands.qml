@@ -1,5 +1,5 @@
 // The Hands page's real-hand passthrough (camera_hands.py: HANDS_VIEW_MODEL=camera and
-// HANDS_VIEW_CAMERA_GROW, _SOFT, _BRIGHT): the switch, then how far past your hand the cameras'
+// HANDS_VIEW_CAMERA_GROW, _SOFT, _BRIGHT, HANDS_VIEW_COLOR): the switch, colour or black and white, then how far past your hand the cameras'
 // picture reaches, how softly it ends, and how bright it is. One form row: InputPages.qml gives
 // it its label.
 import QtQuick
@@ -25,7 +25,17 @@ ColumnLayout {
     Ft.Hint {
         text: box.hands.cutoutsOn
               ? "The older passthrough (holes in the screens) is still on. Using this switch turns it off."
-              : "Your own hands, in black and white, in place of a drawn hand model. Off, the model picked under Hands & avatar is drawn."
+              : "Your own hands, in place of a drawn hand model. Off, the model picked under Hands & avatar is drawn."
+    }
+    Controls.Switch {
+        objectName: "cameraHandsColourSwitch"
+        text: "In colour when Room View is in colour"
+        checked: box.hands.colour
+        enabled: box.hands.on
+        onToggled: box.hands.setColour(checked)
+    }
+    Ft.Hint {
+        text: "With the Arcturus camera module in colour mode. Colour hands line up and track a little worse than black and white: the colour cameras run slower and aren't the ones your hand is tracked with. Off keeps your hands black and white."
     }
     GridLayout {
         columns: 2

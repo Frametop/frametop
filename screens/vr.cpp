@@ -128,6 +128,7 @@
 #include "vrcommand.h"
 #include "../hands/include/fh_events.h"
 
+#include "handbacking.h"
 #include "handcut.h"
 #include "wallimage.h"
 #include "grabthat.h"
@@ -3765,6 +3766,8 @@ struct SteamPanel {
     bool visible = false;
     steampanels::Fit fit;
     int64_t fitMs = INT64_MIN / 2;
+    steampanels::Fit behind;   // ...and fitted to every hit, however far past the hand (handbacking.h)
+    int64_t behindMs = INT64_MIN / 2;
 };
 // The helper's list of SteamVR's panels, and where it is in reading the next one.
 struct SteamList {
@@ -3844,7 +3847,7 @@ void ScanSteamPanels(const handinput::Input &in) {
     for (const SteamPanel &sp : g_steam.panels) any = any || sp.visible;
     if (!any) return;
     const double eye[3] = {in.head.m[0][3], in.head.m[1][3], in.head.m[2][3]};
-    std::vector<std::vector<steampanels::Sample>> hits(g_steam.panels.size());
+    std::vector<std::vector<steampanels::Sample>> hits(g_steam.panels.size()), past(g_steam.panels.size());
     for (const handcut::Hand &h : g_hands.seen()) {
         if (!in.allowed[h.right ? 1 : 0]) continue;
         const double tip[3] = {h.p[8][0], h.p[8][1], h.p[8][2]};
@@ -3859,14 +3862,16 @@ void ScanSteamPanels(const handinput::Input &in) {
                 vr::VROverlayIntersectionResults_t r{};
                 if (!vr::VROverlay()->ComputeOverlayIntersection(sp.h, &params, &r)) continue;
                 const double off = std::hypot(r.vPoint.v[0] - tip[0], r.vPoint.v[1] - tip[1], r.vPoint.v[2] - tip[2]);
-                if (off > kSteamReach) continue;
                 steampanels::Sample q;
                 q.u = r.vUVs.v[0], q.v = r.vUVs.v[1];
                 for (int k = 0; k < 3; ++k) q.p[k] = r.vPoint.v[k];
+                past[i].push_back(q);
+                if (off > kSteamReach) continue;
                 hits[i].push_back(q);
             }
     }
     for (size_t i = 0; i < g_steam.panels.size(); ++i) {
+        if (const steampanels::Fit b = steampanels::FitPanel(past[i]); b.ok) g_steam.panels[i].behind = b, g_steam.panels[i].behindMs = now;
         steampanels::Fit f = steampanels::FitPanel(hits[i]);
         if (!f.ok) continue;
         // its front toward the eyes (a texture upside down fits facing away: turned about x, it's the same panel)
@@ -3875,6 +3880,28 @@ void ScanSteamPanels(const handinput::Input &in) {
             for (int k = 0; k < 3; ++k) f.pose.m[k][1] = -f.pose.m[k][1], f.pose.m[k][2] = -f.pose.m[k][2];
         g_steam.panels[i].fit = f, g_steam.panels[i].fitMs = now;
     }
+}
+
+// To ft-handview: the panels a camera hand is drawn over with Room View on (handbacking.h). Every
+// screen that shows, and SteamVR's panels the rays found past a hand lately. (Not from a second
+// ft-screens beside the desktop: ft-handview keeps one list, the desktop's.)
+void SendHandBacking() {
+    if (g_beside) return;
+    static handbacking::Pace pace;
+    static const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    static ft_sock_log to{FT_SOCK_HANDVIEW, 0, 0, 0};
+    const int64_t now = NowMs();
+    std::vector<handbacking::Surface> list;
+    for (auto &[i, s] : g_screens) {
+        Mat p;
+        if (s.visible && s.width > 0 && s.height > 0 && (!s.floating || s.cropW > 0) && ScreenPose(s, &p))
+            list.push_back({p, float(s.metres), float(s.heightMetres()), float(s.curve)});
+    }
+    for (const SteamPanel &sp : g_steam.panels)
+        if (sp.visible && sp.behind.ok && now - sp.behindMs <= kSteamFitMs)
+            list.push_back({sp.behind.pose, float(sp.behind.width), float(sp.behind.height), 0});
+    const std::string msg = handbacking::Encode(list);
+    if (pace.Due(msg, now)) SendFrom(fd, to, msg);
 }
 
 // SteamVR's panels for near input this tick: those the rays found lately, and those a hand is at.
@@ -5692,6 +5719,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
         ScanSteamPanels(in);
         SteamInputPanels(panels);
     }
+    SendHandBacking();
     // KWin's button, let go of by someone else (ReleaseStuck: its screen hid, or paused)
     for (int k = 0; k < 2; ++k)
         if (g_handInput.pressingKwin(k) && !(g_press.buttons && g_press.device == kHandHolder[k])) g_handInput.ForgetPress(k);

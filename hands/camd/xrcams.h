@@ -66,7 +66,8 @@ typedef struct {
 typedef enum {
     XR_FMT_GREY8,       /* 8-bit mono                                           */
     XR_FMT_NV12,        /* 8-bit Y plane then interleaved UV, same pitch        */
-    XR_FMT_YUV420_10P   /* like NV12, but 10-bit MIPI-packed (4 px in 5 bytes)  */
+    XR_FMT_NV12_WIDE    /* NV12 in rows much wider than the picture: the Arcturus */
+                        /* colour cameras (colorpic.h)                            */
 } xr_fmt_t;
 
 /* Where the image really sits in plane 0; V4L2's numbers can be misleading. */

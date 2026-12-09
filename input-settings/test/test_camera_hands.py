@@ -44,9 +44,9 @@ class Settings(unittest.TestCase):
         self.assertNotIn("HANDS_CUTOUTS", ch.switch({"HANDS_CUTOUTS": "0"}, True)[0])
 
     def test_look_defaults_range_and_junk(self):
-        self.assertEqual(ch.look({}), {"grow": 6.0, "soft": 5.0, "bright": 0.62})
+        self.assertEqual(ch.look({}), {"grow": 5.0, "soft": 6.0, "bright": 0.44})
         got = ch.look({"HANDS_VIEW_CAMERA_GROW": "40", "HANDS_VIEW_CAMERA_SOFT": "thin", "HANDS_VIEW_CAMERA_BRIGHT": "0.1"})
-        self.assertEqual(got, {"grow": 12.0, "soft": 5.0, "bright": 0.3})
+        self.assertEqual(got, {"grow": 12.0, "soft": 6.0, "bright": 0.3})
 
 
 class Object(unittest.TestCase):
@@ -72,6 +72,15 @@ class Object(unittest.TestCase):
         self.assertEqual((self.conf["HANDS_CUTOUTS"], self.screens), ("0", ["cutouts off"]))
         self.assertFalse(self.hands.cutoutsOn)
 
+    def test_colour_switch_writes_and_tells_ft_handview(self):
+        self.assertFalse(self.hands.colour)   # black and white unless switched on
+        self.hands.setColour(True)
+        self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("1", "camera colour on"))
+        self.assertTrue(self.hands.colour)
+        self.hands.setColour(False)
+        self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("0", "camera colour off"))
+        self.assertFalse(self.hands.colour)
+
     def test_sliders_write_and_send_in_range(self):
         self.hands.setLook("grow", 3.5)
         self.assertEqual((self.conf["HANDS_VIEW_CAMERA_GROW"], self.view[-1]), ("3.5", "camera grow 3.5"))
@@ -84,8 +93,8 @@ class Object(unittest.TestCase):
         self.hands.setLook("tint", 1)   # not a slider: nothing written or sent
         self.assertEqual(len(self.view), n)
         self.hands.resetLook()
-        self.assertEqual(self.hands.look, {"grow": 6.0, "soft": 5.0, "bright": 0.62})
-        self.assertEqual(self.hands.ranges["grow"], {"min": 0.0, "max": 12.0, "step": 0.5, "default": 6.0})
+        self.assertEqual(self.hands.look, {"grow": 5.0, "soft": 6.0, "bright": 0.44})
+        self.assertEqual(self.hands.ranges["grow"], {"min": 0.0, "max": 12.0, "step": 0.5, "default": 5.0})
 
 
 class Done:
@@ -115,20 +124,20 @@ class Row(unittest.TestCase):
         self.assertIn("Can't tell: no XRService log", cs.describe({})["text"])
         self.assertIn("starting", cs.describe({"state": "settling"})["text"])
 
-    def test_the_repair_while_worn_is_on_unless_switched_off(self):
+    def test_the_repair_while_worn_is_off_unless_switched_on(self):
         conf, said = {}, []
         row = cs.CameraSync(None, lambda text, bad: said.append((text, bad)), status=lambda: {"state": "in"},
                             read_conf=lambda: conf, write_conf=conf.__setitem__)
-        self.assertTrue(row.whileWorn)          # as hands/camsync.py decides with nothing set
-        self.assertEqual(cs.camsync.DEFAULTS[cs.WORN_KEY], "1")
-        row.setWhileWorn(True)
-        self.assertEqual((conf, said), ({}, []))   # no change, nothing written
+        self.assertFalse(row.whileWorn)         # as hands/camsync.py decides with nothing set
+        self.assertEqual(cs.camsync.DEFAULTS[cs.WORN_KEY], "0")
         row.setWhileWorn(False)
-        self.assertEqual((conf, row.whileWorn), ({"CAMWATCH_RESYNC_WORN": "0"}, False))
+        self.assertEqual((conf, said), ({}, []))   # no change, nothing written
         row.setWhileWorn(True)
         self.assertEqual((conf, row.whileWorn), ({"CAMWATCH_RESYNC_WORN": "1"}, True))
-        self.assertEqual(said, [("Cameras are repaired only while the headset is off", False),
-                                ("Cameras are repaired while you wear the headset too", False)])
+        row.setWhileWorn(False)
+        self.assertEqual((conf, row.whileWorn), ({"CAMWATCH_RESYNC_WORN": "0"}, False))
+        self.assertEqual(said, [("Cameras are repaired while you wear the headset too", False),
+                                ("Cameras are repaired only while the headset is off", False)])
 
     def test_refresh_reads_off_the_ui_thread(self):
         where = []

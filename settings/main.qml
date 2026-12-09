@@ -221,5 +221,15 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // The search's words marked on the page showing, and where they are on its scroll bar.
+    SearchHighlight {
+        id: highlight
+        objectName: "highlight"
+        anchors.fill: parent
+        z: 1000
+        page: root.pageStack.currentItem
+        query: search.text
+    }
+
     Component.onCompleted: showSection(settings.startSection)
 }

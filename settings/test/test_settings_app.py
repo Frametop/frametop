@@ -1,6 +1,6 @@
 """Frametop Settings (settings/), offline: the window loads, every section opens its page without QML
 warnings, an area's backend is made only when one of its sections opens, the search finds
-sections by their words and the text on their pages, and the section to start on comes from the argument or FT_SETTINGS_PAGE.
+sections by their words and the text on their pages and marks them on the page showing, and the section to start on comes from the argument or FT_SETTINGS_PAGE.
 HOME is a temp folder, and every command for the host is a fake: nothing is read from or sent to
 the host, ft-screens or the relay. Needs PySide6 and Kirigami (the image's python3).
 
@@ -183,6 +183,27 @@ class App(unittest.TestCase):
         w.spin(0.6)
         self.assertEqual(w.root.property("current"), "screens")
         search.setProperty("text", "")
+
+    def test_search_marks_the_page(self):
+        """The words searched for are marked on the page showing, with lines on its scroll bar, and
+        nothing scrolls or opens (user, 2026-12-09: "it shouldn't navigate")."""
+        w = Window(self, start="visibility")
+        search = w.root.findChild(QObject, "search")
+        hl = w.root.findChild(QObject, "highlight")
+        y0 = hl.property("scrolled")
+        search.setProperty("text", "steam")
+        w.spin(0.4)
+        self.assertGreater(hl.property("count"), 3)
+        self.assertGreater(hl.property("markCount"), 0)
+        self.assertEqual(hl.property("scrolled"), y0)
+        self.assertEqual(w.root.property("current"), "visibility")
+        search.setProperty("text", "zzzq")
+        w.spin(0.4)
+        self.assertEqual((hl.property("count"), hl.property("markCount")), (0, 0))
+        search.setProperty("text", "")
+        w.spin(0.4)
+        self.assertEqual(hl.property("count"), 0)
+        self.assertEqual(w.own_warnings(), [])
 
     def test_page_text(self):
         """Each page's words come from its QML: its labels and hints, not its keys, ids or icons."""

@@ -633,6 +633,11 @@ def install(rev, dry, restart_units, worn_ok, partial, caps=False):
     state.update(commit=target, at=time.strftime('%Y-%m-%dT%H:%M:%S%z'))
     del state['installing']
     save_state(tree, state)
+    if forced and CAMD not in puts:   # built from these sources by an earlier --caps run, which put it in
+        if give_caps(tree):   # it has them already: nothing asked
+            state['steps'].pop(CAMD, None)
+            state['caps'] = sources_hash(new, INSTALLED[CAMD][0])
+        save_state(tree, state)
     if CAMD in puts:   # an earlier run's step for it is done now, or this one's failed
         state['steps'].pop(CAMD, None)
         if give_caps(tree):

@@ -490,6 +490,18 @@ class Builds(Release):
         self.assertEqual((self.tree / 'hands/build/ft-camd').read_bytes(), b'camd1')
         self.assertEqual(given, [self.tree, self.tree])
 
+    def test_caps_again_records_what_it_put_in(self):
+        self.commit({'hands/camd/camd.c': 'camd2\n'})
+        self.outputs = {'hands/build/ft-camd': b'camd2'}
+        with mock.patch.object(fi, 'give_caps', lambda tree: True):
+            self.assertEqual(self.install(caps=True), 0)
+            state = fi.load_state(self.tree)
+            del state['caps']   # as a run before the caps record had it
+            fi.save_state(self.tree, state)
+            self.assertEqual(self.install(caps=True), 0)
+        self.assertIn('caps', fi.load_state(self.tree))
+        self.assertEqual(self.install(), 0)
+
     def test_failed_caps_is_a_step(self):
         self.commit({'hands/camd/camd.c': 'camd2\n'})
         self.outputs = {'hands/build/ft-camd': b'camd2'}

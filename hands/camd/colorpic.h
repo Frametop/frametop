@@ -12,6 +12,17 @@
  * which from what changes between a buffer's pictures, as camrec/grab/whole.h does: a
  * camera's noise changes every byte of a live picture.
  *
+ * SteamVR switches the binning by itself while running (no binning keys in its settings: its
+ * automatic control), so a camera's pictures go from whole to half-size and back. A half-size
+ * picture taken for a whole one is the live quarter shrunk into a corner and, round it, the
+ * last whole picture each of the 16 buffers held: the camera hands played the last half second
+ * over and over (user, 2026-12-09: "it basically plays a replay that loops"). Until then the
+ * switch to half-size waited for 32 pictures in a row to say so (four places outside the
+ * quarter could all happen to stay put in a whole one). Now twenty places are watched, which a
+ * live whole picture never leaves all alone, so two pictures in a row decide it, and a picture
+ * that changed in the quarter alone while they're still taken for whole is left out
+ * (colorpic_t.doubt), never copied with the stale rows round it.
+ *
  * Where a half-size picture's Cb,Cr rows are hasn't been measured (2026-12-08): after the
  * whole Y rows, where a whole picture's are, or straight after its own. colorpic_look
  * watches both places, and the one that changes while the other stays is it. Until that's
@@ -30,7 +41,8 @@
 #include <string.h>
 
 #define COLORPIC_MAX_INDEX  32
-#define COLORPIC_HALF_AFTER 32  /* pictures in a row changing in the quarter alone: two rounds of 16 buffers */
+#define COLORPIC_HALF_AFTER 2   /* pictures in a row changing in the quarter alone */
+#define COLORPIC_REST       20  /* places watched outside the quarter */
 #define COLORPIC_UV_VOTES   8   /* pictures that changed in one place for the Cb,Cr rows and not the other   */
 
 enum { COLORPIC_UNKNOWN, COLORPIC_WHOLE, COLORPIC_HALF };
@@ -38,17 +50,20 @@ enum { COLORPIC_UV_UNKNOWN, COLORPIC_UV_WHOLE, COLORPIC_UV_OWN };   /* after the
 
 typedef struct {
     unsigned width, height, pitch;      /* the buffer's Y rows                                */
-    size_t   rest[4], quarter[4];       /* places outside and inside the top left quarter     */
+    size_t   rest[COLORPIC_REST], quarter[4]; /* places outside and inside the top left quarter */
     size_t   uv_whole[2], uv_own[2];    /* places in each candidate for a half picture's Cb,Cr */
     struct {
         bool     have;
-        uint64_t rest[4], quarter[4], uv_whole[2], uv_own[2];
+        uint64_t rest[COLORPIC_REST], quarter[4], uv_whole[2], uv_own[2];
     } seen[COLORPIC_MAX_INDEX];
     int      kind;                      /* COLORPIC_*                                         */
     int      uv;                        /* COLORPIC_UV_*, for a half-size picture             */
     int      quarter_only;              /* pictures in a row that changed in the quarter alone */
     bool     changed;                   /* the last picture looked at differed from the one   */
                                         /* its buffer held before (or was its first)          */
+    bool     doubt;                     /* ...in the quarter alone, while the pictures are    */
+                                        /* still taken for whole: not to be copied            */
+    unsigned switches;                  /* times the kind changed once known                  */
     int      votes_whole, votes_own;
 } colorpic_t;
 
@@ -63,16 +78,21 @@ static inline void colorpic_init(colorpic_t *p, unsigned width, unsigned height,
     memset(p, 0, sizeof(*p));
     p->width = width, p->height = height, p->pitch = pitch;
 
-    /* outside the quarter, and outside the rows a half picture's own Cb,Cr would take */
-    const unsigned rr[4] = {height / 4, height * 7 / 8, height * 3 / 4, height * 5 / 8};
-    const unsigned rc[4] = {width * 3 / 4, width / 4, width * 3 / 4, width * 5 / 8};
+    /* outside the quarter, and outside the rows a half picture's own Cb,Cr would take: the
+     * right half's columns down every eighth of the rows, and the bottom eighths' left half */
+    int n = 0;
+    for (unsigned r = 0; r < 8; r++)
+        for (unsigned k = 0; k < 2; k++)
+            p->rest[n++] = (size_t)(height * (2 * r + 1) / 16) * pitch + width * (9 + 4 * k) / 16;
+    for (unsigned r = 0; r < 2; r++)
+        for (unsigned k = 0; k < 2; k++)
+            p->rest[n++] = (size_t)(height * (13 + 2 * r) / 16) * pitch + width * (1 + 4 * k) / 16;
+
     const unsigned qr[4] = {height / 8, height / 4, height * 3 / 8, height * 3 / 16};
     const unsigned qc[4] = {width / 8, width * 3 / 8, width / 4, width * 5 / 16};
 
-    for (int i = 0; i < 4; i++) {
-        p->rest[i]    = (size_t)rr[i] * pitch + rc[i];
+    for (int i = 0; i < 4; i++)
         p->quarter[i] = (size_t)qr[i] * pitch + qc[i];
-    }
 
     for (int i = 0; i < 2; i++) {
         size_t at = (size_t)(height / 16 * (i + 1)) * pitch + width / 8 * (i + 1);
@@ -101,28 +121,35 @@ static inline int colorpic_look(colorpic_t *p, int index, const uint8_t *data)
         return p->kind;
 
     bool had = p->seen[index].have;
-    bool rest     = colorpic_words(data, p->rest, 4, p->seen[index].rest);
+    bool rest     = colorpic_words(data, p->rest, COLORPIC_REST, p->seen[index].rest);
     bool quarter  = colorpic_words(data, p->quarter, 4, p->seen[index].quarter);
     bool uv_whole = colorpic_words(data, p->uv_whole, 2, p->seen[index].uv_whole);
     bool uv_own   = colorpic_words(data, p->uv_own, 2, p->seen[index].uv_own);
 
     p->seen[index].have = true;
     p->changed = !had || rest || quarter;
+    p->doubt = false;
     if (!had)
         return p->kind;
 
     if (rest) {
+        p->switches += p->kind == COLORPIC_HALF;
         p->kind = COLORPIC_WHOLE;
         p->quarter_only = 0;
-        p->uv = COLORPIC_UV_UNKNOWN, p->votes_whole = p->votes_own = 0;
+        /* (where a half-size picture's Cb,Cr rows are is XRService's, and stays known) */
+        if (p->uv == COLORPIC_UV_UNKNOWN)
+            p->votes_whole = p->votes_own = 0;
         return p->kind;
     }
 
     if (!quarter)       /* nothing changed: a picture too dark to tell by */
         return p->kind;
 
-    if (p->kind != COLORPIC_HALF && ++p->quarter_only >= COLORPIC_HALF_AFTER)
+    if (p->kind != COLORPIC_HALF && ++p->quarter_only >= COLORPIC_HALF_AFTER) {
+        p->switches += p->kind == COLORPIC_WHOLE;
         p->kind = COLORPIC_HALF;
+    }
+    p->doubt = p->kind == COLORPIC_WHOLE;
 
     if (p->kind == COLORPIC_HALF && p->uv == COLORPIC_UV_UNKNOWN) {
         p->votes_whole += uv_whole && !uv_own;

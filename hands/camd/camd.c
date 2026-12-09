@@ -772,7 +772,7 @@ static void on_color_frame(cam_t *c, int slot, int index, uint32_t seq, uint64_t
             c->unchanged_run = 0;
             requery_or_exit(c, "pictures unchanged");
         }
-    } else if (kind == COLORPIC_UNKNOWN) {
+    } else if (kind == COLORPIC_UNKNOWN || c->pic.doubt) {
         c->unchanged_run = 0;
         c->undecided++;
         c->rc->dropped++;
@@ -1329,8 +1329,8 @@ static void status(double secs)
             const char *kind = c->pic.kind == COLORPIC_WHOLE ? "whole pictures"
                                : c->pic.kind != COLORPIC_HALF ? "pictures not told yet"
                                : c->pic.uv == COLORPIC_UV_UNKNOWN ? "half-size pictures, grey" : "half-size pictures";
-            printf("  %s %.1f fps (%s, paced %llu undecided %llu unchanged %llu torn %llu, sync %.2f ms copy %.2f ms)",
-                   c->slug, (double)(c->bright - c->last_bright) / opt_status, kind, (unsigned long long)c->paced,
+            printf("  %s %.1f fps (%s, switched %u, paced %llu undecided %llu unchanged %llu torn %llu, sync %.2f ms copy %.2f ms)",
+                   c->slug, (double)(c->bright - c->last_bright) / opt_status, kind, c->pic.switches, (unsigned long long)c->paced,
                    (unsigned long long)c->undecided, (unsigned long long)c->stale, (unsigned long long)c->torn,
                    c->nsync ? c->sync_ns / 1e6 / c->nsync : 0.0, c->bright ? c->copy_ns / 1e6 / c->bright : 0.0);
             c->last_bright = c->bright;

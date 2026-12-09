@@ -114,8 +114,35 @@ int main(void)
     colorpic_copy(&p, bufs[2], 4, out);
     CHECK(out[1] == bufs[2][2] && out[W / 4] == bufs[2][2 * PITCH], "1/4: every second pixel and row of the quarter");
 
-    /* whole pictures again (the binning switched off): at the first change outside the quarter */
-    CHECK(rounds(&p, 1, NULL, false) == COLORPIC_WHOLE && p.uv == COLORPIC_UV_UNKNOWN, "back to whole at once");
+    /* whole pictures again (the binning switched off): at the first change outside the quarter,
+     * and where a half-size picture's Cb,Cr rows are stays known */
+    CHECK(rounds(&p, 1, NULL, false) == COLORPIC_WHOLE && p.uv == COLORPIC_UV_OWN, "back to whole at once");
+    CHECK(!p.doubt && p.switches == 1, "a whole picture is no doubt (%d), one switch (%u)", p.doubt, p.switches);
+    rounds(&p, BUFS, NULL, false);
+
+    /* ...and half-size again (SteamVR's automatic binning, 2026-12-09): each buffer's rows round
+     * the quarter keep its last whole picture. Not one picture with them goes out as whole: the
+     * first is left out (doubt), the next decides */
+    half_picture(bufs[0], true);
+    CHECK(colorpic_look(&p, 0, bufs[0]) == COLORPIC_WHOLE && p.doubt, "the first half-size picture after whole ones: left out");
+    half_picture(bufs[1], true);
+    CHECK(colorpic_look(&p, 1, bufs[1]) == COLORPIC_HALF && !p.doubt && p.switches == 2, "the second: half-size (%d, %u)", p.doubt,
+          p.switches);
+    colorpic_copy(&p, bufs[1], 2, out);
+    CHECK(memcmp(out, bufs[1], W / 2) == 0 && memcmp(uv, bufs[1] + (size_t)(H / 2) * PITCH, W / 2) == 0,
+          "its quarter and Cb,Cr, in colour at once");
+
+    /* a whole picture dark round the quarter but for one place still counts as whole */
+    colorpic_init(&p, W, H, PITCH);
+    memset(bufs, 0, sizeof bufs);
+    rounds(&p, 2 * BUFS, NULL, false);
+    for (int i = 0; i < 3 * BUFS; i++) {
+        uint8_t *b = bufs[i % BUFS];
+        memset(b, 0, BYTES);
+        live(b, 0, W / 2, H / 2);
+        b[p.rest[COLORPIC_REST - 1 - i % 3]] = rnd() | 1;   /* one live byte somewhere outside it */
+        CHECK(colorpic_look(&p, i % BUFS, b) == COLORPIC_WHOLE, "one place outside the quarter changing: whole (%d)", i);
+    }
 
     /* a picture that doesn't change (the dark) decides nothing */
     colorpic_init(&p, W, H, PITCH);

@@ -17,6 +17,7 @@
 
 #include "../../../hands/include/fh_hands.h"
 #include "../../../hands/include/fh_shm.hpp"
+#include "gamepose.h"
 #include "handdevice.h"
 #include "held.h"
 #include "heldpose.h"
@@ -66,6 +67,9 @@ private:
     void Connect(Side &s, double now);
     void CheckMap(double now);
     void CheckConf(double now);
+    void CheckGamePose(double now);
+    // The held aim's trim for a hand: the running game's own (gamepose.h), else frametop.conf's.
+    const PoseTrim &TrimFor(bool right) const { return games_.pose().found ? games_.pose().hand[right ? 1 : 0] : trim_; }
     void CheckTyping(double now);
     void ReadHands(double now);
     void CheckOtherControllers(double now);
@@ -85,6 +89,7 @@ private:
     bool guide_ = false;     // .../pose-guide: the Hands page shows the pose guide (held aim everywhere)
     TypingGate typing_;      // .../typing: the hands the pointer helper's typing guard holds back or quiets
     PoseTrim trim_;          // frametop.conf's HANDS_GAME_* (heldpose.h)
+    GamePoseWatch games_;    // the running game's own trims, which replace trim_ (gamepose.h)
     TouchSettings touch_;    // frametop.conf's HANDS_TOUCH_MEET (touch.h)
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
@@ -94,7 +99,7 @@ private:
     Side side_[2] = {Side(false), Side(true)};
     ButtonMap map_ = ParseButtonMap("");
     bool gate_ = false;
-    double gateAt_ = -1e9, typingAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9;
+    double gateAt_ = -1e9, typingAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9, gamePoseAt_ = -1e9;
     int64_t mapMtime_ = -1;     // ns: a same-second rewrite (a Settings slider's next step) still counts
     off_t mapSize_ = -1;
     int64_t confMtime_ = -1;

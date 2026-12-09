@@ -1,12 +1,18 @@
 // Unit tests for the hand controllers' pose and skeleton (pointer/driver/hands/skeleton.h): a
 // made-up right and left hand, turned into SteamVR's bones and walked back up the bone tree; the
-// held pose with its trim (heldpose.h) and the palm turned up (palmup.h).
+// held pose with its trim (heldpose.h), each game's own trims (gamepose.h) and the palm turned up
+// (palmup.h).
 // Build and run: just test-c (or g++ -std=c++17 -I. pointer/tests/handskeleton-test.cpp).
+#include "pointer/driver/hands/gamepose.h"
 #include "pointer/driver/hands/heldpose.h"
 #include "pointer/driver/hands/palmup.h"
 #include "pointer/driver/hands/skeleton.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+#include <unistd.h>
 
 using namespace fthand;
 
@@ -150,7 +156,70 @@ static void CheckAimedDegenerate() {
     }
 }
 
+// A game key's step (conf/ft_game_poses.py's NUDGES: the mirrored axes take the hand's sign) moves
+// either hand the same way as the wearer sees it.
+static void CheckGameKeyDirections() {
+    const Pose frame{{0, 0, -0.4}, Quat{}};
+    for (const bool right : {true, false}) {
+        const char *name = right ? "right" : "left";
+        const double m = right ? 1 : -1;   // "left" on a mirrored axis: inward on the right hand, outward on the left
+        const Pose base = HeldAim(frame, PoseTrim{}, right);
+        const Vec3 fwd0 = Rotate(base.q, {0, 0, -1}), top0 = Rotate(base.q, {0, 1, 0});
+        auto aim = [&](PoseTrim t) { return HeldAim(frame, t, right); };
+        PoseTrim t;
+        t.tilt = 2;   // aim_up
+        CHECK(Rotate(aim(t).q, {0, 0, -1}).y > fwd0.y + 0.03, "%s: aim_up doesn't aim up", name);
+        t = {}, t.turn = 2 * m;   // aim_left
+        CHECK(Rotate(aim(t).q, {0, 0, -1}).x < fwd0.x - 0.03, "%s: aim_left doesn't aim left", name);
+        t = {}, t.roll = -2 * m;   // roll_left
+        CHECK(Rotate(aim(t).q, {0, 1, 0}).x < top0.x - 0.03, "%s: roll_left doesn't roll the top left", name);
+        t = {}, t.inward = 5 * m;   // move_left
+        CHECK(std::fabs(aim(t).p.x - (base.p.x - 0.005)) < 1e-9, "%s: move_left isn't 5 mm left", name);
+        t = {}, t.up = 5;   // move_up
+        CHECK(std::fabs(aim(t).p.y - (base.p.y + 0.005)) < 1e-9, "%s: move_up isn't 5 mm up", name);
+        t = {}, t.forward = 5;   // move_forward
+        CHECK(std::fabs(aim(t).p.z - (base.p.z - 0.005)) < 1e-9, "%s: move_forward isn't 5 mm ahead", name);
+    }
+}
+
+// The per-game file as conf/ft_game_poses.py writes it, and the helper's game-app file.
+static void CheckGamePoseFile() {
+    const std::string text =
+        "# header\n"
+        "steam.app.1 L 1 2 3 4 5 6 R -1 -2 -3 -4 -5 -6 One Game\n"
+        "steam.app.2 L 1 2 3 4 5 x R 0 0 0 0 0 0\n"
+        "steam.app.3 L 999 0 0 -999 0 0 R 0 0 0 0 0 0\n"
+        "steam.app.1 L 7 0 0 0 0 0 R 0 0 0 0 0 0.5 Again\n";
+    GamePose g = FindGamePose(text, "steam.app.1");
+    CHECK(g.found && g.hand[0].tilt == 7 && g.hand[1].up == 0.5 && g.hand[0].turn == 0, "the last line for a game wins");
+    CHECK(!FindGamePose(text, "steam.app.2").found, "a line with a bad number is skipped");
+    g = FindGamePose(text, "steam.app.3");
+    CHECK(g.found && g.hand[0].tilt == 180 && g.hand[0].forward == -200, "values held within range");
+    CHECK(!FindGamePose(text, "steam.app").found && !FindGamePose(text, "").found, "a key matches whole");
+    CHECK(GameAppKey("steam.app.5\tSome Game\n") == "steam.app.5", "game-app's key");
+    CHECK(GameAppKey("") == "" && GameAppKey("has space\tx\n") == "", "no key from a bad game-app");
+
+    char dir[] = "/tmp/gamepose-test.XXXXXX";
+    if (!mkdtemp(dir)) {
+        CHECK(false, "mkdtemp");
+        return;
+    }
+    const std::string app = std::string(dir) + "/game-app", poses = std::string(dir) + "/poses.conf";
+    std::ofstream(app) << "steam.app.1\tOne\n";
+    std::ofstream(poses) << text;
+    GamePoseWatch w;
+    CHECK(w.Check(app, poses, true) && w.pose().found && w.pose().hand[0].tilt == 7, "the game's pose is read");
+    CHECK(!w.Check(app, poses, true), "nothing changed: no change");
+    CHECK(w.Check(app, poses, false) && !w.pose().found, "no game: none");
+    CHECK(w.Check(app, poses, true), "the game again");
+    std::ofstream(poses) << "steam.app.1 L 0 0 0 0 0 0 R 9 0 0 0 0 0\n";
+    CHECK(w.Check(app, poses, true) && w.pose().hand[1].tilt == 9, "a rewritten file is read again");
+    std::remove(app.c_str()), std::remove(poses.c_str()), rmdir(dir);
+}
+
 int main() {
+    CheckGameKeyDirections();
+    CheckGamePoseFile();
     CheckAimedDegenerate();
     Check(true);
     Check(false);

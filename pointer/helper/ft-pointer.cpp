@@ -606,6 +606,7 @@
 #include "calpanel.h"
 #include "deskclass.h"
 #include "devpose.h"
+#include "gameapp.h"
 #include "gazehand.h"
 #include "../common/overlayregion.h"
 #include "handoff.h"
@@ -1529,6 +1530,10 @@ struct Pointer {
     const std::string controllersPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/controllers";
     // the hands typing holds back, for the hand controllers' SteamVR laser (pointer/driver/hands/typinggate.h)
     const std::string typingPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/typing";
+    // the VR game that runs, for its own hand pose (gameapp.h), as last written
+    const std::string gameAppPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/game-app";
+    std::string gameAppKey;
+    bool gameAppWritten = false;
     bool mouseHasSent = false;  // "mousehas" as the relay last heard it (mousehas.h)
     Clock::time_point mouseHasAt{};
     Clock::time_point inGameAt{}, gazeAwakeAt{}, gameSentAt{};
@@ -2832,8 +2837,15 @@ void Pointer::GazeAwake() {
         inGameAt = t;
         // Steam Link's client counts only while the relay says a PC game runs that Frametop gives
         // way to (conf/vrscene.h); the relay polls the PC while "vrlink 1" holds.
-        const ftscene::Kind kind = ftscene::Classify();
+        std::string appKey;
+        const ftscene::Kind kind = ftscene::Classify(&appKey);
         inLink = kind == ftscene::Kind::Link;
+        // which game, for its own hand pose (gameapp.h): written on a change
+        const std::string app = kind == ftscene::Kind::Game ? appKey : std::string();
+        if (app != gameAppKey || !gameAppWritten) {
+            gameAppWritten = gameapp::Write(gameAppPath, gameapp::Text(app, app.empty() ? "" : ftscene::AppName(app)));
+            gameAppKey = app;
+        }
         inGame = ftscene::GivesWay(kind, inLink && ftscene::PcGame());
         const bool controllers = access(controllersPath.c_str(), F_OK) == 0;
         if (controllers != handControllers) {

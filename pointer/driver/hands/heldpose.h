@@ -15,7 +15,7 @@
 // HANDS_GAME_FORWARD, HANDS_GAME_INWARD, HANDS_GAME_UP in millimetres; the Hands page's pose guide shows
 // it): tilt up, turn inward (toward the other hand), roll the top outward, then move along the turned
 // frame (front, toward the other hand, toward the thumb). Mirrored for the left hand, so one setting
-// suits both.
+// suits both. A game with its own trims, one for each hand, uses those instead (gamepose.h).
 #pragma once
 
 #include "skeleton.h"

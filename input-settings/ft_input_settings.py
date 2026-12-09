@@ -116,6 +116,7 @@ import input_commands  # noqa: E402  (the Commands page's logic)
 import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
 import remote_keys  # noqa: E402  (the Remote display keys page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
+import game_poses  # noqa: E402  (the Hands page's Hand pose per game and its game keys)
 import pinch_scroll  # noqa: E402  (the Hands page's Invert pinch scroll switch)
 import camera_hands  # noqa: E402  (the Hands page's real-hand passthrough: the camera hands)
 import camera_sync  # noqa: E402  (the Hands page's camera row: upper cameras in step, and the resync)
@@ -566,6 +567,11 @@ class Backend(QObject):
             say=self.message.emit, move_npu=lambda engine, path: quest_engine.move_npu(engine, path, host),
             parent=self)
         self.mappingsChanged.connect(self._remote_keys.refresh)
+        self._game_poses = game_poses.GamePoses(
+            read_conf=read_conf, rules=lambda: read_json(RULES_PATH), edit=self._edit_rules, not_saved=NOT_SAVED,
+            capture=self.capture_combo, cancel=self.cancel_combo_capture, name=self.comboName,
+            say=self.message.emit, parent=self)
+        self.mappingsChanged.connect(self._game_poses.keysChanged)
         self._combo_mods = set()
         self._combo_tap = None  # a modifier pressed alone, nothing since: released, it's a tap
         self._combo_tap_code = None  # that modifier's key as it is (Right Ctrl: 97)
@@ -1666,6 +1672,11 @@ class Backend(QObject):
     def handButtons(self):
         """The Hands page's Hand buttons (hand_buttons.py)."""
         return self._hand_buttons
+
+    @Property(QObject, constant=True)
+    def gamePoses(self):
+        """The Hands page's Hand pose per game and its game keys (game_poses.py)."""
+        return self._game_poses
 
     @Property(QObject, constant=True)
     def questEngine(self):

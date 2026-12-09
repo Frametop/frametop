@@ -1,0 +1,129 @@
+"""Frametop Settings' Hand pose per game (game_poses.py, GamePoses.qml on the Hands page), offline: the
+running game and its first pose from the global sliders, setting and removing a game's pose, the game
+keys' rows, rebinding one (its old combination goes, a lone key is refused), clearing one and the
+defaults, and the page loading with a row per game key. HOME is a temporary directory; nothing goes
+to a relay. Needs PySide6 (the page's test: Kirigami too; the image's python3).
+Run: python3 input-settings/test/test_game_poses.py"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HOME = tempfile.mkdtemp()
+os.environ["HOME"] = HOME
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "input-settings"))
+sys.path.insert(0, str(ROOT / "settings"))
+sys.path.insert(0, str(ROOT / "conf"))
+import ft_game_poses as gp  # noqa: E402
+import ft_input_settings as fis  # noqa: E402
+import ft_settings  # noqa: E402  (Frametop Settings, the window the page is in)
+import game_poses  # noqa: E402
+from ft_input_actions import combo_name  # noqa: E402
+from PySide6.QtCore import QObject  # noqa: E402
+from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
+
+NOT_SAVED = object()
+
+
+class View(unittest.TestCase):
+    def setUp(self):
+        QGuiApplication.instance() or QGuiApplication([])
+        self.dir = tempfile.mkdtemp()
+        self.path, self.app = os.path.join(self.dir, "poses.conf"), os.path.join(self.dir, "game-app")
+        self.conf = {"HANDS_GAME_TILT": "6"}
+        self.rules = {}
+        self.said = []
+        self.then = None
+
+        def edit(change):
+            change(self.rules)
+        self.v = game_poses.GamePoses(
+            read_conf=lambda: dict(self.conf), rules=lambda: self.rules, edit=edit, not_saved=NOT_SAVED,
+            capture=lambda then, dropped: setattr(self, "then", then), cancel=lambda: setattr(self, "then", None),
+            name=combo_name, say=lambda text, problem: self.said.append((text, problem)),
+            path=self.path, app_path=self.app)
+
+    def run_game(self, key="steam.app.7", name="Seven"):
+        with open(self.app, "w") as f:
+            f.write(f"{key}\t{name}\n")
+
+    def test_no_game(self):
+        self.assertEqual(self.v.current, {})
+        self.assertEqual(self.v.games, [])
+        self.v.addCurrent()
+        self.assertEqual(self.said[-1], ("No VR game is running.", True))
+
+    def test_add_set_remove(self):
+        self.run_game()
+        self.assertEqual(self.v.current, {"key": "steam.app.7", "name": "Seven", "saved": False})
+        self.v.addCurrent()
+        self.assertTrue(self.v.current["saved"])
+        games = self.v.games
+        self.assertEqual([(g["key"], g["name"], g["running"]) for g in games], [("steam.app.7", "Seven", True)])
+        left = games[0]["hands"][0]
+        self.assertEqual((left["side"], [a["value"] for a in left["axes"]]), ("left", [6, 0, 0, 0, 0, 0]))
+        self.v.setValue("steam.app.7", "right", "inward", 999)
+        self.assertEqual(gp.load(self.path)["steam.app.7"]["right"], [6, 0, 0, 0, 200, 0])
+        self.v.setValue("steam.app.7", "middle", "inward", 1)   # not a hand: nothing
+        self.v.remove("steam.app.7")
+        self.assertEqual(gp.load(self.path), {})
+        self.assertIn("back to the Hand pose in games sliders", self.said[-1][0])
+
+    def test_keys(self):
+        rows = {r["action"]: r for r in self.v.keys}
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(rows["hand_pose:left:aim_down"]["comboLabel"], "Alt+Meta+W")
+        self.assertTrue(self.v.keysDefault)
+        self.v.capture("hand_pose:left:aim_down")
+        self.assertEqual(self.v.capturing, "hand_pose:left:aim_down")
+        self.then("56+125+20")   # Meta+Alt+T
+        self.assertEqual(self.v.capturing, "")
+        table = self.rules[gp.RULES_KEY]
+        self.assertEqual(table["56+125+20"], "hand_pose:left:aim_down")
+        self.assertNotIn("56+125+17", table)   # its old combination goes
+        self.assertEqual(len(table), 24)
+        self.v.capture("hand_pose:right:aim_up")
+        self.then("56+125+20")   # the same combination: it moves to this action
+        self.assertEqual({r["action"]: r["combo"] for r in self.v.keys}["hand_pose:left:aim_down"], "")
+        self.v.capture("hand_pose:right:aim_up")
+        self.then("17")   # W alone: refused
+        self.assertTrue(self.said[-1][1])
+        self.assertEqual(self.rules[gp.RULES_KEY]["56+125+20"], "hand_pose:right:aim_up")
+        self.v.unbind("hand_pose:right:aim_up")
+        self.assertNotIn("hand_pose:right:aim_up", self.rules[gp.RULES_KEY].values())
+        self.assertFalse(self.v.keysDefault)
+        self.v.resetKeys()
+        self.assertTrue(self.v.keysDefault)
+        self.v.capture("steam_menu")   # not a game key: no capture
+        self.assertEqual(self.v.capturing, "")
+
+
+class Page(unittest.TestCase):
+    def test_page_loads(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+
+        class Done:
+            returncode, stdout, stderr = 1, "", ""
+        fis.host = lambda *cmd, timeout=20: Done()
+        b = fis.Backend()
+        b._send = lambda text, to=fis.RELAY: True
+        errors = []
+        engine = QQmlApplicationEngine()
+        engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
+        ft_settings.load(engine, ft_settings.Settings(start="hands", backends={"input": b}))
+        if not engine.rootObjects():
+            self.skipTest("Frametop Settings didn't load here (no Kirigami?): " + "; ".join(errors[:3]))
+        for _ in range(20):
+            app.processEvents()
+        self.assertEqual([e for e in errors if "GamePoses.qml" in e], [])
+        window = engine.rootObjects()[0]
+        self.assertEqual(window.findChild(QObject, "gameKeyRows").property("count"), len(gp.ACTIONS))
+        self.assertIsNotNone(window.findChild(QObject, "gamePoseNone"))
+
+
+if __name__ == "__main__":
+    unittest.main()

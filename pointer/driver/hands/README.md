@@ -87,6 +87,8 @@ In a VR game with the dashboard closed (the input relay's `$XDG_RUNTIME_DIR/fram
 
 The held aim's centre (the controller's grip) is the middle finger's first knuckle. Its trim is `HANDS_GAME_TILT` (up), `HANDS_GAME_TURN` (inward) and `HANDS_GAME_ROLL` (the top outward) in degrees, then `HANDS_GAME_FORWARD`, `HANDS_GAME_INWARD` and `HANDS_GAME_UP` in millimetres along the turned hand, all in `frametop.conf`, mirrored on the left hand and read within a second. Frametop Settings' Hands page sets them, with a pose guide: while it's on (`$XDG_RUNTIME_DIR/frametop-hands/pose-guide`), the hands are held this way everywhere and the pointer helper puts labelled arrows on each one, centred on the grip (`pointer/helper/poseguide.h`): front, back, left and right on a level card, top and bottom on an upright one.
 
+Games hold their controllers differently, so a game can have its own trim for each hand (`gamepose.h`, user 2026-12-09), which replaces `HANDS_GAME_*` while that game runs. They're in `~/.config/frametop/hand-game-poses.conf`, one line a game, by SteamVR's app key (`conf/ft_game_poses.py` has the format). The pointer helper names the game that runs in `$XDG_RUNTIME_DIR/frametop-hands/game-app` (`pointer/helper/gameapp.h`), and the driver uses its line, read again within a quarter of a second, while the relay's `in-game` holds. Frametop Settings' Hands page shows and edits each game's (Hand pose per game), and a keyboard nudges them during the game: the input relay's game keys (`input/game_pose_keys.py`, the rules' `game_key_bindings`), only while a VR game runs and then before its other key combinations, paused or not. Meta+Alt moves the left hand and Meta+Shift the right, 2 degrees or 5 mm a press: W and S aim down and up, A and D left and right, Q and E roll left and right, Z and C move down and up, comma and period back and forward, R and F left and right. A game's first nudge starts from `HANDS_GAME_*`, so nothing jumps. The Hands page rebinds them.
+
 In a VR game (`in-game`, the dashboard open or not), index to thumb with the palm turned toward the eyes, open, presses the Steam button (`palmup.h`, the palm menu's own test: `screens/palmmenu.cpp`), which opens and closes Steam's menu. Frametop's hand view stays off over the game meanwhile.
 
 The stick (`StickTracker`) measures how far the hand has moved since the chord closed, on the level plane the head faced then: 1 cm is the dead zone and 5 cm is full deflection. A hold shorter than 0.3 s that moved less than 1.5 cm clicks the stick instead.
@@ -102,10 +104,12 @@ The stick (`StickTracker`) measures how far the hand has moved since the chord c
 | `buttonmap.h` | The chord-to-button map and its file |
 | `handdevice.h`, `handdevice.cpp` | One hand as a SteamVR device |
 | `held.h` | Whether a real controller is in a hand (UmeFrame's rules) |
+| `heldpose.h` | Where a hand held as a game's controller goes, and its trim |
+| `gamepose.h` | Each game's own trim for each hand, from `hand-game-poses.conf` |
 | `tracking.h` | Whether hand tracking runs, slow to change so its bursts of frames don't move the hand roles |
 | `handcontrollers.h`, `handcontrollers.cpp` | Both hands: the relay's file, the map file, ft-hands' frames, and real controllers in the hand |
 
-`pointer/tests/handskeleton-test.cpp`, `handtouch-test.cpp`, `handchords-test.cpp`, `handbuttons-test.cpp` and `handheld-test.cpp` test them offline, and `vrdevices-test.cpp` which controllers count as held.
+`pointer/tests/handskeleton-test.cpp` (with `heldpose.h` and `gamepose.h`), `handtouch-test.cpp`, `handchords-test.cpp`, `handbuttons-test.cpp` and `handheld-test.cpp` test them offline, and `vrdevices-test.cpp` which controllers count as held.
 
 ## Open questions
 

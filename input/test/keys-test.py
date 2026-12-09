@@ -331,6 +331,7 @@ def check(label, got, want):
 
 
 META, RMETA, SHIFT, CTRL, RCTRL, ALT, A, C, F, J, P, TAB = 125, 126, 42, 29, 97, 56, 30, 46, 33, 36, 25, 15
+D, W = 32, 17
 F24 = ["key 194 1", "key 194 0"]
 
 
@@ -511,6 +512,30 @@ def tests():
     key(META, 1); key(J, 1); key(J, 0); key(META, 0)
     check("resumed: Meta+J is a combination again", typed(), ["key 125 1"] + F24 + ["key 125 0"])
 
+    # The game keys (game_pose_keys.py): only while a VR game runs, and then before key_bindings,
+    # paused too. A game's first nudge starts from frametop.conf's trim.
+    poses = relay.game_pose_keys.ft_game_poses
+    poses.PATH, poses.GAME_APP = f"{OUT}/hand-game-poses.conf", f"{OUT}/game-app"
+    with open(poses.GAME_APP, "w") as f:
+        f.write("steam.app.1\tTest Game\n")
+    conf["HANDS_GAME_TILT"] = "10"
+    use({"42+125+32": "desktopless_toggle"})
+    key(META, 1); key(ALT, 1); key(W, 1); key(W, 0); key(ALT, 0); key(META, 0)
+    check("no VR game: Meta+Alt+W nudges nothing", os.path.exists(poses.PATH), False)
+    typed()
+    pause("on")
+    stub["pause"].game = True
+    key(SHIFT, 1); key(META, 1); key(D, 1); key(D, 0); key(META, 0); key(SHIFT, 0)
+    check("a VR game, paused: Meta+Shift+D turns the right hand's aim right (desktopless waits)", poses.load(),
+          {"steam.app.1": {"name": "Test Game", "left": [10, 0, 0, 0, 0, 0], "right": [10, -2, 0, 0, 0, 0]}})
+    check("... and D isn't typed", [k for k in typed() if k.startswith("key 32 ")], [])
+    key(META, 1); key(ALT, 1); key(W, 1); key(W, 0); key(ALT, 0); key(META, 0)
+    check("Meta+Alt+W tilts the left hand's aim down", poses.load()["steam.app.1"]["left"], [8, 0, 0, 0, 0, 0])
+    typed()
+    stub["pause"].game = False
+    pause("off")
+    del conf["HANDS_GAME_TILT"]
+
     # Pointer mode: a click held into a pause comes up as it starts, then the pointer hides
     # (stand_down); the release that comes during the pause reaches no one.
     helper = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -640,7 +665,6 @@ def tests():
 
     # "keys:CODES" taps a key combination where typing goes, from a controller button or a key
     # combination: all down in order, then up, on the press; the release sends nothing.
-    D = 32
     check("keys: specs", [relay.keys_codes(a) for a in ("keys:125+32", "keys:", "keys:115", "keys:256",
                                                         "keys:1+2+3+4+5+6+7", "keys:a", "keys:１", "run:x", "keys:116",
                                                         "keys:" + "9" * 5000)],

@@ -94,7 +94,10 @@ doesn't open Plasma's launcher (another held key, the Shift of Meta+Shift+H, alr
 and F24 would reach the app), and a gaze click isn't Meta+click (KWin's window move and resize).
 Another key while Meta is still held gives the desktop Meta back, unless it's a combination
 too (Meta+Shift+H twice: nothing more is sent). While typing goes to Steam, keyboards aren't grabbed, so Steam
-or the game sees a combination's keys too. The controllers aren't input devices here, only SteamVR sees
+or the game sees a combination's keys too. While a VR game runs, the game keys ("game_key_bindings",
+game_pose_keys.py: Meta+Alt+W/A/S/D/Q/E/Z/C/R/F/comma/period for the left hand, Meta+Shift+the same
+for the right) come before key_bindings and nudge that hand's pose in that game (conf/ft_game_poses.py),
+paused or not. The controllers aren't input devices here, only SteamVR sees
 them, so the pointer helper reads them with SteamVR input and sends "vrbtn <button> 1|0".
 It only takes the buttons the relay tells it to ("vrbind <button>..." to @ft_pointer_helper,
 sent on start, reload, and when the helper says "vrhello"), and only while no game runs,
@@ -260,7 +263,7 @@ Frametop can pause for VR games (game_pause.py: by hand, with a controller gestu
 while a game runs). Paused, it stops the services that cost the game CPU and GPU, and the relay
 plays a plain one: the pointer devices feed the virtual mouse and keyboard as without pointer
 mode, typing goes to Steam, and mapped buttons and key combinations do only pause_toggle,
-steam_menu, release_keys, run:NAME and command:CMD (game_pause.PAUSED_ACTIONS).
+steam_menu, release_keys, run:NAME, command:CMD (game_pause.PAUSED_ACTIONS) and the game keys.
 
 Host devices (docs/host-input.md): a computer whose displays stream into Frametop can lend
 it its own keyboard and mouse. Their events come from that host's ft-stream on the control
@@ -361,6 +364,7 @@ import time
 import unicodedata
 
 import game_pause
+import game_pose_keys
 import kb_revive
 import pc_game
 import magicmouse
@@ -555,7 +559,7 @@ def known_action(a):
 
 
 def needs_pointer(a):
-    return (a not in FLOAT_ACTIONS and a not in SCREENS_ACTIONS and a not in VOICE_ACTIONS and a not in TILE_ACTIONS
+    return (a not in FLOAT_ACTIONS and not game_pose_keys.is_action(a) and a not in SCREENS_ACTIONS and a not in VOICE_ACTIONS and a not in TILE_ACTIONS
             and a not in ("steam_menu", "pause_toggle", "frunner", "os_menu", "keys_list", "hands_toggle", "release_keys",
                           "desktopless_toggle", "close_app", "gaze_quickcal", "desktop_start")
             and not a.startswith((PROFILE, COMMAND, RUN, KEYS)))
@@ -567,7 +571,7 @@ SETTINGS_ACTIONS = frozenset({"keyboard_toggle"})
 
 def works_paused(a):
     """An action that still does something while Frametop is paused (game_pause.py)."""
-    return a in game_pause.PAUSED_ACTIONS or a.startswith((COMMAND, RUN))
+    return a in game_pause.PAUSED_ACTIONS or a.startswith((COMMAND, RUN)) or game_pose_keys.is_action(a)
 
 
 # What pressed pause_toggle, for the log (do_action's source).
@@ -1526,6 +1530,7 @@ class Relay:
         self.focus = GamescopeFocus(log)
 
         self.pause = game_pause.GamePause(log, self.pause_changed, VR_BUTTONS)
+        self.game_keys = game_pose_keys.GameKeys(read_config, log)  # each game's hand pose keys
         self.pc_game = pc_game.PcGame(log)
         self.gamepad = vrpad.GamepadMode(log, self.pad_send,
                                          lambda identity: vrpad.VirtualPad(log, self.stored, notify, identity),
@@ -1572,6 +1577,7 @@ class Relay:
             rules = read_rules("")   # the defaults (no file there)
             self.pause.configure(rules)
         self.rules = rules
+        self.game_keys.set_rules(rules)
         self.remote_keys = ft_remote_keys.read(rules, lambda sent: keys_codes(KEYS + sent) is not None)
         self.pc_game.configure(rules)
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
@@ -1717,6 +1723,9 @@ class Relay:
         elif action == "release_keys":
             if value == 1:
                 self.release_all_keys()
+        elif game_pose_keys.is_action(action):
+            if value == 1:
+                log(self.game_keys.nudge(action))
         elif action == "desktop_start":
             if value == 1 and self.pause.game:
                 log("desktop_start: not during a VR game (frametop-session.sh would refuse)")
@@ -2055,6 +2064,9 @@ class Relay:
         """The key combination a key's press completes with the modifiers held, and its action:
         (combo, action), the action None when it does nothing now."""
         combo = "+".join(str(c) for c in sorted(self.held.modifiers) + [code])
+        game = self.game_keys.for_combo(combo, self.pause.game)
+        if game:
+            return combo, game  # a VR game runs: the game keys come first (game_pose_keys.py)
         if not self.rules["key_bindings"]:
             return self.pc_combo(combo, time.monotonic()) or (combo, None)
         action = self.rules["key_bindings"].get(combo)

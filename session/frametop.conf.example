@@ -101,7 +101,7 @@ HANDS_PCVR_HOST=auto       # ... the PC: auto = the one whose driver_fht beacons
 HANDS_GAME_ROLL=0          # ... roll + the top outward
 HANDS_GAME_FORWARD=0       # ... then move it, millimetres along the turned hand (its centre is the middle finger's first knuckle): + forward
 HANDS_GAME_INWARD=0        # ... + toward the other hand
-HANDS_GAME_UP=0            # ... + toward the thumb. Frametop Settings' Hands page sets them all, with a pose guide on the hands
+HANDS_GAME_UP=0            # ... + toward the thumb. Frametop Settings' Hands page sets them all, with a pose guide on the hands. A game with its own pose (the Hands page's Hand pose per game, or the game keys: Meta+Alt / Meta+Shift + W A S D Q E Z C R F , . in the game; ~/.config/frametop/hand-game-poses.conf) uses that instead
 HANDS_SWAP_SIDES=auto      # hand tracking: which side camera is which. auto = ft-hands tells from the hands and fixes ft-camd's names, which some SteamVR restarts swap | 0 = keep ft-camd's | 1 = exchange them
 HANDS_CPUS=5,6,7           # hand tracking: the CPUs its model threads run on
 HANDS_MAX_HZ=30            # hand tracking: the most frame sets a second it tracks, 10-120 (a fast hand gets this, a slow one half, no hand 5). SteamVR's cameras give 30 bright sets a second; Frametop Settings' 60 fps hand tracking switch (hands/handsrate.py) sets 60 here with the cameras' no-dark mode, where the controllers don't track

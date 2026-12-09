@@ -2217,6 +2217,15 @@ Item {
                     Layout.maximumWidth: Kirigami.Units.gridUnit * 30
                     Layout.topMargin: Kirigami.Units.largeSpacing
                 }
+
+                // Each VR game's own hand pose, and the game keys that nudge it: GamePoses.qml (game_poses.py).
+                GamePoses {
+                    view: root.backend.gamePoses
+                    enabled: root.backend.handButtons.on
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                }
             }
 
             footer: Ft.HelpFooter {

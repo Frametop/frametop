@@ -38,6 +38,11 @@ std::string MapPath() {
     return std::string(home ? home : "") + "/.config/frametop/hand-buttons.conf";
 }
 
+std::string GamePosesPath() {
+    const char *home = std::getenv("HOME");
+    return std::string(home ? home : "") + "/.config/frametop/hand-game-poses.conf";
+}
+
 constexpr double kHandStale = 0.3;     // no frame with the hand for this long: the hand is lost (s)
 constexpr double kMinFlipS = 2.0;      // a side connects or goes at most once in this long (s)
 constexpr int kFlipsWarn = 100;        // role changes before the log warns (SteamVR gives up near 185)
@@ -59,6 +64,7 @@ void HandControllers::RunFrame() {
     CheckGate(now);
     CheckMap(now);
     CheckConf(now);
+    CheckGamePose(now);
     CheckTyping(now);
     ReadHands(now);
     CheckOtherControllers(now);
@@ -92,7 +98,7 @@ void HandControllers::Aim(Side &s, double now) {
         s.motion.Reset();
     } else {
         const bool right = &s == &side_[1];
-        const Pose aim = s.heldAim ? HeldAim(aim_.HeldAt(right, now), trim_, right) : aim_.AimAt(right, now);
+        const Pose aim = s.heldAim ? HeldAim(aim_.HeldAt(right, now), TrimFor(right), right) : aim_.AimAt(right, now);
         s.state.raw = aim * Inverse(TipOffset(right));
         s.motion.Sample(s.state.raw, now);
     }
@@ -223,11 +229,33 @@ void HandControllers::CheckConf(double now) {
                      ft_conf::Double(conf, "HANDS_GAME_INWARD", 0),  ft_conf::Double(conf, "HANDS_GAME_UP", 0)};
     if (t == trim_) return;
     trim_ = t;
-    for (Side &s : side_) s.motion.Reset();   // the held aim moved: a jump, not motion
+    if (!games_.pose().found)
+        for (Side &s : side_) s.motion.Reset();   // the held aim moved: a jump, not motion
     char line[200];
     std::snprintf(line, sizeof line,
                   "ft_pointer: held hand pose: tilt %g, turn %g, roll %g degrees; forward %g, inward %g, up %g mm", t.tilt,
                   t.turn, t.roll, t.forward, t.inward, t.up);
+    VRDriverLog()->Log(line);
+}
+
+// The running game's own trims (gamepose.h), four times a second, so a game key's nudge shows at once.
+void HandControllers::CheckGamePose(double now) {
+    if (now - gamePoseAt_ < 0.25) return;
+    gamePoseAt_ = now;
+    if (!games_.Check(fh::RuntimeDir() + "/game-app", GamePosesPath(), inGame_)) return;
+    for (Side &s : side_) s.motion.Reset();   // the held aim moved: a jump, not motion
+    const GamePose &g = games_.pose();
+    if (!g.found) {
+        VRDriverLog()->Log("ft_pointer: held hand pose: frametop.conf's (no pose of the game's own)");
+        return;
+    }
+    char line[400];
+    std::snprintf(line, sizeof line,
+                  "ft_pointer: held hand pose for %s: left tilt %g, turn %g, roll %g, forward %g, inward %g, up %g; "
+                  "right tilt %g, turn %g, roll %g, forward %g, inward %g, up %g",
+                  games_.key().c_str(), g.hand[0].tilt, g.hand[0].turn, g.hand[0].roll, g.hand[0].forward,
+                  g.hand[0].inward, g.hand[0].up, g.hand[1].tilt, g.hand[1].turn, g.hand[1].roll, g.hand[1].forward,
+                  g.hand[1].inward, g.hand[1].up);
     VRDriverLog()->Log(line);
 }
 
@@ -275,7 +303,7 @@ void HandControllers::ReadHands(double now) {
         const bool trigger = s.state.pressed[int(Btn::Trigger)];
         // in a game: held as a controller, pointing where the fist points, trimmed (heldpose.h)
         const bool heldAim = gameAim_ || guide_;
-        const Pose aim = heldAim ? HeldAim(aim_.Held(h.right, head * HeldFrame(h), capture, now, trigger), trim_, h.right)
+        const Pose aim = heldAim ? HeldAim(aim_.Held(h.right, head * HeldFrame(h), capture, now, trigger), TrimFor(h.right), h.right)
                                  : aim_.Aim(h.right, knuckles, thumbSide, capture, now, trigger);
         s.ctl = ToController(h, head, &aim);
         double near[4];   // a thumb touching a finger meets it on the avatar too (touch.h)

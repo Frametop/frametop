@@ -83,14 +83,26 @@ inline bool GivesWay(Kind k, bool pcGame) { return k == Kind::Game || (k == Kind
 // Include after <openvr.h> to get Classify().
 #if defined(_OPENVR_API)
 namespace ftscene {
-// The scene app now (one IVRApplications call, plus one more when there is a scene).
-inline Kind Classify() {
+// The scene app now (one IVRApplications call, plus one more when there is a scene), and its app
+// key in appKey when asked ("" when there's none, or SteamVR doesn't know it).
+inline Kind Classify(std::string *appKey = nullptr) {
+    if (appKey) appKey->clear();
     const uint32_t pid = vr::VRApplications()->GetCurrentSceneProcessId();
     if (!pid) return Kind::None;
     char key[vr::k_unMaxApplicationKeyLength] = {};
     if (vr::VRApplications()->GetApplicationKeyByProcessId(pid, key, sizeof key) != vr::VRApplicationError_None)
         key[0] = 0;
+    if (appKey) *appKey = key;
     return IsLink(key, ProcComm(pid).c_str()) ? Kind::Link : Kind::Game;
+}
+
+// An app's name as SteamVR shows it ("" when it has none).
+inline std::string AppName(const std::string &appKey) {
+    char name[256] = {};
+    vr::EVRApplicationError err = vr::VRApplicationError_None;
+    vr::VRApplications()->GetApplicationPropertyString(appKey.c_str(), vr::VRApplicationProperty_Name_String, name,
+                                                       sizeof name, &err);
+    return err == vr::VRApplicationError_None ? std::string(name) : std::string();
 }
 }  // namespace ftscene
 #endif

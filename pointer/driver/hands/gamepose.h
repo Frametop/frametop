@@ -10,7 +10,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -26,11 +25,28 @@ struct GamePose {
 };
 
 namespace gamepose_detail {
+// A plain decimal, as ft_game_poses._DECIMAL takes them: [+-] digits [. digits], or [+-] . digits. No
+// exponent, hex or locale (strtod's decimal point follows LC_NUMERIC), so both sides read a line alike.
 inline bool Number(const std::string &s, double *out) {
-    char *end = nullptr;
-    const double v = std::strtod(s.c_str(), &end);
-    if (s.empty() || *end || !std::isfinite(v)) return false;
-    *out = v;
+    size_t i = 0;
+    const bool minus = i < s.size() && s[i] == '-';
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) ++i;
+    double whole = 0, part = 0, scale = 1;
+    int digits = 0;
+    for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i, ++digits) whole = whole * 10 + (s[i] - '0');
+    if (i < s.size() && s[i] == '.')
+        for (++i; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i, ++digits) part = part * 10 + (s[i] - '0'), scale *= 10;
+    if (i != s.size() || digits == 0) return false;
+    const double v = whole + part / scale;
+    if (!std::isfinite(v)) return false;
+    *out = minus ? -v : v;
+    return true;
+}
+// An app key as ft_game_poses.app_key_ok takes one: printable ASCII, no spaces, not a comment.
+inline bool KeyOk(const std::string &key) {
+    if (key.empty() || key[0] == '#') return false;
+    for (const char c : key)
+        if (c < '!' || c > '~') return false;
     return true;
 }
 inline double Limit(double v, double far) { return v < -far ? -far : v > far ? far : v; }
@@ -47,7 +63,7 @@ inline bool Trim(std::istringstream &in, PoseTrim *t) {
 // The game's line in the file's text (ft_game_poses.parse: the last one for it wins), or found false.
 inline GamePose FindGamePose(const std::string &text, const std::string &key) {
     GamePose out;
-    if (key.empty()) return out;
+    if (!gamepose_detail::KeyOk(key)) return out;
     std::istringstream lines(text);
     std::string line, word;
     while (std::getline(lines, line)) {
@@ -64,10 +80,8 @@ inline GamePose FindGamePose(const std::string &text, const std::string &key) {
 
 // The app key in the helper's game-app file's text: its first line, up to a tab.
 inline std::string GameAppKey(const std::string &text) {
-    const size_t end = text.find_first_of("\t\n");
-    std::string key = text.substr(0, end);
-    if (key.empty() || key[0] == '#' || key.find_first_of(" \r") != std::string::npos) return {};
-    return key;
+    const std::string key = text.substr(0, text.find_first_of("\t\n"));
+    return gamepose_detail::KeyOk(key) ? key : std::string();
 }
 
 // The pose in use: the game's, read again when the game or the file changes.
@@ -78,10 +92,13 @@ public:
         const std::string key = inGame ? GameAppKey(Read(appPath)) : std::string();
         struct stat st;
         const bool there = stat(posesPath.c_str(), &st) == 0;
+        // (the inode too: each write is a rename, so a rewrite within one clock tick at the same size
+        // still shows)
         const int64_t mtime = there ? int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec : 0;
         const off_t size = there ? st.st_size : -2;
-        if (key == key_ && mtime == mtime_ && size == size_) return false;
-        key_ = key, mtime_ = mtime, size_ = size;
+        const ino_t ino = there ? st.st_ino : 0;
+        if (key == key_ && mtime == mtime_ && size == size_ && ino == ino_) return false;
+        key_ = key, mtime_ = mtime, size_ = size, ino_ = ino;
         const GamePose pose = key.empty() || !there ? GamePose() : FindGamePose(Read(posesPath), key);
         if (pose == pose_) return false;
         pose_ = pose;
@@ -100,6 +117,7 @@ private:
     std::string key_;
     int64_t mtime_ = -1;
     off_t size_ = -1;
+    ino_t ino_ = 0;
     GamePose pose_;
 };
 

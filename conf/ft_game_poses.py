@@ -15,18 +15,28 @@ The file, ~/.config/frametop/hand-game-poses.conf, one game a line:
 APPKEY is SteamVR's app key (steam.app.620980), NAME the game's name as SteamVR has it (the rest of
 the line). Each hand's six numbers mean what HANDS_GAME_TILT ... HANDS_GAME_UP mean, in that hand's
 own mirrored sense: degrees up, inward, the top outward, then millimetres forward, inward (toward
-the other hand) and toward the thumb. Lines starting with # and lines that don't parse are skipped.
+the other hand) and toward the thumb. Lines starting with # and lines that don't parse are skipped,
+and a write leaves them out. APPKEY is printable ASCII; a number is plain decimal ("-12", "2.5": no
+exponent, no hex, no "_"), so gamepose.h reads every line exactly as this does.
 
 The pointer helper says which game runs in $XDG_RUNTIME_DIR/frametop-hands/game-app ("APPKEY\\tNAME",
-there while a VR game on the Frame is SteamVR's scene app). Standard library only.
+there while a VR game on the Frame is SteamVR's scene app). It counts only while the relay's in-game
+flag beside it is there, as the driver reads it: one a helper left behind names no game. Writers
+change the file under its lock (update). Standard library only.
 """
 import os
-import tempfile
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ft_store  # noqa: E402  (the file's lock, and writes flushed to disk and renamed over it)
 
 PATH = os.path.join(os.path.expanduser("~"), ".config", "frametop", "hand-game-poses.conf")
 GAME_APP = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "frametop-hands", "game-app")
+IN_GAME = "in-game"  # the relay's flag, beside GAME_APP: a VR game runs (game_pause.py)
 HEADER = ("# Frametop's hand pose for each VR game (conf/ft_game_poses.py says how it reads). Frametop Settings'\n"
-          "# Hands page and the game keys write it; the ft_pointer driver reads it at once.\n")
+          "# Hands page and the game keys write it; the ft_pointer driver reads it at once. A write keeps\n"
+          "# only the lines it can read: comments and lines it can't read go.\n")
 
 # The trim's axes, in the file's and heldpose.h's order, with frametop.conf's global key for each.
 AXES = ("tilt", "turn", "roll", "forward", "inward", "up")
@@ -105,20 +115,25 @@ def _limit(axis, value):
     return max(-far, min(far, value))
 
 
+_SPACE = " \t\n\v\f\r"   # ASCII whitespace only: C++'s isspace in the "C" locale, not str.split's
+_WORDS = re.compile(f"[{re.escape(_SPACE)}]+")
+_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
+
+
 def _number(text):
-    v = float(text)
-    if v != v or v in (float("inf"), float("-inf")):
+    """A plain decimal (_DECIMAL, as gamepose.h's Number takes them), or ValueError."""
+    if not _DECIMAL.fullmatch(text):
         raise ValueError(text)
-    return v
+    return float(text)
 
 
 def parse(text):
     """{appkey: {"name": str, "left": [6 numbers], "right": [6 numbers]}} from the file's text. A
     later line for a game replaces an earlier one; values past the ranges are held at them."""
     games = {}
-    for line in (text or "").splitlines():
-        parts = line.split()
-        if not parts or parts[0].startswith("#") or len(parts) < 15 or parts[1] != "L" or parts[8] != "R":
+    for line in (text or "").split("\n"):   # (lines and words as gamepose.h's getline and >> split them)
+        parts = _WORDS.split(line.strip(_SPACE))
+        if not parts or not app_key_ok(parts[0]) or len(parts) < 15 or parts[1] != "L" or parts[8] != "R":
             continue
         try:
             left = [_limit(a, _number(v)) for a, v in zip(AXES, parts[2:8])]
@@ -130,7 +145,9 @@ def parse(text):
 
 
 def _num(v):
-    return f"{v:g}"
+    """v as _DECIMAL reads it: no exponent (values are within the ranges), up to 6 decimals."""
+    text = f"{v:.6f}".rstrip("0").rstrip(".")
+    return "0" if text in ("-0", "") else text
 
 
 def format_games(games):
@@ -143,30 +160,39 @@ def format_games(games):
 
 
 def app_key_ok(key):
-    """Whether an app key can be a line's first word: printable, no spaces, not a comment."""
-    return bool(key) and key.isprintable() and not any(c.isspace() for c in key) and not key.startswith("#")
+    """Whether an app key can be a line's first word: printable ASCII, no spaces, not a comment
+    (gamepose.h's KeyOk)."""
+    return bool(key) and all("!" <= c <= "~" for c in key) and not key.startswith("#")
+
+
+def _read(path):
+    """The file's games; {} when there's no file, OSError when it's there and doesn't read. A byte
+    that isn't UTF-8 reads as U+FFFD: a damaged name never stops a nudge."""
+    try:
+        with open(path or PATH, encoding="utf-8", errors="replace") as f:
+            return parse(f.read())
+    except FileNotFoundError:
+        return {}
 
 
 def load(path=None):
+    """The games, to show: {} when the file doesn't read. A writer uses update, never this."""
     try:
-        with open(path or PATH) as f:
-            return parse(f.read())
+        return _read(path)
     except OSError:
         return {}
 
 
-def save(games, path=None):
-    """Write it whole, by a rename: the driver never reads half a file."""
+def update(change, path=None):
+    """Change the games under the file's lock: change(games) edits them in place and returns
+    False to leave the file as it is. The file is read strictly, so one that is there but doesn't
+    read is an OSError and isn't written over; ft_store.StoreError when the lock is kept. Written
+    whole, flushed, then renamed over: the driver never reads half a file."""
     path = path or PATH
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".hand-game-poses.")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(format_games(games))
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+    with ft_store.locked(path):
+        games = _read(path)
+        if change(games) is not False:
+            ft_store.write_text(path, format_games(games))
 
 
 def global_trim(conf):
@@ -182,9 +208,13 @@ def global_trim(conf):
 
 
 def current_game(path=None):
-    """(appkey, name) of the VR game the pointer helper says runs, or None."""
+    """(appkey, name) of the VR game the pointer helper says runs, or None (none named, or the
+    relay's in-game flag isn't there: a game-app file left behind)."""
+    path = path or GAME_APP
+    if not os.path.exists(os.path.join(os.path.dirname(path), IN_GAME)):
+        return None
     try:
-        with open(path or GAME_APP) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             first = f.readline().rstrip("\n")
     except OSError:
         return None

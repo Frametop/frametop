@@ -518,6 +518,7 @@ def tests():
     poses.PATH, poses.GAME_APP = f"{OUT}/hand-game-poses.conf", f"{OUT}/game-app"
     with open(poses.GAME_APP, "w") as f:
         f.write("steam.app.1\tTest Game\n")
+    open(f"{OUT}/{poses.IN_GAME}", "w").close()   # (the relay's flag, which the stub doesn't write)
     conf["HANDS_GAME_TILT"] = "10"
     use({"42+125+32": "desktopless_toggle"})
     key(META, 1); key(ALT, 1); key(W, 1); key(W, 0); key(ALT, 0); key(META, 0)
@@ -531,6 +532,15 @@ def tests():
     check("... and D isn't typed", [k for k in typed() if k.startswith("key 32 ")], [])
     key(META, 1); key(ALT, 1); key(W, 1); key(W, 0); key(ALT, 0); key(META, 0)
     check("Meta+Alt+W tilts the left hand's aim down", poses.load()["steam.app.1"]["left"], [8, 0, 0, 0, 0, 0])
+    typed()
+    # release_keys, the way out of stuck keys (hazards.md), comes before the game keys: its own
+    # combination, and one with more modifiers held (Alt may be the stuck one).
+    use({"42+125+32": "desktopless_toggle", "125+17": "release_keys"})
+    key(META, 1); key(ALT, 1); key(W, 1); key(W, 0); key(ALT, 0); key(META, 0)
+    check("Meta+Alt+W with release_keys on Meta+W: released, not nudged", poses.load()["steam.app.1"]["left"],
+          [8, 0, 0, 0, 0, 0])
+    check("... the relay says release_keys", any("release_keys" in line for line in LOG[-6:]), True)
+    use({"42+125+32": "desktopless_toggle"})
     typed()
     stub["pause"].game = False
     pause("off")

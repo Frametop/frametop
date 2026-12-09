@@ -2,7 +2,7 @@
 
 Desktopless mode puts every app on a panel of its own and hides the desktops they came from. The Frame's screens hide, and so do the displays of the PCs you put in the mode. Every app window on them comes out as a panel: the Frame's windows float ([floating-windows.md](floating-windows.md)), and each PC window streams on its own ([remote-displays.md](remote-displays.md), window panels). Turn it off and every window goes back where it was. The Frame's go back onto their screens, and the PCs' go back onto their desktops, at the place and size they had.
 
-Turn it on or off on Frametop Settings' Desktopless mode page (also a switch at the top of the Screens page), with Meta+Shift+D, or with "Desktopless mode on or off" in frunner. The command line is `ft-layout desktopless on|off|toggle|status`.
+Turn it on or off on Frametop Settings' Desktopless mode page (also a switch at the top of the Screens page), with Meta+Shift+D (except during a VR game, where it's a game key that nudges the right hand: [Hand pose per game](reference-apps.md)), or with "Desktopless mode on or off" in frunner. The command line is `ft-layout desktopless on|off|toggle|status`.
 
 ## Which sources are in it
 

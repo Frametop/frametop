@@ -9,6 +9,8 @@
 #include "pointer/driver/hands/skeleton.h"
 
 #include <cstdio>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -198,6 +200,16 @@ static void CheckGamePoseFile() {
     CHECK(!FindGamePose(text, "steam.app").found && !FindGamePose(text, "").found, "a key matches whole");
     CHECK(GameAppKey("steam.app.5\tSome Game\n") == "steam.app.5", "game-app's key");
     CHECK(GameAppKey("") == "" && GameAppKey("has space\tx\n") == "", "no key from a bad game-app");
+    // The same numbers and keys as conf/test/game-poses-test.py's Agree: both sides read a line alike.
+    auto reads = [](const char *number) {
+        return FindGamePose(std::string("k L ") + number + " 0 0 0 0 0 R 0 0 0 0 0 0\n", "k").found;
+    };
+    for (const char *ok : {"12", "-4", "+3", "2.5", ".5", "-.5", "2."}) CHECK(reads(ok), ok);
+    for (const char *bad : {"0x10", "1_0", "1e3", "inf", "nan", ".", "-", "1,5", "--1"}) CHECK(!reads(bad), bad);
+    CHECK(FindGamePose("k L -.5 0 0 0 0 0 R 0 0 0 0 0 0\n", "k").hand[0].tilt == -0.5, "-.5 reads as -0.5");
+    CHECK(GameAppKey("#steam.app.1\tx\n") == "" && GameAppKey("a\vb\tx\n") == "" && GameAppKey("caf\xc3\xa9\tx\n") == "",
+          "a key is printable ASCII and not a comment");
+    CHECK(!FindGamePose("#g L 0 0 0 0 0 0 R 0 0 0 0 0 0\n", "#g").found, "a comment is never a game");
 
     char dir[] = "/tmp/gamepose-test.XXXXXX";
     if (!mkdtemp(dir)) {
@@ -214,6 +226,15 @@ static void CheckGamePoseFile() {
     CHECK(w.Check(app, poses, true), "the game again");
     std::ofstream(poses) << "steam.app.1 L 0 0 0 0 0 0 R 9 0 0 0 0 0\n";
     CHECK(w.Check(app, poses, true) && w.pose().hand[1].tilt == 9, "a rewritten file is read again");
+    // A rename within one clock tick at the same size: only the inode tells.
+    struct stat before;
+    stat(poses.c_str(), &before);
+    const std::string aside = poses + ".new";
+    std::ofstream(aside) << "steam.app.1 L 0 0 0 0 0 0 R 8 0 0 0 0 0\n";
+    const struct timespec same[2] = {before.st_atim, before.st_mtim};
+    utimensat(AT_FDCWD, aside.c_str(), same, 0);
+    std::rename(aside.c_str(), poses.c_str());
+    CHECK(w.Check(app, poses, true) && w.pose().hand[1].tilt == 8, "a same-size rewrite in the same tick is read");
     std::remove(app.c_str()), std::remove(poses.c_str()), rmdir(dir);
 }
 

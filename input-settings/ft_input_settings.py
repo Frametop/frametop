@@ -569,8 +569,8 @@ class Backend(QObject):
         self.mappingsChanged.connect(self._remote_keys.refresh)
         self._game_poses = game_poses.GamePoses(
             read_conf=read_conf, rules=lambda: read_json(RULES_PATH), edit=self._edit_rules, not_saved=NOT_SAVED,
-            capture=self.capture_combo, cancel=self.cancel_combo_capture, name=self.comboName,
-            say=self.message.emit, parent=self)
+            bindings=key_bindings, capture=self.capture_combo, cancel=self.cancel_combo_capture,
+            name=self.comboName, say=self.message.emit, parent=self)
         self.mappingsChanged.connect(self._game_poses.keysChanged)
         self._combo_mods = set()
         self._combo_tap = None  # a modifier pressed alone, nothing since: released, it's a tap

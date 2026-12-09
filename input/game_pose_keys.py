@@ -2,8 +2,9 @@
 (conf/ft_game_poses.py), so a wearer with a Bluetooth keyboard can fix a game's laser or held item
 without leaving it (user, 2026-12-09).
 
-The input relay (input-relay.py) asks for_combo() before its own key combinations, and only while a
-VR game runs: the game keys come first then (Meta+Shift+D nudges the right hand, not desktopless).
+The input relay (input-relay.py) asks for_combo() before its own key combinations (all but
+release_keys, the way out of stuck keys), and only while a VR game the pointer helper names runs:
+the game keys come first then (Meta+Shift+D nudges the right hand, not desktopless).
 They work while Frametop is paused for the game. A nudge saves the game's line in
 ~/.config/frametop/hand-game-poses.conf; a game with none starts from frametop.conf's HANDS_GAME_*,
 so nothing jumps. The ft_pointer driver reads it within a quarter of a second.
@@ -16,6 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_game_poses  # noqa: E402
+import ft_store  # noqa: E402
 
 
 def is_action(action):
@@ -35,8 +37,10 @@ class GameKeys:
         self._table = ft_game_poses.bindings(rules)
 
     def for_combo(self, combo, in_game):
-        """The game key's action for a combination, or None (none bound, or no VR game runs)."""
-        return self._table.get(combo) if in_game else None
+        """The game key's action for a combination, or None: none bound, or no VR game the pointer
+        helper names (a PC game over Steam Link has none: its combinations stay theirs)."""
+        action = self._table.get(combo) if in_game else None
+        return action if action and ft_game_poses.current_game(self._app_path) else None
 
     def nudge(self, action):
         """Move a hand of the running game's pose a step and save it. Returns what it did, for the log."""
@@ -48,11 +52,14 @@ class GameKeys:
             return f"{action}: no VR game named by the pointer helper (game-app): nothing nudged"
         side, which = parsed
         key, name = game
-        games = ft_game_poses.load(self._poses_path)
-        entry = ft_game_poses.ensure(games, key, name, ft_game_poses.global_trim(self._read_conf()))
-        axis, value = ft_game_poses.nudge(entry, side, which)
+        seed = ft_game_poses.global_trim(self._read_conf())
+        done = []
+
+        def change(games):
+            done.extend(ft_game_poses.nudge(ft_game_poses.ensure(games, key, name, seed), side, which))
         try:
-            ft_game_poses.save(games, self._poses_path)
-        except OSError as e:
-            return f"{action}: couldn't save the game's hand pose: {e}"
+            ft_game_poses.update(change, self._poses_path)
+        except (OSError, ft_store.StoreError) as e:
+            return f"{action}: couldn't save the game's hand pose (nothing changed): {e}"
+        axis, value = done
         return f"{ft_game_poses.action_label(action)} in {name or key}: {side} {axis} {value:g}"

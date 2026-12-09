@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "conf"))
 sys.path.insert(0, os.path.join(ROOT, "input"))
 import ft_game_poses as gp  # noqa: E402
+import ft_store  # noqa: E402
 import game_pose_keys  # noqa: E402
 from ft_input_actions import combo_name  # noqa: E402
 
@@ -38,14 +39,79 @@ class File(unittest.TestCase):
         games = gp.parse("g L 500 -500 0 900 -900 0 R 0 0 0 0 0 0\n")
         self.assertEqual(games["g"]["left"], [180, -180, 0, 200, -200, 0])
 
-    def test_save_and_load(self):
+    def test_update_and_load(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "sub", "poses.conf")
             self.assertEqual(gp.load(path), {})
             games = {"k": {"name": "N", "left": [0] * 6, "right": [1] * 6}}
-            gp.save(games, path)
+            gp.update(lambda g: g.update(games), path)
             self.assertEqual(gp.load(path), games)
-            self.assertEqual([f for f in os.listdir(os.path.dirname(path))], ["poses.conf"])
+            self.assertEqual(sorted(os.listdir(os.path.dirname(path))), [".poses.conf.lock", "poses.conf"])
+            before = os.stat(path).st_ino
+            gp.update(lambda g: False, path)   # nothing to change: not written
+            self.assertEqual(os.stat(path).st_ino, before)
+
+    def test_update_holds_the_lock(self):
+        """Two writers take turns (the relay's game keys and Settings): a second one while the first
+        holds the lock waits for it, here (the same program) at once a StoreError."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "poses.conf")
+            with self.assertRaises(ft_store.StoreError):
+                gp.update(lambda g: gp.update(lambda h: None, path), path)
+
+    def test_update_never_writes_over_a_file_that_doesnt_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "poses.conf")
+            with open(path, "w") as f:
+                f.write("k L 1 0 0 0 0 0 R 0 0 0 0 0 0 Kept\n")
+            os.chmod(path, 0)
+            try:
+                if os.access(path, os.R_OK):
+                    self.skipTest("running as root: every file reads")
+                self.assertEqual(gp.load(path), {})   # to show: nothing
+                with self.assertRaises(OSError):
+                    gp.update(lambda g: g.clear(), path)
+            finally:
+                os.chmod(path, 0o644)
+            with open(path) as f:
+                self.assertIn("Kept", f.read())
+
+    def test_bytes_not_utf8_still_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, app = os.path.join(d, "poses.conf"), os.path.join(d, "game-app")
+            with open(path, "wb") as f:
+                f.write(b"k L 1 0 0 0 0 0 R 0 0 0 0 0 0 Caf\xe9\n")
+            self.assertEqual(gp.load(path)["k"]["name"], "Caf\ufffd")
+            with open(app, "wb") as f:
+                f.write(b"steam.app.1\tCaf\xe9\n")
+            open(os.path.join(d, gp.IN_GAME), "w").close()
+            self.assertEqual(gp.current_game(app), ("steam.app.1", "Caf\ufffd"))
+
+
+class Agree(unittest.TestCase):
+    """The numbers and keys pointer/tests/handskeleton-test.cpp checks gamepose.h with: both sides
+    read every line alike."""
+
+    def reads(self, number):
+        return "k" in gp.parse(f"k L {number} 0 0 0 0 0 R 0 0 0 0 0 0\n")
+
+    def test_numbers(self):
+        for ok in ("12", "-4", "+3", "2.5", ".5", "-.5", "2."):
+            self.assertTrue(self.reads(ok), ok)
+        for bad in ("0x10", "1_0", "1e3", "inf", "nan", ".", "-", "1,5", "--1", "\u0661\u0662"):
+            self.assertFalse(self.reads(bad), bad)
+
+    def test_keys(self):
+        for bad in ("#steam.app.1", "a\vb", "caf\u00e9", "a\u00a0b", "a\x01b", "a\x1cb", "a\u2028b"):
+            self.assertFalse(gp.app_key_ok(bad), repr(bad))
+            self.assertEqual(gp.parse(f"{bad} L 0 0 0 0 0 0 R 0 0 0 0 0 0\n"), {})
+        self.assertTrue(gp.app_key_ok("steam.app.620980"))
+
+    def test_written_numbers_read_back(self):
+        for v in (0.00001, -0.0, 2.5, -12, 199.999999):
+            text = gp._num(v)
+            self.assertTrue(gp._DECIMAL.fullmatch(text), text)
+            self.assertAlmostEqual(float(text), v, places=6)
 
     def test_global_trim(self):
         conf = {"HANDS_GAME_TILT": "4", "HANDS_GAME_TURN": "x", "HANDS_GAME_UP": "999"}
@@ -54,10 +120,14 @@ class File(unittest.TestCase):
     def test_current_game(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "game-app")
+            open(os.path.join(d, gp.IN_GAME), "w").close()
             self.assertIsNone(gp.current_game(path))
             with open(path, "w") as f:
                 f.write("steam.app.5\tSome Game\n")
             self.assertEqual(gp.current_game(path), ("steam.app.5", "Some Game"))
+            os.remove(os.path.join(d, gp.IN_GAME))   # left behind: no game runs
+            self.assertIsNone(gp.current_game(path))
+            open(os.path.join(d, gp.IN_GAME), "w").close()
             with open(path, "w") as f:
                 f.write("has space\tx\n")
             self.assertIsNone(gp.current_game(path))
@@ -142,18 +212,26 @@ class GameKeys(unittest.TestCase):
             self.assertFalse(os.path.exists(poses))
             with open(app, "w") as f:
                 f.write("steam.app.9\tNine\n")
+            open(os.path.join(d, gp.IN_GAME), "w").close()
             said = keys.nudge("hand_pose:left:move_forward")
             self.assertIn("Left hand: move forward in Nine", said)
             self.assertEqual(gp.load(poses)["steam.app.9"], {"name": "Nine", "left": [0, 0, 0, 15, 0, 0],
                                                              "right": [0, 0, 0, 10, 0, 0]})
 
-    def test_for_combo_only_in_a_game(self):
-        keys = game_pose_keys.GameKeys(dict, print)
-        self.assertIsNone(keys.for_combo("56+125+17", False))
-        self.assertEqual(keys.for_combo("56+125+17", True), "hand_pose:left:aim_down")
-        keys.set_rules({gp.RULES_KEY: {"56+125+20": "hand_pose:left:aim_up"}})
-        self.assertIsNone(keys.for_combo("56+125+17", True))
-        self.assertEqual(keys.for_combo("56+125+20", True), "hand_pose:left:aim_up")
+    def test_for_combo_only_in_a_named_game(self):
+        with tempfile.TemporaryDirectory() as d:
+            app = os.path.join(d, "game-app")
+            keys = game_pose_keys.GameKeys(dict, print, os.path.join(d, "poses.conf"), app)
+            open(os.path.join(d, gp.IN_GAME), "w").close()
+            # a PC game over Steam Link: in a game, but none named: Meta+Shift+D stays desktopless'
+            self.assertIsNone(keys.for_combo("42+125+32", True))
+            with open(app, "w") as f:
+                f.write("steam.app.9\tNine\n")
+            self.assertIsNone(keys.for_combo("56+125+17", False))
+            self.assertEqual(keys.for_combo("56+125+17", True), "hand_pose:left:aim_down")
+            keys.set_rules({gp.RULES_KEY: {"56+125+20": "hand_pose:left:aim_up"}})
+            self.assertIsNone(keys.for_combo("56+125+17", True))
+            self.assertEqual(keys.for_combo("56+125+20", True), "hand_pose:left:aim_up")
 
 
 if __name__ == "__main__":

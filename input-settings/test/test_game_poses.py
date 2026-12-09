@@ -43,6 +43,7 @@ class View(unittest.TestCase):
             change(self.rules)
         self.v = game_poses.GamePoses(
             read_conf=lambda: dict(self.conf), rules=lambda: self.rules, edit=edit, not_saved=NOT_SAVED,
+            bindings=lambda rules: {"29+42+56+1": "release_keys"},
             capture=lambda then, dropped: setattr(self, "then", then), cancel=lambda: setattr(self, "then", None),
             name=combo_name, say=lambda text, problem: self.said.append((text, problem)),
             path=self.path, app_path=self.app)
@@ -50,6 +51,31 @@ class View(unittest.TestCase):
     def run_game(self, key="steam.app.7", name="Seven"):
         with open(self.app, "w") as f:
             f.write(f"{key}\t{name}\n")
+        open(os.path.join(self.dir, gp.IN_GAME), "w").close()
+
+    def test_left_behind(self):
+        """A game-app the pointer helper left (SteamVR quit mid-game): no in-game, no game."""
+        self.run_game()
+        os.remove(os.path.join(self.dir, gp.IN_GAME))
+        self.assertEqual(self.v.current, {})
+        self.v.addCurrent()
+        self.assertEqual(gp.load(self.path), {})
+
+    def test_a_nudge_from_elsewhere_shows(self):
+        """A game key's nudge the page hasn't looked at yet, then a slider: the write keeps both, and
+        the page shows the nudge."""
+        self.run_game()
+        self.v.addCurrent()
+        self.v.refresh()
+        gp.update(lambda games: gp.nudge(games["steam.app.7"], "right", "aim_up"), self.path)
+        seen = []
+        self.v.changed.connect(lambda: seen.append(1))
+        self.v.setValue("steam.app.7", "left", "turn", 4)
+        self.assertEqual(gp.load(self.path)["steam.app.7"]["right"][0], 8)
+        self.assertEqual(gp.load(self.path)["steam.app.7"]["left"][1], 4)
+        self.assertEqual(seen, [1])
+        self.v._watch()   # (its own write: nothing more)
+        self.assertEqual(seen, [1])
 
     def test_no_game(self):
         self.assertEqual(self.v.current, {})
@@ -106,6 +132,16 @@ class View(unittest.TestCase):
         self.assertEqual(self.said[-1], ("Alt+Meta+W → Left hand: aim down (the default)", False))
         self.v.resetKey("steam_menu")   # not a game key: nothing
         self.assertEqual(table, self.rules[gp.RULES_KEY])
+        self.v.capture("hand_pose:left:aim_up")
+        self.then("29+42+56+1")   # release_keys' Ctrl+Alt+Shift+Esc: refused, always Frametop's
+        self.assertTrue(self.said[-1][1])
+        self.assertNotIn("29+42+56+1", self.rules[gp.RULES_KEY])
+        self.v.capture("hand_pose:left:aim_up")
+        self.v.resetKey("hand_pose:left:aim_up")   # a capture waiting: given up first
+        self.assertEqual((self.v.capturing, self.then), ("", None))
+        self.v.resetKey("hand_pose:right:aim_up")
+        self.assertTrue(self.v.keysDefault)   # every key its default again: no table of its own
+        self.assertNotIn(gp.RULES_KEY, self.rules)
         self.v.unbind("hand_pose:right:aim_up")
         self.assertNotIn("hand_pose:right:aim_up", self.rules[gp.RULES_KEY].values())
         self.assertFalse(self.v.keysDefault)

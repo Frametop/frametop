@@ -5,7 +5,8 @@ game runs, and the game keys that nudge it from a keyboard during the game (the 
 
 GamePoses is the page's object ("backend.gamePoses"). It reads frametop.conf, edits the rules,
 captures key combinations, names them and speaks in the window only through what ft_input_settings'
-Backend hands it, so input-settings/test/test_game_poses.py runs it without a relay.
+Backend hands it, so input-settings/test/test_game_poses.py runs it without a relay. It changes the
+poses file under the file's lock (ft_game_poses.update), as the relay's game keys do.
 """
 import os
 import sys
@@ -14,6 +15,8 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_game_poses as gp  # noqa: E402
+import ft_store  # noqa: E402
+from remote_keys import releases  # noqa: E402  (whether a combination is release_keys', as the relay reads it)
 
 # Each axis on the page: label, what + is, unit, how far either way (as the Hand pose in games rows).
 AXES = (
@@ -28,9 +31,10 @@ WATCH_MS = 1000  # the file and the running game, read again this often while Se
 
 
 def _stamp(path):
+    """What tells a rewrite: a rename brings a new inode, even within one clock tick at the same size."""
     try:
         st = os.stat(path)
-        return st.st_mtime_ns, st.st_size
+        return st.st_ino, st.st_mtime_ns, st.st_size
     except OSError:
         return None
 
@@ -54,25 +58,36 @@ def bind(rules, combo, action):
     other combinations (one each, as the page shows them)."""
     table = {c: a for c, a in gp.bindings(rules).items() if a != action}
     table[combo] = action
-    rules[gp.RULES_KEY] = table
+    _put(rules, table)
 
 
 def unbind(rules, action):
-    rules[gp.RULES_KEY] = {c: a for c, a in gp.bindings(rules).items() if a != action}
+    _put(rules, {c: a for c, a in gp.bindings(rules).items() if a != action})
+
+
+def _put(rules, table):
+    """The game keys' table into the rules, or none of their own when it's the defaults: a later
+    Frametop's defaults reach them then."""
+    if table == gp.DEFAULT_BINDINGS:
+        rules.pop(gp.RULES_KEY, None)
+    else:
+        rules[gp.RULES_KEY] = table
 
 
 class GamePoses(QObject):
     """read_conf(): frametop.conf as a dict. rules(): the input rules as they read now. edit(change):
     change them under the file's lock and tell the relay (Backend._edit_rules), returning not_saved
-    when that failed. capture(then, dropped) takes the next key combination pressed on any keyboard,
-    cancel() gives that up. name(combo) says a combination. say(text, is_error) shows a line."""
+    when that failed. bindings(rules): their key combinations as the relay reads them.
+    capture(then, dropped) takes the next key combination pressed on any keyboard, cancel() gives
+    that up. name(combo) says a combination. say(text, is_error) shows a line."""
     changed = Signal()       # the games or the running game
     keysChanged = Signal()   # the game keys, or which one is being captured
 
-    def __init__(self, read_conf, rules, edit, not_saved, capture, cancel, name, say, path=None, app_path=None,
-                 parent=None):
+    def __init__(self, read_conf, rules, edit, not_saved, bindings, capture, cancel, name, say, path=None,
+                 app_path=None, parent=None):
         super().__init__(parent)
         self._read_conf, self._rules, self._edit, self._not_saved = read_conf, rules, edit, not_saved
+        self._bindings = bindings
         self._capture, self._cancel, self._name, self._say = capture, cancel, name, say
         self._path, self._app_path = path, app_path
         self._capturing = ""
@@ -81,7 +96,9 @@ class GamePoses(QObject):
         self._timer.start()
 
     def _stamps(self):
-        return _stamp(self._path or gp.PATH), _stamp(self._app_path or gp.GAME_APP)
+        app = self._app_path or gp.GAME_APP
+        return (_stamp(self._path or gp.PATH), _stamp(app),
+                _stamp(os.path.join(os.path.dirname(app), gp.IN_GAME)))
 
     def _watch(self):
         """A game key's nudge or a game starting or ending: the page shows it."""
@@ -90,14 +107,25 @@ class GamePoses(QObject):
             self._seen = now
             self.changed.emit()
 
-    def _save(self, games):
+    def _update(self, change):
+        """Change the poses file (ft_game_poses.update). True when it was written. A change from
+        elsewhere since the page last looked (a game key's nudge) is shown now: the write keeps it,
+        and the page's rows would miss it otherwise."""
+        missed = self._stamps() != self._seen
+        result = []
+
+        def run(games):
+            result.append(change(games))
+            return result[0]
         try:
-            gp.save(games, self._path)
-        except OSError as e:
-            self._say(f"Couldn't save the game's hand pose: {e.strerror}", True)
+            gp.update(run, self._path)
+        except (OSError, ft_store.StoreError) as e:
+            self._say(f"Couldn't save the game's hand pose: {getattr(e, 'strerror', None) or e}", True)
             return False
         self._seen = self._stamps()   # (our own write: the rows the page shows already say it)
-        return True
+        if missed:
+            self.changed.emit()
+        return result[0] is not False
 
     @Slot()
     def refresh(self):
@@ -135,30 +163,37 @@ class GamePoses(QObject):
         if not game:
             self._say("No VR game is running.", True)
             return
-        games = gp.load(self._path)
-        gp.ensure(games, game[0], game[1], gp.global_trim(self._read_conf()))
-        if self._save(games):
+        seed = gp.global_trim(self._read_conf())
+
+        def change(games):
+            gp.ensure(games, game[0], game[1], seed)
+        if self._update(change):
             self.changed.emit()
             self._say(f"{game[1] or game[0]} has its own hand pose now", False)
 
     @Slot(str, str, str, int)
     def setValue(self, key, side, axis, value):
-        games = gp.load(self._path)
-        if key not in games or side not in gp.SIDES or axis not in gp.AXES:
+        if side not in gp.SIDES or axis not in gp.AXES:
             return
-        gp.set_value(games[key], side, axis, value)
+
+        def change(games):
+            if key not in games:
+                return False
+            gp.set_value(games[key], side, axis, value)
         # (no changed: the page already shows it, and new rows would take the focus from a slider mid-drag)
-        self._save(games)
+        self._update(change)
 
     @Slot(str)
     def remove(self, key):
-        games = gp.load(self._path)
-        g = games.pop(key, None)
-        if g is None:
-            return
-        if self._save(games):
+        gone = []
+
+        def change(games):
+            if key not in games:
+                return False
+            gone.append(games.pop(key))
+        if self._update(change):
             self.changed.emit()
-            self._say(f"{g['name'] or key}: back to the Hand pose in games sliders", False)
+            self._say(f"{gone[0]['name'] or key}: back to the Hand pose in games sliders", False)
 
     # --- the game keys ---
     @Property("QVariantList", notify=keysChanged)
@@ -167,7 +202,7 @@ class GamePoses(QObject):
 
     @Property(bool, notify=keysChanged)
     def keysDefault(self):
-        return not isinstance(self._rules().get(gp.RULES_KEY), dict)
+        return gp.bindings(self._rules()) == gp.DEFAULT_BINDINGS
 
     @Property(str, notify=keysChanged)
     def capturing(self):
@@ -186,6 +221,8 @@ class GamePoses(QObject):
         self._capturing = ""
         if "+" not in combo:
             self._say("A game key needs a modifier with it (Meta+Alt+W): a lone key would reach the game.", True)
+        elif releases(combo, self._bindings(self._rules())):
+            self._say(f"{self._name(combo)} lets go of every key, for one stuck too: it always stays Frametop's.", True)
         elif self._edit(lambda rules: bind(rules, combo, action)) is not self._not_saved:
             self._say(f"{self._name(combo)} → {gp.action_label(action)} (in VR games)", False)
         self.keysChanged.emit()
@@ -202,6 +239,7 @@ class GamePoses(QObject):
 
     @Slot(str)
     def unbind(self, action):
+        self.cancelCapture()   # (a capture still waiting would bind it again)
         if self._edit(lambda rules: unbind(rules, action)) is not self._not_saved:
             self._say(f"{gp.action_label(action)}: no key", False)
         self.keysChanged.emit()
@@ -212,12 +250,14 @@ class GamePoses(QObject):
         combo = gp.DEFAULT_COMBOS.get(action)
         if combo is None:
             return
+        self.cancelCapture()
         if self._edit(lambda rules: bind(rules, combo, action)) is not self._not_saved:
             self._say(f"{self._name(combo)} → {gp.action_label(action)} (the default)", False)
         self.keysChanged.emit()
 
     @Slot()
     def resetKeys(self):
+        self.cancelCapture()
         if self._edit(lambda rules: rules.pop(gp.RULES_KEY, None)) is not self._not_saved:
             self._say("Game keys: back to the defaults", False)
         self.keysChanged.emit()

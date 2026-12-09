@@ -83,7 +83,15 @@ ColumnLayout {
                             id: row
                             required property var modelData
                             property int v: modelData.value
+                            // (kept here: a row the page rebuilds still saves where it was going)
+                            readonly property string gameKey: game.modelData.key
+                            readonly property string side: hand.modelData.side
+                            readonly property string axis: modelData.axis
                             Kirigami.FormData.label: modelData.label + ":"
+                            function save() { box.view.setValue(row.gameKey, row.side, row.axis, row.v) }
+                            // A game key's nudge or a game starting rebuilds the rows: a value still
+                            // waiting to go is saved first, not dropped.
+                            Component.onDestruction: if (send.running) { send.stop(); row.save() }
                             function put(x) {
                                 x = Math.max(-row.modelData.range, Math.min(row.modelData.range, Math.round(x)))
                                 if (x === v) return
@@ -116,7 +124,7 @@ ColumnLayout {
                             Timer {
                                 id: send
                                 interval: 150
-                                onTriggered: box.view.setValue(game.modelData.key, hand.modelData.side, row.modelData.axis, row.v)
+                                onTriggered: row.save()
                             }
                             Controls.Label {
                                 text: row.modelData.unit + " (+ " + row.modelData.plus + ")"

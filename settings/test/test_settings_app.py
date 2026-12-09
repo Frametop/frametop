@@ -165,6 +165,9 @@ class App(unittest.TestCase):
                 for name in expect:
                     self.assertIn(name, found)
                 self.assertNotIn("remote-access", found)
+                if text == "steam":   # only in their status lines and closed groups (user: "not search hidden text")
+                    for name in ("ignore", "bluetooth", "gaze", "layout"):
+                        self.assertNotIn(name, found)
         search.setProperty("text", "align steam bar")
         w.spin(0.05)
         self.assertEqual([(s["name"], s["hit"]) for s in sections.property("model")],
@@ -197,6 +200,17 @@ class App(unittest.TestCase):
         self.assertGreater(hl.property("markCount"), 0)
         self.assertEqual(hl.property("scrolled"), y0)
         self.assertEqual(w.root.property("current"), "visibility")
+        # Another page: its own marks, the last page's gone without a warning (the boxes went
+        # with the page: user, 2026-12-09, the scroll bar's lines didn't change with the page).
+        marks = hl.property("markCount")
+        w.show("power")
+        w.spin(0.4)
+        self.assertGreater(hl.property("count"), 0)
+        self.assertNotEqual(hl.property("markCount"), marks)
+        w.show("visibility")
+        w.spin(2.3)   # past a re-read on its timer
+        self.assertEqual(hl.property("markCount"), marks)
+        self.assertEqual(w.own_warnings(), [])
         search.setProperty("text", "zzzq")
         w.spin(0.4)
         self.assertEqual((hl.property("count"), hl.property("markCount")), (0, 0))
@@ -218,6 +232,17 @@ class App(unittest.TestCase):
         vis = ft_settings.page_text("display-settings", "DisplayPages.qml", "visibility")
         self.assertIn("Align with Steam bar:", vis)
         self.assertNotIn("DASH_TILE_AT_BAR", vis)
+        # Text that doesn't show as the page opens isn't its text: a status line, an error, help
+        # behind More, a closed group's rows, a tooltip, a drop-down's other choices.
+        ctl = ft_settings.page_text("input-settings", "InputPages.qml", "controllers")
+        self.assertFalse([t for t in ctl if "isn't responding" in t or "Couldn't register" in t])
+        self.assertNotIn("Loading active SteamVR overlays…", ft_settings.page_text("input-settings", "InputPages.qml", "ignore"))
+        scr = ft_settings.page_text("display-settings", "DisplayPages.qml", "screens")
+        self.assertFalse([t for t in scr if "Save your setup anytime" in t])          # the help footer
+        self.assertFalse([t for t in scr if "Restart the desktop to apply" in t])     # a message
+        self.assertIn("Resolution:", scr)
+        hd = ft_settings.page_text("display-settings", "DisplayPages.qml", "handles")
+        self.assertNotIn("SteamOS style (gray to white)", hd)   # a drop-down's choice
         # A page in a file of its own (HandlesPage.qml) brings its words.
         self.assertIn("Grab bars", ft_settings.page_text("display-settings", "DisplayPages.qml", "handles"))
 

@@ -100,7 +100,7 @@ Kirigami.ApplicationWindow {
             // text on its page (settings/pagetext.py: a label, switch, hint or choice), so "steam"
             // finds every page that says Steam. A word ending in s finds it without too ("displays").
             // A section found by its page's text shows the first line there that has the words.
-            readonly property var index: settings.sections.map(s => ({
+            readonly property var index: (settings ? settings.sections : []).map(s => ({   // (settings: gone as the window closes)
                 s: s, name: (s.title + " " + s.group + " " + s.keywords).toLowerCase(),
                 lines: s.text.map(t => t.toLowerCase()), page: s.text.join("\n").toLowerCase() }))
             function has(hay, w) {

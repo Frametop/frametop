@@ -124,15 +124,18 @@ void UnreachableAndMisfitAreLeftOut() {
     }
 }
 
-// A big real hand reads near 1.3 (a 2026-12-07 report: 1.30-1.32, left out every second at a 1.30 limit)
+// A big real hand reads near 1.3 (a 2026-12-07 report: 1.30-1.32, left out every second at a 1.30 limit),
+// and a bigger one near 1.4, swinging to 1.51 (a 2026-12-09 report, left out at a 1.50 limit)
 void BigRealHandPasses() {
-    PubGate g;
-    FakeHand h;
-    h.at(kFront), h.scale = 1.32;
-    int64_t t = 0;
-    bool passed = false;
-    for (int i = 0; i < 10; ++i) passed = step(g, t += kFrame, {&h}, h);
-    CHECK(passed);
+    for (const double scale : {1.32, 1.51, 1.56}) {
+        PubGate g;
+        FakeHand h;
+        h.at(kFront), h.scale = scale;
+        int64_t t = 0;
+        bool passed = false;
+        for (int i = 0; i < 10; ++i) passed = step(g, t += kFrame, {&h}, h);
+        CHECK(passed);
+    }
 }
 
 void FitPointsAreJudgedWhenValid() {

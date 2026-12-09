@@ -1213,12 +1213,18 @@ struct Pointer {
     bool handsOn = false;
     // The hands are SteamVR's controllers, with SteamVR's own laser for its own panels: UmeFrame's
     // (HANDS_SOURCE=umeframe, hands/README.md, "UmeFrame"), or Frametop's (the input relay's
-    // controllers file, pointer/driver/hands/README.md). The hands work only Frametop's panels here
-    // then: a hand ray hits only our overlays and Full Keyboard's (kbray::HandRayPanel), and
-    // ft-screens gets no SteamVR panels to touch (see "Touch"); ft-screens drops the hand
-    // controllers' laser on ours (user, 2026-12-06: "Split by panel"). SteamVRHands() is either.
+    // controllers file, pointer/driver/hands/README.md). ft-screens gets no SteamVR panels to touch
+    // then (see "Touch"). SteamVRHands() is either.
     bool umeframeHands = false, handControllers = false;
     bool SteamVRHands() const { return umeframeHands || handControllers; }
+    // The hands' laser is SteamVR's own, from the hand, on every panel (user, 2026-12-09: Frametop's is for
+    // the 3D mouse and the gaze; "for the hand tracking controls, the laser should always turn on and start
+    // just barely ahead of the palm"). Split by panel until then, a pinch at Steam's menu was also a ray
+    // press on nothing, which closed the menu. Not in gaze mode with gaze pinches, whose pinches click at the
+    // gaze. Frametop's hand ray is left one panel, Full Keyboard's, which takes no SteamVR laser (RayAtKeyboard).
+    bool HandsUseSteamVRLaser() const { return SteamVRHands() && !(gazeOn && gazePinchOn); }
+    std::chrono::steady_clock::time_point kbLookedAt{};   // RayAtKeyboard's look for the panel, once a second
+    vr::VROverlayHandle_t kbHandle = vr::k_ulOverlayHandleInvalid;
     // Over a VR game Frametop is paused, and SteamVR's dashboard (Steam's menu) is all there is to point
     // at: the hand controllers' own lasers work it, and our hand ray took SteamVR's laser from them (its
     // claim is a button press on our device), so most pinches went nowhere (user, 2026-12-06: "when we
@@ -2698,7 +2704,7 @@ struct Pointer {
     void NoteMouseInput(const char *buf), ButtonCommand(const char *buf), reply(const std::string &msg);
     void RefreshDevices();
     std::vector<handoff::Controller> Controllers();
-    bool ArbitrateHands(), FingerAtOverlay(const hin::RoomHand &hand), mayPoint(int s, const bool typingSide[2]);
+    bool ArbitrateHands(), FingerAtOverlay(const hin::RoomHand &hand), mayPoint(int s, const bool typingSide[2]), RayAtKeyboard(int s), mayTake(int s, const bool typingSide[2]);
     void TypingHands(bool newHands, bool live), DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]),
         SendTypingAndRays(const bool typingSide[2]), QuietHands(bool quiet[2]),
         HandRays(bool newHands, bool live, const bool typingSide[2]),
@@ -3676,15 +3682,17 @@ void Pointer::DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]) {
 
 // The hands whose SteamVR laser goes (the hand controllers' quiet hands, typinggate.h; user,
 // 2026-12-07), never in a game: both in gaze mode with gaze pinches (a pinch clicks at the gaze, so
-// the hand's trigger would click twice), and a hand whose Frametop ray drives the pointer on a
-// Frametop panel or Full Keyboard's (kbray::HandRayPanel), or holds a pinch. Pointing at SteamVR's
-// panels, Frametop's ray passes through (SteamVRHands), so that hand's SteamVR laser stays to work them.
+// the hand's trigger would click twice), a hand whose Frametop ray drives the pointer (Full Keyboard's
+// panel: HandsUseSteamVRLaser) or holds a pinch, and a hand at a Frametop panel or with the palm menu
+// (ft-screens' claim: its pokes and pinches are ft-screens').
 void Pointer::QuietHands(bool quiet[2]) {
     quiet[0] = quiet[1] = false;
     if (inGame) return;
     if (gazeOn && handsOn && gazePinchOn) quiet[0] = quiet[1] = true;
-    if (raySide >= 0 && raySide <= 1 && kbray::HandRayPanel(lastHit)) quiet[raySide] = true;
+    if (raySide >= 0 && raySide <= 1 && (HandsUseSteamVRLaser() || kbray::HandRayPanel(lastHit))) quiet[raySide] = true;
     if (hold.src == Src::Ray && hold.raySlot >= 0 && hold.raySlot <= 1) quiet[hold.raySlot] = true;
+    if (handsOn && fr.tnow - nearAt < std::chrono::milliseconds(200))
+        for (int s = 0; s < 2; ++s) quiet[s] = quiet[s] || nearClaim[s];
 }
 
 // Which hands typing holds back and which rays are up, to ft-screens on a change or every second.
@@ -3708,7 +3716,8 @@ void Pointer::SendTypingAndRays(const bool typingSide[2]) {
     }
     // Which hands' rays are up: our laser on a panel is a hand pointing at it only then (else it's
     // the mouse's or the gaze's), for ft-screens' "no grab-that glow under a laser".
-    const std::string rayMsg = std::string("ray ") + (rays[0].Shown() ? "1" : "0") + (rays[1].Shown() ? " 1" : " 0");
+    const auto up = [&](int s) { return rays[s].Shown() && (!HandsUseSteamVRLaser() || raySide == s); };
+    const std::string rayMsg = std::string("ray ") + (up(0) ? "1" : "0") + (up(1) ? " 1" : " 0");
     if (rayMsg != raySent || fr.tnow - raySentAt > std::chrono::seconds(1)) {
         raySent = rayMsg, raySentAt = fr.tnow;
         SendTo(out, FT_SOCK_SCREENS, rayMsg);
@@ -3792,6 +3801,33 @@ bool Pointer::mayPoint(int s, const bool typingSide[2]) {
            arbiter.State(s) == handoff::Owner::Hand && !typingSide[s];
 }
 
+// Side s's hand ray lands on Full Keyboard's panel, with no other panel in front of it.
+bool Pointer::RayAtKeyboard(int s) {
+    if (!canRay(s)) return false;
+    if (fr.tnow - kbLookedAt > std::chrono::seconds(1)) {
+        kbLookedAt = fr.tnow;
+        if (overlay->FindOverlay(kbray::kPanel, &kbHandle) != vr::VROverlayError_None) kbHandle = vr::k_ulOverlayHandleInvalid;
+    }
+    if (kbHandle == vr::k_ulOverlayHandleInvalid || !overlay->IsOverlayVisible(kbHandle)) return false;
+    const fhray::Ray ray = rays[s].Current();
+    const Vec3 from{ray.origin.x, ray.origin.y, ray.origin.z}, d = Normalize({ray.dir.x, ray.dir.y, ray.dir.z});
+    vr::VROverlayIntersectionResults_t kb{};
+    if (!Cast(kbHandle, from, d, &kb) || kb.fDistance < 0.05f) return false;
+    for (const auto &[key, handle] : handles) {
+        if (handle == kbHandle || !visible[key] || sceneGraph[key] || key == kSystemUi) continue;
+        vr::VROverlayIntersectionResults_t r{};
+        if (Cast(handle, from, d, &r) && r.fDistance > 0.05f && r.fDistance < kb.fDistance - 0.01f) return false;
+    }
+    return true;
+}
+
+// Side s's hand ray may have the pointer: wherever it may point, or only on Full Keyboard (and through a
+// press there) while the hands' laser is SteamVR's.
+bool Pointer::mayTake(int s, const bool typingSide[2]) {
+    return mayPoint(s, typingSide) &&
+           (!HandsUseSteamVRLaser() || (hold.src == Src::Ray && hold.raySlot == s) || RayAtKeyboard(s));
+}
+
 void Pointer::PickRayOwner(const bool typingSide[2]) {
     // Which ray drives the pointer: the owner keeps it through a grace after its ray goes down
     // (rayowner.h); one whose side may not point (a controller in use, a VR game) leaves at once.
@@ -3800,7 +3836,9 @@ void Pointer::PickRayOwner(const bool typingSide[2]) {
     rayOwner.SetParams(op);
     // typing: the owner lets the pointer go to the mouse or the gaze, not to the controllers (an "off")
     if (rayOwner.Side() >= 0 && typingSide[rayOwner.Side()]) rayOwner.Drop("typing");
-    const bool shown[2] = {rays[0].Shown(), rays[1].Shown()}, may[2] = {mayPoint(0, typingSide), mayPoint(1, typingSide)};
+    const bool may[2] = {mayTake(0, typingSide), mayTake(1, typingSide)};
+    const bool shown[2] = {rays[0].Shown() && (may[0] || !HandsUseSteamVRLaser()),
+                           rays[1].Shown() && (may[1] || !HandsUseSteamVRLaser())};
     // Last used wins (rayowner.h): a hand resting by the keyboard or the mouse can look raised, and
     // took the laser down to the desk a second after the mouse stopped, or from the other hand once
     // that one rested (user, 2026-11-20). With the mouse (or another device) used after the last ray
@@ -4094,6 +4132,16 @@ void Pointer::GestureEdges(const fh_pinch_t *const slots[3], bool allowed, bool 
                 if (k != 1)
                     pinchLog(s, k, LeftToControllers() ? "left to the hand controller (SteamVR's menu over a VR game)"
                                                        : "ignored (hands not allowed: a VR game, or the headset off)");
+                continue;
+            }
+            // The hands' laser is SteamVR's (HandsUseSteamVRLaser): its trigger clicks, not our pointer, which
+            // steps aside if the mouse left it awake and isn't in use.
+            if (HandsUseSteamVRLaser() && !RayAtKeyboard(rayFor(s, g))) {
+                if (k == 1) continue;
+                pinchLog(s, k, "left to the hand's SteamVR laser");
+                if (active && hold.src == Src::None && !leftHeld && touch.side < 0 && canRay(rayFor(s, g)) &&
+                    fr.tnow - lastMouse > std::chrono::seconds(1))
+                    releasePointer("a hand pinched with its SteamVR laser");
                 continue;
             }
             // The other hand's pinch while a ray's press carries something: a two-hand turn (twohand.h).

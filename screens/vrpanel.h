@@ -369,7 +369,6 @@ uint32_t ButtonBit(uint32_t linuxButton);
 uint32_t LinuxButton(uint32_t vrButton);
 bool FromLaser(const vr::VREvent_t &ev);
 int OurPointer(uint32_t d);
-bool DropHandLaser(uint32_t d);   // one of Frametop's hand controllers, while our hand input runs (its laser stays off our panels)
 bool ModCarry(Screen &s, int index, vr::TrackedDeviceIndex_t dev, uint32_t button, double x, double y);
 bool CarryScroll(const vr::VREvent_t &ev);
 bool CarryClick(const vr::VREvent_t &ev);
@@ -645,7 +644,7 @@ const char *PcStreamName();   // what streams, for the readout ("none")
 void ToggleCurve(Screen &s);
 void LevelScreen(Screen &s, int index, const char *by);
 void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev);
-bool HandRay(uint32_t d);   // a hand ray drives our pointer device d
+bool HandRay(uint32_t d);   // a hand's laser: a hand controller's, or our pointer device while a hand ray drives it
 void TurnWord(const char *words, char *reply, int size);   // the pointer helper's "turn ..." (vrturn.cpp)
 bool RollClick(const Screen &s);   // a roll pressed and let go, not turned: a click (levels it)
 void TogglePinView(Screen &s, int index, const char *by);

@@ -1350,11 +1350,11 @@ int main(int argc, char **argv)
     }
 
     /* Nobody could ask for them: hand tracking on the mono cameras (HANDS_CAMERAS, as ft-hands
-     * reads it) and the camera hands told to stay grey (HANDS_VIEW_COLOR=0, as ft-handview does) */
+     * reads it) and the camera hands grey (HANDS_VIEW_COLOR unset or 0, as ft-handview reads it) */
     char cams_setting[32], view_setting[8];
     setting("HANDS_CAMERAS", cams_setting, sizeof(cams_setting));
     setting("HANDS_VIEW_COLOR", view_setting, sizeof(view_setting));
-    if (opt_with_color && (!cams_setting[0] || !strcmp(cams_setting, "mono")) && !strcmp(view_setting, "0")) {
+    if (opt_with_color && (!cams_setting[0] || !strcmp(cams_setting, "mono")) && (!view_setting[0] || !strcmp(view_setting, "0"))) {
         printf("HANDS_CAMERAS=mono and HANDS_VIEW_COLOR=0: no color cameras\n");
         opt_with_color = false;
     }

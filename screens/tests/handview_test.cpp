@@ -1030,7 +1030,7 @@ void TestCamera() {
     CHECK(handcamera::Command("gain 2", p) && p.gain == 2.0f && handcamera::Gain(p, 0.1f) == 2.0f);
     CHECK(handcamera::Command("gain auto", p) && p.gain == 0);
     NEAR(handcamera::Gain(p, 0.31f), p.bright / 0.31f, 1e-5);
-    CHECK(handcamera::Gain(p, 0.0f) == 4.0f && handcamera::Gain(p, 1.0f) == 0.62f);
+    CHECK(handcamera::Gain(p, 0.0f) == 4.0f && handcamera::Gain(p, 1.0f) == std::max(p.bright, 0.6f));
     CHECK(handcamera::Command("tint 1 0.5 3", p) && p.tint[1] == 0.5f && p.tint[2] == 2.0f);
     CHECK(handcamera::Command("bright 0.5", p) && p.bright == 0.5f && !handcamera::Command("edge 0.2", p));
     CHECK(handcamera::Command("soft 3", p) && std::fabs(p.soft - 0.003f) < 1e-6);
@@ -1040,8 +1040,8 @@ void TestCamera() {
     CHECK(handcamera::Command("wrist 40 900", p) && std::fabs(p.wrist[1] - 0.11f) < 1e-6);   // 11 cm at most
     CHECK(!handcamera::Command("wrist 10", p) && !handcamera::Command("soft", p));
     CHECK(!handcamera::Command("color on", p) && !handcamera::Command("grow", p) && !handcamera::Command("", p));
-    // the colour cameras' pictures: on unless told, BT.601 over the whole range, as bright as they are
-    CHECK(p.colour && p.matrix == 601 && !p.tv && p.colourGain == 1 && p.lagMs == 0);
+    // the colour cameras' pictures: off unless told (black and white lines up best), BT.601 over the whole range, as bright as they are
+    CHECK(!p.colour && p.matrix == 601 && !p.tv && p.colourGain == 1 && p.lagMs == 0);
     CHECK(handcamera::Command("colour off", p) && !p.colour && handcamera::Command("colour on", p) && p.colour);
     CHECK(handcamera::Command("yuv 709 tv", p) && p.matrix == 709 && p.tv && !handcamera::Command("yuv 2020 tv", p) &&
           !handcamera::Command("yuv 601 wide", p) && !handcamera::Command("yuv 601", p));
@@ -1239,6 +1239,7 @@ void TestCameraColour() {
     handcamera::Feed feed;
     FakeGpu gpu;
     feed.loaded = true;
+    feed.params.colour = true;   // HANDS_VIEW_COLOR=1
     for (int i = 0; i < 3; ++i) {
         handcamera::Cam cam = AheadCamera();
         cam.name = i == 0 ? "slam_left" : i == 1 ? "passthrough_right" : "passthrough_left", cam.ring = i, cam.colour = i > 0;
@@ -1301,9 +1302,10 @@ void TestCameraColour() {
 }
 
 void TestCameraEdge() {
-    // the picture is whole to grow - soft past the tracked hand, and fades out over the rest
+    // the picture is whole to grow - soft past the tracked hand, and fades out over the rest (the
+    // defaults, 5 and 6 mm, start the fade 1 mm inside the tracked surface: the look Daenon picked)
     handcamera::Params p;
-    CHECK(p.soft > 0 && p.grow >= p.soft);
+    CHECK(p.soft > 0 && p.grow > 0);
     NEAR(handcamera::Core(p), p.grow - p.soft, 1e-7);
     CHECK(handcamera::Command("grow 16", p) && handcamera::Command("soft 0", p));   // no fade: the surface's own edge
     NEAR(handcamera::Core(p), 0.016, 1e-7);

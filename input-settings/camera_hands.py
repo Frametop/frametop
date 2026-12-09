@@ -12,7 +12,7 @@ setting ft-handview reads as it starts and a `camera` command it takes at once:
   HANDS_VIEW_CAMERA_SOFT    ... the last this many mm of it fading out
   HANDS_VIEW_CAMERA_BRIGHT  how bright the hand is lifted to (0.05 to 1)
 
-A second switch, HANDS_VIEW_COLOR (on unless "0"), lets the hands come in colour when the
+A second switch, HANDS_VIEW_COLOR (off unless "1"), lets the hands come in colour when the
 Arcturus camera module puts Room View in colour; off keeps them black and white, which lines up
 better (the colour cameras are slower and aren't the ones the hand is tracked with). ft-handview
 takes it at once as `camera colour on|off`.
@@ -33,9 +33,9 @@ COLOUR_KEY = "HANDS_VIEW_COLOR"
 # name: (frametop.conf key, least, most, step, default); grow and soft in mm, as screens/handcamera.h's
 # Params start (its Command takes more: these are the ends that still look like a hand)
 LOOK = {
-    "grow": ("HANDS_VIEW_CAMERA_GROW", 0.0, 12.0, 0.5, 6.0),
-    "soft": ("HANDS_VIEW_CAMERA_SOFT", 0.0, 10.0, 0.5, 5.0),
-    "bright": ("HANDS_VIEW_CAMERA_BRIGHT", 0.3, 1.0, 0.02, 0.62),
+    "grow": ("HANDS_VIEW_CAMERA_GROW", 0.0, 12.0, 0.5, 5.0),
+    "soft": ("HANDS_VIEW_CAMERA_SOFT", 0.0, 10.0, 0.5, 6.0),
+    "bright": ("HANDS_VIEW_CAMERA_BRIGHT", 0.3, 1.0, 0.02, 0.44),
 }
 
 
@@ -101,7 +101,7 @@ class CameraHands(QObject):
     @Property(bool, notify=changed)
     def colour(self):
         """Colour hands while Room View is in colour; off forces black and white."""
-        return self._read().get(COLOUR_KEY, "1").strip() != "0"
+        return self._read().get(COLOUR_KEY, "0").strip() not in ("", "0")
 
     @Slot(bool)
     def setColour(self, on):

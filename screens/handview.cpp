@@ -1263,10 +1263,10 @@ void Render(Gpu &gpu, Output &o, const Look &look, const handcut::Hand &h, const
 
 // The camera hands' look from the settings: HANDS_VIEW_CAMERA_GROW and HANDS_VIEW_CAMERA_SOFT in
 // millimetres and HANDS_VIEW_CAMERA_BRIGHT (0.05 to 1), as the camera command takes them, and
-// HANDS_VIEW_COLOR (0: never from the colour cameras).
+// HANDS_VIEW_COLOR (unset or 0, the default: never from the colour cameras).
 handcamera::Params ReadCameraLook() {
     handcamera::Params p;
-    p.colour = handcut::Setting("HANDS_VIEW_COLOR", "1") != "0";
+    p.colour = handcut::Setting("HANDS_VIEW_COLOR", "0") != "0";
     p.room = handcut::Setting("HANDS_VIEW_CAMERA_ROOM", "0") == "1";
     const std::pair<const char *, const char *> keys[] = {{"HANDS_VIEW_CAMERA_GROW", "grow"}, {"HANDS_VIEW_CAMERA_SOFT", "soft"},
                                                                {"HANDS_VIEW_CAMERA_BRIGHT", "bright"}};

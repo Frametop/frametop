@@ -62,18 +62,18 @@ using handcut::Mat;
 
 // How the camera hands look; the live commands (handview.cpp's `camera ...`) change them.
 struct Params {
-    float grow = 0.006f;    // m past the tracked hand the picture reaches
-    float soft = 0.005f;    // ...fading out over the last this much (handcamerashader.h); 0: the surface's own hard edge
+    float grow = 0.005f;    // m past the tracked hand the picture reaches
+    float soft = 0.006f;    // ...fading out over the last this much (handcamerashader.h); 0: the surface's own hard edge
     float wrist[2] = {0.005f, 0.03f};   // the wrist's end: fading out from [0] to [1] m behind the wrist joint
     bool key = true;        // cut away what's much darker than the palm
     float keyLo = 0.5f, keyHi = 0.72f;   // ... the key ramps from lo to hi times the palm's brightness
     float keySpread = 3;    // a colour picture's key: the brightest tracking-camera pixel this many px round
     float solid = 0.004f;   // m inside the tracked hand's surface where the key never cuts (< 0: off, keyed all over)
     float gain = 0;         // brightness: 0 auto (the palm lifted to `bright`), else this
-    float bright = 0.62f;
+    float bright = 0.44f;
     float tint[3] = {1.0f, 0.95f, 0.9f};   // the grey picture times this
     // The colour cameras' pictures (the Arcturus module's), when they have the hand:
-    bool colour = true;     // draw from them (HANDS_VIEW_COLOR)
+    bool colour = false;    // draw from them (HANDS_VIEW_COLOR=1; black and white by default)
     int matrix = 601;       // their Y, Cb, Cr are BT.601's or BT.709's
     bool tv = false;        // ...in the TV range (16 to 235) rather than the whole
     float colourGain = 1;   // their brightness

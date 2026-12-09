@@ -44,9 +44,9 @@ class Settings(unittest.TestCase):
         self.assertNotIn("HANDS_CUTOUTS", ch.switch({"HANDS_CUTOUTS": "0"}, True)[0])
 
     def test_look_defaults_range_and_junk(self):
-        self.assertEqual(ch.look({}), {"grow": 6.0, "soft": 5.0, "bright": 0.62})
+        self.assertEqual(ch.look({}), {"grow": 5.0, "soft": 6.0, "bright": 0.44})
         got = ch.look({"HANDS_VIEW_CAMERA_GROW": "40", "HANDS_VIEW_CAMERA_SOFT": "thin", "HANDS_VIEW_CAMERA_BRIGHT": "0.1"})
-        self.assertEqual(got, {"grow": 12.0, "soft": 5.0, "bright": 0.3})
+        self.assertEqual(got, {"grow": 12.0, "soft": 6.0, "bright": 0.3})
 
 
 class Object(unittest.TestCase):
@@ -73,12 +73,13 @@ class Object(unittest.TestCase):
         self.assertFalse(self.hands.cutoutsOn)
 
     def test_colour_switch_writes_and_tells_ft_handview(self):
+        self.assertFalse(self.hands.colour)   # black and white unless switched on
+        self.hands.setColour(True)
+        self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("1", "camera colour on"))
         self.assertTrue(self.hands.colour)
         self.hands.setColour(False)
         self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("0", "camera colour off"))
         self.assertFalse(self.hands.colour)
-        self.hands.setColour(True)
-        self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("1", "camera colour on"))
 
     def test_sliders_write_and_send_in_range(self):
         self.hands.setLook("grow", 3.5)
@@ -92,8 +93,8 @@ class Object(unittest.TestCase):
         self.hands.setLook("tint", 1)   # not a slider: nothing written or sent
         self.assertEqual(len(self.view), n)
         self.hands.resetLook()
-        self.assertEqual(self.hands.look, {"grow": 6.0, "soft": 5.0, "bright": 0.62})
-        self.assertEqual(self.hands.ranges["grow"], {"min": 0.0, "max": 12.0, "step": 0.5, "default": 6.0})
+        self.assertEqual(self.hands.look, {"grow": 5.0, "soft": 6.0, "bright": 0.44})
+        self.assertEqual(self.hands.ranges["grow"], {"min": 0.0, "max": 12.0, "step": 0.5, "default": 5.0})
 
 
 class Done:

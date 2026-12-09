@@ -2706,7 +2706,8 @@ struct Pointer {
     void EndCancelledHolds(), HandFrame(), SteerHolds(), StartPendingBegins(), RayPress(), EndStaleHolds(),
         GestureEdges(const fh_pinch_t *const slots[3], bool allowed, bool screensNear);
     void AimAndPose(), FindTarget(bool dragging, const Vec3 &dir, Pass &t),
-        PlaceDots(const Vec3 &dir, const Vec3 &point, const Vec3 &sight, bool onPanel, bool onScene, bool typingQuiet);
+        PlaceDots(const Vec3 &dir, const Vec3 &point, const Vec3 &sight, bool onPanel, bool onScene, bool typingQuiet,
+                  bool onKeyboard);
     Hit nearest(Vec3 from, Vec3 d);
     bool OnVrSettingsPage(const Vec3 &from, const Vec3 &d);
     void AimKeyboard(bool dragging, bool onScene, const Vec3 &dir, const Pass &t);
@@ -4548,7 +4549,7 @@ void Pointer::AimAndPose() {
         overlay->SetOverlayFlag(cursor, vr::VROverlayFlags_HideLaserIntersection, onVrSettings);
         catcherHidesHit = onVrSettings;
     }
-    PlaceDots(dir, t.point, sight, onPanel, onScene, typingQuiet);
+    PlaceDots(dir, t.point, sight, onPanel, onScene, typingQuiet, !dragging && t.key == kbray::kPanel);
     // Controller ray: from the eye, aimed at the cursor point, converted from the
     // standing universe to raw tracking space via the HMD's pose in both.
     // A hand's ray: from its origin along its direction (push and pull already in the anchor).
@@ -4795,23 +4796,30 @@ bool Pointer::OnVrSettingsPage(const Vec3 &from, const Vec3 &d) {
 }
 
 // Our dots: the marker on a panel, the laser-catching dot in free space.
-void Pointer::PlaceDots(const Vec3 &dir, const Vec3 &point, const Vec3 &sight, bool onPanel, bool onScene, bool typingQuiet) {
+void Pointer::PlaceDots(const Vec3 &dir, const Vec3 &point, const Vec3 &sight, bool onPanel, bool onScene, bool typingQuiet,
+                        bool onKeyboard) {
     auto secs = [&](Clock::time_point t) { return std::chrono::duration<double>(fr.tnow - t).count(); };
     if (fr.rayMode) {
         // A hand's ray (see "Hand ray" at the top): the beam shows, as a controller's does, and
         // our dot only where it meets a panel. No laser-catching dot in free space: the beam just
         // ends. None while a controller has taken the laser (rayInactive), nor on SteamVR's Settings
         // page, where SteamVR's hit dot shows and ours would be on a panel behind it.
+        // On Full Keyboard the dot is the laser-catching one: its panel takes no SteamVR laser (see
+        // kbray.h), so the beam went on through it to the panel behind, hovering that panel's window
+        // (user, 2026-12-09: the laser "doesn't collide with it, it passes through"). Pulled 5 mm
+        // back along the ray, so the beam ends on the keys.
+        const bool catcher = onKeyboard && !rayInactive && !onVrSettings && fr.tnow >= calPanelUntil;
+        DotOverlay &show = catcher ? cursorDot : markerDot, &hide = catcher ? markerDot : cursorDot;
         if (rayInactive || (!onPanel && !onScene) || fr.tnow < calPanelUntil || onVrSettings) {
-            markerDot.Show(false);
+            show.Show(false);
         } else {
-            const Vec3 at = onPanel ? point + Normalize(fr.eye - point) * 0.005 : point;
+            const Vec3 at = catcher ? point - dir * 0.005 : onPanel ? point + Normalize(fr.eye - point) * 0.005 : point;
             const double dist = std::sqrt(Dot(at - fr.eye, at - fr.eye));
-            markerDot.Alpha(1);
-            markerDot.Place(at, fr.eye, float(2 * dist * std::tan(cursorDeg * M_PI / 360)));
-            markerDot.Show(true);
+            show.Alpha(1);
+            show.Place(at, fr.eye, float(2 * dist * std::tan(cursorDeg * M_PI / 360)));
+            show.Show(true);
         }
-        cursorDot.Show(false);
+        hide.Show(false);
     } else if (onVrSettings) {
         // The dot close in front of the page, which is nearer than any guess of ours;
         // the laser-catching dot far behind everything, invisible, so it never covers

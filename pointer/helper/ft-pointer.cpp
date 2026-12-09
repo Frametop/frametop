@@ -1213,9 +1213,9 @@ struct Pointer {
     // The hands are SteamVR's controllers, with SteamVR's own laser for its own panels: UmeFrame's
     // (HANDS_SOURCE=umeframe, hands/README.md, "UmeFrame"), or Frametop's (the input relay's
     // controllers file, pointer/driver/hands/README.md). The hands work only Frametop's panels here
-    // then: a hand ray hits only our overlays, and ft-screens gets no SteamVR panels to touch (see
-    // "Touch"); ft-screens drops the hand controllers' laser on ours (user, 2026-12-06: "Split by
-    // panel"). SteamVRHands() is either.
+    // then: a hand ray hits only our overlays and Full Keyboard's (kbray::HandRayPanel), and
+    // ft-screens gets no SteamVR panels to touch (see "Touch"); ft-screens drops the hand
+    // controllers' laser on ours (user, 2026-12-06: "Split by panel"). SteamVRHands() is either.
     bool umeframeHands = false, handControllers = false;
     bool SteamVRHands() const { return umeframeHands || handControllers; }
     // Over a VR game Frametop is paused, and SteamVR's dashboard (Steam's menu) is all there is to point
@@ -3658,13 +3658,13 @@ void Pointer::DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]) {
 // The hands whose SteamVR laser goes (the hand controllers' quiet hands, typinggate.h; user,
 // 2026-12-07), never in a game: both in gaze mode with gaze pinches (a pinch clicks at the gaze, so
 // the hand's trigger would click twice), and a hand whose Frametop ray drives the pointer on a
-// Frametop panel, or holds a pinch. Pointing at SteamVR's panels, Frametop's ray passes through
-// (SteamVRHands), so that hand's SteamVR laser stays to work them.
+// Frametop panel or Full Keyboard's (kbray::HandRayPanel), or holds a pinch. Pointing at SteamVR's
+// panels, Frametop's ray passes through (SteamVRHands), so that hand's SteamVR laser stays to work them.
 void Pointer::QuietHands(bool quiet[2]) {
     quiet[0] = quiet[1] = false;
     if (inGame) return;
     if (gazeOn && handsOn && gazePinchOn) quiet[0] = quiet[1] = true;
-    if (raySide >= 0 && raySide <= 1 && lastHit.rfind("frametop.", 0) == 0) quiet[raySide] = true;
+    if (raySide >= 0 && raySide <= 1 && kbray::HandRayPanel(lastHit)) quiet[raySide] = true;
     if (hold.src == Src::Ray && hold.raySlot >= 0 && hold.raySlot <= 1) quiet[hold.raySlot] = true;
 }
 
@@ -4600,7 +4600,7 @@ Hit Pointer::nearest(Vec3 from, Vec3 d) {
     Hit h;
     for (const auto &[key, handle] : handles) {
         if (!visible[key] || key == kSystemUi) continue;   // (its plane is a floor: see the top)
-        if (SteamVRHands() && raySide >= 0 && key.rfind("frametop.", 0) != 0) continue;   // (see SteamVRHands)
+        if (SteamVRHands() && raySide >= 0 && !kbray::HandRayPanel(key)) continue;   // (see SteamVRHands)
         if (sceneGraph[key]) {
             // Plane test: overlay origin and its +Z normal, within sceneRadius of the origin.
             vr::ETrackingUniverseOrigin uo;

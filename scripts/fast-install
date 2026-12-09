@@ -500,6 +500,12 @@ def restart(tree, changed, enabled, worn_ok):
     return done, left, ok
 
 
+def sources_hash(entries, sources):
+    """The blobs of every file under sources: what a built program was built from."""
+    return hashlib.sha256(''.join(f'{p}\0{b}\0' for p, (_, b) in sorted(entries.items())
+                                  if under(p, sources)).encode()).hexdigest()
+
+
 def give_caps(tree):
     """The live ft-camd's file capabilities, which writing it cleared: the live tree's own
     hands/run.sh caps (sudo), so they go on the file that runs. False if that failed."""
@@ -566,6 +572,8 @@ def install(rev, dry, restart_units, worn_ok, partial, caps=False):
     held, forced = {}, set()
     for rel, (sources, hold, step) in INSTALLED.items():
         if any(under(p, sources) and builds(component_of(p), p) for p in changed):
+            if rel == CAMD and state.get('caps') == sources_hash(new, sources):
+                continue          # --caps installed it from these sources already
             if caps and rel == CAMD:
                 forced.add(rel)   # installed, then given its capabilities below
                 continue
@@ -627,7 +635,9 @@ def install(rev, dry, restart_units, worn_ok, partial, caps=False):
     save_state(tree, state)
     if CAMD in puts:   # an earlier run's step for it is done now, or this one's failed
         state['steps'].pop(CAMD, None)
-        if not give_caps(tree):
+        if give_caps(tree):
+            state['caps'] = sources_hash(new, INSTALLED[CAMD][0])
+        else:
             state['steps'][CAMD] = 'hands/run.sh caps from the live tree (sudo): its capabilities failed'
         save_state(tree, state)
 

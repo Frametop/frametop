@@ -481,6 +481,11 @@ class Builds(Release):
             self.assertEqual((self.tree / 'hands/build/ft-hands').read_bytes(), b'hands2')
             self.assertEqual(given, [self.tree])
             self.assertNotIn('hands/build/ft-camd', fi.load_state(self.tree)['steps'])
+            self.commit({'hands/track/main.cpp': 'track3\n'})   # a later install without --caps
+            self.outputs = {'hands/build/ft-hands': b'hands3', 'hands/build/ft-camd': b'camd2-other-path'}
+            self.assertEqual(self.install(), 0)   # keeps the ft-camd --caps put in, and lists no step
+            self.assertEqual((self.tree / 'hands/build/ft-camd').read_bytes(), b'camd2')
+            self.assertEqual((self.tree / 'hands/build/ft-hands').read_bytes(), b'hands3')
             self.assertEqual(fi.undo(False, False), 0)   # the old ft-camd gets its capabilities back too
         self.assertEqual((self.tree / 'hands/build/ft-camd').read_bytes(), b'camd1')
         self.assertEqual(given, [self.tree, self.tree])

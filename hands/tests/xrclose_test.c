@@ -61,11 +61,17 @@ int main(void)
     const char *gone = xrclose_check(&w);
     CHECK(gone && !strcmp(gone, node1), "XRService's close of video3 is told: %s", gone ? gone : "(none)");
     CHECK(xrclose_check(&w) == NULL, "told once");
+    CHECK(xrclose_settle(&w, 20, 60, 10) == XRCLOSE_TIMEOUT, "not settled while video3 is still closed");
+    CHECK(!symlink(node1, link1), "symlink again");   /* XRService opens video3 again */
+    CHECK(xrclose_settle(&w, 20, 200, 10) == XRCLOSE_SETTLED, "settled once it holds both again");
+    xrclose_t other = w;
+    other.pid = 7;
+    CHECK(xrclose_settle(&other, 20, 200, 10) == XRCLOSE_GONE, "an exited XRService isn't waited for");
 
     xrclose_close(&w);
     CHECK(xrclose_check(&w) == NULL, "closed: nothing");
 
-    unlink(link0), rmdir(fddir), rmdir(d42), rmdir(proc), unlink(node0), unlink(node1), rmdir(root);
+    unlink(link0), unlink(link1), rmdir(fddir), rmdir(d42), rmdir(proc), unlink(node0), unlink(node1), rmdir(root);
     if (failures)
         return fprintf(stderr, "%d failed\n", failures), 1;
     puts("xrclose-test: ok");

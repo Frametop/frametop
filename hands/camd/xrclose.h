@@ -37,6 +37,16 @@ bool xrclose_open(xrclose_t *w, pid_t pid, const char *const *paths, int n, cons
 /* Reads the closes reported so far (never blocks). The node XRService has let go of, or NULL. */
 const char *xrclose_check(xrclose_t *w);
 
+/*
+ * After a close: waits, touching no node, until XRService holds every watched node again and
+ * has held them all for settle_ms, polling every step_ms. ft-camd starting on the cameras while
+ * XRService is still opening them guessed which buffer was which camera's ("bound by open
+ * order", 2026-12-08 17:36:52), and a restart with ft-camd attached came back with the upper
+ * pair out of step 8 times in 23 against 0 in 7 without (10315c07's log count).
+ */
+typedef enum { XRCLOSE_SETTLED, XRCLOSE_GONE, XRCLOSE_TIMEOUT } xrclose_settle_t;
+xrclose_settle_t xrclose_settle(const xrclose_t *w, int settle_ms, int max_ms, int step_ms);
+
 /* Whether pid holds path open, by its descriptors in proc. */
 bool xrclose_holds(const char *proc, pid_t pid, const char *path);
 

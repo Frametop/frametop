@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <time.h>
 #include <unistd.h>
 
 bool xrclose_open(xrclose_t *w, pid_t pid, const char *const *paths, int n, const char *proc)
@@ -75,6 +76,31 @@ const char *xrclose_check(xrclose_t *w)
         if (closed[i] && !xrclose_holds(w->proc, w->pid, w->path[i]))
             return w->path[i];
     return NULL;
+}
+
+static bool alive(const xrclose_t *w)
+{
+    char dir[96];
+    snprintf(dir, sizeof dir, "%s/%d", w->proc, (int)w->pid);
+    return access(dir, F_OK) == 0;
+}
+
+xrclose_settle_t xrclose_settle(const xrclose_t *w, int settle_ms, int max_ms, int step_ms)
+{
+    int held_for = 0;
+    for (int waited = 0; waited <= max_ms; waited += step_ms) {
+        if (!alive(w))
+            return XRCLOSE_GONE;
+        bool all = true;
+        for (int i = 0; i < w->n && all; i++)
+            all = xrclose_holds(w->proc, w->pid, w->path[i]);
+        held_for = all ? held_for + step_ms : 0;
+        if (held_for > settle_ms)
+            return XRCLOSE_SETTLED;
+        struct timespec ts = { step_ms / 1000, (long)(step_ms % 1000) * 1000000L };
+        nanosleep(&ts, NULL);
+    }
+    return XRCLOSE_TIMEOUT;
 }
 
 void xrclose_close(xrclose_t *w)

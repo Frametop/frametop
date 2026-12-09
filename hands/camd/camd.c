@@ -1454,6 +1454,7 @@ int main(int argc, char **argv)
 
     uint64_t start = mono_ns(), last_status = start, last_want = 0, last_hands = 0, last_fmt = start;
     int rc = 0;
+    bool xr_closed = false;
 
     while (!stop) {
 
@@ -1468,6 +1469,7 @@ int main(int argc, char **argv)
                     "or another app took the colour cameras): letting go of its buffers at once; exiting so "
                     "ft-camd starts on the cameras it opens next\n", closed);
             rc = 4;
+            xr_closed = true;
             break;
         }
 
@@ -1521,6 +1523,12 @@ int main(int argc, char **argv)
     }
 
     release_buffers();          /* before anything else: XRService may be resetting its camera links */
+    if (xr_closed) {            /* ...and stay off its cameras until it has them all again (xrclose.h) */
+        ring->heartbeat_ns = 0;
+        static const char *how[] = { "has its cameras again", "exited", "hasn't all its cameras after 30 s" };
+        xrclose_settle_t s = xrclose_settle(&closes, 3000, 30000, 100);
+        fprintf(stderr, "XRService %s; starting again\n", how[s]);
+    }
     xrclose_close(&closes);
     tp_close(&tp);
     ring->heartbeat_ns = 0;     /* tells readers the writer is gone */

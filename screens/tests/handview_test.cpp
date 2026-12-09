@@ -16,6 +16,7 @@
 #include "../handrobot.h"
 #include "../handskin.h"
 #include "../handstyle.h"
+#include "../handglide.h"
 #include "../handtiming.h"
 #include "../roomview.h"
 
@@ -921,6 +922,58 @@ void TestOwnModels() {
     CHECK(handmodels::Folder() == "/home/me/.local/share/frametop/avatars");
 }
 
+// A camera hand's picture moved along between frames (handglide.h): a hand moving steadily, seen 60
+// times a second and shown at 90 Hz, is on the glass where it was a steady time before each vsync's
+// photons, whichever vsync its frame first made; a still hand isn't moved, a jump isn't carried on, and
+// the move is bounded.
+void TestGlide() {
+    handglide::Glide g;
+    const double v = 0.8;   // m/s along x
+    const int64_t frameNs = 16'666'667, vsyncNs = 11'111'111, latencyNs = 45'000'000;
+    double worst = 0;
+    int64_t shownCap = 0, nextFrame = 0;
+    for (int64_t vs = 5; vs < 60; ++vs) {
+        const int64_t photon = vs * vsyncNs;
+        // the newest frame whose picture is up for these photons: seen at least latencyNs before them
+        while (nextFrame * frameNs + latencyNs <= photon) {
+            const int64_t cap = nextFrame * frameNs + 1;
+            const double p[3] = {v * cap / 1e9, 1, -0.4};
+            const int64_t first = (cap + latencyNs + vsyncNs - 1) / vsyncNs * vsyncNs;   // the first vsync it makes
+            g.Frame(p, cap, first);
+            shownCap = cap, ++nextFrame;
+        }
+        if (vs < 15) continue;   // its speed and lag followed for a while
+        double d[3];
+        g.Shift(shownCap, photon, d);
+        const double at = v * shownCap / 1e9 + d[0], want = v * ((photon - g.lagS * 1e9) / 1e9);
+        worst = std::max(worst, std::fabs(at - want));
+        CHECK(std::fabs(d[1]) < 1e-9 && std::fabs(d[2]) < 1e-9);
+    }
+    CHECK(worst < 0.0005);   // within half a millimetre of an even path, against up to 9 mm unmoved
+    // still: no move
+    handglide::Glide s;
+    const double a[3] = {0.1, 1, -0.4}, b[3] = {0.1002, 1, -0.4};
+    s.Frame(a, 1'000'000'000, 1'045'000'000), s.Frame(b, 1'016'666'667, 1'061'000'000);
+    double d[3];
+    s.Shift(1'016'666'667, 1'080'000'000, d);
+    CHECK(d[0] == 0 && d[1] == 0 && d[2] == 0);
+    // a jump (tracking lost the hand and found it elsewhere): not carried on
+    handglide::Glide j;
+    const double far[3] = {0.4, 1, -0.4};
+    j.Frame(a, 1'000'000'000, 1'045'000'000), j.Frame(far, 1'016'666'667, 1'061'000'000);
+    j.Shift(1'016'666'667, 1'080'000'000, d);
+    CHECK(d[0] == 0);
+    // bounded: a picture shown long after its frame moves at most kMaxLeadS of the speed
+    handglide::Glide f;
+    const double c[3] = {0.1 + 0.8 / 60, 1, -0.4};
+    f.Frame(a, 1'000'000'000, 1'045'000'000), f.Frame(c, 1'016'666'667, 1'061'666'667);
+    f.Shift(1'016'666'667, 1'500'000'000, d);
+    CHECK(d[0] > 0 && d[0] <= 0.8 * handglide::kMaxLeadS + 1e-9);
+    f.Reset();
+    f.Shift(1'016'666'667, 1'070'000'000, d);
+    CHECK(d[0] == 0);
+}
+
 // When a drawn hand is seen and when to wake to draw it (handtiming.h), and the stages' line.
 // The draws' time, followed: one stall moves it a step, not the stall's length, and it's back
 // within a vsync's worth of draws; draws that stay slower are followed within a few.
@@ -1463,6 +1516,7 @@ int main() {
     TestHandCutHead();
     TestTiming();
     TestReady();
+    TestGlide();
     TestRobot();
     TestMesh();
     TestModels();

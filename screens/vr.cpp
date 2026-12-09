@@ -6088,7 +6088,7 @@ bool ft_vr_init(void) {
     SetTileStayTheater(handcut::Setting("DASH_TILE_STAY_THEATER", "0") == "1");
     SetTileLookFocus(handcut::Setting("DASH_TILE_LOOK", "1") != "0");
     SetTileAtBar(handcut::Setting("DASH_TILE_AT_BAR", "1") != "0");   // the wall at Steam's bar
-    SetTileFollow(handcut::Setting("DASH_TILE_FOLLOW", "1") != "0");   // an opening far from them brings them round you
+    SetTileFollow(handcut::Setting("DASH_TILE_FOLLOW", "0") == "1");   // an opening far from them brings them round you (opt in)
     SetNewWindowsTiled(handcut::Setting("NEW_WINDOWS_TILED", "1") != "0");   // a new window: on the tiles, or in the room
     LoadTileMemory();
     LoadBarSides();

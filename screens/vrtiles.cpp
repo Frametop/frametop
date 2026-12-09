@@ -45,7 +45,7 @@ tilekeep::Steady g_tileSteady;            // the headset worn and the head still
 int64_t g_tileWornReadMs = 0;             // the headset's activity level, read this often (it's a call to vrserver)
 bool g_tileWorn = false;
 bool g_tileLeft = false;                  // the last opening left them where they were (KeepPut), not brought them round
-bool g_tileFollow = true;                 // DASH_TILE_FOLLOW: an opening far from them brings them round you (0: only a reset does)
+bool g_tileFollow = false;                // DASH_TILE_FOLLOW=1: an opening far from them brings them round you (off: only a reset does)
 bool g_tileStayTheater = false;           // DASH_TILE_STAY_THEATER: staying ones stay over a game in SteamVR's theater too
 bool g_newWindowsTiled = true;            // NEW_WINDOWS_TILED: a window with no place of its own comes on the tiles (0: in the room)
 // The wall: at Steam's bar (DASH_TILE_AT_BAR, tileframe.h's AtBar), or where DASH_TILE_RADIUS and

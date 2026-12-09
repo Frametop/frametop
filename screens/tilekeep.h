@@ -9,7 +9,7 @@
 // an opening never moves them, wherever you are (user, 2026-12-02: "when we're not forwarding
 // GameScope to our own compositor, it should not reset the layout or set offsets for the main
 // display"; KeepsOnOpen). Only a layout reset brings them round you then, and so it is with
-// DASH_TILE_FOLLOW=0 (Display Settings' Follow when you turn).
+// DASH_TILE_FOLLOW off, the default (Display Settings' Follow when you turn).
 //
 // They come round you only from a head that's steady (Steady): the headset worn a while and the head
 // not moving. An opening as the headset comes off or goes on, or with the head's pose jumping, waited
@@ -65,7 +65,8 @@ struct Put {
     }
     // An opening leaves them where they are: always while Steam's windows are its own (`steamOurs`
     // false: the Steam menu isn't one of the tiles, so it has no say in where they go) or they're set
-    // not to come round you (`follow` false, DASH_TILE_FOLLOW=0; user, 2026-12-08: "sometimes I'd like
+    // not to come round you (`follow` false, DASH_TILE_FOLLOW off, the default since it jars if you don't
+    // expect it; user, 2026-12-08: "sometimes I'd like
     // to turn around and open steam menu without moving all my displays"), else as Holds says.
     template <class M>
     bool KeepsOnOpen(bool steamOurs, bool follow, const M &head, const M &group, double wallM) const {

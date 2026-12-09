@@ -28,6 +28,7 @@
 
 #include "../../conf/ft_conf.h"
 #include "camstart.h"
+#include "colorlate.h"
 #include "colorpic.h"
 #include "fhring.h"
 #include "tp.h"
@@ -172,6 +173,7 @@ static double      opt_color_idle = 0;  /* ... and this often while no reader as
  * nobody asking, no picture is synced or copied.
  */
 static double      color_fps = 0;
+static colorlate_t late;            /* colour cameras not attached at start (colorlate.h) */
 static bool        hands_parked = false;  /* ft-hands is parked: the mono frames aren't copied (hands_want) */
 static double      opt_status = 10.0;
 
@@ -920,7 +922,9 @@ static void on_sample(void *ctx, const tp_sample_t *s)
 
     cam_t *c = cam_by_minor(tp_get(s->ev, f_dq_minor, s->raw, s->rawlen));
 
-    if (c) {
+    if (!c) {
+        colorlate_frame(&late, tp_get(s->ev, f_dq_minor, s->raw, s->rawlen));
+    } else {
         c->last_event_ns = mono_ns();
         on_frame(c, tp_get(s->ev, f_dq_index, s->raw, s->rawlen),
                  (uint32_t)tp_get(s->ev, f_dq_seq, s->raw, s->rawlen),
@@ -962,6 +966,40 @@ static const cam_t *silent_camera(uint64_t now)
  * dark twin for each mono camera. Returns how many, with which camera each one shows.
  */
 /*
+ * A node's format, asked through a handle of our own closed again at once (node_open): 0, or
+ * -errno (-ENODEV: the node is gone).
+ */
+static int node_format(const char *path, unsigned *w, unsigned *h, uint32_t *pix, unsigned *bpl)
+{
+    int fd = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+
+    if (fd < 0)
+        return -errno;
+
+    struct v4l2_format fmt;
+
+    memset(&fmt, 0, sizeof(fmt));
+    fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+    if (ioctl(fd, VIDIOC_G_FMT, &fmt) == 0) {
+        *w = fmt.fmt.pix_mp.width, *h = fmt.fmt.pix_mp.height;
+        *pix = fmt.fmt.pix_mp.pixelformat, *bpl = fmt.fmt.pix_mp.plane_fmt[0].bytesperline;
+        close(fd);
+        return 0;
+    }
+    memset(&fmt, 0, sizeof(fmt));
+    fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (ioctl(fd, VIDIOC_G_FMT, &fmt) < 0) {
+        int e = -errno;
+        close(fd);
+        return e;
+    }
+    *w = fmt.fmt.pix.width, *h = fmt.fmt.pix.height;
+    *pix = fmt.fmt.pix.pixelformat, *bpl = fmt.fmt.pix.bytesperline;
+    close(fd);
+    return 0;
+}
+
+/*
  * A camera whose node now has another format: XRService gave the node to another camera.
  * Plugging the colour module in with passthrough working moves the side cameras off the
  * ISP nodes (video0/3) and puts the colour cameras there; the nodes keep streaming, so
@@ -972,47 +1010,59 @@ static const cam_t *format_moved(uint64_t now)
     for (int i = 0; i < ncams; i++) {
 
         const cam_t *c = &cams[i];
-        struct v4l2_format fmt;
 
         /* Only a node that is streaming: one XRService has closed, or is opening again, is left
          * alone, so nothing of ours is open on it then (node_open). */
         if (!c->last_event_ns || now - c->last_event_ns > FORMAT_ASK_NS)
             continue;
 
-        int fd = node_open(c);
-
-        if (fd < 0)
-            continue;
-
-        memset(&fmt, 0, sizeof(fmt));
-        fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
-
         unsigned w, h, bpl;
         uint32_t pix;
+        int got = node_format(c->cam->path, &w, &h, &pix, &bpl);
 
-        if (ioctl(fd, VIDIOC_G_FMT, &fmt) == 0) {
-            w = fmt.fmt.pix_mp.width, h = fmt.fmt.pix_mp.height;
-            pix = fmt.fmt.pix_mp.pixelformat, bpl = fmt.fmt.pix_mp.plane_fmt[0].bytesperline;
-        } else {
-            memset(&fmt, 0, sizeof(fmt));
-            fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-            if (ioctl(fd, VIDIOC_G_FMT, &fmt) < 0) {
-                const bool gone = errno == ENODEV;
-
-                close(fd);
-                if (gone)
-                    return c;
-                continue;
-            }
-            w = fmt.fmt.pix.width, h = fmt.fmt.pix.height;
-            pix = fmt.fmt.pix.pixelformat, bpl = fmt.fmt.pix.bytesperline;
-        }
-        close(fd);
+        if (got == -ENODEV)
+            return c;
+        if (got < 0)
+            continue;
 
         if (w != c->cam->width || h != c->cam->height || pix != c->cam->pixfmt || bpl != c->cam->bytesperline)
             return c;
     }
     return NULL;
+}
+
+/*
+ * Colour cameras ft-camd didn't attach at start (colorlate.h): asks the next node that streamed
+ * unattached what it is, and reads the settings again. True: exit, so the next ft-camd attaches them.
+ */
+static void setting(const char *key, char *out, size_t n);
+
+static bool color_came(void)
+{
+    if (!late.allowed || late.attached)
+        return false;
+
+    int minor = colorlate_pending(&late);
+    if (minor >= 0) {
+        char link[128], target[256] = "", path[64];
+        snprintf(link, sizeof(link), "/sys/dev/char/81:%d", minor);   /* 81: V4L2's major */
+        ssize_t n = readlink(link, target, sizeof(target) - 1);
+        const char *base = n > 0 ? (target[n] = 0, strrchr(target, '/')) : NULL;
+        unsigned w = 0, h, bpl;
+        uint32_t pix = 0;
+        bool color = false;
+        if (base && snprintf(path, sizeof(path), "/dev%s", base) < (int)sizeof(path) &&
+            node_format(path, &w, &h, &pix, &bpl) == 0)
+            color = colorlate_is_color(pix, w);
+        colorlate_answer(&late, minor, color);
+    }
+
+    char cams_setting[32], view_setting[8];
+    setting("HANDS_CAMERAS", cams_setting, sizeof(cams_setting));
+    setting("HANDS_VIEW_COLOR", view_setting, sizeof(view_setting));
+    late.wanted_now = colorlate_wanted(cams_setting, view_setting);
+
+    return colorlate_restart(&late);
 }
 
 static int ring_layout(int cam_of[], bool dark_of[], int max)
@@ -1354,7 +1404,9 @@ int main(int argc, char **argv)
     char cams_setting[32], view_setting[8];
     setting("HANDS_CAMERAS", cams_setting, sizeof(cams_setting));
     setting("HANDS_VIEW_COLOR", view_setting, sizeof(view_setting));
-    if (opt_with_color && (!cams_setting[0] || !strcmp(cams_setting, "mono")) && (!view_setting[0] || !strcmp(view_setting, "0"))) {
+    late.allowed = opt_with_color;
+    late.wanted_start = late.wanted_now = colorlate_wanted(cams_setting, view_setting);
+    if (opt_with_color && !late.wanted_start) {
         printf("HANDS_CAMERAS=mono and HANDS_VIEW_COLOR=0: no color cameras\n");
         opt_with_color = false;
     }
@@ -1405,8 +1457,11 @@ int main(int argc, char **argv)
 
         if (lay.fmt == XR_FMT_GREY8 && strstr(cam->sensor, opt_sensor))
             setup_camera(&cams[ncams++], cam, pidfd), nmono++;
-        else if (lay.fmt == XR_FMT_NV12_WIDE && opt_with_color && setup_camera(&cams[ncams], cam, pidfd))
-            ncams++;
+        else if (lay.fmt == XR_FMT_NV12_WIDE) {
+            late.xr_had_color = true;
+            if (opt_with_color && setup_camera(&cams[ncams], cam, pidfd))
+                ncams++, late.attached = true;
+        }
     }
 
     if (!nmono)
@@ -1503,6 +1558,12 @@ int main(int argc, char **argv)
                 fprintf(stderr, "%s (video%d): its node has another format now: XRService has moved the "
                         "cameras (colour module plugged in or unplugged?); exiting so ft-camd starts on the "
                         "new devices\n", moved->slug, moved->cam->node);
+                rc = 4;
+                break;
+            }
+            if (color_came()) {
+                fprintf(stderr, "the colour cameras run now (XRService opened them after ft-camd started, or "
+                        "HANDS_VIEW_COLOR was switched on): exiting so ft-camd starts with them\n");
                 rc = 4;
                 break;
             }

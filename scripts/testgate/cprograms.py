@@ -262,6 +262,7 @@ def items(root, env=os.environ):
         single("hands/tests/colorpic_test.c", GNU11, out="colorpic-test"),
         single("hands/tests/camstart_test.c", GNU11, out="camstart-test"),
         single("hands/tests/xrclose_test.c", GNU11, out="xrclose-test"),
+        single("hands/tests/colorlate_test.c", GNU11, out="colorlate-test"),
         # when ft-hands parks and its pidfile, and its ft-npud client against a fake daemon (no model runtime)
         P("park-test", "hands/tests/park_test.cpp", "hands/track/park.cpp", "hands/track/pidfile.cpp",
           flags=f"{CXX2} -Wno-unused-parameter"),

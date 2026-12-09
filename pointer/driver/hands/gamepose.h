@@ -25,7 +25,8 @@ struct GamePose {
 };
 
 namespace gamepose_detail {
-// A plain decimal, as ft_game_poses._DECIMAL takes them: [+-] digits [. digits], or [+-] . digits. No
+// A plain decimal, as ft_game_poses._DECIMAL takes them: [+-] digits [. digits], or [+-] . digits, with
+// at most 15 whole digits (a double holds them exactly, so both sides read one alike). No
 // exponent, hex or locale (strtod's decimal point follows LC_NUMERIC), so both sides read a line alike.
 inline bool Number(const std::string &s, double *out) {
     size_t i = 0;
@@ -33,7 +34,9 @@ inline bool Number(const std::string &s, double *out) {
     if (i < s.size() && (s[i] == '-' || s[i] == '+')) ++i;
     double whole = 0, part = 0, scale = 1;
     int digits = 0;
-    for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i, ++digits) whole = whole * 10 + (s[i] - '0');
+    int whole_digits = 0;
+    for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i, ++digits, ++whole_digits) whole = whole * 10 + (s[i] - '0');
+    if (whole_digits > 15) return false;
     if (i < s.size() && s[i] == '.') {
         // (past 17 places a digit can't change a double: 330 of them would make part and scale inf)
         ++i;

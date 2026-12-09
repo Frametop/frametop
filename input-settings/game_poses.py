@@ -127,8 +127,9 @@ class GamePoses(QObject):
         missed = before[0] != self._seen
         mine = (st.st_ino, st.st_mtime_ns, st.st_size) if st else before[0][0]
         self._seen = (mine,) + before[0][1:]   # (our own write: the rows the page shows already say it)
-        if refresh:
-            QTimer.singleShot(0, self.changed.emit)   # (not while QML is tearing the rows down)
+        if refresh and (st or missed):
+            # (not while QML is tearing the rows down; and never once the page itself is gone)
+            QTimer.singleShot(0, self, self.changed.emit)
         elif missed:
             self.changed.emit()
         return result[0] is not False

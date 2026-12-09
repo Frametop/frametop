@@ -209,6 +209,7 @@ static void CheckGamePoseFile() {
     CHECK(FindGamePose("k L -.5 0 0 0 0 0 R 0 0 0 0 0 0\n", "k").hand[0].tilt == -0.5, "-.5 reads as -0.5");
     CHECK(!reads(std::string(400, '9').c_str()), "400 nines are too big for a double");
     CHECK(reads(("1." + std::string(330, '5')).c_str()), "330 places still read");
+    CHECK(reads(std::string(15, '9').c_str()) && !reads(std::string(16, '1').c_str()), "at most 15 whole digits");
     CHECK(std::fabs(FindGamePose("k L 1." + std::string(330, '5') + " 0 0 0 0 0 R 0 0 0 0 0 0\n", "k").hand[0].tilt - 1.5555555555555556) < 1e-12,
           "330 places read as their first 17");
     CHECK(!FindGamePose("x\rk L 1 0 0 0 0 0 R 0 0 0 0 0 0\n", "k").found, "a lone CR doesn't start a line");

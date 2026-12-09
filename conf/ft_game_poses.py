@@ -24,7 +24,6 @@ there while a VR game on the Frame is SteamVR's scene app). It counts only while
 flag beside it is there, as the driver reads it: one a helper left behind names no game. Writers
 change the file under its lock (update). Standard library only.
 """
-import math
 import os
 import re
 import sys
@@ -118,17 +117,15 @@ def _limit(axis, value):
 
 _SPACE = " \t\n\v\f\r"   # ASCII whitespace only: C++'s isspace in the "C" locale, not str.split's
 _WORDS = re.compile(f"[{re.escape(_SPACE)}]+")
-_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
+# (at most 15 whole digits: a double holds them exactly, so both sides read one alike, never inf)
+_DECIMAL = re.compile(r"[+-]?(?:[0-9]{1,15}(?:\.[0-9]*)?|\.[0-9]+)")
 
 
 def _number(text):
     """A plain decimal (_DECIMAL, as gamepose.h's Number takes them), or ValueError."""
     if not _DECIMAL.fullmatch(text):
         raise ValueError(text)
-    v = float(text)
-    if not math.isfinite(v):   # (400 nines: gamepose.h's Number says no too)
-        raise ValueError(text)
-    return v
+    return float(text)
 
 
 def parse(text):

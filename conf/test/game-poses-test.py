@@ -102,7 +102,9 @@ class Agree(unittest.TestCase):
             self.assertFalse(self.reads(bad), bad)
 
     def test_long_numbers(self):
-        self.assertFalse(self.reads("9" * 400))   # (inf as a float: the driver says no too)
+        self.assertFalse(self.reads("9" * 400))
+        self.assertTrue(self.reads("9" * 15))
+        self.assertFalse(self.reads("1" * 16))   # (past 15 whole digits: refused, never rounded apart)
         self.assertTrue(self.reads("1." + "5" * 330))
 
     def test_carriage_returns(self):

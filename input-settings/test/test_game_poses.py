@@ -90,6 +90,19 @@ class View(unittest.TestCase):
         self.assertEqual(seen, [])
         QGuiApplication.processEvents()
         self.assertEqual(seen, [1])
+        # The page gone before the refresh comes (Settings closing): nothing fires on a deleted page.
+        parent = QObject()
+        self.v.setParent(parent)
+        self.v.flushValue("steam.app.7", "left", "turn", 6)
+        import contextlib
+        import io
+        import shiboken6
+        shiboken6.delete(parent)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):   # (Qt only prints an error a timer's call raises)
+            QGuiApplication.processEvents()
+        self.assertNotIn("Error", err.getvalue())
+        self.assertEqual(gp.load(self.path)["steam.app.7"]["left"][1], 6)
 
     def test_no_game(self):
         self.assertEqual(self.v.current, {})

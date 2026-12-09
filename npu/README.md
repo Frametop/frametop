@@ -19,6 +19,7 @@ ft-npud is a root system service: the DSP's device, `/dev/cdsp`, is root's, and 
 - runs the tree's own CPython 3.14 and numpy, not the host's `python3`, so a SteamOS update that changes the host's Python can't stop it;
 - runs a self-test on the DSP before it serves, checked bit for bit against the numbers the CPU gets.
 - keeps the DSP's matrix unit (HMX) powered only while a client is connected: it powers it off when ft-hands lets go (hand tracking off, parked or lent) and on again, under the DSP's operation gate, when the next client connects (`client connected, HMX power held (N ms)` and `client left after N frames, HMX power off` in its journal; if another DSP user holds the operation gate just then, it keeps the power on and tries again when the next client leaves). The model stays loaded on the DSP in between, so a client that connects is served at once.
+- runs HMX at 499.2 MHz, one of the operating points of the DSP's shipped table (as [Hexecutor](https://github.com/Futuremappermydud/hexecutor-frame) sets them), where framenpu's own setting divides a 384 MHz PLL by two. On the Quest backbone (2026-12-09, four views at 60 requests a second): 9.7 ms on the DSP against 10.6, about 11.1 ms from request to reply against 12.1, at the same NSP rail power (about 0.77 W) and voltage; 672 MHz and above gain only 0.1 ms more, since the backbone's time goes mostly to its HVX work, not the matrix unit. `NPUD_HMX_MHZ` in the unit's environment picks another (364.8, 499.2, 672, 806.4 or 979.2, or `own` for framenpu's); `HMX clock: ...` in the journal says which.
 
 ## The tree
 
@@ -28,7 +29,7 @@ ft-npud is a root system service: the DSP's device, `/dev/cdsp`, is root's, and 
 | --- | --- | --- |
 | `app/npud/` | the daemon: `hnet_serve.py` serves the flat H-net, `trust.py` checks the tree | npu-hands and npu-rethink (`70f7f2a`), vendored here |
 | `app/probe/`, `app/spikes/` | the host-side planner and the DSP programs' builders the daemon imports | the same |
-| `app/framenpu/` | the DSP driver library (MIT, [its licence](app/framenpu/LICENSE), [notices](app/framenpu/THIRD_PARTY_NOTICES.md)) | NatTheDyke/framenpu `8c9baee`, vendored whole (its tests are imported at run time) |
+| `app/framenpu/` | the DSP driver library (MIT, [its licence](app/framenpu/LICENSE), [notices](app/framenpu/THIRD_PARTY_NOTICES.md)) | NatTheDyke/framenpu `8c9baee`, vendored whole (its tests are imported at run time), with one change: `power.py`'s HMX clock choice (`HmxPower(mhz=...)`) |
 | the four `.so` helpers | built from `app/npud/deguard.c`, `ticks.c`, `v30a_hostc.c` and `app/probe/hostc.c`, for `armv8.2-a` | `npu/build.sh` |
 | `python/` | CPython 3.14.10 (python-build-standalone `20261026`) with numpy 2.5.5, without its tests, Tk, IDLE and pip | downloads pinned by sha256 in `npu/build.sh` |
 | `graphs/landmarks.npz` | the model it serves: hdq, the newest tested on the headset | [graphs/hdq.npz](graphs/hdq.npz), sha256 `4625773b...b7` in `npu/build.sh` |

@@ -1261,6 +1261,15 @@ Item {
                     }
                     Ft.Hint { text: "Both pause while a PC streams through Steam (Remote Play, or SteamVR over Steam Link): the windows are Steam's own until the stream ends." }
                     Controls.Switch {
+                        Kirigami.FormData.label: "Follow when you turn:"
+                        text: "Bring the tiles around you when you open the dashboard facing away"
+                        checked: backend.dashTiles.follow
+                        onToggled: backend.dashTiles.setFollow(checked)
+                    }
+                    Ft.Hint { text: backend.dashTiles.follow
+                              ? "They come around you after you turn more than 60 degrees or walk more than 1 m away. Panels set to On the dashboard always follow it."
+                              : "They stay where they are when the dashboard opens. Reset Layout or Move All Windows brings them to you." }
+                    Controls.Switch {
                         Kirigami.FormData.label: "Align with Steam bar:"
                         text: "Place the center tile right above Steam's dashboard bar"
                         checked: backend.dashTiles.atBar

@@ -458,8 +458,10 @@ public:
             waitCentre_ = absent.count(on) ? on : -1;
         }
         if (recentre_ || moved_ >= 0) turns_ = {};   // (in any mode: it's used up here)
-        pan_ = l.split >= 0 || params.fit ? 0 : turns_.Keep(l, [&] { return Pan(l); });   // (fitted: always round the middle)
+        const double held = Held(l);
+        pan_ = l.split >= 0 || params.fit ? 0 : !std::isnan(held) ? held : turns_.Keep(l, [&] { return Pan(l); });   // (fitted: always round the middle)
         if (pan_ != 0) tiling::Turn(&l, pan_);
+        Hold(l);
         ShowNudges(&l);
         moved_ = -1, recentre_ = false, lastAbsent_ = absent;
         return last_ = std::move(l);
@@ -590,6 +592,25 @@ private:
         return s.Placed() ? std::pair<int, int>{s.col, s.row} : std::pair<int, int>{INT_MAX, 0};
     }
 
+    // The turn that keeps the centre display where it was (`l` laid out centred: Arrange), NAN when
+    // there's none to keep: a Recentre, it the one moved, hidden now, or not the centre the last time
+    // (Pan's vote then). The others go round it (user, 2026-12-08: moving displays "occasionally
+    // causes the main display to move instead of those displays justifying around the main display";
+    // and a curve set in Display Settings sent the tiles round, the vote moving the strip a little at
+    // each step of the slider, and a layout seen before took the turn kept for it then: turnkeep.h).
+    double Held(const tiling::Layout &l) const {
+        if (recentre_ || centreNow_ < 0 || centreNow_ != heldId_ || centreNow_ == moved_ || absent.count(centreNow_)) return NAN;
+        for (const tiling::Placed &p : l.tiles)
+            if (p.id == centreNow_) return std::clamp(tiling::WrapNear(heldAz_ - p.azDeg, 0), -l.az1, -l.az0);
+        return NAN;
+    }
+    // ...where it is now, for the next Arrange (none while it's hidden: back, it goes where the others leave it).
+    void Hold(const tiling::Layout &l) {
+        heldId_ = -1;
+        if (absent.count(centreNow_)) return;
+        for (const tiling::Placed &p : l.tiles)
+            if (p.id == centreNow_) heldId_ = p.id, heldAz_ = p.azDeg;
+    }
     // The turn for `l` (laid out centred: Arrange): Recentre's; else, after a change (user,
     // 2026-11-18: a panel moved from the right to the left "should put that monitor roughly where I
     // put it, but not shift all monitors around"; Arrange centres the strip, so it shifted them by the
@@ -671,6 +692,8 @@ private:
     int waitCentre_ = -1;         // centred round it while it had no picture: centred again once it shows
     int moved_ = -1;              // the panel just moved (the next Arrange's), and where it was let go (NAN: by a key, or not said)
     double movedAz_ = NAN;
+    int heldId_ = -1;             // the centre display as last laid out shown (Hold), and how far round it was
+    double heldAz_ = 0;
 
     static void AppendColumn(tilegrid::Grid &g, const tilegrid::Col &c) {
         const int at = int(g.Cols().size());

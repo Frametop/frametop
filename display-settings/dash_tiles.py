@@ -28,6 +28,7 @@ LOOK = "DASH_TILE_LOOK"   # on unless "0": with no pointer on a panel, the tilin
 GSAPPS = "GSAPP_PANELS"   # on unless "0", as ft-screens reads it
 STEAM_WINDOWS = "STEAM_DASH_PANEL"   # off unless "1", as ft-screens reads it
 NEW_WINDOWS = "NEW_WINDOWS_TILED"   # on unless "0": a new window comes on the tiles (0: in the room), unless its app has a place or the user floated it
+FOLLOW = "DASH_TILE_FOLLOW"   # off unless "1": an opening after you turned or walked away brings the tiles round you
 AT_BAR = "DASH_TILE_AT_BAR"   # on unless "0": the wall at Steam's bar, its desk line and distance (not the two below)
 # key: (default, lo, hi), as screens/vrtiles.cpp's TileSettings() and tiling::Params have them
 NUMBERS = {
@@ -110,6 +111,14 @@ class DashTiles(QObject):
     @Slot(bool)
     def setNewWindowsTiled(self, on):
         self._set_value(NEW_WINDOWS, "1" if on else "0")
+
+    @Property(bool, notify=changed)
+    def follow(self):
+        return ft_layout.read_conf().get(FOLLOW, "0") == "1"
+
+    @Slot(bool)
+    def setFollow(self, on):
+        self._set_value(FOLLOW, "1" if on else "0")
 
     @Property(bool, notify=changed)
     def atBar(self):

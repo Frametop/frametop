@@ -253,6 +253,29 @@ int main() {
             d.Unanchor(3), d.Arrange(wide), d.Arrange(wide);
             check("pan: ...taken off meanwhile: nothing waits on it", d.PlacedOf(3) == nullptr);
         }
+        {   // the centre display stays where it is and the others go round it (user, 2026-12-08: a curve set in
+            // Display Settings sent the displays "jump[ing] around like crazy"; moving displays "occasionally causes the
+            // main display to move instead of those displays justifying around the main display")
+            const auto wide = [](int id) { return dashtiles::Info{id == 2 ? 3.2 : 1.6, 0.9}; };   // (2 the widest: the centre)
+            dashtiles::Board d;
+            for (int k = 1; k <= 4; ++k) d.Anchor(k, k - 1, dashtiles::Stay::Default);   // [ 1 ][ 2 ][ 3 ][ 4 ]: lopsided round 2
+            d.Recentre(), d.Arrange(wide);
+            check("centre held: straight ahead to start", d.Centre() == 2 && near(d.PlacedOf(2)->azDeg, 0, 1e-6));
+            double worst = 0;
+            for (const double back : {0.5, 1.0, 3.0, 6.0, 1.5, 0.2, 2.0, 0.5}) {   // (the curve slider, back and forth)
+                tiling::FromEyes(tiling::Eyes{}, back, &d.params);
+                d.Arrange(wide);
+                worst = std::max(worst, std::fabs(d.PlacedOf(2)->azDeg));
+            }
+            check("centre held: the curve changed again and again: it doesn't move", worst < 1e-6);
+            const double right = d.PlacedOf(4)->azDeg;
+            d.Drop(4, d.DropFor(4, d.PlacedOf(1)->az0 - 5, d.PlacedOf(1)->elDeg, wide), d.PlacedOf(1)->az0 - 5);   // (4 to the far left)
+            d.Arrange(wide);
+            check("centre held: a display moved across it: the others go round it", d.PlacedOf(4)->azDeg < 0 && right > 0 &&
+                                                                                     near(d.PlacedOf(2)->azDeg, 0, 1e-6));
+            d.Press(1, dashtiles::Key::Right), d.Arrange(wide);
+            check("centre held: ...and by a key", near(d.PlacedOf(2)->azDeg, 0, 1e-6));
+        }
         {   // ...centred with Steam's page hidden (the dashboard closed), and the dashboard opens: it stays straight
             // ahead. Steam's page had no width there, so no place to keep: it doesn't vote (user, 2026-11-26: back
             // from the headset off, a remote display went 11 degrees round as the dashboard opened)
@@ -1692,8 +1715,9 @@ int main() {
         const double az2 = pan.PlacedOf(2)->azDeg, az3 = pan.PlacedOf(3)->azDeg;
         pan.Press(2, dashtiles::Key::Up);
         pan.Arrange(right);
+        // (the centre display, 3, exactly; the others round it: user, 2026-12-08)
         check("keys: up: it and the others stay where they were (the pulled one moves)",
-              cols(pan) == "[ 2 1 ][ 3 ]" && std::fabs(pan.PlacedOf(2)->azDeg - az2) < 1 && std::fabs(pan.PlacedOf(3)->azDeg - az3) < 1);
+              cols(pan) == "[ 2 1 ][ 3 ]" && std::fabs(pan.PlacedOf(2)->azDeg - az2) < 2 && std::fabs(pan.PlacedOf(3)->azDeg - az3) < 1e-6);
         dashtiles::Board tall;   // a stack two high already: a third under it would pass 50 degrees
         const auto big = [](int) { return dashtiles::Info{3.5, 1.97}; };
         for (const int i : {1, 2, 3}) tall.Anchor(i, -1, dashtiles::Stay::Default);

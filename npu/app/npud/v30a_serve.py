@@ -167,19 +167,33 @@ class Service:
         if self.stopping:
             raise Stop()
 
-    # HMX power: held while a client is connected, off between clients. Clearing held_power before the release
-    # keeps main's teardown from releasing it twice if the release fails (RecoveryRequired: it abandons it).
+    # HMX power: held while a client is connected, off between clients
 
-    @staticmethod
-    def hold_power(runner):
-        if runner.held_power is None:
-            runner.held_power = runner.dev._hold_power()
-
-    @staticmethod
-    def release_power(runner):
+    def hold_power(self, runner):
+        """-> ms the hold took (0 if it was still held: a release that found the gate busy)"""
         if runner.held_power is not None:
-            held, runner.held_power = runner.held_power, None
+            return 0.0
+        t0 = time.perf_counter()
+        runner.held_power = runner.dev._hold_power()
+        return (time.perf_counter() - t0) * 1e3
+
+    def release_power(self, runner):
+        """-> whether HMX is off. A release that fails in the power sequence poisons the session and abandons the
+        power (RecoveryRequired, raised: held_power is cleared first so main's teardown doesn't release it again);
+        one that couldn't claim the gate (DeviceBusy: another CDSP user) left it untouched, so the hold is kept,
+        and the next client's end, or the teardown, releases it"""
+        if runner.held_power is None:
+            return True
+        held, runner.held_power = runner.held_power, None
+        try:
             runner.dev._release_power(held)
+        except Exception as e:
+            if runner.dev._transport.poisoned:
+                raise
+            runner.held_power = held
+            self.log('HMX power left on: %s' % e)
+            return False
+        return True
 
     def crops(self, runner, crops, done=None):
         """crops (u8 224 x 224 arrays) through the DSP, the plan's chunk at a time: (f32 [n, FLOATS], DSP ms). done(outs, dsp
@@ -256,8 +270,8 @@ class Service:
             self.phases.clear()       # the self-test's
         self._header(0, 0, 0)
         joined = 0
-        self.release_power(runner)       # the self-test's: nobody is connected yet
-        self.log('HMX power off until a client connects')
+        if self.release_power(runner):     # the self-test's: nobody is connected yet
+            self.log('HMX power off until a client connects')
         server.listen()
         while True:
             self.idle = True
@@ -267,8 +281,7 @@ class Service:
             finally:
                 self.idle = False
             if ev == 'joined':
-                self.hold_power(runner)
-                self.log('client connected, HMX power held')
+                self.log('client connected, HMX power held (%.1f ms)' % self.hold_power(runner))
                 joined = stats['frames']
                 continue
             if ev == 'left':
@@ -304,8 +317,8 @@ class Service:
 
     def _left(self, runner, nframes):
         """the client's session ended (it left, or server.reply dropped it): HMX power off until the next one"""
-        self.release_power(runner)
-        self.log('client left after %d frames, HMX power off' % nframes)
+        off = self.release_power(runner)
+        self.log('client left after %d frames%s' % (nframes, ', HMX power off' if off else ''))
         if self.phases:
             self.log('phases ms a request: ' + ', '.join('%s %.3f' % (k, v / max(nframes, 1))
                                                        for k, v in self.phases.items()))

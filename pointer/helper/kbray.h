@@ -28,6 +28,13 @@ struct Point {
     double x = 0, y = 0, z = 0;
 };
 
+// The panels a hand's ray works while the hands are SteamVR's controllers (ft-pointer.cpp,
+// SteamVRHands): Frametop's own, and this one. Its keys take no SteamVR laser outside the
+// dashboard, so leaving it to the hand controllers' laser as SteamVR's panels are let the ray pass
+// through it to the panel behind, and that hand's laser went quiet there too (user, 2026-12-08:
+// the hand tracked laser passes "straight through" the keyboard).
+inline bool HandRayPanel(const std::string &key) { return key.rfind("frametop.", 0) == 0 || key == kPanel; }
+
 class Forward {
 public:
     // Each frame: whether the ray is on the panel and where, for the hand `side` ("left"/"right").

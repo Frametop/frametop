@@ -41,5 +41,10 @@ int main() {
     // A point the relay couldn't take is clamped.
     Forward g;
     assert(g.Aim(0.0, true, Point{1e6, -1e6, std::nan("")}, "right").find("999.0000 -999.0000") != std::string::npos);
+    // A hand ray works Frametop's panels and the keyboard's, not SteamVR's.
+    assert(kbray::HandRayPanel("frametop.screen.1") && kbray::HandRayPanel("frametop.controls.1.bar"));
+    assert(kbray::HandRayPanel(kbray::kPanel));
+    assert(!kbray::HandRayPanel("system.systemui") && !kbray::HandRayPanel("valve.steam.desktop"));
+    assert(!kbray::HandRayPanel("org.framekeyboard.panel.2") && !kbray::HandRayPanel(""));
     std::printf("kbray-test: ok\n");
 }

@@ -68,7 +68,9 @@
 // hands are one left and one right, Tracker::set_pair_sides), HANDS_PINCH_DIP (0 or 1: pinches also
 // begin on a sharp dip of the thumb-index distance, PinchParams::dip), HANDS_PINCH_FIST_CURL (1.2; 0 off:
 // no pinch begins while the index and middle are curled under this, PinchParams::fist_curl),
-// HANDS_PINCH_EARLY (seconds, 0 off: a pinch begins that long before closing fingers meet, PinchParams::early).
+// HANDS_PINCH_EARLY (seconds, 0 off: a pinch begins that long before closing fingers meet, PinchParams::early),
+// HANDS_UPPER_SLACK_MS (5; 0: the side pair alone: how far from the side pair's frames an out-of-step upper
+// camera's frame may be and still join a set, track/frameset.h).
 // Research only: HANDS_QUEST (a folder with Meta's Quest hand model, track/questhands.h) sets each hand's points
 // with that model after Frametop's own models find the hand; HANDS_QUEST_INT8 (1, or 0 for the float files),
 // HANDS_QUEST_THREADS (2), HANDS_QUEST_ORT (libonnxruntime.so; the image's own unless set), HANDS_QUEST_FILTER (1:
@@ -90,6 +92,7 @@
 #include "calibfile.h"
 #include "cpus.h"
 #include "flagbuf.h"
+#include "frameset.h"
 #include "io.h"
 #include "npudetector.h"
 #include "npulandmarks.h"
@@ -320,6 +323,8 @@ int main(int argc, char **argv) {
     bool misread_guard = setting("HANDS_MISREAD_GUARD") == "1";
     double reacquire = 1.5;
     setting_number("HANDS_REACQUIRE", reacquire);
+    double upper_slack_ms = 5;   // out-of-step upper frames this near the sides' join a set (track/frameset.h)
+    setting_number("HANDS_UPPER_SLACK_MS", upper_slack_ms);
     bool pair_sides = setting("HANDS_PAIR_SIDES") != "0";
     double hold = 0.6;   // s a lost, established hand is kept and retried before it's forgotten
     // the skeleton fit (track/skeleton.h): published as fh_hands version 2, and as version 1's
@@ -400,6 +405,7 @@ int main(int argc, char **argv) {
         else if (a == "--keep-presence" && more) keep_presence = std::atof(argv[++i]);
         else if (a == "--misread-guard" && more) misread_guard = std::string(argv[++i]) == "1";
         else if (a == "--reacquire" && more) reacquire = std::atof(argv[++i]);
+        else if (a == "--upper-slack" && more) upper_slack_ms = std::atof(argv[++i]);
         else if (a == "--pair-sides" && more) pair_sides = std::string(argv[++i]) == "1";
         else if (a == "--hold" && more) hold = std::atof(argv[++i]);
         else if (a == "--skeleton" && more) skeleton = std::string(argv[++i]) != "0";
@@ -435,6 +441,7 @@ int main(int argc, char **argv) {
                         "          [--pidfile PATH] (its pid, for hands/ft-hands-stop: see track/pidfile.h)\n"
                         "          [--misread-guard 0|1] (0; 1 for fine-tuned landmark models: see Tracker::set_misread_guard)\n"
                         "          [--reacquire S] (1.5; 0: off: see Tracker::set_reacquire) [--pair-sides 0|1] (1) [--hold S] (0.6)\n"
+                        "          [--upper-slack MS] (5; 0: out-of-step upper cameras are dropped: see track/frameset.h)\n"
                         "          [--max-hz N] (30: fast hands; half that slow, 5 idle; HANDS_MAX_HZ)\n"
                         "          [--full-rate 0|1] (0; 1: slow hands get --max-hz too; HANDS_FULL_RATE)\n"
                         "          [--skeleton 0|1] (1: fit a skeleton with the user's bone lengths and publish it; HANDS_SKELETON)\n"
@@ -881,13 +888,17 @@ int main(int argc, char **argv) {
     // but when it restarts its cameras (the colour cameras changing hands, or the module plugged
     // in or out) they may stay out of step ("Set upper camera driver not in-sync", 2026-10-17:
     // 40 fps against the sides' 30, no dark frames, for good; hands/camsync.py). Waiting for
-    // all four to meet then left 6-7 sets a second; out of step, sets hold the side pair alone
-    // (until the uppers keep meeting them again).
+    // all four to meet then left 6-7 sets a second. Out of step, a set takes an upper frame
+    // captured within --upper-slack of the side pair's, and goes without one otherwise
+    // (track/frameset.h); with --upper-slack 0, sets hold the side pair alone (until the uppers
+    // keep meeting them again).
     std::vector<std::string> lead, follow;
     for (auto &[name, i] : index)
         (!have_sides || name == "slam_left" || name == "slam_right" ? lead : follow).push_back(name);
     bool follow_in_step = true;
     double follow_rate = 1;      // how often the uppers met a set lately (a moving average)
+    const uint64_t upper_slack = uint64_t(std::max(0.0, upper_slack_ms) * 1e6);
+    int loose_sets = 0, loose_joined = 0;   // out of step: sets made, and sets an upper frame joined
     uint64_t prev_t0 = 0, prev_t1 = 0;
     // a camera's frame from within 3 ms of the set's frames (taken t0 to t1), newer than after, or 0
     auto follow_frame = [&](int i, uint64_t t0, uint64_t t1, uint64_t after) -> uint64_t {
@@ -912,6 +923,23 @@ int main(int argc, char **argv) {
         }
         return -1;
     };
+    // Camera i's newest frames (up to the ring's 4) after frame AFTER, for frameset::nearest.
+    auto recent_shots = [&](int i, uint64_t after) {
+        std::vector<frameset::Shot> shots;
+        const uint64_t latest = ring.latest(i);
+        for (uint64_t n = latest; n > after && n > 0 && latest - n < 4; --n) {
+            fh_ring_slot_t m;
+            if (ring.meta(i, n, &m)) shots.push_back({n, m.capture_ns});
+        }
+        return shots;
+    };
+    // Can camera i still deliver a frame within --upper-slack after t1? (its period from its last two)
+    auto may_follow = [&](int i, uint64_t t1) {
+        const uint64_t latest = ring.latest(i);
+        fh_ring_slot_t a, b;
+        return latest > 1 && ring.meta(i, latest - 1, &a) && ring.meta(i, latest, &b) &&
+               frameset::may_come(a.capture_ns, b.capture_ns, t1, upper_slack);
+    };
     // A set used or passed by: did the uppers meet the one before it? (theirs have come by now)
     auto note_step = [&](uint64_t t0, uint64_t t1) {
         int met = 1;
@@ -921,10 +949,12 @@ int main(int argc, char **argv) {
             follow_rate += 0.1 * (met - follow_rate);
             if (follow_in_step && follow_rate < 0.5) {
                 follow_in_step = false;
-                for (const std::string &name : follow) tracker.drop_camera(name);
+                if (!upper_slack)
+                    for (const std::string &name : follow) tracker.drop_camera(name);
                 std::printf("upper cameras out of step with the side ones (XRService's \"upper camera driver not in-sync\", "
-                            "after it restarted its cameras): tracking with the side pair alone. hands/camsync.py says "
-                            "what restarted them, and hands/ft-camwatch --resync brings them back.\n");
+                            "after it restarted its cameras): %s. hands/camsync.py says what restarted them, and "
+                            "hands/ft-camwatch --resync brings them back.\n",
+                            upper_slack ? "their frames join a set when taken near the side pair's" : "tracking with the side pair alone");
                 std::fflush(stdout);
             } else if (!follow_in_step && follow_rate > 0.95) {
                 follow_in_step = true;
@@ -1291,6 +1321,7 @@ int main(int argc, char **argv) {
             }
             // the uppers' frames from the same moment: in step, theirs may be a few ms behind
             std::map<std::string, uint64_t> with;
+            const bool loose = !follow_in_step && upper_slack;   // out of step: the nearest frame, or none
             if (follow_in_step)
                 for (const std::string &name : follow)
                     if (const uint64_t n = follow_frame(index[name], t0, t1, last[name])) with[name] = n;
@@ -1298,7 +1329,19 @@ int main(int argc, char **argv) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
             }
-            const bool full = with.size() == follow.size();
+            if (loose) {
+                bool coming = false;   // a frame near enough may still arrive: wait a little for it
+                for (const std::string &name : follow) {
+                    const std::vector<frameset::Shot> shots = recent_shots(index[name], last[name]);
+                    if (const uint64_t n = frameset::nearest(shots, t0, t1, upper_slack)) with[name] = n;
+                    else coming = coming || may_follow(index[name], t1);
+                }
+                if (coming && with.size() < follow.size() && mono_ns() < lead_dq + upper_slack + 2'000'000) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    continue;
+                }
+            }
+            const bool full = follow_in_step && with.size() == follow.size();   // recordings keep only these
             // not needed at the current rate, and not recorded: skip it without copying images
             if (track && !rec && !g_record && t0 < next_ns) {
                 ++passed_by;
@@ -1314,6 +1357,13 @@ int main(int argc, char **argv) {
             for (auto &[name, n] : latest) {
                 const int i = index[name];
                 fh_ring_slot_t meta;
+                if (loose && with.count(name)) {   // an out-of-step upper: left out if it was overwritten
+                    if (!ring.read(i, n, pixels[name], &meta) || !frameset::nearest({{n, meta.capture_ns}}, t0, t1, upper_slack))
+                        continue;
+                    const auto &c = ring.camera(i);
+                    images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
+                    continue;
+                }
                 ok = ok && ring.read(i, n, pixels[name], &meta);
                 if (!ok) break;
                 const auto &c = ring.camera(i);
@@ -1329,6 +1379,14 @@ int main(int argc, char **argv) {
             }
             note_step(t0, t1);
             for (auto &[name, n] : latest) last[name] = n;
+            if (loose) {
+                ++loose_sets;
+                for (const std::string &name : follow)
+                    if (images.count(name)) {
+                        ++loose_joined;
+                        break;
+                    }
+            }
             if (g_record && !rec) {
                 g_record = 0;
                 char name[64];
@@ -1521,9 +1579,14 @@ int main(int argc, char **argv) {
                             s.handoff_miss, s.dups, s.splits, s.created, s.merged, s.forgotten, s.held_back,
                             !rec ? "" : ("  recorded " + std::to_string(rec->written()) + " dropped " +
                                          std::to_string(rec->dropped())).c_str());
-            if (!follow.empty() && !follow_in_step)
+            if (!follow.empty() && !follow_in_step && !upper_slack)
                 std::printf("        upper cameras out of step with the side ones (met %.0f%% of sets lately): side pair alone\n",
                             100 * follow_rate);
+            else if (!follow.empty() && !follow_in_step)
+                std::printf("        upper cameras out of step with the side ones (met %.0f%% of sets lately): an upper frame "
+                            "within %.1f ms joined %d of %d sets\n",
+                            100 * follow_rate, upper_slack / 1e6, loose_joined, loose_sets);
+            loose_sets = loose_joined = 0;
             if (flags) {
                 const FlagBuffer::Stats fs = flags->stats();
                 std::printf("        flag buffer: %zu sets, %zu crops (%zu ghosts) in %.1f MB, %.0f us a crop, %zu dropped, %zu flags written%s%s\n",

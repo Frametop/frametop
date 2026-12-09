@@ -74,6 +74,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(names["Alt+Meta+."], "Left hand: move forward")
         self.assertEqual(len(gp.DEFAULT_BINDINGS), 24)
         self.assertEqual(sorted(gp.DEFAULT_BINDINGS.values()), sorted(gp.ACTIONS))
+        self.assertEqual(gp.DEFAULT_COMBOS["hand_pose:right:move_forward"], "42+125+52")
 
     def test_bindings_from_rules(self):
         self.assertEqual(gp.bindings({}), gp.DEFAULT_BINDINGS)

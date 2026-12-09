@@ -160,6 +160,16 @@ ColumnLayout {
                     Controls.ToolTip.visible: hovered
                     onClicked: box.view.unbind(modelData.action)
                 }
+                Controls.ToolButton {
+                    objectName: "gameKeyDefault_" + modelData.action
+                    visible: !modelData.isDefault
+                    icon.name: "edit-undo"
+                    display: Controls.AbstractButton.IconOnly
+                    text: "Default key: " + modelData.defaultLabel
+                    Controls.ToolTip.text: text
+                    Controls.ToolTip.visible: hovered
+                    onClicked: box.view.resetKey(modelData.action)
+                }
             }
         }
         Controls.Button {

@@ -72,6 +72,7 @@ _KEYS = {"aim_down": 17, "aim_up": 31, "aim_left": 30, "aim_right": 32, "roll_le
          "move_down": 44, "move_up": 46, "move_back": 51, "move_forward": 52, "move_left": 19, "move_right": 33}
 _SIDE_MODS = {"left": "56+125", "right": "42+125"}  # Meta+Alt, Meta+Shift (folded, sorted, as combos are)
 DEFAULT_BINDINGS = {f"{_SIDE_MODS[side]}+{code}": f"{ACTION}{side}:{n}" for side in SIDES for n, code in _KEYS.items()}
+DEFAULT_COMBOS = {a: c for c, a in DEFAULT_BINDINGS.items()}  # each action's own default combination
 
 
 def parse_action(action):

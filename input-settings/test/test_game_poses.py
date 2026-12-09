@@ -1,8 +1,8 @@
 """Frametop Settings' Hand pose per game (game_poses.py, GamePoses.qml on the Hands page), offline: the
 running game and its first pose from the global sliders, setting and removing a game's pose, the game
-keys' rows, rebinding one (its old combination goes, a lone key is refused), clearing one and the
-defaults, and the page loading with a row per game key. HOME is a temporary directory; nothing goes
-to a relay. Needs PySide6 (the page's test: Kirigami too; the image's python3).
+keys' rows, rebinding one (its old combination goes, a lone key is refused), clearing one, putting one
+key's default back and all the defaults, and the page loading with a row per game key. HOME is a
+temporary directory; nothing goes to a relay. Needs PySide6 (the page's test: Kirigami too; the image's python3).
 Run: python3 input-settings/test/test_game_poses.py"""
 import os
 import sys
@@ -93,6 +93,19 @@ class View(unittest.TestCase):
         self.then("17")   # W alone: refused
         self.assertTrue(self.said[-1][1])
         self.assertEqual(self.rules[gp.RULES_KEY]["56+125+20"], "hand_pose:right:aim_up")
+        rows = {r["action"]: r for r in self.v.keys}
+        self.assertEqual((rows["hand_pose:left:aim_down"]["defaultLabel"], rows["hand_pose:left:aim_down"]["isDefault"]),
+                         ("Alt+Meta+W", False))
+        self.assertTrue(rows["hand_pose:left:aim_up"]["isDefault"])
+        self.v.capture("hand_pose:left:aim_up")
+        self.then("56+125+17")   # Meta+Alt+W, aim down's default, onto aim up
+        self.v.resetKey("hand_pose:left:aim_down")   # its own default back: aim up lets it go
+        table = self.rules[gp.RULES_KEY]
+        self.assertEqual(table["56+125+17"], "hand_pose:left:aim_down")
+        self.assertNotIn("hand_pose:left:aim_up", table.values())
+        self.assertEqual(self.said[-1], ("Alt+Meta+W → Left hand: aim down (the default)", False))
+        self.v.resetKey("steam_menu")   # not a game key: nothing
+        self.assertEqual(table, self.rules[gp.RULES_KEY])
         self.v.unbind("hand_pose:right:aim_up")
         self.assertNotIn("hand_pose:right:aim_up", self.rules[gp.RULES_KEY].values())
         self.assertFalse(self.v.keysDefault)

@@ -36,13 +36,16 @@ def _stamp(path):
 
 
 def key_rows(table, name):
-    """One row per game key action, in ft_game_poses.ACTIONS' order: {action, label, combo, comboLabel},
-    combo "" when no combination does it (the first one, by name, when several do)."""
+    """One row per game key action, in ft_game_poses.ACTIONS' order: {action, label, combo, comboLabel,
+    defaultLabel, isDefault}, combo "" when no combination does it (the first one, by name, when several
+    do); isDefault when it's the action's default combination."""
     by_action = {}
     for combo, action in sorted(table.items(), key=lambda e: name(e[0]).casefold()):
         by_action.setdefault(action, combo)
     return [{"action": a, "label": gp.action_label(a), "combo": by_action.get(a, ""),
-             "comboLabel": name(by_action[a]) if a in by_action else ""} for a in gp.ACTIONS]
+             "comboLabel": name(by_action[a]) if a in by_action else "",
+             "defaultLabel": name(gp.DEFAULT_COMBOS[a]),
+             "isDefault": by_action.get(a) == gp.DEFAULT_COMBOS[a]} for a in gp.ACTIONS]
 
 
 def bind(rules, combo, action):
@@ -201,6 +204,16 @@ class GamePoses(QObject):
     def unbind(self, action):
         if self._edit(lambda rules: unbind(rules, action)) is not self._not_saved:
             self._say(f"{gp.action_label(action)}: no key", False)
+        self.keysChanged.emit()
+
+    @Slot(str)
+    def resetKey(self, action):
+        """The action's default combination back (bind: whatever else had it lets it go)."""
+        combo = gp.DEFAULT_COMBOS.get(action)
+        if combo is None:
+            return
+        if self._edit(lambda rules: bind(rules, combo, action)) is not self._not_saved:
+            self._say(f"{self._name(combo)} → {gp.action_label(action)} (the default)", False)
         self.keysChanged.emit()
 
     @Slot()

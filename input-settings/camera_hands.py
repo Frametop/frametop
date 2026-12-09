@@ -12,6 +12,11 @@ setting ft-handview reads as it starts and a `camera` command it takes at once:
   HANDS_VIEW_CAMERA_SOFT    ... the last this many mm of it fading out
   HANDS_VIEW_CAMERA_BRIGHT  how bright the hand is lifted to (0.05 to 1)
 
+A second switch, HANDS_VIEW_COLOR (on unless "0"), lets the hands come in colour when the
+Arcturus camera module puts Room View in colour; off keeps them black and white, which lines up
+better (the colour cameras are slower and aren't the ones the hand is tracked with). ft-handview
+takes it at once as `camera colour on|off`.
+
 Plain functions for the settings, and CameraHands, the page's object ("backend.cameraHands"),
 which reads and writes frametop.conf and talks to ft-handview and ft-screens only through what
 ft_input_settings' Backend hands it, so it runs without either in
@@ -24,6 +29,7 @@ MODEL_KEY = "HANDS_VIEW_MODEL"
 DRAWN_KEY = "HANDS_VIEW_MODEL_DRAWN"
 DEFAULT_MODEL = "ultraleap"   # avatar/hand_models.py's DEFAULT (the test checks they agree)
 CUTOUTS_KEY = "HANDS_CUTOUTS"
+COLOUR_KEY = "HANDS_VIEW_COLOR"
 # name: (frametop.conf key, least, most, step, default); grow and soft in mm, as screens/handcamera.h's
 # Params start (its Command takes more: these are the ends that still look like a hand)
 LOOK = {
@@ -91,6 +97,17 @@ class CameraHands(QObject):
     def cutoutsOn(self):
         """The older passthrough (holes in the panels) is still on: the switch turns it off."""
         return self._read().get(CUTOUTS_KEY, "0") == "1"
+
+    @Property(bool, notify=changed)
+    def colour(self):
+        """Colour hands while Room View is in colour; off forces black and white."""
+        return self._read().get(COLOUR_KEY, "1").strip() != "0"
+
+    @Slot(bool)
+    def setColour(self, on):
+        self._write(COLOUR_KEY, "1" if on else "0")
+        self._view(f"camera colour {'on' if on else 'off'}")
+        self.changed.emit()
 
     @Property("QVariantMap", notify=changed)
     def look(self):

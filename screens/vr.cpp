@@ -6772,8 +6772,6 @@ void ft_vr_forget(const void *key) {
 // arranged from (vrarrangedfrom.cpp), which a save is relative to.
 void FollowUniverse(const universefix::Switch &sw) {
     const universefix::Kind from = UniverseKind(sw.from), to = UniverseKind(sw.to);
-    if ((from == universefix::Kind::Temporary) != (to == universefix::Kind::Temporary))
-        NoticeHeadTracking(to == universefix::Kind::Temporary);   // said the tick the screens go out of view
     const auto follows = [&](uint64_t u) { return universefix::Follows(u, sw, from); };
     Mat j;
     std::memcpy(j.m, sw.jump.m, sizeof j.m);

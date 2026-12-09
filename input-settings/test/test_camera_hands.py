@@ -72,6 +72,14 @@ class Object(unittest.TestCase):
         self.assertEqual((self.conf["HANDS_CUTOUTS"], self.screens), ("0", ["cutouts off"]))
         self.assertFalse(self.hands.cutoutsOn)
 
+    def test_colour_switch_writes_and_tells_ft_handview(self):
+        self.assertTrue(self.hands.colour)
+        self.hands.setColour(False)
+        self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("0", "camera colour off"))
+        self.assertFalse(self.hands.colour)
+        self.hands.setColour(True)
+        self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("1", "camera colour on"))
+
     def test_sliders_write_and_send_in_range(self):
         self.hands.setLook("grow", 3.5)
         self.assertEqual((self.conf["HANDS_VIEW_CAMERA_GROW"], self.view[-1]), ("3.5", "camera grow 3.5"))

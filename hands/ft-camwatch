@@ -234,27 +234,11 @@ def running_sync():
         return None
 
 
-def view(notice):
-    """A notice in the wearer's view (ft-screens' "notice": screens/vrnotice.cpp): (seconds, title,
-    detail), or None to take away the one showing. True when ft-screens took it: with no Frametop
-    desktop there is no notice, and nothing else changes."""
-    import ftipc
-    text = "notice off" if notice is None else "notice %g %s|%s" % tuple(notice)
-    reply, why = ftipc.exchange("ft_screens", text, timeout=0.5)
-    if reply != "ok":
-        log("no notice in the headset's view (%s)" % (reply or why))
-    return reply == "ok"
-
-
 def resync():
-    """Bring the upper cameras back in step (camsync.resync), telling the wearer in their view
-    while it runs and how it ended: (ok, text)."""
+    """Bring the upper cameras back in step (camsync.resync): (ok, text)."""
     import handsrate
-    view((camsync.VIEW_REPAIRING_S,) + camsync.VIEW_REPAIRING)
     ok, text = camsync.resync(handsrate.Host(), running_sync, handsrate)
     log("resync: %s" % text)
-    # (None: the headset is off and SteamVR starts its cameras later: nothing to say but "not repairing")
-    view({True: (camsync.VIEW_DONE_S,) + camsync.VIEW_DONE, False: (camsync.VIEW_FAILED_S,) + camsync.VIEW_FAILED}.get(ok))
     return ok, text
 
 
@@ -424,11 +408,6 @@ def act(acts, dry):
                 log("(dry run) would notify: %s" % camsync.WORN_TITLE)
             else:
                 notify(camsync.WORN_TITLE, camsync.WORN_TEXT % arg)
-        elif kind == "view":
-            if dry:
-                log("(dry run) would show in the headset's view: %s" % (arg[1] if arg else "nothing (notice off)"))
-            else:
-                view(arg)
         elif kind == "resync":
             changed = True
             if dry:

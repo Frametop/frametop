@@ -221,7 +221,7 @@ class Sync(unittest.TestCase):
         f, mem = cw.Follower(self.path), cw.new_memory()
         f.poll()
         env = {"steamvr": True, "worn": True, "camd": True, "camera_control": True, "vr_apps": []}
-        self.assertEqual(kinds(self.acts(f, mem, env)[0]), ["log", "notify-resync", "view", "log"])
+        self.assertEqual(kinds(self.acts(f, mem, env)[0]), ["log", "notify-resync", "log"])
         self.assertEqual(self.acts(f, mem, env, self.now + 2)[0], [])
         self.assertEqual(kinds(self.acts(f, mem, env, self.now + 6)[0]), ["log", "resync"])
 
@@ -258,25 +258,6 @@ class Sync(unittest.TestCase):
         self.assertEqual((kinds(first), again, len(looks)), (["log"], [], 1))
         self.assertIn("in step; ft-camd not running", first[0][1])
 
-    def test_a_notice_in_view_is_one_question_to_ft_screens(self):
-        asked = []
-        with mock.patch("ftipc.exchange", lambda to, text, timeout: asked.append((to, text)) or ("ok", "")):
-            self.assertTrue(cw.view((10.0, "Tracking cameras out of step", "Repairing in 5 s")))
-            self.assertTrue(cw.view(None))
-        self.assertEqual(asked, [("ft_screens", "notice 10 Tracking cameras out of step|Repairing in 5 s"),
-                                 ("ft_screens", "notice off")])
-        with mock.patch("ftipc.exchange", lambda to, text, timeout: (None, "nobody")):   # no Frametop desktop
-            self.assertFalse(cw.view((6, "Title", "")))
-
-    def test_a_resync_says_in_view_that_it_runs_and_how_it_ended(self):
-        cs = cw.camsync
-        for ok, last in ((True, (cs.VIEW_DONE_S,) + cs.VIEW_DONE), (False, (cs.VIEW_FAILED_S,) + cs.VIEW_FAILED),
-                         (None, None)):    # the headset off, SteamVR's cameras start later: the notice goes
-            with mock.patch.object(cw, "view") as view, \
-                    mock.patch.object(cs, "resync", lambda host, read, rate: (ok, "said")):
-                self.assertEqual(cw.resync(), (ok, "said"))
-            self.assertEqual([c[0][0] for c in view.call_args_list], [(cs.VIEW_REPAIRING_S,) + cs.VIEW_REPAIRING, last])
-
     def test_dry_acts_do_nothing_and_memory_keeps_what_was_tried(self):
         with mock.patch.object(cw, "resync") as resync, mock.patch.object(cw, "notify") as notify:
             self.assertTrue(cw.act([("notify-sync", "why"), ("resync", "1@2")], True))
@@ -285,11 +266,6 @@ class Sync(unittest.TestCase):
             cw.act([("notify-sync", "why"), ("resync", "1@2")], False)
             resync.assert_called_once()
             self.assertIn("why", notify.call_args[0][1])
-            with mock.patch.object(cw, "view") as view:
-                self.assertFalse(cw.act([("view", (10, "Title", "detail")), ("view", None)], True))
-                view.assert_not_called()
-                cw.act([("view", (10, "Title", "detail")), ("view", None)], False)
-                self.assertEqual([c[0][0] for c in view.call_args_list], [(10, "Title", "detail"), None])
             self.assertTrue(cw.act([("notify-resync", "the light changed")], False))   # the wearer's warning
             self.assertEqual(notify.call_args[0][0], cw.camsync.WORN_TITLE)
             self.assertIn("the light changed", notify.call_args[0][1])

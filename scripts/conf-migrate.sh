@@ -9,6 +9,9 @@
 #   SHARE_KEYS: gone on 2026-10-10. It sent the keys of keyboards grabbed for the desktop to
 #   @frametop_keys for frame-voice, which is now Frametop Voice and gets its keys from the relay.
 #   The example's line goes; a changed one stays, unread, and gets a note.
+#   HANDS_CAMERAS, HANDS_BRIGHT, HANDS_BRIGHT_ON, HANDS_BRIGHT_OFF, HANDS_COLOR_LEFT, HANDS_COLOR_CROP:
+#   gone on 2026-12-09. They tracked hands with the colour module's cameras too, which was unsteady; hand
+#   tracking is the IR cameras alone now. Nothing reads the lines, so they go, changed or not.
 #   HANDS_NEAR_REACH=0.30: the example's value from the hands-reach branch (2026-10-10, a foot). The
 #   live test that day asked for about 3 inches: 0.075.
 #   HANDS_POKE_TRAVEL=0.025: the example's value from the hands-touch branch (2026-10-10). The second
@@ -72,6 +75,18 @@ if grep -qxF "$old" "$f"; then
   rm -f "$tmp"
 elif grep -q '^SHARE_KEYS=1' "$f"; then
   echo "settings: SHARE_KEYS=1 does nothing now: nothing sends keys to @frametop_keys (Frametop Voice gets them from the input relay)"
+fi
+gone='^HANDS_(CAMERAS|BRIGHT|BRIGHT_ON|BRIGHT_OFF|COLOR_LEFT|COLOR_CROP)='
+if grep -qE "$gone" "$f"; then
+  was=$(grep -oE '^HANDS_CAMERAS=[A-Za-z]+' "$f" | tail -n1 || true)
+  tmp=$(mktemp)
+  awk -v gone="$gone" '$0 !~ gone { print }' "$f" > "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$tmp"
+  case $was in
+    ''|HANDS_CAMERAS=mono) ;;
+    *) echo "settings: $was is gone: hand tracking uses the IR cameras alone now (colour Room View and colour hands stay)" ;;
+  esac
 fi
 EOF
 on_frame "python3 -I input/rules-migrate.py" ||

@@ -1057,10 +1057,9 @@ static bool color_came(void)
         colorlate_answer(&late, minor, color);
     }
 
-    char cams_setting[32], view_setting[8];
-    setting("HANDS_CAMERAS", cams_setting, sizeof(cams_setting));
+    char view_setting[8];
     setting("HANDS_VIEW_COLOR", view_setting, sizeof(view_setting));
-    late.wanted_now = colorlate_wanted(cams_setting, view_setting);
+    late.wanted_now = colorlate_wanted(view_setting);
 
     return colorlate_restart(&late);
 }
@@ -1087,20 +1086,19 @@ static int ring_layout(int cam_of[], bool dark_of[], int max)
 static char ring_dir[64], ring_file[96];
 
 /*
- * The color rate readers want: a number of frames a second in ring_dir/color-fps (ft-hands,
- * while it tracks with the color cameras or tells the light by them) and in
- * ring_dir/color-fps.view (ft-handview, while it draws a hand from them), each rewritten every
- * second. The larger of those newer than 3 s holds (up to --color-fps); with neither, the color
- * cameras run at --color-idle (0: no pictures are copied at all).
+ * The color rate ft-handview wants, while it draws a hand from the color cameras: a number of
+ * frames a second in ring_dir/color-fps.view, rewritten every second. One newer than 3 s holds
+ * (up to --color-fps); with none, the color cameras run at --color-idle (0: no pictures are
+ * copied at all). Hand tracking never asks: it tracks with the mono cameras alone.
  */
-static double color_asked(const char *name)
+static double color_asked(void)
 {
     char path[128], buf[32] = "";
     struct stat st;
     struct timespec now;
     double want = 0;
 
-    snprintf(path, sizeof(path), "%s/%s", ring_dir, name);
+    snprintf(path, sizeof(path), "%s/color-fps.view", ring_dir);
     clock_gettime(CLOCK_REALTIME, &now);
 
     if (stat(path, &st) == 0 && now.tv_sec - st.st_mtim.tv_sec <= 3) {
@@ -1116,8 +1114,7 @@ static double color_asked(const char *name)
 
 static void color_want(void)
 {
-    double tracking = color_asked("color-fps"), view = color_asked("color-fps.view");
-    double want = tracking > view ? tracking : view;
+    double want = color_asked();
 
     if (want <= 0)
         want = opt_color_idle;
@@ -1364,12 +1361,12 @@ static void usage(const char *argv0)
            "  --with-color   also publish the Arcturus color cameras, flagged FH_CAM_COLOR, as NV12\n"
            "  --color-scale N  ... at 1/N of the sensor's size (2, the default: 1232x1232; or 4, 6...)\n"
            "  --color-fps F  ... at most F frames a second (default 30; they run at 60), as readers ask\n"
-           "                 in /run/user/UID/frametop-hands/color-fps (ft-hands, when it tracks with them)\n"
-           "                 and color-fps.view (ft-handview, when it draws a hand from them)\n"
+           "                 in /run/user/UID/frametop-hands/color-fps.view (ft-handview, when it draws\n"
+           "                 a hand from them)\n"
            "  --color-idle F ... and F a second while no reader asks (default 0: none)\n"
            "  --status S     print a status line every S seconds, 0 for never (default 10)\n"
-           "HANDS_CAMERAS=mono with HANDS_VIEW_COLOR=0 in ~/.config/frametop.conf (or FT_...) turns\n"
-           "--with-color off: then neither hand tracking nor the camera hands would use them.\n"
+           "HANDS_VIEW_COLOR=0 (the default) in ~/.config/frametop.conf (or FT_...) turns --with-color\n"
+           "off: then nothing would use them (hand tracking uses the mono cameras alone).\n"
            "Frames go to /run/user/UID/" FH_RING_NAME " (layout in fhring.h).\n", argv0);
 }
 
@@ -1399,15 +1396,14 @@ int main(int argc, char **argv)
         }
     }
 
-    /* Nobody could ask for them: hand tracking on the mono cameras (HANDS_CAMERAS, as ft-hands
-     * reads it) and the camera hands grey (HANDS_VIEW_COLOR unset or 0, as ft-handview reads it) */
-    char cams_setting[32], view_setting[8];
-    setting("HANDS_CAMERAS", cams_setting, sizeof(cams_setting));
+    /* Nobody could ask for them: the camera hands are grey (HANDS_VIEW_COLOR unset or 0, as
+     * ft-handview reads it) */
+    char view_setting[8];
     setting("HANDS_VIEW_COLOR", view_setting, sizeof(view_setting));
     late.allowed = opt_with_color;
-    late.wanted_start = late.wanted_now = colorlate_wanted(cams_setting, view_setting);
+    late.wanted_start = late.wanted_now = colorlate_wanted(view_setting);
     if (opt_with_color && !late.wanted_start) {
-        printf("HANDS_CAMERAS=mono and HANDS_VIEW_COLOR=0: no color cameras\n");
+        printf("HANDS_VIEW_COLOR=0: no color cameras\n");
         opt_with_color = false;
     }
     color_fps = opt_color_idle < opt_color_fps ? opt_color_idle : opt_color_fps;

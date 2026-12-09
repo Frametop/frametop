@@ -46,7 +46,7 @@ section "Logs: the desktop and its screens"
 tailf "$state/screens.log" 150
 tailf "$run/frametop-layout.log" 40
 tailf "$state/ondesktop.log" 40
-for f in /tmp/frametop-dashroute.log /tmp/frametop-gtksettings.log /tmp/frametop-notifyfwd.log /tmp/frametop-tour.log; do
+for f in /tmp/frametop-dashroute.log /tmp/frametop-gtksettings.log /tmp/frametop-notifyfwd.log /tmp/frametop-plasmawatch.log /tmp/frametop-tour.log; do
   tailf "$f" 20
 done
 ulog 40 frametop-autostart frametop-keyboard frametop-dashpatch frametop-pin-lock

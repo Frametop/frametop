@@ -1,0 +1,141 @@
+#!/usr/bin/python3
+"""Watch the Frametop desktop's plasmashell and KWin for a stalled main thread (plasmawatch.py).
+
+Started from the desktop's autostart (frametop-session.sh), on its private bus. Every 5 s it
+asks plasmashell (org.kde.PlasmaShell.immutable) and KWin (org.kde.KWin.activeOutputName)
+something their main thread answers, 5 s to answer, without starting a process. Logs to stdout
+(the session sends it to /tmp/frametop-plasmawatch.log, which debug reports include).
+"""
+import os
+import signal
+import subprocess
+import sys
+import time
+
+from gi.repository import Gio, GLib
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import plasmawatch  # noqa: E402
+
+EVERY_S, ANSWER_MS = 5, 5000
+TICKS = os.sysconf("SC_CLK_TCK")
+WATCHED = (
+    # (bus name, path, interface, method, Stall)
+    ("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "immutable", plasmawatch.Stall("plasmashell")),
+    ("org.kde.KWin", "/KWin", "org.kde.KWin", "activeOutputName", plasmawatch.Stall("KWin", can_restart=False)),
+)
+
+
+def log(text):
+    print(time.strftime("%H:%M:%S"), text, flush=True)
+
+
+def threads(pid):
+    out = {}
+    try:
+        tids = os.listdir(f"/proc/{pid}/task")
+    except OSError:
+        return out
+    for tid in tids:
+        try:
+            with open(f"/proc/{pid}/task/{tid}/stat") as f:
+                stat = f.read()
+            with open(f"/proc/{pid}/task/{tid}/wchan") as f:
+                wchan = f.read().strip()
+        except OSError:
+            continue
+        name = stat[stat.index("(") + 1:stat.rindex(")")]
+        rest = stat[stat.rindex(")") + 2:].split()
+        out[int(tid)] = (name, rest[0], "" if wchan == "0" else wchan, int(rest[11]) + int(rest[12]))
+    return out
+
+
+class Watch:
+    def __init__(self, bus):
+        self.bus = bus
+        self.pending = set()
+        self.seen = {}  # name -> (pid, time, threads) last noted
+
+    def pid(self, name):
+        try:
+            r = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                   "GetConnectionUnixProcessID", GLib.Variant("(s)", (name,)),
+                                   GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 1000, None)
+            return r.unpack()[0]
+        except GLib.Error:
+            return None
+
+    def snapshot(self, name, stall):
+        pid = self.pid(name)
+        if not pid:
+            return log(f"{stall.name}: its process isn't known")
+        now, after = time.monotonic(), threads(pid)
+        before_pid, before_t, before = self.seen.get(name, (None, 0, {}))
+        same = before_pid == pid
+        log(f"{stall.name} (pid {pid}) threads: " +
+            plasmawatch.threads_line(before if same else {}, after, now - before_t if same else 0, TICKS))
+        self.seen[name] = (pid, now, after)
+
+    def restart(self, name, stall):
+        pid = self.pid(name)
+        if pid:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(50):
+                if not os.path.exists(f"/proc/{pid}"):
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(pid, signal.SIGKILL)
+        subprocess.Popen(["plasmashell", "--replace"], stdin=subprocess.DEVNULL, start_new_session=True)
+        log(f"{stall.name}: started again")
+
+    def act(self, name, stall, acts):
+        for a in acts:
+            if a[0] == "note":
+                log(a[1])
+            elif a[0] == "snapshot":
+                self.snapshot(name, stall)
+            elif a[0] == "restart":
+                self.restart(name, stall)
+
+    def tick(self):
+        for name, path, iface, method, stall in WATCHED:
+            if name in self.pending:
+                continue
+            self.pending.add(name)
+
+            def done(bus, res, name=name, stall=stall):
+                self.pending.discard(name)
+                now = time.monotonic()
+                try:
+                    bus.call_finish(res)
+                    acts = stall.answered(now)
+                except GLib.Error as e:
+                    if e.matches(Gio.dbus_error_quark(), Gio.DBusError.SERVICE_UNKNOWN) or \
+                            e.matches(Gio.dbus_error_quark(), Gio.DBusError.NAME_HAS_NO_OWNER):
+                        acts = stall.gone(now)
+                    elif e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT) or \
+                            e.matches(Gio.dbus_error_quark(), Gio.DBusError.NO_REPLY) or \
+                            e.matches(Gio.dbus_error_quark(), Gio.DBusError.TIMEOUT):
+                        acts = stall.missed(now)
+                    else:
+                        acts = stall.answered(now)   # an error reply is still an answer
+                self.act(name, stall, acts)
+
+            self.bus.call(name, path, iface, method, None, None, Gio.DBusCallFlags.NO_AUTO_START, ANSWER_MS, None, done)
+        return True
+
+
+def main():
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if os.path.basename(runtime) != "frametop" or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        return log("not the Frametop desktop's session: nothing to watch")
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    watch = Watch(bus)
+    log(f"watching plasmashell and KWin every {EVERY_S} s")
+    GLib.timeout_add_seconds(EVERY_S, watch.tick)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

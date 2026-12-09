@@ -366,6 +366,20 @@ OnlyShowIn=KDE;
 NoDisplay=true
 EOF
 
+# ft-plasmawatch notes when Plasma's shell or KWin stops answering (the desktop freezes
+# people reported), with what their threads were doing, and starts a shell stuck past a
+# minute again (session/plasmawatch.py). Debug reports include its log.
+autostart=$XDG_CONFIG_HOME/autostart/frametop-plasmawatch.desktop
+cat > "$autostart" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Frametop desktop watch
+Exec=sh -c 'exec "$here/ft-plasmawatch" >> /tmp/frametop-plasmawatch.log 2>&1'
+X-KDE-autostart-phase=2
+OnlyShowIn=KDE;
+NoDisplay=true
+EOF
+
 # ft-floatd (floating windows) runs inside the Plasma session, on its D-Bus: started from
 # the session's autostart, which only this desktop reads (XDG_CONFIG_HOME above).
 autostart=$XDG_CONFIG_HOME/autostart/frametop-floatd.desktop

@@ -2765,6 +2765,12 @@ class Relay:
             if words[2:] != ["renew"]:
                 self.text_field(words[1] == "1")
             return
+        if cmd == "searchfield" and words[1:] in (["1"], ["0"]):
+            # From frunner: its search opened from the palm menu (1), or closed again (0). Its pill is
+            # a text field like the desktop's, so the Keyboard setting decides.
+            if uid == os.getuid():
+                self.text_field(words[1] == "1", "frunner opened from the palm menu")
+            return
         if cmd == "remoteclick" and len(words) == 1:
             # From ft-screens: a click on a remote display, whose host never says when a text
             # field takes focus. It opens the keyboard, so only from this user.

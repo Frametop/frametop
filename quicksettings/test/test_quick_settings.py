@@ -144,7 +144,7 @@ class Page(unittest.TestCase):
 
     def test_no_file_is_the_defaults(self):
         self.assertEqual([t[0] for t in self.tiles("menu")],
-                         ["Steam Menu", "Hide Screens", "Reset Layout…", "Spin Left", "Spin Right", "Dock Windows"])
+                         ["Steam Menu", "Hide Screens", "Reset Layout…", "Spin Left", "Spin Right", "Open Frunner"])
         self.assertEqual(self.tiles("eyes"), [("Quick Eye Calibrate", "gaze_quickcal", True)])
         self.assertFalse(os.path.exists(self.path))
 

@@ -361,6 +361,11 @@ try:
     check("from a mouse or controller: Frametop's keyboard opens too", "vrkeyboard show" in screens.take(), True)
     ask("toggle mouse")
     check("...and closes with it", "vrkeyboard close" in screens.take(), True)
+    relay.take()
+    ask("toggle palm")
+    ask("toggle palm")
+    check("from the palm menu: the relay's Keyboard setting decides",
+          (relay.take(), "vrkeyboard show" in screens.take()), (["searchfield 1", "searchfield 0"], False))
 
     ask("open")
     tell("dismiss click")

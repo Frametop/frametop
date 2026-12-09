@@ -21,7 +21,7 @@ Use Tab, Shift+Tab, or the arrow keys to move through the results, and Enter or 
 
 Esc goes back from a menu and closes the search. Meta+Space again, or a click anywhere else, closes it too.
 
-Frunner works while the Frametop desktop is running and Frametop isn't paused for a VR game. It's the `frunner` action in Frametop Settings, so a mouse button, a controller button, or another key combination can open it too. When it opens from a mouse or controller, Frametop's keyboard opens with it.
+Frunner works while the Frametop desktop is running and Frametop isn't paused for a VR game. It's the `frunner` action in Frametop Settings, so a mouse button, a controller button, or another key combination can open it too. When it opens from a mouse or controller, Frametop's keyboard opens with it. The palm menu's Open Frunner tile opens it too, and the keyboard then follows its Keyboard setting, as for any text field.
 
 ## The key list
 

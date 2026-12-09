@@ -10,7 +10,7 @@
 //
 // Control socket: abstract unix datagram "@ft_spotpanel" (--socket NAME); a sender with an
 // address gets "ok" or "error ...":
-//   show          place it in front of you (head direction, at --distance: its reserved spot,
+//   show [level]  place it in front of you (head direction, at --distance: its reserved spot,
 //                 frunner/reserve.h) and show it with
 //                 its next picture
 //   show toast    the same, for a toast: the lasers pass through it
@@ -475,7 +475,8 @@ int main(int argc, char **argv) {
     bool visible = false, dirty = false, shown = false;  // shown: SteamVR shows it (after its first picture)
     // Straight ahead of the head, at `distance`, upright and facing you; the pill's middle on
     // that line, the card hanging under it.
-    auto place = [&]() -> bool {
+    // level: no lower than the eyes (from the palm menu you look down, where the keyboard opens).
+    auto place = [&](bool level) -> bool {
         vr::TrackedDevicePose_t poses[1];
         vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, poses, 1);
         if (!poses[0].bPoseIsValid) return false;
@@ -484,7 +485,7 @@ int main(int argc, char **argv) {
         // Keep it upright: no more than 60 degrees up or down.
         const double flat = std::hypot(f[0], f[2]);
         if (flat < 1e-6) return false;
-        double pitch = std::clamp(std::atan2(f[1], flat), -M_PI / 3, M_PI / 3);
+        double pitch = std::clamp(std::atan2(f[1], flat), level ? 0.0 : -M_PI / 3, M_PI / 3);
         const double hx = f[0] / flat, hz = f[2] / flat;
         f[0] = hx * std::cos(pitch), f[1] = std::sin(pitch), f[2] = hz * std::cos(pitch);
         const double x[3] = {-hz, 0, hx};  // right, level
@@ -515,11 +516,11 @@ int main(int argc, char **argv) {
             buf[size_t(n)] = 0;
             const std::string cmd(buf.data(), size_t(n));
             std::string reply = "ok";
-            if (cmd == "show" || cmd == "show toast") {
-                if (place()) {
+            if (cmd == "show" || cmd == "show level" || cmd == "show toast") {
+                if (place(cmd == "show level")) {
                     state.hover = -1;
                     visible = dirty = true;  // shown with its next picture
-                    const bool toast = cmd != "show";
+                    const bool toast = cmd == "show toast";
                     ov->SetOverlayInputMethod(h, toast ? vr::VROverlayInputMethod_None : vr::VROverlayInputMethod_Mouse);
                     ov->SetOverlayFlag(h, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, !toast);
                 } else {

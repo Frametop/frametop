@@ -37,6 +37,7 @@ REPO = os.path.dirname(HERE)
 TOUR = os.path.join(REPO, "tour", "ft_tour.py")
 sys.path.insert(0, HERE)
 from sections import AREAS, NAMES, SCREENS_ONLY, SECTIONS, start_section  # noqa: E402,F401  (the sections, without Qt)
+from pagetext import page_text  # noqa: E402  (each page's words, for the search)
 
 def make_backend(area):
     folder, module, _ = AREAS[area]
@@ -90,8 +91,9 @@ class Settings(QObject):
         for name, area, group, title, icon, words in SECTIONS:
             if area not in self._areas or (name in SCREENS_ONLY and self.kind() != "screens"):
                 continue
+            folder, _, pages = AREAS[area]
             shown.append({"name": name, "area": area, "group": group, "title": title, "icon": icon,
-                          "keywords": words})
+                          "keywords": words, "text": page_text(folder, pages, name)})
         return shown
 
     @Property("QVariantMap", constant=True)

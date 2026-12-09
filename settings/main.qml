@@ -96,14 +96,31 @@ Kirigami.ApplicationWindow {
                 }
             }
 
-            // What the search finds: in a section's title, its group, or its words.
+            // What the search finds: every word in a section's title, its group, its words, or the
+            // text on its page (settings/pagetext.py: a label, switch, hint or choice), so "steam"
+            // finds every page that says Steam. A word ending in s finds it without too ("displays").
+            // A section found by its page's text shows the first line there that has the words.
+            readonly property var index: settings.sections.map(s => ({
+                s: s, name: (s.title + " " + s.group + " " + s.keywords).toLowerCase(),
+                lines: s.text.map(t => t.toLowerCase()), page: s.text.join("\n").toLowerCase() }))
+            function has(hay, w) {
+                return hay.indexOf(w) >= 0 || (w.length > 3 && w.endsWith("s") && hay.indexOf(w.slice(0, -1)) >= 0)
+            }
             readonly property var found: {
-                const q = search.text.trim().toLowerCase()
-                const words = q.split(/\s+/).filter(w => w !== "")
-                return settings.sections.filter(s => {
-                    const hay = (s.title + " " + s.group + " " + s.keywords).toLowerCase()
-                    return words.every(w => hay.indexOf(w) >= 0)
-                })
+                const words = search.text.trim().toLowerCase().replace(/[\u2018\u2019]/g, "'").split(/\s+/).filter(w => w !== "")
+                const out = []
+                for (const e of index) {
+                    if (!words.every(w => has(e.name, w) || has(e.page, w)))
+                        continue
+                    let hit = ""
+                    if (words.length && !words.every(w => has(e.name, w))) {
+                        const i = e.lines.findIndex(l => words.every(w => has(l, w)))
+                        const j = i >= 0 ? i : e.lines.findIndex(l => words.some(w => has(l, w)))
+                        hit = j >= 0 ? e.s.text[j] : ""
+                    }
+                    out.push(Object.assign({ hit: hit }, e.s))
+                }
+                return out
             }
 
             ListView {
@@ -121,12 +138,43 @@ Kirigami.ApplicationWindow {
                     text: section
                 }
                 delegate: Controls.ItemDelegate {
+                    id: entry
                     required property var modelData
                     width: ListView.view.width
                     text: modelData.title
                     icon.name: modelData.icon
                     highlighted: modelData.name === root.current
                     onClicked: root.showSection(modelData.name)
+                    // With the search's hit on the page under the title, when the page's text found it.
+                    contentItem: RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
+                        Kirigami.Icon {
+                            source: entry.icon.name
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
+                            Layout.alignment: Qt.AlignTop
+                        }
+                        ColumnLayout {
+                            spacing: 0
+                            Layout.fillWidth: true
+                            Controls.Label {
+                                Layout.fillWidth: true
+                                text: entry.text
+                                elide: Text.ElideRight
+                                color: entry.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                            }
+                            Controls.Label {
+                                objectName: "hit"
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                text: entry.modelData.hit || ""
+                                elide: Text.ElideRight
+                                font: Kirigami.Theme.smallFont
+                                opacity: 0.7
+                                color: entry.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                            }
+                        }
+                    }
                 }
 
                 Kirigami.PlaceholderMessage {

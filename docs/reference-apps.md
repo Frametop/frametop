@@ -14,7 +14,7 @@ Update Frametop (also the entry's right-click action in the desktop, and `ft-men
 
 ## Frametop Settings
 
-Every Frametop setting is in one app, Frametop Settings (`settings/`), in the Plasma menu under Settings, in frunner, and in the Frametop menu in SteamVR's Launch a program list. It's a Kirigami app with Python backends that runs in the `dev` container. A sidebar on the left lists its sections in five groups, with a search field above them that finds a section by its name, its group, or words for what's on it (Enter opens the first one found):
+Every Frametop setting is in one app, Frametop Settings (`settings/`), in the Plasma menu under Settings, in frunner, and in the Frametop menu in SteamVR's Launch a program list. It's a Kirigami app with Python backends that runs in the `dev` container. A sidebar on the left lists its sections in five groups, with a search field above them that finds a section by its name, its group, words for what's on it, or any text on its page, a label, switch, hint or choice (`settings/pagetext.py` reads them from the page's QML; user, 2026-12-09: "if the setting text contains steam anywhere, searching steam would filter the left bar"). A section its page's text found shows that line under its name, and Enter opens the first one found:
 
 - Screens & windows: Screens, Layout & profiles, Visibility & pins (not with the gamescope backend), Desktopless mode, and Grab bars & corners (not with the gamescope backend).
 - Controls & devices: Mice & keyboards, Bluetooth, Pointer, Mouse buttons, Controllers, Keyboard & shortcuts, and Click-through panels.

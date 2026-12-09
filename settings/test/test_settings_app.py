@@ -1,6 +1,6 @@
 """Frametop Settings (settings/), offline: the window loads, every section opens its page without QML
 warnings, an area's backend is made only when one of its sections opens, the search finds
-sections by their words, and the section to start on comes from the argument or FT_SETTINGS_PAGE.
+sections by their words and the text on their pages, and the section to start on comes from the argument or FT_SETTINGS_PAGE.
 HOME is a temp folder, and every command for the host is a fake: nothing is read from or sent to
 the host, ft-screens or the relay. Needs PySide6 and Kirigami (the image's python3).
 
@@ -153,11 +153,52 @@ class App(unittest.TestCase):
                 w.spin(0.05)
                 found = [s["name"] for s in sections.property("model")]
                 self.assertEqual(found, expect)
+        # The words on a page find it too, with the line they're on under its title; a plural finds
+        # the singular (user, 2026-12-09: "if the setting text contains steam anywhere, searching
+        # steam would filter the left bar").
+        for text, expect in (("steam", ["visibility", "steam", "power"]), ("align steam bar", ["visibility"]),
+                             ("grab paddings", ["handles"])):
+            with self.subTest(text=text):
+                search.setProperty("text", text)
+                w.spin(0.05)
+                found = [s["name"] for s in sections.property("model")]
+                for name in expect:
+                    self.assertIn(name, found)
+                self.assertNotIn("remote-access", found)
+        search.setProperty("text", "align steam bar")
+        w.spin(0.05)
+        self.assertEqual([(s["name"], s["hit"]) for s in sections.property("model")],
+                         [("visibility", "Align with Steam bar:")])
+        def items(item):  # a view's delegates are its content's child items, not QObject children
+            for c in item.childItems():
+                yield c
+                yield from items(c)
+        hits = [o.property("text") for o in items(sections.property("contentItem")) if o.objectName() == "hit"]
+        self.assertIn("Align with Steam bar:", hits)
+        search.setProperty("text", "vnc")  # found by its title's words: no line under it
+        w.spin(0.05)
+        self.assertEqual([s["hit"] for s in sections.property("model")], [""])
         # Typing only filters: no page opens until Enter (one would take the keyboard mid-word).
         search.setProperty("text", "gaz")
         w.spin(0.6)
         self.assertEqual(w.root.property("current"), "screens")
         search.setProperty("text", "")
+
+    def test_page_text(self):
+        """Each page's words come from its QML: its labels and hints, not its keys, ids or icons."""
+        for name, area, *_ in ft_settings.SECTIONS:
+            folder, _, pages = ft_settings.AREAS[area]
+            text = ft_settings.page_text(folder, pages, name)
+            with self.subTest(section=name):
+                self.assertGreater(len(text), 5)
+                self.assertEqual(len(text), len(set(text)))
+                for t in text:
+                    self.assertNotRegex(t, r"^[a-z0-9_.:/-]+$|^[A-Z0-9_]+$")
+        vis = ft_settings.page_text("display-settings", "DisplayPages.qml", "visibility")
+        self.assertIn("Align with Steam bar:", vis)
+        self.assertNotIn("DASH_TILE_AT_BAR", vis)
+        # A page in a file of its own (HandlesPage.qml) brings its words.
+        self.assertIn("Grab bars", ft_settings.page_text("display-settings", "DisplayPages.qml", "handles"))
 
     def test_start_section(self):
         self.assertEqual(ft_settings.start_section(["pointer"], {}), "pointer")

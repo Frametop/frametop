@@ -47,7 +47,7 @@ SECTIONS = [
      "ignored panels overlay fps performance pass through ignore"),
 
     ("hands", "input", "Hands, eyes & voice", "Hands", "transform-browse",
-     "hand tracking gestures pinch model touch typing cutout passthrough real hands cameras resync controllers vrchat avatar 60 fps"),
+     "hand tracking gestures pinch model touch typing cutout passthrough real hands cameras resync controllers vrchat avatar 60 fps smoother hands mode"),
     ("gaze", "input", "Hands, eyes & voice", "Eye tracking", "view-visible",
      "gaze eye tracking calibrate calibration look mouse pupil tracker"),
     ("voice", "input", "Hands, eyes & voice", "Voice dictation", "audio-input-microphone",

@@ -41,7 +41,7 @@ to the input relay over its control socket (@frametop_relay):
     Frametop's panels (HANDS_NEAR, sent live to ft-screens: "handinput on|off"), and the hand
     models (HANDS_MODEL, from hands/models.json: latest, a version, or stock MediaPipe), the same way.
     Its engine (quest_engine.py, HANDS_ENGINE) is Frametop's models or the wearer's own Quest 3 model.
-    Its 60 fps switch (hands/handsrate.py on the host) runs the side tracking cameras at 60 bright
+    Its Smoother hands mode (hands/handsrate.py on the host, on by default) runs the side tracking cameras at 60 bright
     frames a second, controller frames kept, and has ft-hands track every frame. Its Runs on choice
     (hands/handsnpu.py on the host, HANDS_NPU) is the NPU, with the CPU where its service isn't,
     or the CPU only.
@@ -2220,7 +2220,7 @@ class Backend(QObject):
         self._send(f"spindistance {value}", SCREENS)
         self.spinChanged.emit()
 
-    # --- 60 fps hand tracking (hands/handsrate.py) ---
+    # --- Smoother hands mode, 60 fps hand tracking (hands/handsrate.py) ---
     @Property("QVariantMap", notify=handsChanged)
     def handsRate(self):
         """The 60 fps switch: "on" (the cameras are in the 60 Hz mode; while it's being set, what
@@ -2248,7 +2248,7 @@ class Backend(QObject):
                 self._rate_want = None  # from here the switch shows what the files say
                 self.handsChanged.emit()
                 said = (r.stdout.strip() or r.stderr.strip() or "no answer")[:400]
-                self.message.emit(said if r.returncode == 0 else "60 fps hand tracking: " + said, r.returncode != 0)
+                self.message.emit(said if r.returncode == 0 else handsrate.NAME + ": " + said, r.returncode != 0)
                 time.sleep(RATE_COOLDOWN)
             finally:   # whatever went wrong, the switch isn't left held
                 self._rate_want, self._rate_busy = None, False

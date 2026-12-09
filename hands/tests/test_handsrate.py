@@ -131,6 +131,7 @@ class Files(unittest.TestCase):
         self.xr_dir = os.path.join(self.home, ".config/openvr/config/cv/xrservice")
         self.xr_path = os.path.join(self.xr_dir, "XRServiceSettings.json")
         self.conf_path = os.path.join(self.home, ".config/frametop.conf")
+        self.chosen_path = os.path.join(self.home, ".local/state/frametop/hands/smoother-chosen")
 
     def write_xr(self, data):
         os.makedirs(self.xr_dir, exist_ok=True)
@@ -739,14 +740,58 @@ class Main(Files):
     def main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = hr.main(list(argv), self.conf_path, self.xr_path)
+            code = hr.main(list(argv), self.conf_path, self.xr_path, self.chosen_path)
         return code, out.getvalue(), err.getvalue()
 
     def test_status_and_usage(self):
         self.assertEqual(self.main("status", "--json"), (0, '{"on": false, "note": ""}\n', ""))
-        self.assertEqual(self.main()[:2], (0, "60 fps hand tracking: off\n"))
+        self.assertEqual(self.main()[:2], (0, "Smoother hands mode: off\n"))
         self.assertEqual(self.main("on", "--soon")[0], 2)
         self.assertEqual(self.main("sideways")[0], 2)
+
+    def test_default_turns_it_on_once(self):
+        # A new install: on, without --now, and noted, so the next install leaves it.
+        with mock.patch.object(hr, "Host", side_effect=AssertionError("no host for the default")):
+            code, out, _ = self.main("default")
+        self.assertEqual(code, 0)
+        self.assertIn("Smoother hands mode on (the default).", out)
+        self.assertIn("next start", out)
+        self.assertTrue(self.state()["on"])
+        self.assertEqual(self.xr(), {"captureSessionSettings": {"trackingCameras": hr.HIGH}})
+        self.assertTrue(os.path.exists(self.chosen_path))
+
+    def test_default_leaves_a_choice_alone(self):
+        # Turned off in Frametop Settings: a later install keeps it off.
+        self.assertEqual(self.main("on")[0], 0)
+        self.assertEqual(self.main("off")[0], 0)
+        code, out, _ = self.main("default")
+        self.assertEqual((code, out), (0, "Smoother hands mode: off, as chosen before (Frametop Settings' Hands page).\n"))
+        self.assertFalse(self.state()["on"])
+
+    def test_default_puts_the_older_mode_in_the_new_one(self):
+        self.write_xr({"captureSessionSettings": {"trackingCameras": dict(hr.LEGACY)}})
+        self.assertEqual(self.main("default")[0], 0)
+        self.assertEqual(hr.read_cameras(self.xr_path), hr.HIGH)
+
+    def test_default_leaves_a_mode_set_elsewhere(self):
+        self.write_xr({"captureSessionSettings": {"trackingCameras": dict(FAST)}})
+        code, out, _ = self.main("default")
+        self.assertEqual(code, 0)
+        self.assertIn("another mode", out)
+        self.assertEqual(hr.read_cameras(self.xr_path), FAST)
+        self.assertFalse(os.path.exists(self.chosen_path))  # the next install looks again
+
+    def test_default_that_cant_write_says_so(self):
+        self.write_xr("{not json")
+        code, out, err = self.main("default")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("doesn't read", err)
+        self.assertFalse(os.path.exists(self.chosen_path))
+
+    def test_switch_without_a_chosen_path_notes_nothing(self):
+        # Only main notes the choice: callers that name their files write nowhere else.
+        hr.switch(True, None, self.conf_path, self.xr_path)
+        self.assertFalse(os.path.exists(self.chosen_path))
 
     def test_on_without_now_touches_no_process(self):
         with mock.patch.object(hr, "Host", side_effect=AssertionError("no host without --now")):

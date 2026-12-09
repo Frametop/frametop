@@ -322,7 +322,7 @@ class HandsRate(unittest.TestCase):
     def test_it_measures_since_the_newest_xrservice_started(self):
         said, asked = self.check(True, self.WORN, pids="41\n52\n")
         (state, label, detail), = said
-        self.assertEqual((state, label), ("ok", "60 fps hand tracking"))
+        self.assertEqual((state, label), ("ok", "Smoother hands mode (60 fps)"))
         self.assertIn("59.9", detail)
         self.assertEqual(asked[1], ("ps", "-o", "etimes=", "-p", "41,52"))
         journal = asked[2]

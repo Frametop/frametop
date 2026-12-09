@@ -1929,7 +1929,7 @@ Item {
             property var st: backend.handsStatus
             property var rate: backend.handsRate   // read once a change: it reads two files
             property var npu: backend.handsNpu
-            // The 60 fps switch turns on only where hand tracking runs; on, it can always be turned off.
+            // Smoother hands mode turns on only where hand tracking runs; on, it can always be turned off.
             readonly property bool rateUsable: !!st.installed && backend.handsMode !== "off"
             // What runs, and why it can't: asked on the host, while this page is open.
             Timer {
@@ -2011,16 +2011,16 @@ Item {
                               : "The CPU reads the finger positions."
                     }
 
-                    // 60 tracked frames a second (hands/handsrate.py): the side cameras at 60 bright frames
-                    // with the controller frames kept, and ft-hands tracking every frame. Each way asks first:
-                    // both restart head tracking, and back to 30 fps can leave the displays dark for up to a
-                    // minute (user, 2026-12-08).
+                    // Smoother hands mode, 60 tracked frames a second (hands/handsrate.py; on by default
+                    // since 2026-12-09): the side cameras at 60 bright frames with the controller frames
+                    // kept, and ft-hands tracking every frame. Each way asks first: both restart head
+                    // tracking, and off can leave the displays dark for up to a minute (user, 2026-12-08).
                     Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Frame rate" }
                     Controls.Switch {
                         id: handsRateSwitch
                         objectName: "handsRateSwitch"
-                        Kirigami.FormData.label: "60 fps hand tracking:"
-                        text: "Smoother, quicker hand tracking"
+                        Kirigami.FormData.label: "Smoother hands mode:"
+                        text: "Track hands at 60 fps; controllers keep tracking"
                         checked: !!hpage.rate.on
                         enabled: !hpage.rate.busy && (!!hpage.rate.on || hpage.rateUsable)
                         onToggled: {
@@ -2036,13 +2036,13 @@ Item {
                     Kirigami.PromptDialog {
                         id: handsRateConfirmDialog
                         objectName: "handsRateConfirmDialog"
-                        title: "Enable 60 fps hand tracking?"
+                        title: "Turn on Smoother hands mode?"
                         subtitle: "Head tracking restarts for about 15 seconds while the cameras switch to 60 fps. VR controllers keep tracking."
                         standardButtons: Kirigami.Dialog.NoButton
                         customFooterActions: [
                             Kirigami.Action {
                                 objectName: "handsRateConfirmAction"
-                                text: "Enable 60 fps"
+                                text: "Turn on"
                                 icon.name: "dialog-warning"
                                 onTriggered: {
                                     handsRateConfirmDialog.close()
@@ -2060,13 +2060,13 @@ Item {
                     Kirigami.PromptDialog {
                         id: handsRateOffDialog
                         objectName: "handsRateOffDialog"
-                        title: "Switch back to 30 fps hand tracking?"
-                        subtitle: "Head tracking restarts, and the displays can go dark for up to 1 minute while it does."
+                        title: "Turn off Smoother hands mode?"
+                        subtitle: "Hand tracking goes back to 30 fps. Head tracking restarts, and the displays can go dark for up to 1 minute while it does."
                         standardButtons: Kirigami.Dialog.NoButton
                         customFooterActions: [
                             Kirigami.Action {
                                 objectName: "handsRateOffAction"
-                                text: "Switch to 30 fps"
+                                text: "Turn off"
                                 icon.name: "dialog-warning"
                                 onTriggered: {
                                     handsRateOffDialog.close()

@@ -108,7 +108,8 @@ class Uninstall(unittest.TestCase):
                 r = self.bash(f'hands_rate_state "{repo}"; echo "[$?]"')
                 self.assertEqual(r.stdout.strip(), want, r.stderr)
         text = SCRIPT.read_text()
-        self.assertRegex(text, r'if \[ -n "\$hands_rate" \]; then\s+run python3 "\$repo/hands/handsrate\.py" off \|\|')
+        self.assertRegex(text, r'if \[ -n "\$hands_rate" \]; then\s+run python3 "\$repo/hands/handsrate\.py" off && '
+                                     r'run rm -f "\$HOME/\.local/state/frametop/hands/smoother-chosen" \|\|')
         self.assertRegex(text, r'elif \[ -n "\$hands_rate_standalone" \]; then\s+run revert_xr_tracking_standalone')
         self.assertRegex(text, r'\[ -n "\$eye_rate" \] \|\| \[ -n "\$dash_debugger" \] \|\| \[ -n "\$hands_rate" \]; then\s+said step1 yes\s+step "Step 1')
 

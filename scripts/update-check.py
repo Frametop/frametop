@@ -1307,7 +1307,7 @@ def check_hands_rate(hr=None):
         said = hands_rate_verdict(hands, pending, hr.camera_rates(status), hr.read_cameras() == hr.LEGACY)
     except Exception as e:  # a broken checkout, or an answer that doesn't parse: say so rather than stop the whole check
         said = "warn", f"couldn't check it: {e}"
-    report(said[0], "60 fps hand tracking", said[1])
+    report(said[0], "Smoother hands mode (60 fps)", said[1])
 
 
 # What pointer/dashpatch needs of SteamVR's dashboard, by name. treadmill-move.js wraps the first;

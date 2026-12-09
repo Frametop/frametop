@@ -80,8 +80,11 @@ case ${1:-status} in
     done
     # Started as HANDS_MODE says (off: not at all; Frametop Settings, Hands), or by hand
     # with ft-handsctl on|off (linked into ~/.local/bin).
+    # Smoother hands mode (60 fps, hands/handsrate.py) is on by default: turned on once, from
+    # SteamVR's next start, and left as the Hands page sets it after that.
     "$frame" --host "set -e; $(enable_units $watch_unit); systemctl --user restart $watch_unit
 python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") apply
+python3 $(printf %q "$FRAME_REPO/hands/handsrate.py") default || echo 'Smoother hands mode: not turned on (above): turn it on in the Hands page of Frametop Settings'
 mkdir -p ~/.local/bin && ln -sfn $(printf %q "$FRAME_REPO/hands/ft-handsctl") ~/.local/bin/ft-handsctl
 $states; python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") status" ;;
   caps)  # then what HANDS_MODE wants starts, if it couldn't without them

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""handsrate: hand tracking at 60 frames a second, as one switch (Frametop Settings' Hands page).
+"""handsrate: Smoother hands mode, hand tracking at 60 frames a second, as one switch (Frametop
+Settings' Hands page). On by default: the install turns it on once (`default`), and after that it
+stays as the switch leaves it.
 
 SteamVR runs the tracking cameras at 60 Hz with every other frame dark: the dark frames show the
 controllers' lights, and ft-hands gets the 30 bright ones, tracking a fast hand at 30 Hz and a
@@ -49,6 +51,12 @@ camera 30 times a second, on the side pair's extra frames: about 30 MB of log an
   python3 hands/handsrate.py status [--json]   # on or off, and what doesn't match
   python3 hands/handsrate.py on|off [--now]    # write the three settings, and apply them now
                                                # (exit 1: not written, or not applied; it says which)
+  python3 hands/handsrate.py default           # on, unless it was chosen before (install.sh)
+
+The default (user, 2026-12-09): `default` turns it on, without --now, unless CHOSEN_PATH says it
+was chosen before. `on` and `off` write that file, and so does `default`, so a later install
+leaves the choice alone; uninstall.sh takes it out with the mode, so a new install turns it on
+again. A camera mode set outside the switch (hands/tools/slam-rate.py) is left as it is.
 
 On the host, system Python, standard library only (the settings app runs it through
 distrobox-host-exec and imports it to read the state; uninstall.sh runs `off`).
@@ -92,6 +100,9 @@ RESTART_WAIT = 30.0
 # camstart_attach waits up to 10 s for XRService's 4 cameras (hands/camd/camstart.h), and ft-hands
 # exits 1 into RestartSec=5 if the ring isn't alive when it starts (hands/track/main.cpp).
 CAMD_WAIT = 12.0
+NAME = "Smoother hands mode"   # what Frametop Settings calls the switch
+# Written once the mode was chosen (or set by default): `default` leaves it as it is then.
+CHOSEN_PATH = os.path.expanduser("~/.local/state/frametop/hands/smoother-chosen")
 RING_MAGIC = b"FHRING01"
 RING_VERSION = 1
 RING_STALE_NS = 1_000_000_000
@@ -378,12 +389,25 @@ def start_again(host, units, was, conf_path=CONF_PATH, ring=False):
     return "", problem
 
 
-def switch(on, host=None, conf_path=CONF_PATH, xr_path=XR_PATH):
+def record_choice(path):
+    """Note at PATH that the mode was chosen, so `default` leaves it as it is. False if that
+    couldn't be written (the next install turns it on again)."""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("chosen\n")
+        return True
+    except OSError:
+        return False
+
+
+def switch(on, host=None, conf_path=CONF_PATH, xr_path=XR_PATH, chosen_path=None):
     """Write the three settings for ON or off; a setting that already reads so is left as it is.
     The cameras go first (a file that doesn't read stops it there, with nothing changed). If
     frametop.conf then can't be written, what was written is put back, so the two don't part,
     and the error says so, or says what stayed changed. With a host, apply them now. The text
-    to show; RateError when something wasn't written or applied."""
+    to show; RateError when something wasn't written or applied. CHOSEN_PATH: record_choice there
+    once the settings are written (main passes it; tests name their own)."""
     before = read_cameras(xr_path)
     write_cameras(HIGH if on else {}, xr_path)
     conf, written = ft_conf.read(conf_path), {}
@@ -404,7 +428,9 @@ def switch(on, host=None, conf_path=CONF_PATH, xr_path=XR_PATH):
             kept = (f"and what was written couldn't be put back ({again}): the switch reads {now} now, "
                     "so set it again once the files can be written")
         raise RateError(f"{conf_path} couldn't be written ({e}); {kept}") from None
-    said = ("60 fps hand tracking on." if on else "60 fps hand tracking off.")
+    if chosen_path:
+        record_choice(chosen_path)
+    said = f"{NAME} {'on' if on else 'off'}."
     if host is None:
         return said + " It counts from SteamVR's next start."
     running, problem = host.running_tracking()
@@ -447,25 +473,47 @@ def switch(on, host=None, conf_path=CONF_PATH, xr_path=XR_PATH):
             start_again(host, pending, was, conf_path)
 
 
-def main(argv, conf_path=CONF_PATH, xr_path=XR_PATH):
+def default(conf_path=CONF_PATH, xr_path=XR_PATH, chosen_path=CHOSEN_PATH):
+    """The install's step: the mode on, without --now (it counts from SteamVR's next start),
+    unless it was chosen before (CHOSEN_PATH) or the cameras are in a mode set outside the
+    switch. The older mode (LEGACY) is put in the new one. The text to show; RateError as switch."""
+    if os.path.exists(chosen_path):
+        on = state(None, xr_path, conf_path)["on"]
+        return f"{NAME}: {'on' if on else 'off'}, as chosen before (Frametop Settings' Hands page)."
+    cameras = read_cameras(xr_path)
+    if cameras not in ({}, HIGH, LEGACY):
+        return (f"{NAME}: left off, as the cameras are in another mode ({json.dumps(cameras)}), set "
+                "outside Frametop Settings: turn it on there to replace that mode.")
+    said = switch(True, None, conf_path, xr_path, chosen_path)
+    return said.replace(".", " (the default).", 1)
+
+
+def main(argv, conf_path=CONF_PATH, xr_path=XR_PATH, chosen_path=CHOSEN_PATH):
     cmd = argv[0] if argv else "status"
     if cmd == "status" and argv[1:] in ([], ["--json"]):
         st = state(None, xr_path, conf_path)
         if "--json" in argv:
             print(json.dumps(st))
         else:
-            print("60 fps hand tracking: " + ("on" if st["on"] else "off"))
+            print(f"{NAME}: " + ("on" if st["on"] else "off"))
             if st["note"]:
                 print(st["note"])
         return 0
     if cmd in ("on", "off") and argv[1:] in ([], ["--now"]):
         try:
-            print(switch(cmd == "on", Host() if "--now" in argv else None, conf_path, xr_path))
+            print(switch(cmd == "on", Host() if "--now" in argv else None, conf_path, xr_path, chosen_path))
         except RateError as e:
             print(f"handsrate: {e}", file=sys.stderr)
             return 1
         return 0
-    print("usage: handsrate.py status [--json] | on [--now] | off [--now]", file=sys.stderr)
+    if cmd == "default" and not argv[1:]:
+        try:
+            print(default(conf_path, xr_path, chosen_path))
+        except RateError as e:
+            print(f"handsrate: {e}", file=sys.stderr)
+            return 1
+        return 0
+    print("usage: handsrate.py status [--json] | on [--now] | off [--now] | default", file=sys.stderr)
     return 2
 
 

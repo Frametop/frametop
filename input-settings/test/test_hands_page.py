@@ -104,7 +104,7 @@ class Page(unittest.TestCase):
         self.assertIn("HANDS_FULL_RATE", self.b.handsRate["note"])   # the cameras alone: it says so
 
         class Ran:
-            returncode, stdout, stderr = 0, "60 fps hand tracking off: the controllers track again.\n", ""
+            returncode, stdout, stderr = 0, "Smoother hands mode off.\n", ""
         ran, said, seen = [], [], []
 
         def host(*cmd, timeout=20):
@@ -123,7 +123,7 @@ class Page(unittest.TestCase):
         self.assertEqual(ran, [("python3", fis.HANDSRATE, "off", "--now")])
         self.assertEqual((seen[0]["on"], seen[0]["busy"], seen[0]["switching"]), (False, True, True))
         self.assertEqual(seen[0]["timeout"], 2 * fis.handsrate.RESTART_WAIT)   # room for its wait for SteamVR
-        self.assertEqual(said, [("60 fps hand tracking off: the controllers track again.", False)])
+        self.assertEqual(said, [("Smoother hands mode off.", False)])
         st = self.b.handsRate
         self.assertEqual((st["on"], st["busy"], st["switching"]), (True, True, False))   # what the files say again; still held
         self.b.setHandsRate(False)                               # held: this one doesn't run
@@ -190,7 +190,7 @@ class Page(unittest.TestCase):
             if said and not self.b.handsRate["busy"]:
                 break
             time.sleep(0.01)
-        self.assertEqual(said[-1], ("60 fps hand tracking: handsrate: The settings are written, but ft-hands "
+        self.assertEqual(said[-1], ("Smoother hands mode: handsrate: The settings are written, but ft-hands "
                                     "couldn't be restarted (no bus)", True))
         self.assertFalse(self.b.handsRate["on"])   # the fake host wrote nothing: the switch shows the files
 
@@ -257,7 +257,7 @@ class Page(unittest.TestCase):
         self.assertEqual(note(), "It needs hand tracking: turn that on above first.")
         self.assertEqual(enabled(True, "frametop", {}), (True, False))
         self.assertEqual(note(), "")
-        # Toggling 60 fps ON opens the warning confirmation dialog without enabling yet;
+        # Toggling Smoother hands mode ON opens the warning confirmation dialog without enabling yet;
         # cancelling leaves it off, confirming runs handsrate on; toggling OFF asks too (the displays can
         # go dark for up to a minute), and runs handsrate off only once confirmed.
         class Ran:
@@ -283,6 +283,9 @@ class Page(unittest.TestCase):
         self.assertIsNotNone(confirm)
         self.assertIsNotNone(cancel)
         self.assertIn("controllers keep tracking", dialog.property("subtitle"))
+        self.assertEqual(dialog.property("title"), "Turn on Smoother hands mode?")
+        self.assertEqual(window.findChild(QObject, "handsRateOffDialog").property("title"),
+                         "Turn off Smoother hands mode?")
         switch.setProperty("checked", True)
         switch.toggled.emit()
         for _ in range(5):

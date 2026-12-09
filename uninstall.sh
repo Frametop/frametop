@@ -15,7 +15,7 @@
 #      fixes, with sudo) are removed, and so
 #      are the file capabilities of hand tracking's camera broker and the camera recorder's
 #      grabber (ft-camd and ft-camgrab, with sudo). The
-#      tracking cameras go back to SteamVR's own mode if 60 fps hand tracking changed it. What
+#      tracking cameras go back to SteamVR's own mode if Smoother hands mode changed it. What
 #      runs now keeps running until you restart the headset.
 #   2. After the restart, run it again. It deletes the code (~/frametop, or the releases in
 #      ~/.local/share/frametop/releases with their containers and images) and, if you want, your
@@ -63,7 +63,7 @@ bashrc_mark='# Frametop commands as shell aliases'  # ...and ~/.bashrc's two lin
 eye_rate=$HOME/.local/state/frametop/gaze/steamvr-eye-rate  # gaze/eye-rate.py turned the setting on
 dash_debugger=$HOME/.local/state/frametop/pointer/dashboard-debugger  # pointer/dashpatch/ft-dashpatch.py turned it on
 xr_settings=$HOME/.config/openvr/config/cv/xrservice/XRServiceSettings.json  # SteamVR's; hands/handsrate.py sets the cameras' mode in it
-hands_rate=  # 1 when that mode is on (the 60 fps switch) and handsrate.py can take it out
+hands_rate=  # 1 when that mode is on (Smoother hands mode) and handsrate.py can take it out
 eyegrab_files=(/etc/systemd/system/frametop-eyegrab.service /etc/frametop/ft-eyegrab
                /etc/atomic-update.conf.d/frametop-eyegrab.conf)
 # NPU hand tracking (npu/root.sh's ETCUNIT and TREE; npu/tests/test_root.py checks they match): its unit, and its
@@ -118,7 +118,7 @@ desktop_entries() {
   for f in "$1"/ft-*.desktop "$1"/frametop-*.desktop; do printf '%s\n' "$f"; done
 }
 
-# 60 fps hand tracking's camera mode, in SteamVR's settings: "1" when it's on and REPO's
+# Smoother hands mode's camera mode, in SteamVR's settings: "1" when it's on and REPO's
 # handsrate.py can take it out, "manual" when a camera mode is set and that code is gone or
 # doesn't run (a broken checkout).
 hands_rate_state() {  # hands_rate_state REPO
@@ -347,7 +347,7 @@ main() {
     [ "$bashrc_lines" = 1 ] && echo "  - the two lines in ~/.bashrc that read your commands' aliases"
     [ -n "$eye_rate$eye_rate_file" ] && echo "  - gaze mode's SteamVR setting for 90 fps eye cameras (steamvr.gazeDepEyeToHeadEnable2, or gazeDepEyeToHeadEnable before SteamOS 0.5)"
     [ -n "$dash_debugger$dash_debugger_file" ] && echo "  - SteamVR's dashboard debugger, which the 3D mouse's window moves use (VRWebHelper.DebuggerEnabled)"
-    [ -n "$hands_rate$hands_rate_standalone" ] && echo "  - 60 fps hand tracking's camera mode in SteamVR's XRServiceSettings.json (the controllers track again after the restart)"
+    [ -n "$hands_rate$hands_rate_standalone" ] && echo "  - Smoother hands mode's camera mode in SteamVR's XRServiceSettings.json (hand tracking's 60 fps)"
     [ -n "$cam_size$cam_size_standalone" ] && echo "  - the colour cameras' full size in SteamVR's XRServiceSettings.json (Room View goes back to what it was after the restart)"
     [ -n "$camd_caps" ] && echo "  - the hand camera broker's file capabilities (needs your password)"
     [ -n "$camgrab_caps" ] && echo "  - the camera recorder's file capabilities (ft-camgrab; needs your password)"
@@ -403,12 +403,13 @@ main() {
       run revert_camsize_standalone "$xr_settings" "$HOME/.config/frametop/camsize.json" ||
         echo "warning: couldn't revert the colour cameras' full-size setting in $xr_settings" >&2
     fi
+    # Off here isn't the wearer's choice, so its record goes: a new install turns it on again (its default).
     if [ -n "$hands_rate" ]; then
-      run python3 "$repo/hands/handsrate.py" off ||
-        echo "warning: the tracking cameras stay in 60 fps hand tracking's mode. Put SteamVR's own back with: python3 $repo/hands/handsrate.py off" >&2
+      run python3 "$repo/hands/handsrate.py" off && run rm -f "$HOME/.local/state/frametop/hands/smoother-chosen" ||
+        echo "warning: the tracking cameras stay in Smoother hands mode's mode. Put SteamVR's own back with: python3 $repo/hands/handsrate.py off" >&2
     elif [ -n "$hands_rate_standalone" ]; then
       run revert_xr_tracking_standalone "$xr_settings" ||
-        echo "warning: couldn't revert 60 fps hand tracking in $xr_settings; remove streamingMode and slamFrameFPSMode under captureSessionSettings.trackingCameras" >&2
+        echo "warning: couldn't revert Smoother hands mode in $xr_settings; remove streamingMode and slamFrameFPSMode under captureSessionSettings.trackingCameras" >&2
     fi
     if [ "$sys" = 1 ]; then
       echo "The system files need your password (sudo)."

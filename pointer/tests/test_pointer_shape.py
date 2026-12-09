@@ -137,7 +137,8 @@ def helpers():
         end = struct.find("\n    }", m.start())
         one = m.group(0).rstrip().endswith("}")
         funcs[m.group(1)] = m.group(0) if one else struct[m.start():end]
-    for m in re.finditer(r"^[A-Za-z_][^(\n]*?\bPointer::(\w+)\(.*\{$", SRC, re.M):
+    # The parameters may run over more than one line; [^;{}] keeps it to one definition's head.
+    for m in re.finditer(r"^[A-Za-z_][^(\n]*?\bPointer::(\w+)\([^;{}]*\{$", SRC, re.M):
         if m.group(1) not in SECTIONS and m.group(1) != "Tick":
             funcs[m.group(1)] = SRC[m.start():SRC.index("\n}", m.start())]
     return funcs

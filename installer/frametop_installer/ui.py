@@ -68,6 +68,7 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         self.get = releases.memo()      # GitHub's answers, each asked for once per look
         self.osr = releases.os_release()
         self.has_quest_extract = False
+        self.quest_channel = ""             # the installed Frametop's channel (quest_button)
 
         header = Gtk.HeaderBar()
         debug = button("Debug", self.show_debug)
@@ -115,6 +116,8 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         def work():
             unit = job.unit_state()
             other = job.unit_state(job.FRAMEDROP_UNIT)
+            self.has_quest_extract = host.has_quest_extract()
+            self.quest_channel = host.installed()[1]
             return unit, other, job.load_state(), job.result()
 
         def done(r):
@@ -140,6 +143,14 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
                 self.show_versions()
             self.look_for_installer_update(go_on)
         in_thread(work, done, self.went_wrong)
+
+    def quest_button(self, channel=None):
+        """[Quest 3 model setup] when the installed Frametop can take the model (quest.available),
+        so the Quest page is one click from the first page, whatever that page is."""
+        channel = self.quest_channel if channel is None else channel
+        if quest.available(channel, self.has_quest_extract):
+            return [button("Quest 3 model setup", self.show_quest)]
+        return []
 
     def show_message(self, title, text):
         self.page("message", label(title, css=("title-1",)), label(text),
@@ -211,8 +222,7 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         else:
             buttons = [button("Next", self.version_picked, css=("suggested-action",))]
         buttons.insert(0, button("Uninstall Frametop", self.show_uninstall))
-        if quest.available(inst_channel, self.has_quest_extract):
-            buttons.insert(1, button("Quest 3 hand model", self.show_quest))
+        buttons[1:1] = self.quest_button(inst_channel)
         self.page("version", *widgets, buttons=buttons)
 
     def version_picked(self):
@@ -325,7 +335,7 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
                              label(f"The install you started on {when} finished. If you haven't yet, restart "
                                    "SteamVR once, or reboot the headset. Then open Launch a program, then "
                                    "Desktop."),
-                             buttons=[button("Install or update again", self.show_versions),
+                             buttons=[*self.quest_button(), button("Install or update again", self.show_versions),
                                       button("Close", self.close, css=("suggested-action",))])
         why = (f"It ended with exit status {rc}." if where == "failed" else
                "It stopped without finishing: the headset may have restarted or crashed.")
@@ -335,7 +345,7 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
                         "same install with the same choices, and picks up where it stopped: the download "
                         "resumes, and the steps done already go quickly."),
                   Gtk.Expander(label="The end of its log", child=log),
-                  buttons=[button("Change choices", self.show_versions),
+                  buttons=[*self.quest_button(), button("Change choices", self.show_versions),
                            button("Install again", self.install_again, css=("suggested-action",))])
 
     @staticmethod

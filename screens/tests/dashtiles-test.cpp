@@ -1833,6 +1833,24 @@ int main() {
         e.steam = 2;
         e.Arrange(desk);
         check("centre: never Steam's window beside others", e.Centre() == 3);
+        {   // (user, 2026-12-09: a hidden desktop screen was the main display, so none you could see was)
+            dashtiles::Board h;
+            for (int id : {1, 2, 3}) h.Anchor(id, -1, dashtiles::Stay::Default);
+            h.absent = h.concealed = {2};
+            h.Arrange(wide);
+            check("centre: not one you hid", h.Centre() == 1 || h.Centre() == 3);
+            h.absent = h.concealed = {};
+            h.Arrange(wide);
+            check("centre: ...shown again: the widest again", h.Centre() == 2);
+            h.absent = {2}, h.Arrange(wide);
+            check("centre: one with no picture yet keeps it", h.Centre() == 2);
+            h.TakeCentre(3), h.absent = h.concealed = {3}, h.Arrange(wide);
+            check("centre: the one chosen hidden: the widest shown", h.Centre() == 2);
+            h.absent = h.concealed = {}, h.Arrange(wide);
+            check("centre: ...shown again: it again", h.Centre() == 3);
+            h.absent = h.concealed = {1, 2, 3}, h.Arrange(wide);
+            check("centre: all hidden: the one chosen still", h.Centre() == 3);
+        }
         dashtiles::Board alone;
         alone.Anchor(2, -1, dashtiles::Stay::Default), alone.steam = 2;
         alone.Arrange(desk);

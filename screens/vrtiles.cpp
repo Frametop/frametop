@@ -258,6 +258,13 @@ std::set<int> TilesAbsent() {
         if (const auto it = g_screens.find(id); it != g_screens.end() && (!it->second.shown || it->second.alone)) absent.insert(id);
     return absent;
 }
+// The tiles hidden on their own, by you (Board::concealed).
+std::set<int> TilesConcealed() {
+    std::set<int> concealed;
+    for (const int id : g_tiles.Ids())
+        if (const auto it = g_screens.find(id); it != g_screens.end() && it->second.alone) concealed.insert(id);
+    return concealed;
+}
 
 Mat ToMat(const double m[3][4]) {
     Mat o;
@@ -275,6 +282,7 @@ void RetileDash() {
     // 2026-11-26, a remote display back from the headset off came back 30 to 40 degrees round)
     g_tiles.steam = SteamDashIndex();
     g_tiles.absent = TilesAbsent();
+    g_tiles.concealed = TilesConcealed();
     ApplyWall();
     FlattenTiles();
     if (!g_tileGroupSet || !Dash().Framed()) return;
@@ -883,8 +891,8 @@ void UpdateDashTiles() {
     g_dashWasUp = up;
     const int steam = SteamDashIndex();
     g_tiles.steam = steam;
-    if (std::set<int> absent = TilesAbsent(); absent != g_tiles.absent) {
-        g_tiles.absent = std::move(absent);
+    if (std::set<int> absent = TilesAbsent(), concealed = TilesConcealed(); absent != g_tiles.absent || concealed != g_tiles.concealed) {
+        g_tiles.absent = std::move(absent), g_tiles.concealed = std::move(concealed);
         if (g_tileGroupSet) RetileDash();
     }
     // (a read that counts: this opening's, or before the group was ever set the last good one)

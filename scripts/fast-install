@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """fast-install: put a commit into the live Frametop release on this Frame, to test it.
 
-  scripts/fast-install [REV] [--dry-run] [--no-restart] [--worn-ok] [--partial]
+  scripts/fast-install [REV] [--dry-run] [--no-restart] [--worn-ok] [--partial] [--caps]
                        install REV (default HEAD) into the live release: rebuild the
                        components whose sources changed since the release's commit (in the
                        release's own container), then put the changed files and programs in
@@ -10,7 +10,7 @@
                        what's fast-installed on top of the live release, and the steps left
   scripts/fast-install done PATH... | --all
                        a step left is done (its installer ran): stop listing it
-  scripts/fast-install undo [--no-restart] [--worn-ok]
+  scripts/fast-install undo [--no-restart] [--worn-ok]   (gives a restored ft-camd its capabilities back)
                        put back every file fast-install changed, as it was before the first
                        fast-install on this release
 
@@ -25,7 +25,9 @@ It refuses changes the release's image has to carry (Python packages, the image'
 unless --partial installs the rest anyway. Changes an installer puts in place (units, menu
 entries, the SteamVR driver, files under /etc) are copied into the tree and listed as steps
 left, and so are the restarts it left; it exits 3 while any are left. A changed ft-camd holds
-hand tracking back: a new one needs file capabilities, so that takes the full build.
+hand tracking back: a new one needs file capabilities, so that takes the full build, or --caps,
+which installs it too and gives it its capabilities with the live tree's hands/run.sh caps (sudo:
+it asks, or SUDO_ASKPASS answers).
 
 Restarting the desktop ends what's open on it: while the headset is worn it's left alone
 unless --worn-ok (the wearer said yes). --dry-run doesn't build, so it can't tell which
@@ -109,7 +111,7 @@ BUILD_NAMES = {'build.sh', 'Makefile', 'CMakeLists.txt', 'meson.build', 'Cargo.t
 INSTALLED = {
     'hands/build/ft-camd': (('hands/camd',), True,
                             'hand tracking held back: a new ft-camd needs file capabilities '
-                            '(hands/run.sh caps, sudo), so test it with the full build'),
+                            '(hands/run.sh caps, sudo): fast-install --caps, or the full build'),
     'camrec/build/ft-camgrab': (('camrec/grab', *CAMGRAB_READS), False,
                                 'camrec/install.sh from the live tree (sudo: a new ft-camgrab needs '
                                 'its file capabilities)'),
@@ -117,6 +119,7 @@ INSTALLED = {
                                       'gaze/tracker/install.sh install from the live tree (sudo: it '
                                       'runs as root, from a copy under /etc)'),
 }
+CAMD = 'hands/build/ft-camd'   # --caps installs it and gives it its capabilities (give_caps)
 # Files an installer copies under /etc.
 ETC = {'gaze/tracker/atomic-update.conf'}
 # Units whose programs read other folders than their own (sys.path inserts, the session's
@@ -497,7 +500,14 @@ def restart(tree, changed, enabled, worn_ok):
     return done, left, ok
 
 
-def install(rev, dry, restart_units, worn_ok, partial):
+def give_caps(tree):
+    """The live ft-camd's file capabilities, which writing it cleared: the live tree's own
+    hands/run.sh caps (sudo), so they go on the file that runs. False if that failed."""
+    say('  giving ft-camd its capabilities (hands/run.sh caps, sudo)')
+    return subprocess.run(['bash', str(tree / 'hands/run.sh'), 'caps'], stdin=subprocess.DEVNULL).returncode == 0
+
+
+def install(rev, dry, restart_units, worn_ok, partial, caps=False):
     tree, info = live_release()
     base = info.get('COMMIT')
     if not base:
@@ -553,9 +563,12 @@ def install(rev, dry, restart_units, worn_ok, partial):
 
     # Programs an installer has to put in place: only a source change counts. A held component's
     # programs all wait, and so do the programs that read hands/include, if it changed too.
-    held = {}
+    held, forced = {}, set()
     for rel, (sources, hold, step) in INSTALLED.items():
         if any(under(p, sources) and builds(component_of(p), p) for p in changed):
+            if caps and rel == CAMD:
+                forced.add(rel)   # installed, then given its capabilities below
+                continue
             steps[rel] = step
             if hold:
                 held[rel.split('/build/')[0]] = step
@@ -584,7 +597,7 @@ def install(rev, dry, restart_units, worn_ok, partial):
             build(comp, info['BOX'], cpus)
         for comp, _ in rebuild:
             for rel, f in sorted(outputs(comp).items()):
-                if rel in INSTALLED and rel not in steps:
+                if rel in INSTALLED and rel not in steps and rel not in forced:
                     continue   # rebuilt from the same sources: only the build path in it differs
                 data, perm = content(f.read_bytes(), f.stat().st_mode)
                 if not same(tree / rel, data, perm):
@@ -612,6 +625,9 @@ def install(rev, dry, restart_units, worn_ok, partial):
     state.update(commit=target, at=time.strftime('%Y-%m-%dT%H:%M:%S%z'))
     del state['installing']
     save_state(tree, state)
+    if CAMD in puts and not give_caps(tree):
+        state['steps'][CAMD] = 'hands/run.sh caps from the live tree (sudo): its capabilities failed'
+        save_state(tree, state)
 
     restarted, left, ok = restart(tree, state.pop('restart'), restart_units, worn_ok)
     for unit in restarted:
@@ -668,6 +684,8 @@ def undo(restart_units, worn_ok):
         elif live.is_file() or live.is_symlink():
             live.unlink()
         say(f'  restored {rel}')
+    if state['files'].get(CAMD) == 'saved' and not give_caps(tree):
+        say('  ft-camd has no capabilities now: hands/run.sh caps from the live tree (sudo)')
     _, left, ok = restart(tree, list(state['files']), restart_units, worn_ok)
     shutil.rmtree(tree / '.fast-install')
     say(f'back to {info.get("VERSION")} as it was before fast-install ({len(state["files"])} file(s))')
@@ -705,9 +723,9 @@ def main(argv):
         if command == 'undo' and len(words) == 1 and flags <= {'--no-restart', '--worn-ok'}:
             return locked(undo, '--no-restart' not in flags, '--worn-ok' in flags)
         if command not in ('status', 'done', 'undo') and len(words) <= 1 and \
-                flags <= {'--dry-run', '--no-restart', '--worn-ok', '--partial'}:
+                flags <= {'--dry-run', '--no-restart', '--worn-ok', '--partial', '--caps'}:
             return locked(install, command or 'HEAD', '--dry-run' in flags, '--no-restart' not in flags,
-                          '--worn-ok' in flags, '--partial' in flags)
+                          '--worn-ok' in flags, '--partial' in flags, '--caps' in flags)
     except Refused as e:
         print(f'fast-install: {e}', file=sys.stderr)
         return 1

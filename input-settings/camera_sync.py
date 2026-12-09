@@ -4,8 +4,7 @@ back (hands/camsync.py; hands/ft-camwatch --resync on the host).
 
 Out of step, hand tracking runs on the side cameras alone and loses a hand near the edge of the
 view. The way back stops SteamVR's tracking for about 15 s, so it is a button for the wearer and
-never done from here by itself; hands/ft-camwatch does it while the headset is off, and, unless
-the row's switch is off (CAMWATCH_RESYNC_WORN), while it is worn too, after telling the wearer.
+never done from here by itself; hands/ft-camwatch does it only while the headset is off.
 
 CameraSync is the page's object ("backend.cameraSync"). It reads the XRService log off the UI
 thread (the log is tens of megabytes by the afternoon) when the page asks, and runs the resync
@@ -26,7 +25,6 @@ CAMWATCH = os.path.join(REPO, "hands", "ft-camwatch")
 # the new XRService (handsrate's wait), its cameras settling, ft-camd's ring, and slack under load
 RESYNC_TIMEOUT = 2 * (30.0 + camsync.SETTLE_WAIT)
 COOLDOWN = 15.0   # SteamVR gives up on an XRService that stops more than five times in a minute
-WORN_KEY = "CAMWATCH_RESYNC_WORN"   # the watcher resyncs on the wearer's head too (hands/camsync.py decide)
 
 
 def describe(status):
@@ -52,10 +50,9 @@ def describe(status):
 class CameraSync(QObject):
     changed = Signal()
 
-    def __init__(self, host, say, status=camsync.status, read_conf=dict, write_conf=None, parent=None):
+    def __init__(self, host, say, status=camsync.status, parent=None):
         super().__init__(parent)
         self._host, self._say, self._status = host, say, status
-        self._read_conf, self._write_conf = read_conf, write_conf
         self._view = {"state": "unknown", "text": "…", "hint": ""}
         self._busy = self._reading = False
 
@@ -66,21 +63,6 @@ class CameraSync(QObject):
     @Property(bool, notify=changed)
     def busy(self):
         return self._busy
-
-    @Property(bool, notify=changed)
-    def whileWorn(self):
-        """Whether the watcher resyncs while the headset is worn too."""
-        return self._read_conf().get(WORN_KEY, camsync.DEFAULTS[WORN_KEY]) != "0"
-
-    @Slot(bool)
-    def setWhileWorn(self, on):
-        """The watcher reads frametop.conf again when it changes: nothing to restart."""
-        if on == self.whileWorn or self._write_conf is None:
-            return
-        self._write_conf(WORN_KEY, "1" if on else "0")
-        self.changed.emit()
-        self._say("Cameras are repaired while you wear the headset too" if on
-                  else "Cameras are repaired only while the headset is off", False)
 
     @Slot()
     def refresh(self):

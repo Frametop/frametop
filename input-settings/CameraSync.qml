@@ -41,13 +41,7 @@ ColumnLayout {
         visible: box.view.state === "out"
         text: "Resyncing restarts SteamVR's tracking: the view stops following your head for about 15 seconds. " + box.view.hint
     }
-    Controls.Switch {
-        objectName: "cameraSyncWornSwitch"
-        text: "Repair by itself while I wear the headset"
-        checked: box.sync.whileWorn
-        onToggled: box.sync.setWhileWorn(checked)
-    }
     Ft.Hint {
-        text: "On, the cameras are brought back as soon as they fall out of step: a notification, and a few seconds later about 15 seconds where the view doesn't follow your head. At most once every 5 minutes, and never while a game runs. Off, you get the notification, and they are brought back once the headset has been off for 20 seconds."
+        text: "Out of step, they are brought back by themselves once the headset has been off for 20 seconds, never while you wear it."
     }
 }

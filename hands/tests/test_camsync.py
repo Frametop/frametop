@@ -143,8 +143,8 @@ OUT = {"state": "out", "id": "1@2", "at": 0.0, "cause": "taken", "text": ""}
 IN = dict(OUT, state="in")
 OFF_HEAD = {"steamvr": True, "worn": False, "camd": True, "camera_control": False}
 WORN = dict(OFF_HEAD, worn=True)
-CONF = dict(cs.DEFAULTS, CAMWATCH_RESYNC_WORN="1")   # the repair on the wearer's head too (opt-in)
-OFF_ONLY = dict(cs.DEFAULTS)                        # the repair only with the headset off: the default
+CONF = dict(cs.DEFAULTS)
+OLD_WORN = dict(CONF, CAMWATCH_RESYNC_WORN="1")    # the worn repair's switch, left in an older frametop.conf
 
 
 def kinds(acts):
@@ -170,16 +170,16 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.d(0, dict(OUT, state="settling"), {}), [])
         self.assertEqual(self.d(0, dict(OUT, state="unknown", id=""), {}), [])
 
-    def test_switched_off_for_the_wearer_it_is_told_once_and_never_resynced_while_worn(self):
-        acts = self.d(0, OUT, WORN, OFF_ONLY)
+    def test_the_wearer_is_told_once_and_it_is_never_resynced_while_worn(self):
+        acts = self.d(0, OUT, WORN, CONF)
         self.assertEqual(kinds(acts), ["log", "notify-sync", "log"])
         self.assertIn("OUT OF STEP", acts[0][1])
         self.assertIn("worn", acts[2][1])
         for now in (2, 100, 10000):
-            self.assertEqual(self.d(now, OUT, WORN, OFF_ONLY), [])
+            self.assertEqual(self.d(now, OUT, WORN, CONF), [])
 
     def test_resync_once_after_the_headset_stays_off(self):
-        d = lambda now, env: self.d(now, OUT, env, OFF_ONLY)   # noqa: E731
+        d = lambda now, env: self.d(now, OUT, env, CONF)   # noqa: E731
         d(0, WORN)
         self.assertEqual(kinds(d(10, OFF_HEAD)), ["log"])      # waiting
         self.assertEqual(d(20, OFF_HEAD), [])
@@ -190,68 +190,14 @@ class Decide(unittest.TestCase):
         self.assertEqual(kinds(d(52, OFF_HEAD)), ["log"])      # once for this restart
         self.assertEqual(d(54, OFF_HEAD), [])
 
-    def test_the_wearer_is_warned_and_then_it_is_repaired_on_their_head(self):
-        acts = self.d(0, OUT, WORN)
-        self.assertEqual(kinds(acts), ["log", "notify-resync", "log"])   # the warning, not "go to Settings"
-        self.assertIn("resyncing in 5 s", acts[2][1])
-        self.assertEqual(self.d(2, OUT, WORN), [])                       # time to read it
-        self.assertEqual(self.d(4, OUT, WORN), [])
-        acts = self.d(6, OUT, WORN)
-        self.assertEqual(kinds(acts), ["log", "resync"])
-        self.assertIn("worn: about 15 s without head tracking", acts[0][1])
-        self.assertEqual(kinds(self.d(8, OUT, WORN)), ["log"])           # once for this restart
-        self.assertEqual(self.d(10, OUT, WORN), [])
-        other = dict(OUT, id="1@7")                                      # knocked out again a minute later
-        acts = self.d(60, other, WORN)
-        self.assertEqual(kinds(acts), ["log", "notify-sync", "log"])     # told, and left for the cooldown
-        self.assertIn("cooldown", acts[2][1])
-        self.assertEqual(kinds(self.d(6 + 300, other, WORN)), ["notify-resync", "log"])
-        self.assertEqual(kinds(self.d(6 + 306, other, WORN)), ["log", "resync"])
-
-    def test_a_wearer_whose_head_tracking_is_gone_already_is_repaired_at_once(self):
-        lost = dict(WORN, head_lost=True)                                # SteamVR's dummy universe: screens out of view
-        acts = self.d(0, OUT, lost)
-        self.assertEqual(kinds(acts), ["log", "notify-resync", "log", "resync"])   # no "in 5 s", no wait in the dark
-        self.assertIn("head tracking is gone already: no wait", acts[2][1])
-        self.assertEqual(kinds(self.d(2, OUT, lost)), ["log"])           # once for this restart
-        self.assertEqual(self.d(4, OUT, lost), [])
-
-    def test_head_tracking_lost_during_the_warning_ends_the_wait(self):
-        self.assertEqual(kinds(self.d(0, OUT, WORN)), ["log", "notify-resync", "log"])
-        self.assertEqual(kinds(self.d(2, OUT, dict(WORN, head_lost=True))), ["log", "resync"])
-
-    def test_lost_head_tracking_changes_nothing_off_the_head_in_a_game_or_switched_off(self):
-        self.assertEqual(kinds(self.d(0, OUT, dict(OFF_HEAD, head_lost=True))), ["log", "notify-sync", "log"])
-        self.mem = cs.new_memory()
-        game = dict(WORN, head_lost=True, vr_apps=["AppId=438100"])
-        self.assertEqual(kinds(self.d(0, OUT, game)), ["log", "notify-sync", "log"])
-        self.mem = cs.new_memory()
-        self.assertEqual(kinds(self.d(0, OUT, dict(WORN, head_lost=True), OFF_ONLY)), ["log", "notify-sync", "log"])
-
-    def test_taken_off_after_the_warning_it_waits_and_warns_again_when_put_back_on(self):
-        self.d(0, OUT, WORN)
-        acts = self.d(2, OUT, OFF_HEAD)                                  # off: the usual wait, no repair yet
-        self.assertEqual(kinds(acts), ["log"])
-        self.assertEqual(self.mem["warned"], {})
-        self.assertEqual(self.d(4, OUT, OFF_HEAD), [])
-        acts = self.d(10, OUT, WORN)                                     # back on: told again, and time to read
-        self.assertEqual(kinds(acts), ["notify-resync", "log"])
-        self.assertEqual(self.d(12, OUT, WORN), [])
-        self.assertEqual(kinds(self.d(15, OUT, WORN)), ["log", "resync"])
-
-    def test_no_repair_on_the_head_while_a_game_runs(self):
-        game = dict(WORN, vr_apps=["AppId=438100"])
-        acts = self.d(0, OUT, game)
-        self.assertEqual(kinds(acts), ["log", "notify-sync", "log"])
-        self.assertIn("AppId=438100", acts[2][1])
-        self.assertEqual(self.d(500, OUT, game), [])
-        self.assertEqual(kinds(self.d(502, OUT, WORN)), ["notify-resync", "log"])   # the game over
-        self.assertEqual(kinds(self.d(508, OUT, WORN)), ["log", "resync"])
-
-    def test_no_warning_to_post_still_gives_the_wait(self):
-        quiet = dict(CONF, CAMWATCH_NOTIFY="0", CAMWATCH_RESYNC_WARN_S="0")
-        self.assertEqual(kinds(self.d(0, OUT, WORN, quiet)), ["log", "log"])
-        self.assertEqual(kinds(self.d(2, OUT, WORN, quiet)), ["log", "resync"])
+    def test_never_on_the_head_whatever_an_older_frametop_conf_says(self):
+        acts = self.d(0, OUT, WORN, OLD_WORN)
+        self.assertEqual(kinds(acts), ["log", "notify-sync", "log"])     # the plain notification: Settings' button
+        self.assertIn("it resyncs once the headset has been off for 20 s", acts[2][1])
+        for now in (6, 60, 10000):
+            self.assertEqual(self.d(now, OUT, WORN, OLD_WORN), [])
+        self.assertEqual(kinds(self.d(10002, OUT, OFF_HEAD, OLD_WORN)), ["log"])   # taken off: the usual wait
+        self.assertEqual(kinds(self.d(10022, OUT, OFF_HEAD, OLD_WORN)), ["log", "resync"])
 
     def test_cooldown_between_resyncs(self):
         self.d(0, OUT, OFF_HEAD)

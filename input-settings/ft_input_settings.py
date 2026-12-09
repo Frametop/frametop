@@ -614,8 +614,7 @@ class Backend(QObject):
             read_conf=read_conf, write_conf=write_conf_value, send_view=lambda text: self._send(text, HANDVIEW),
             send_screens=lambda text: self._send(text, SCREENS), parent=self)
         self._camera_sync = camera_sync.CameraSync(
-            host=lambda *cmd, timeout=20: host(*cmd, timeout=timeout), say=self.message.emit,
-            read_conf=read_conf, write_conf=write_conf_value, parent=self)
+            host=lambda *cmd, timeout=20: host(*cmd, timeout=timeout), say=self.message.emit, parent=self)
         # The driver only changes with a SteamVR restart, so a rare check is enough. The first one
         # waits a moment for the helper's vrstatus answer, which tells us SteamVR is up.
         self.driver_timer = QTimer(interval=30 * 60 * 1000, timeout=self._check_driver)

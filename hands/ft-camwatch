@@ -23,17 +23,11 @@ Settings in ~/.config/frametop.conf:
                              and the log). Only while the headset isn't worn, after it has been off
                              for CAMWATCH_RESYNC_IDLE_S, once per camera restart, and not again
                              within CAMWATCH_RESYNC_COOLDOWN_MIN (SteamVR gives up on an XRService
-                             that stops more than five times in a minute).
+                             that stops more than five times in a minute). Never while it is
+                             worn: the view would stop following the wearer's head for about 15 s
+                             (Frametop Settings' Hands page has a button for that).
   CAMWATCH_RESYNC_IDLE_S=20
   CAMWATCH_RESYNC_COOLDOWN_MIN=5
-  CAMWATCH_RESYNC_WORN=0     1: also while the headset is worn, as soon as the pair has settled out
-                             of step (Frametop Settings' Hands page has the switch; off by default:
-                             a new XRService doesn't always turn head tracking on under a wearer,
-                             hands/camsync.py). The wearer gets a notification first, and
-                             CAMWATCH_RESYNC_WARN_S to read it: the view stops following their head
-                             for about 15 s. Not while an app Steam launched runs, and the same
-                             once per camera restart and cooldown.
-  CAMWATCH_RESYNC_WARN_S=5
 
 Every camera restart's outcome goes to the log (the journal) once, with what set it off and
 whether ft-camd was running: "cameras restarted 13:10:49 (another app took the colour cameras):
@@ -206,24 +200,11 @@ def environment(conf):
             "vr_apps": vr_apps(ignore), "remote": remote_viewers(conf_int(conf, "VNC_PORT"))}
 
 
-def head_lost():
-    """SteamVR has lost head tracking: it is in its dummy universe, which ft-screens tells apart
-    ("universe" on @ft_screens: "ok ID room|temporary|unknown"; screens/universefix.h). False with
-    no Frametop desktop to ask: the wearer is then warned first, as before."""
-    import ftipc
-    reply = ftipc.ask("ft_screens", "universe", timeout=0.3) or ""
-    return reply.split()[:1] == ["ok"] and reply.split()[-1] == "temporary"
-
-
 def sync_environment(conf):
-    """What camsync.decide looks at. Running VR apps and lost head tracking only matter to a resync
-    on the wearer's head."""
+    """What camsync.decide looks at."""
     names = running_names()
-    worn, on_head = headset_worn(), conf.get("CAMWATCH_RESYNC_WORN") != "0"
-    return {"steamvr": camcheck.xrservice_pid() is not None, "worn": worn, "camd": "ft-camd" in names,
-            "camera_control": camsync.CAMERA_CONTROL in names,
-            "vr_apps": vr_apps(ignored_apps(conf)) if on_head else [],
-            "head_lost": bool(worn and on_head and head_lost())}
+    return {"steamvr": camcheck.xrservice_pid() is not None, "worn": headset_worn(), "camd": "ft-camd" in names,
+            "camera_control": camsync.CAMERA_CONTROL in names}
 
 
 def running_sync():
@@ -403,12 +384,6 @@ def act(acts, dry):
                 log("(dry run) would notify: %s" % camsync.OUT_TITLE)
             else:
                 notify(camsync.OUT_TITLE, camsync.OUT_TEXT % arg)
-        elif kind == "notify-resync":
-            changed = True
-            if dry:
-                log("(dry run) would notify: %s" % camsync.WORN_TITLE)
-            else:
-                notify(camsync.WORN_TITLE, camsync.WORN_TEXT % arg)
         elif kind == "resync":
             changed = True
             if dry:
@@ -454,8 +429,7 @@ def main(argv=None):
     conf_mtime = 0.0
     log("watching; automatic restart %s; out-of-step cameras resynced %s" % (
         "on" if conf.get("CAMWATCH_AUTO_RESTART") == "1" else "off",
-        "never" if conf.get("CAMWATCH_RESYNC") == "0" else
-        "with the headset off" if conf.get("CAMWATCH_RESYNC_WORN") == "0" else "with the headset off or on"))
+        "never" if conf.get("CAMWATCH_RESYNC") == "0" else "with the headset off"))
     while True:
         try:
             m = os.stat(CONF).st_mtime

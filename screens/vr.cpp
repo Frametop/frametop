@@ -3629,6 +3629,12 @@ bool HandsAllowed(int side) {
     return NowMs() - g_handsWord.atMs < 3000 && g_handsWord.allowed && g_handsWord.hand[side];
 }
 
+// A controller has a side (the helper's handoff: touched, pressed or moved just now, not on the desk).
+// With no word from the helper (hand interaction off), nothing tells, so yes.
+bool ControllersInUse() {
+    return NowMs() - g_handsWord.atMs >= 3000 || g_handsWord.controller[0] || g_handsWord.controller[1];
+}
+
 // Near input: that, with near input on and Frametop's panels not paused away.
 bool SideAllowed(int side) { return g_nearMode != NearMode::Off && !g_paused && HandsAllowed(side); }
 

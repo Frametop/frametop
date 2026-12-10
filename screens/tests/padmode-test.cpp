@@ -1,6 +1,6 @@
 // padmode.h: gamepad mode for a panel starts at the pill's click (after the Steam menu closes, when it
 // was open), holds the lasers off while it lasts, and ends on the relay's word, the Steam menu, its
-// panel going, a pause or a VR game; our lasers get a moment's grace after it.
+// panel going, a pause, a VR game or the controllers going off; our lasers get a moment's grace after it.
 //
 //   g++ -std=c++17 -Iscreens screens/tests/padmode-test.cpp
 #include "padmode.h"
@@ -23,7 +23,7 @@ int main() {
     {
         Mode m;
         CHECK(!m.Holds() && m.Panel() == -1 && m.For() == -1 && !m.Grace(0));
-        CHECK(m.Tick(false, false, true, 0) == nullptr);
+        CHECK(m.Tick(false, false, true, true, 0) == nullptr);
         CHECK(!m.Leave(0) && !m.Grace(1));
     }
     // clicked with the Steam menu closed: on at once, and it stays on
@@ -31,7 +31,7 @@ int main() {
         Mode m;
         CHECK(!m.Click(4, false, 100));
         CHECK(m.Holds() && m.Panel() == 4 && m.For() == 4);
-        CHECK(m.Tick(false, true, false, 5000) == nullptr && m.Panel() == 4);
+        CHECK(m.Tick(false, true, false, true, 5000) == nullptr && m.Panel() == 4);
         // both grips (the relay's word): over, once, with grace for the lasers
         CHECK(m.Leave(6000));
         CHECK(!m.Holds() && m.Panel() == -1 && m.Grace(6000) && m.Grace(6000 + kLaserGraceMs - 1));
@@ -43,28 +43,28 @@ int main() {
         Mode m;
         CHECK(m.Click(2, true, 0));
         CHECK(m.Holds() && m.Panel() == -1 && m.For() == 2);
-        CHECK(m.Tick(true, true, false, kCloseWaitMs - 1) == nullptr && m.Panel() == -1);
-        CHECK(m.Tick(false, true, false, kCloseWaitMs - 1) == nullptr && m.Panel() == 2);
+        CHECK(m.Tick(true, true, false, true, kCloseWaitMs - 1) == nullptr && m.Panel() == -1);
+        CHECK(m.Tick(false, true, false, true, kCloseWaitMs - 1) == nullptr && m.Panel() == 2);
         // ...and the menu opening again (the system button) ends it
-        CHECK(Is(m.Tick(true, true, false, 9000), "opened"));
+        CHECK(Is(m.Tick(true, true, false, true, 9000), "opened"));
         CHECK(!m.Holds() && m.Grace(9000));
     }
     // the Steam menu never closes (no ft-dashpatch): given up, not held for ever
     {
         Mode m;
         m.Click(2, true, 0);
-        CHECK(Is(m.Tick(true, true, false, kCloseWaitMs), "stayed open"));
+        CHECK(Is(m.Tick(true, true, false, true, kCloseWaitMs), "stayed open"));
         CHECK(!m.Holds() && m.Panel() == -1);
     }
     // its panel goes (the game quit), Frametop pauses, a VR game starts
     {
         Mode m;
         m.Click(7, false, 0);
-        CHECK(Is(m.Tick(false, false, false, 10), "panel"));
+        CHECK(Is(m.Tick(false, false, false, true, 10), "panel"));
         m.Click(7, false, 20);
         CHECK(!m.Grace(20));   // on again: no grace left over from the last one
-        CHECK(Is(m.Tick(false, true, true, 30), "paused"));
-        CHECK(m.Tick(false, true, false, 40) == nullptr && !m.Holds());
+        CHECK(Is(m.Tick(false, true, true, true, 30), "paused"));
+        CHECK(m.Tick(false, true, false, true, 40) == nullptr && !m.Holds());
     }
     // a second click moves it to that panel
     {
@@ -72,6 +72,26 @@ int main() {
         m.Click(1, false, 0);
         m.Click(3, false, 10);
         CHECK(m.Panel() == 3);
+    }
+    // the controllers go off: over once none has been connected for kNoControllersMs (one that drops out
+    // for a moment isn't), with grace for the lasers the hands need
+    {
+        Mode m;
+        m.Click(5, false, 100);
+        CHECK(m.Tick(false, true, false, false, 100 + kNoControllersMs - 1) == nullptr);
+        CHECK(m.Tick(false, true, false, true, 4000) == nullptr);
+        CHECK(m.Tick(false, true, false, false, 4000 + kNoControllersMs - 1) == nullptr && m.Panel() == 5);
+        const char *why = m.Tick(false, true, false, false, 4000 + kNoControllersMs);
+        CHECK(why && !std::strcmp(why, kNoControllers));
+        CHECK(!m.Holds() && m.Grace(4000 + kNoControllersMs));
+        // the next click starts its own count
+        m.Click(5, false, 60000);
+        CHECK(m.Tick(false, true, false, false, 60001) == nullptr && m.Holds());
+    }
+    // off: no controllers is no news
+    {
+        Mode m;
+        CHECK(m.Tick(false, true, false, false, 999999) == nullptr);
     }
     if (failures) return std::printf("padmode-test: %d failed\n", failures), 1;
     std::printf("padmode-test: ok\n");

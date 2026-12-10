@@ -673,6 +673,8 @@ bool IndexTipIn(int side, const Mat &frame, double out[3]);   // that hand's ind
 bool PinchPointIn(int side, const Mat &frame, double out[3]);   // ...its pinch's contact, between thumb and index tips
 std::string DeviceLabel(vr::TrackedDeviceIndex_t dev);
 
+bool ControllersInUse();   // a side is a controller's by the pointer helper's word, or no word: can't tell (vr.cpp's)
+
 // ---------------------------------------------------------------- vrgamepad.cpp's
 
 // The panel gamepad mode is on or starting for, -1 none. It stays shown where the panels show only

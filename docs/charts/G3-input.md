@@ -33,9 +33,9 @@ The chart (`G3-input.mmd`, `.svg`) still draws K1 to K7 red. It is due a redraw.
 
 Gamepad mode has moved on since the chart, and the models don't draw it (2026-11-27; [docs/reference.md](../reference.md), "Gamepad mode works for Frametop panels too"):
 
-- It is Frametop's own, not SteamVR's. The pill sits above a gamescope app's panel whenever typing goes to it, with no Steam menu needed. ft-screens takes its lasers off every panel while the mode lasts.
+- It is Frametop's own, not SteamVR's. The pill sits above a gamescope app's panel whenever typing goes to it, with no Steam menu needed, but only while the VR controllers are in use (2026-12-10). ft-screens takes its lasers off every panel while the mode lasts.
 - There is a third target beside the chart's g1 and g2: a gamescope app's panel (`gamepad game [app id]`), with a pad of its own under the ids of Steam's virtual gamepad. A Steam game that ships a Steam Input action list gets a pad that Steam takes instead (`input/steamactions.py`, `ACTIONS` in `input/vrpad.py`). Physical gamepads are not in the chart: Steam owns them, and Frametop only tells it which game has them (`screens/steampad.h`, `input/steampad.py`).
-- The ways out the chart doesn't have: both grips squeezed for 0.3 s (`vrgrips` from the controller reader), and the mouse waking the pointer.
+- The ways out the chart doesn't have: both grips squeezed for 0.3 s (`vrgrips` from the controller reader), the mouse waking the pointer, and the controllers being off for 3 s.
 - The controller reader asks vrserver again for a controller that is connected and silent (`vrws.Hearing` in `input/vrws.py`). Tests hold these: `input/test/control-test.py`, `input/test/steamactions-test.py` and `input/test/reader-test.py`.
 
 The relay's typing has a third target the models don't draw: Native Desktop while it has gamescope's focus (`typing_target`, `GamescopeFocus` in `input/input-relay.py`). Full Keyboard's keys and text come through the relay then, but go on the virtual keyboard like Steam's, and a held key still comes up where it went down (`kb_held`), so the Keys model's two sides cover it.

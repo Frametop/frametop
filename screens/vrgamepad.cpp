@@ -5,7 +5,10 @@
 // The pill shows over the panel typing goes to (compositor.c's keys_update: the desktop screen or floating
 // window KWin has keyboard focus on, a remote display, or a gamescope app): over a gamescope app's panel
 // whenever it has the typing, so a click on a game is enough (user, 2026-11-27: "without having to open the
-// Steam menu"), over the others while the Steam menu is open. A laser's click on it starts the mode for that
+// Steam menu"), over the others while the Steam menu is open. Only with the wearer's controllers in use, not on
+// the desk or off (user, 2026-12-10: "have gamepad mode only show up if the ... controllers are active, and that
+// way, users don't accidentally enter into it"): they are the pad, and a Bluetooth gamepad needs no mode, so for
+// a bare hand it was only a mode with no way out. A laser's click on it starts the mode for that
 // panel: no laser of ours on any panel (vr.cpp's LasersByMode), so SteamVR leaves the controllers alone, and the
 // input relay hears "gamepad desktop|game|remote" every second (the panel's kind; "gamepad off" as it ends) and
 // reads the controllers raw into a pad (input/vrpad.py). A gamescope app has a pad of its own there ("game"): a
@@ -16,7 +19,8 @@
 //
 // While it's on the pill says how to leave: both grips squeezed. The relay sees them and says "padmode off"
 // here, as it does when the mouse is used; ft-dashpatch then has SteamVR bring its laser back ("laser"). The
-// Steam menu opening ends it too, and so do its panel going, a pause and a VR game.
+// Steam menu opening ends it too, and so do its panel going, a pause, a VR game, and the
+// controllers going off.
 //
 // Until 2026-11-27 the mode was SteamVR's own, for a dashboard overlay of ours (frametop.gamepad) with the
 // dashboard dimmed on its tab: a card floated in front of the wearer for as long as it lasted, the grips did
@@ -27,9 +31,11 @@
 #include "label.h"
 #include "overlaytex.h"
 #include "padmode.h"
+#include "../conf/vrdevices.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -73,6 +79,26 @@ void DrawPill(const char *text, bool lit) {
     g_pill.px = W, g_pill.drawn = text, g_pill.drawnLit = lit;
 }
 
+// A controller someone holds (conf/vrdevices.h: not the 3D mouse's, not a tracked hand's) is connected.
+// Which they are is looked up once a second.
+bool ControllerConnected() {
+    static std::vector<vr::TrackedDeviceIndex_t> held;
+    static int64_t lookedMs = -1;
+    if (lookedMs < 0 || NowMs() - lookedMs >= 1000) {
+        lookedMs = NowMs();
+        held.clear();
+        for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+            if (vr::VRSystem()->GetTrackedDeviceClass(i) != vr::TrackedDeviceClass_Controller) continue;
+            char type[64] = "", model[64] = "";
+            vr::VRSystem()->GetStringTrackedDeviceProperty(i, vr::Prop_ControllerType_String, type, sizeof type);
+            vr::VRSystem()->GetStringTrackedDeviceProperty(i, vr::Prop_ModelNumber_String, model, sizeof model);
+            if (ftdev::IsHeld(type, model)) held.push_back(i);
+        }
+    }
+    return std::any_of(held.begin(), held.end(),
+                       [](vr::TrackedDeviceIndex_t i) { return vr::VRSystem()->IsTrackedDeviceConnected(i); });
+}
+
 // The mode ended (`why`): said once. `laser`: SteamVR is asked for its laser back.
 void Ended(const char *why, bool laser) {
     std::printf("gamepad mode: over (%s)\n", why);
@@ -94,6 +120,7 @@ void UpdatePill() {
     const auto it = g_screens.find(on ? g_mode.For() : g_pill.target);
     if (it == g_screens.end() || !it->second.visible || g_paused || g_gameRunning) return HidePill();
     const Screen &s = it->second;
+    if (!on && (!ControllersInUse() || !ControllerConnected())) return HidePill();
     if (!on && !(s.gsapp && !s.steamDash) && !vr::VROverlay()->IsDashboardVisible()) return HidePill();
     Mat p, head;
     if (!ScreenPose(s, &p)) return HidePill();
@@ -152,8 +179,8 @@ void UpdatePad() {
     const int64_t now = NowMs();
     const auto on = g_screens.find(g_mode.For());
     if (const char *why = g_mode.Tick(vr::VROverlay()->IsDashboardVisible(), on != g_screens.end() && on->second.visible,
-                                      g_paused || g_gameRunning, now))
-        Ended(why, false);
+                                      g_paused || g_gameRunning, !g_mode.Holds() || ControllerConnected(), now))
+        Ended(why, !std::strcmp(why, padmode::kNoControllers));   // (its laser back, for the hands)
     const int want = g_mode.Panel();
     if (want == g_pill.pad && (want < 0 || now - g_pill.padSaidMs < 1000)) return;
     const bool remote = want >= 0 && g_screens[want].remote;

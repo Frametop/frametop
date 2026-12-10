@@ -576,6 +576,13 @@ bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // neither comes back; a press by a laser whose bar press is still on means its release was lost.
 bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev);
 
+// ---------------------------------------------------------------- vrhandscroll.cpp's
+
+bool FrametopHand(uint32_t d);   // one of Frametop's hand controllers (vr.cpp's)
+// A panel's event, seen first: true if a hand's scroll or fling there takes it (no more of it).
+bool HandScrollEvent(int index, const vr::VREvent_t &ev, void (*handle)(const struct ft_event *, void *), void *data);
+void UpdateHandScroll(void (*handle)(const struct ft_event *, void *), void *data);   // each tick: it scrolls
+
 // ---------------------------------------------------------------- vrbarmenu.cpp's
 
 // Its menu (panelmenu.h): a tap on its bar opens the main page, a right click the edges, `along` metres
@@ -613,7 +620,14 @@ uint32_t GsSteamApp(int index);      // the Steam app id of the game on an app p
 bool GsCanTheater(int index);         // a Steam game's panel, not lent: its grab bar menu offers View in Theater
 void GsToTheater(int index);          // View in Theater: its window lent to SteamVR's theater (gstheater.h)
 void GsTheaterWord(unsigned app);     // ft-dashpatch: the game SteamVR's theater shows (0: none)
+unsigned GsTheaterApp();              // ...the one it last said
 bool GsInTheater();                   // SteamVR's theater shows a lent game (the tiles hide then)
+
+// ---------------------------------------------------------------- vrsteampad.cpp's
+
+void UpdateSteamPad();            // each tick: which Steam game has the gamepads (steampad.h)
+void SteamPadClicked(int index);  // a click on an app's panel
+void SteamPadSteamClicked();      // a click on Steam's own window
 
 // ---------------------------------------------------------------- vrsteamwin.cpp's
 
@@ -637,6 +651,7 @@ void SteamDashShutdown();
 void ForwardApps(bool on);    // GSAPP_PANELS
 void ForwardSteam(bool on);   // STEAM_DASH_PANEL
 void PcStreamStep(bool linkIsScene);   // twice a second: a stream begun or ended (linkIsScene: Steam Link's client)
+bool RemotePlays();           // Steam's Remote Play client runs
 const char *PcStreamName();   // what streams, for the readout ("none")
 
 // ---------------------------------------------------------------- vr.cpp's, for the bar's menu

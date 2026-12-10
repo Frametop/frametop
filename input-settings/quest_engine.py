@@ -3,8 +3,9 @@ model, or Meta's Quest 3 hand model from the wearer's own Quest (user, 2026-12-0
 instructions on where users need to put the quest 3 model into their headset so that we can turn on the
 quest hand tracking engine for them as well as make an option for them to use it instead of v30a").
 
-Nothing of Meta's ships with Frametop (hands/quest/README.md): the wearer copies the model files into a
-private folder on the headset, ~/.local/share/frametop-research/quest3 unless HANDS_QUEST names another.
+Nothing of Meta's ships with Frametop (hands/quest/README.md): Frametop Installer's "Quest 3 model setup"
+puts the model files, from the wearer's Quest or its firmware files, in a private folder on the headset,
+~/.local/share/frametop-research/quest3 unless HANDS_QUEST names another.
 Picking the Quest model splits them once with hands/quest/convert.py (the backbone for the NPU, the heads
 for the CPU), sets HANDS_ENGINE=quest in frametop.conf and restarts hand tracking; picking Frametop's sets
 HANDS_ENGINE=frametop, and takes out a HANDS_QUEST that names the default folder: ft-hands lets the Quest
@@ -57,7 +58,7 @@ def folder(conf):
 
 
 def missing(path):
-    """The model files the wearer still has to copy into PATH, in NEEDED's order."""
+    """The model files still missing from PATH, in NEEDED's order."""
     return [name for name in NEEDED if not os.path.isfile(os.path.join(path, name))]
 
 
@@ -161,18 +162,6 @@ class QuestEngine(QObject):
 
     @Slot()
     def refresh(self):
-        self.changed.emit()
-
-    @Slot()
-    def makeFolder(self):
-        """Make the model folder (yours alone) so there's somewhere to copy the files to."""
-        path = folder(self._read_conf())
-        try:
-            os.makedirs(path, mode=0o700, exist_ok=True)
-        except OSError as e:
-            self._say(f"Couldn't make {path}: {e.strerror}", True)
-            return
-        self._say(f"Copy the Quest 3 model files into {path}", False)
         self.changed.emit()
 
     @Slot(str)

@@ -10,7 +10,10 @@
 //
 // Chords: fingers that meet the thumb together don't arrive in the same frame. When a contact
 // begins that could still grow into a bigger mapped chord (index, with index+middle mapped), the
-// chord waits settle_s for the others and takes every finger that touched in that time. One that
+// chord waits settle_s for the others and takes every finger that touched in that time. A loose
+// chord (SetLoose, the scroll's index + middle outside a VR game) is easier to make: once one of its
+// fingers touches, the rest join within loose_m, and the wait goes on to loose_s while one is within
+// near_m (Frametop's own three-finger scroll used the same: pointer/helper/ft-pointer.cpp). One that
 // can't grow is pressed at once. A chord is held until every finger lets go, whatever happens in
 // between; a tap shorter than the wait is pressed for one update and released at the next.
 // A hand that's lost for lost_s lets go of everything.
@@ -43,6 +46,7 @@ struct ChordParams {
     double begin_m = 0.022, end_m = 0.040;
     double fist_begin = 1.2, fist_end = 1.45;
     double settle_s = 0.06;
+    double loose_m = 0.035, near_m = 0.05, loose_s = 0.11;
     double lost_s = 0.25;
 };
 
@@ -74,6 +78,7 @@ public:
     // The chords that are mapped (masks): a contact waits only while it could grow into one.
     void SetMapped(std::vector<int> mapped) { mapped_ = std::move(mapped); }
     void SetGunGrip(bool on) { gun_ = on; }
+    void SetLoose(int chord) { loose_ = chord; }   // 0 for none
     void SetQuiet(bool on) { quiet_ = on; }
 
     // Feed a frame; returns the chord held now (0 for none).
@@ -91,6 +96,14 @@ public:
         for (int f = 0; f < 4; ++f) {
             const bool was = contacts_ & (1 << f);
             if (was ? s.tip[f] <= p_.end_m : s.tip[f] < p_.begin_m) touching |= 1 << f;
+        }
+        bool near = false;   // a finger the loose chord still misses is on its way
+        if (loose_ && (state_ == kIdle || state_ == kSettling) && (touching & loose_) && !(touching & ~loose_)) {
+            for (int f = 0; f < 4; ++f) {
+                if (!(loose_ & ~touching & (1 << f))) continue;
+                if (s.tip[f] < p_.loose_m) touching |= 1 << f;
+                else if (s.tip[f] < p_.near_m) near = true;
+            }
         }
         contacts_ = touching;
         double mean = 0;
@@ -123,7 +136,7 @@ public:
             else if (!now) state_ = kTap;   // came and went: pressed for this update
             else {
                 mask_ |= now;
-                if (s.t - since_ >= p_.settle_s || !CouldGrow(mask_)) Hold(mask_);
+                if (s.t - since_ >= (near ? p_.loose_s : p_.settle_s) || !CouldGrow(mask_)) Hold(mask_);
             }
             break;
         case kHeld:
@@ -169,7 +182,7 @@ private:
     ChordParams p_;
     std::vector<int> mapped_;
     State state_ = kIdle;
-    int mask_ = 0, contacts_ = 0;
+    int mask_ = 0, contacts_ = 0, loose_ = 0;
     bool fist_ = false, armed_ = true;
     bool gun_ = false, trigger_ = false, triggerArmed_ = false;
     bool quiet_ = false, waitOpen_ = false, heldBack_ = false;
@@ -202,8 +215,14 @@ private:
 // began, on the level plane the head faced then (right and ahead), is the stick: dead_m of it does
 // nothing, and range_m more is full deflection. A chord held shorter than tap_s that never moved
 // past tap_move_m is a tap, which clicks the stick instead.
+//
+// Outside a VR game it's the three-finger scroll instead (Frametop's own, which hands lost when they
+// took SteamVR's laser, 2026-12-09): the hand's height is the stick's y, SteamVR's laser scrolls with
+// it, and no tap clicks (SteamVR makes the stick's click a right click). Frametop's panels scroll with how
+// far the hand moved instead (DragX, DragY: scrolllink.h, screens/handscroll.h).
 struct StickParams {
     double dead_m = 0.01, range_m = 0.05;
+    double scroll_dead_m = 0.005, scroll_range_m = 0.035;
     double tap_s = 0.3, tap_move_m = 0.015;
 };
 
@@ -213,24 +232,30 @@ public:
 
     // held: the stick's chord is held. point: the hand in the room. headForward: where the head
     // faces, in the room (+Y up). t: seconds. A tap's click shows for one update after it ends.
-    void Update(bool held, Vec3 point, Vec3 headForward, double t) {
+    // scroll: a chord that begins now scrolls, at this rate (1; -1 inverts), until it lets go.
+    void Update(bool held, Vec3 point, Vec3 headForward, double t, bool scroll = false, double rate = 1) {
         click_ = false;
         if (held && !held_) {
-            begin_ = point, since_ = t, moved_ = false;
+            begin_ = point, since_ = t, moved_ = false, scroll_ = scroll;
             Vec3 f{headForward.x, 0, headForward.z};
             f = md::Length(f) > 1e-6 ? md::Normalize(f) : Vec3{0, 0, -1};
             ahead_ = f, right_ = md::Cross(f, {0, 1, 0});
         }
         if (held) {
             const Vec3 d = point - begin_;
-            const double ax = md::Dot(d, right_), ay = md::Dot(d, ahead_);
+            const double ax = md::Dot(d, right_), ay = scroll_ ? d.y : md::Dot(d, ahead_);
+            dragX_ = ax, dragY_ = ay;
             const double len = std::sqrt(ax * ax + ay * ay);
             if (len > p_.tap_move_m) moved_ = true;
-            const double k = len > p_.dead_m ? std::fmin(1.0, (len - p_.dead_m) / p_.range_m) / len : 0;
-            x_ = ax * k, y_ = ay * k;
+            if (scroll_) {
+                x_ = ScrollAxis(ax, rate), y_ = ScrollAxis(ay, rate);
+            } else {
+                const double k = len > p_.dead_m ? std::fmin(1.0, (len - p_.dead_m) / p_.range_m) / len : 0;
+                x_ = ax * k, y_ = ay * k;
+            }
         } else {
-            if (held_ && !moved_ && t - since_ <= p_.tap_s) click_ = true;
-            x_ = y_ = 0;
+            if (held_ && !scroll_ && !moved_ && t - since_ <= p_.tap_s) click_ = true;
+            x_ = y_ = dragX_ = dragY_ = 0;
         }
         held_ = held;
     }
@@ -241,12 +266,22 @@ public:
     double Y() const { return y_; }
     bool Touched() const { return held_; }
     bool Click() const { return click_; }
+    bool Scrolling() const { return held_ && scroll_; }
+    // How far the hand is from where the chord began, m: right, and up (a drag's: ahead).
+    double DragX() const { return dragX_; }
+    double DragY() const { return dragY_; }
 
 private:
+    // One axis of the scroll, each with its own dead zone: up and down doesn't drift sideways.
+    double ScrollAxis(double v, double rate) const {
+        const double a = std::fmin(1.0, std::fmax(0.0, std::fabs(v) - p_.scroll_dead_m) / p_.scroll_range_m) * rate;
+        return std::fmin(1.0, std::fmax(-1.0, v < 0 ? -a : a));
+    }
+
     StickParams p_;
-    bool held_ = false, moved_ = false, click_ = false;
+    bool held_ = false, moved_ = false, click_ = false, scroll_ = false;
     Vec3 begin_, ahead_{0, 0, -1}, right_{1, 0, 0};
-    double since_ = 0, x_ = 0, y_ = 0;
+    double since_ = 0, x_ = 0, y_ = 0, dragX_ = 0, dragY_ = 0;
 };
 
 }  // namespace fthand

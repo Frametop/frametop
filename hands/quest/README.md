@@ -4,7 +4,7 @@ Research only, and off unless you set it up. ft-hands can track your hands with 
 
 ## The model files
 
-The easy way is the Frametop Installer's Quest 3 hand model page, offered with an experimental Frametop installed. You turn on Developer mode on your Quest 3 (a Meta developer account, then the Meta Horizon app: your Quest 3, Headset settings, Developer mode), plug it into the Frame with a USB-C data cable, tick that you understand Meta's terms may not allow this, and allow USB debugging on the Quest when the page asks. The page runs [extract.sh](extract.sh), which:
+The easy way is the Frametop Installer's Quest 3 hand model page (the **Quest 3 model setup** button), offered with an experimental Frametop installed. Download the newest `FrametopInstaller.flatpak` from the [releases page](https://github.com/Frametop/frametop/releases) (the latest stable release may be too old) and open it on the headset; the page takes the model from a Quest 3 plugged in or from firmware files you got elsewhere. You turn on Developer mode on your Quest 3 (a Meta developer account, then the Meta Horizon app: your Quest 3, Headset settings, Developer mode), plug it into the Frame with a USB-C data cable, tick that you understand Meta's terms may not allow this, and allow USB debugging on the Quest when the page asks. The page runs [extract.sh](extract.sh), which:
 
 1. lets your user's adb reach a Quest while it's plugged in, with a udev rule for Meta's USB vendor (`2833`), [usb-access.sh](usb-access.sh) `on` (sudo);
 2. runs [extract.py](extract.py) in the release's container. It waits for the Quest and says what to do (plug it in, allow USB debugging), copies two files off it with adb (the hand pose model `DPEV32MG.ptez` and the generic hand `defaultProfile.msgpack`), and stops unless both match, by sha256, the Quest 3 firmware Frametop was checked with. When the Frame came up as the USB device on the cable, `usb-access.sh host` makes it the host and it tries once more;
@@ -42,7 +42,7 @@ It checks every op of the backbone and stops with what differs when a model isn'
 
 ## Switching it on
 
-Frametop Settings' Hands page does it under Hand tracking engine ([input-settings/quest_engine.py](../../input-settings/quest_engine.py)): it lists the files still missing from the folder, picking "Meta's Quest 3 model" runs convert.py when the files are new and sets `HANDS_ENGINE=quest`, and picking "Frametop's model" sets `HANDS_ENGINE=frametop`. Moving the backbone to the NPU needs the password, so the page shows the `npu/install.sh` command for a terminal. By hand:
+Frametop Settings' Hands page does it under Hand tracking engine ([input-settings/quest_engine.py](../../input-settings/quest_engine.py)): it lists the files still missing from the folder, picking "Meta's Quest 3 model" runs convert.py when the files are new and sets `HANDS_ENGINE=quest`, and picking "Frametop's model" sets `HANDS_ENGINE=frametop`. Moving the backbone to the NPU needs the password, so while the Quest model runs on the CPU the page shows the `npu/install.sh` command for a terminal. By hand:
 
 ```
 npu/install.sh install --quest            # ft-npud serves the backbone (sudo)

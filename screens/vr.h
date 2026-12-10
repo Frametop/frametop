@@ -134,6 +134,8 @@ int ft_vr_mouse_panel(void);
 // torn-off window or a KWin move (keys_update): what SteamVR's scroll would do there (push or pull a
 // carried window, tear one off, or scroll under the held button). False if that isn't why it's -1.
 bool ft_vr_held_wheel(int notches, void (*handle)(const struct ft_event *, void *), void *data);
+// A hand's three-finger scroll, from the SteamVR driver (vrhandscroll.cpp).
+void ft_vr_hand_scroll(const char *words);
 // Dictation's notice (vrvoice.cpp): "listen hold|toggle|command LEVEL", "typing" or "off", from ft-voiced.
 void ft_vr_voice(const char *words);
 // "notice SECONDS TITLE[|DETAIL]" or "notice off": a pill in the wearer's view (vrnotice.cpp). False: not one.

@@ -396,6 +396,7 @@ void SteamDashEvents(Screen &s, int index) {
                     EndDragsBy(ev.trackedDeviceIndex);
                 } else {
                     s.useMs = now;
+                    SteamPadSteamClicked();
                     if (s.glueTo < 0 &&   // (a glued one isn't carried on its own)
                         ModCarry(s, index, ev.trackedDeviceIndex, button, ev.data.mouse.x, s.height - ev.data.mouse.y))
                         break;

@@ -117,7 +117,7 @@ import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
 import remote_keys  # noqa: E402  (the Remote display keys page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
 import game_poses  # noqa: E402  (the Hands page's Hand pose per game and its game keys)
-import pinch_scroll  # noqa: E402  (the Hands page's Invert pinch scroll switch)
+import pinch_scroll  # noqa: E402  (the Hands page's pinch scroll: its direction and speed)
 import camera_hands  # noqa: E402  (the Hands page's real-hand passthrough: the camera hands)
 import camera_sync  # noqa: E402  (the Hands page's camera row: upper cameras in step, and the resync)
 import quest_engine  # noqa: E402  (the Hands page's engine: Frametop's model or the wearer's Quest 3 model)
@@ -520,6 +520,7 @@ class Backend(QObject):
     pauseChanged = Signal()
     handsChanged = Signal()
     spinChanged = Signal()  # (its own: handsChanged rebuilds the switches every 5 s, mid-drag too)
+    pinchScrollSpeedChanged = Signal()
     windowDragChanged = Signal()
     voiceChanged = Signal()
     activity = Signal(str)  # device id
@@ -2172,6 +2173,24 @@ class Backend(QObject):
         self._send("reload", HELPER)
         self.handsChanged.emit()
         self.message.emit(f"Pinch scroll: {'inverted' if on else 'natural'}", False)
+
+    @Property("QVariantMap", constant=True)
+    def pinchScrollSpeedRange(self):
+        return {"min": pinch_scroll.SPEED_MIN, "max": pinch_scroll.SPEED_MAX, "step": pinch_scroll.SPEED_STEP,
+                "default": pinch_scroll.SPEED_DEFAULT}
+
+    @Property(int, notify=pinchScrollSpeedChanged)
+    def pinchScrollSpeed(self):
+        """In percent; 0 with pinch scroll off (frametop.conf)."""
+        return pinch_scroll.speed(read_conf())
+
+    @Slot(int)
+    def setPinchScrollSpeed(self, percent):
+        """How fast a pinch scrolls: the pointer helper rereads frametop.conf, the SteamVR driver within a second."""
+        for key, value in pinch_scroll.speed_writes(read_conf(), percent).items():
+            write_conf_value(key, value)
+        self._send("reload", HELPER)
+        self.pinchScrollSpeedChanged.emit()
 
     @Property("QVariantList", notify=handsChanged)
     def handInteractions(self):

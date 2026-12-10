@@ -1,5 +1,5 @@
-"""The Hands page's Invert pinch scroll switch (input-settings/pinch_scroll.py): its state from
-frametop.conf, and what it writes, keeping a speed set by hand and one that's off.
+"""The Hands page's pinch scroll switch and speed (input-settings/pinch_scroll.py): their state from
+frametop.conf, and what they write, keeping each other's part and one that's off.
 Run: python3 input-settings/test/test_pinch_scroll.py"""
 import sys
 import unittest
@@ -28,6 +28,17 @@ class PinchScroll(unittest.TestCase):
     def test_one_already_round_is_left(self):
         self.assertEqual(pinch_scroll.writes({RAY: "-1"}, True), {GAZE: "-1"})
         self.assertEqual(pinch_scroll.writes({RAY: "junk", GAZE: " "}, True), {RAY: "-1", GAZE: "-1"})
+
+    def test_speed(self):
+        self.assertEqual(pinch_scroll.speed({}), 100)
+        self.assertEqual(pinch_scroll.speed_writes({}, 100), {})
+        self.assertEqual(pinch_scroll.speed_writes({RAY: "-1"}, 50), {RAY: "-0.5", GAZE: "0.5"})
+        self.assertEqual(pinch_scroll.speed({RAY: "-0.5", GAZE: "0.5"}), 50)
+        self.assertEqual(pinch_scroll.speed_writes({RAY: "0", GAZE: "1"}, 900), {GAZE: "3"})
+        self.assertEqual(pinch_scroll.speed({RAY: "0", GAZE: "0"}), 0)
+        self.assertEqual(pinch_scroll.speed_writes({RAY: "0", GAZE: "0"}, 50), {})
+        # the switch and the slider leave each other's part alone
+        self.assertEqual(pinch_scroll.writes({RAY: "0.5", GAZE: "0.5"}, True), {RAY: "-0.5", GAZE: "-0.5"})
 
 
 if __name__ == "__main__":

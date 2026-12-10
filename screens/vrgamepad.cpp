@@ -10,8 +10,8 @@
 // input relay hears "gamepad desktop|game|remote" every second (the panel's kind; "gamepad off" as it ends) and
 // reads the controllers raw into a pad (input/vrpad.py). A gamescope app has a pad of its own there ("game"): a
 // game Steam started opens no other (2026-11-27). A Steam game's word has its app id ("gamepad game 2868840"):
-// for one that reads its controller through Steam Input, which has nothing for a game on a panel, the relay has
-// the left stick press the d-pad too (input/steamactions.py). Steam's own page reads the desktop's. With the
+// one that reads its controller through Steam Input gets a pad that Steam takes (input/steamactions.py).
+// Steam's own page reads the desktop's. With the
 // Steam menu open at the click, ft-dashpatch closes it first ("gamepad"): an open dashboard lasers everything.
 //
 // While it's on the pill says how to leave: both grips squeezed. The relay sees them and says "padmode off"

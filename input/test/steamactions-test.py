@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Offline test of gamepad mode's left stick as d-pad presses, for a Steam game that reads its
-controller through Steam Input's actions: which games those are (input/steamactions.py, on a
-temporary Steam folder), the stick's presses (vrpad.StickDpad), and gamepad mode using them for
-such a game's panel only (vrpad.GamepadMode, with a recording pad: no uinput, no Steam).
+"""Offline test of gamepad mode on a Steam game that reads its controller through Steam Input's actions:
+which games those are (input/steamactions.py, on a temporary Steam folder), and the pad such a game's
+panel gets (vrpad.GamepadMode, with a recording pad: no uinput, no Steam).
 
-  input/test/stickdpad-test.py
+  input/test/steamactions-test.py
 """
 import os
 import shutil
@@ -26,7 +25,7 @@ def check(label, got, want):
 
 
 # ---- which games read their controller through Steam Input's actions
-tmp = tempfile.mkdtemp(prefix="stickdpad-test-")
+tmp = tempfile.mkdtemp(prefix="steamactions-test-")
 steam, other = os.path.join(tmp, "Steam"), os.path.join(tmp, "sd card")
 
 
@@ -58,21 +57,7 @@ check("no app id", steamactions.native(0, steam), False)
 check("no Steam there at all", steamactions.native(2868840, os.path.join(tmp, "nowhere")), False)
 shutil.rmtree(tmp)
 
-# ---- the stick's presses
-UP, DOWN, LEFT, RIGHT = vrpad.PAD_UP, vrpad.PAD_DOWN, vrpad.PAD_LEFT, vrpad.PAD_RIGHT
-ON, OFF = vrpad.STICK_ON, vrpad.STICK_OFF
-stick = vrpad.StickDpad()
-check("at rest: nothing", stick.feed(0, 0), 0)
-check("short of the threshold: nothing", stick.feed(ON - 1, -(ON - 1)), 0)
-check("right", stick.feed(ON, 0), RIGHT)
-check("held between the thresholds: still right", stick.feed(OFF, 0), RIGHT)
-check("back under the lower one: released", stick.feed(OFF - 1, 0), 0)
-check("left, up (the stick is up-positive), down", [stick.feed(-32768, 0), stick.feed(0, 32767), stick.feed(0, -32768)],
-      [LEFT, UP, DOWN])
-check("a diagonal is two", stick.feed(-30000, 30000), LEFT | UP)
-check("straight across: the other side, never both", stick.feed(32767, 0), RIGHT)
-
-# ---- gamepad mode: only for such a game's panel
+# ---- gamepad mode: the pad Steam takes, only for such a game's panel
 pads, said, logs, asked = [], [], [], []
 
 
@@ -96,50 +81,22 @@ def actions(app):
 mode = vrpad.GamepadMode(logs.append, lambda to, m: said.append(m), FakePad, lambda on: None, sound=False,
                          steam_actions=actions)
 mode.screens_word("game", 1.0, None, 2868840)
-check("a Steam Input game's panel: said once in the log", [m for m in logs if "left stick" in m],
-      ["gamepad mode: steam:2868840 reads its controller through Steam Input, which has nothing for a game on a "
-       "panel: the left stick presses the d-pad too"])
+check("a Steam Input game's panel: the pad Steam takes", pads[-1].identity, vrpad.ACTIONS)
 mode.reader_state((0, 0, 0, 0, 0, 0, 0), 1.1)
 mode.reader_state((0, 0, 0, 32767, 0, 0, 0), 1.2)
-check("its left stick right: the d-pad's right, and the stick as it is", pads[-1].sent[-1], (RIGHT, 0, 0, 32767, 0, 0, 0))
-mode.reader_state((vrpad.PAD_A, 0, 0, 0, 30000, 0, 0), 1.3)
-check("up with A held", pads[-1].sent[-1], (vrpad.PAD_A | UP, 0, 0, 0, 30000, 0, 0))
-mode.reader_state((0, 0, 0, 0, 0, 32767, 32767), 1.4)
-check("the right stick presses nothing", pads[-1].sent[-1], (0, 0, 0, 0, 0, 32767, 32767))
+check("its left stick is only the stick", pads[-1].sent[-1], (0, 0, 0, 32767, 0, 0, 0))
 mode.screens_word("game", 2.0, None, 2868840)
 check("ft-screens' word each second: asked about the game once", asked, [2868840])
-mode.screens_word(None, 3.0)
-
-mode.screens_word("game", 10.0, None, 2868840)
-mode.reader_state((0, 0, 0, -32768, 0, 0, 0), 10.1)
-check("a stick held over as the mode comes on waits for its release, as a held button does",
-      pads[-1].sent[-1], (0, 0, 0, -32768, 0, 0, 0))
-mode.reader_state((0, 0, 0, 0, 0, 0, 0), 10.2)
-mode.reader_state((0, 0, 0, -32768, 0, 0, 0), 10.3)
-check("...and presses from the next push", pads[-1].sent[-1], (LEFT, 0, 0, -32768, 0, 0, 0))
 mode.screens_word("game", 11.0, None, 620)
 check("the pill moved to another game's panel: the first pad lets go and goes, a new one comes",
-      (pads[-2].sent[-2:], len(pads), [m for m in logs if "now for" in m]),
-      ([vrpad.NEUTRAL, "removed"], 3, ["gamepad mode: now for a gamescope app's panel"]))
-mode.reader_state((0, 0, 0, 0, 0, 0, 0), 11.1)
-mode.reader_state((0, 0, 0, 32767, 0, 0, 0), 11.2)
-check("a game that reads the pad itself: the stick is only the stick", pads[-1].sent[-1], (0, 0, 0, 32767, 0, 0, 0))
+      (pads[-2].sent[-2:], pads[-1].identity, [m for m in logs if "now for" in m]),
+      ([vrpad.NEUTRAL, "removed"], vrpad.STEAM, ["gamepad mode: now for a gamescope app's panel"]))
 mode.screens_word(None, 12.0)
-
-for target, app, label in (("game", 0, "a gamescope app that isn't Steam's"), ("desktop", 0, "a desktop panel")):
+for target, app, want in (("game", 0, vrpad.STEAM), ("desktop", 0, vrpad.XBOX)):
     del asked[:]
     mode.screens_word(target, 20.0, None, app)
-    mode.reader_state((0, 0, 0, 0, 0, 0, 0), 20.1)
-    mode.reader_state((0, 0, 0, 0, -32768, 0, 0), 20.2)
-    check(f"{label}: the stick is only the stick, and nothing is asked", (pads[-1].sent[-1], asked),
-          ((0, 0, 0, 0, -32768, 0, 0), []))
+    check(f"{target}, not a Steam game: its usual pad, and nothing is asked", (pads[-1].identity, asked), (want, []))
     mode.screens_word(None, 21.0)
-
-plain = vrpad.GamepadMode(logs.append, lambda to, m: None, FakePad, lambda on: None, sound=False)
-plain.screens_word("game", 30.0, None, 2868840)
-plain.reader_state((0, 0, 0, 0, 0, 0, 0), 30.1)
-plain.reader_state((0, 0, 0, 32767, 0, 0, 0), 30.2)
-check("nothing to ask (the default): the stick is only the stick", pads[-1].sent[-1], (0, 0, 0, 32767, 0, 0, 0))
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

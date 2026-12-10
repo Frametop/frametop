@@ -88,6 +88,7 @@ def items(root, env=os.environ):
         P("handinput-test", "screens/tests/handinput_test.cpp", "screens/handcut.cpp", "screens/handinput.cpp",
           "screens/palmmenu.cpp", "screens/grabthat.cpp", "screens/steampanels.cpp", flags=CXX2_NUP),
         single("screens/tests/handshape-test.cpp", CXX2),
+        single("screens/tests/handscroll-test.cpp", CXX2),
         single("screens/tests/handbacking-test.cpp", CXX2),
         Generate(HANDASSET, ("python3", "-I", "screens/tools/hand-asset.py", "--cpp", "{out}"),
                  watch=("screens/tools/hand-asset.py", "screens/assets/hands")),
@@ -224,6 +225,7 @@ def items(root, env=os.environ):
         single("screens/tests/gstheater-test.cpp", CXX2, cflags="-Iscreens"),
         single("screens/tests/pcstream-test.cpp", CXX2, cflags="-Iscreens"),   # a PC streaming: the windows their own
         single("screens/tests/padmode-test.cpp", CXX2, cflags="-Iscreens"),
+        single("screens/tests/steampad-test.cpp", CXX2, cflags="-Iscreens"),   # which Steam game has the gamepads
         P("gamecores-test", "screens/tests/gamecores-test.cpp", "screens/gamecores.cpp", flags=CXX2, cflags="-Iscreens"),
         P("gslink-test", "screens/tests/gslink-test.cpp", "screens/gslink.cpp", "screens/gsforward.cpp",
           "screens/gamecores.cpp", flags=f"{CXX2} -pthread", cflags="-Iscreens", pkgs=XCB),

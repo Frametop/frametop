@@ -232,12 +232,6 @@ class Engine(unittest.TestCase):
                          ["/my frametop/npu/install.sh", "install", "--quest", self.conf["HANDS_QUEST"]])
         self.assertEqual(shlex.split(e.view["frametopCommand"]), ["/my frametop/npu/install.sh", "install"])
 
-    def test_make_folder(self):
-        path = os.path.join(self.dir, "new")
-        self.conf["HANDS_QUEST"] = path
-        self.e.makeFolder()
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
-
 
 class Page(unittest.TestCase):
     def test_page_loads(self):
@@ -259,6 +253,7 @@ class Page(unittest.TestCase):
         self.assertIsNotNone(window.findChild(QObject, "handsEngineChoices"))
         self.assertIn("missing", window.findChild(QObject, "questModelState").property("text"))
         self.assertTrue(window.findChild(QObject, "questSteps").property("expanded"))
+        self.assertIn("github.com/Frametop/frametop/releases", window.findChild(QObject, "questDownload").property("text"))
         self.assertTrue(window.findChild(QObject, "questNpuCommand").property("text").endswith("install --quest"))
 
         # The hand model picker: folded to one greyed line with the Quest engine, back with Frametop's.

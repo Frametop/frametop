@@ -2177,9 +2177,22 @@ Item {
                             checked = Qt.binding(() => backend.pinchScrollInverted)
                         }
                     }
+                    Ft.SliderRow {
+                        objectName: "pinchScrollSpeedSlider"
+                        Kirigami.FormData.label: "Pinch scroll speed:"
+                        enabled: backend.pinchScrollSpeed > 0
+                        from: backend.pinchScrollSpeedRange.min
+                        to: backend.pinchScrollSpeedRange.max
+                        stepSize: backend.pinchScrollSpeedRange.step
+                        value: backend.pinchScrollSpeed || backend.pinchScrollSpeedRange.default
+                        sliderWidth: Kirigami.Units.gridUnit * 14
+                        shown: Math.round(value) + "%"
+                        reset: backend.pinchScrollSpeedRange.default
+                        onMoved: backend.setPinchScrollSpeed(Math.round(value))
+                    }
                     Ft.Hint {
-                        text: "Pinch thumb, index and middle finger together and move your hand up or down to scroll. On, "
-                            + "it scrolls the other way, on the hand ray and with eye + pinch."
+                        text: "Pinch thumb, index and middle finger together and move your hand up or down to scroll. "
+                            + "Invert scrolls the other way. A higher speed scrolls faster for the same hand movement."
                     }
                     Controls.Switch {
                         Kirigami.FormData.label: "Direct touch:"

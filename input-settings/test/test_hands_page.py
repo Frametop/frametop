@@ -73,6 +73,11 @@ class Page(unittest.TestCase):
         self.b.setPinchScrollInverted(False)
         self.assertFalse(self.b.pinchScrollInverted)
         self.assertEqual(fis.read_conf()["POINTER_RAY_SCROLL"], "1")
+        self.b.setPinchScrollSpeed(50)
+        self.assertEqual(self.b.pinchScrollSpeed, 50)
+        self.assertEqual(fis.read_conf()["POINTER_RAY_SCROLL"], "0.5")
+        self.assertEqual(self.sent[-1], ("reload", fis.HELPER))
+        self.b.setPinchScrollSpeed(100)
 
     def test_camera_hands_through_the_backend(self):
         # The page's real-hand passthrough (camera_hands.py): the switch tells ft-handview, a slider too.
@@ -233,7 +238,7 @@ class Page(unittest.TestCase):
 
         window = engine.rootObjects()[0]   # held: PySide drops a found child's wrapper with its parent's
         for name in ("cameraHandsSwitch", "cameraHandsGrowSlider", "cameraHandsSoftSlider", "cameraHandsBrightSlider",
-                     "cameraSyncText", "cameraSyncButton"):
+                     "cameraSyncText", "cameraSyncButton", "pinchScrollSpeedSlider"):
             self.assertIsNotNone(window.findChild(QObject, name), name)   # (CameraHands.qml and CameraSync.qml, in their form rows)
 
         def enabled(installed, mode, cameras):

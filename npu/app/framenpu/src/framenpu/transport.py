@@ -5,6 +5,7 @@ import ctypes
 import hashlib
 import mmap
 import os
+import select
 import socket
 import struct
 import time
@@ -133,9 +134,19 @@ class Transport:
             self.put(self.profile.control + 8, 1)
             self.owned = False
 
+    def drain(self):
+        """Read and drop what dsp_service has sent since the handshake. It notifies its clients over this
+        socket, nothing here uses that, and a client that never reads fills the socket: from then on
+        dsp_service logs "Failed to notify client" for it on every job (58 lines a second while hands track).
+        select, not a non-blocking recv: the socket has a timeout, so Python would wait it out first."""
+        while select.select([self.sock], [], [], 0)[0]:
+            if not self.sock.recv(65536):
+                break   # dsp_service closed it: the next send says so
+
     def publish(self, *, direct=False):
         self.put(self.profile.callback, self.profile.dsp_base + self.profile.code + int(direct))
         self.put(self.profile.control + 4, 1)
+        self.drain()
         self.sock.sendall(b"client_notification\0")
 
     def wait_complete(self, seq, timeout):

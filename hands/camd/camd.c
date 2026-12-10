@@ -1031,6 +1031,22 @@ static const cam_t *format_moved(uint64_t now)
     return NULL;
 }
 
+/* Whether a camera ft-camd saw at start and left out has other buffers now than it had then. */
+static bool has_new_buffers(const char *path)
+{
+    for (int i = 0; i < xr.ncameras; i++) {
+        if (strcmp(xr.cameras[i].path, path))
+            continue;
+        int fd = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0)
+            return false;
+        bool same = xr_camera_requery(fd, &xr.cameras[i]);
+        close(fd);
+        return !same;
+    }
+    return false;
+}
+
 /*
  * Colour cameras ft-camd didn't attach at start (colorlate.h): asks the next node that streamed
  * unattached what it is, and reads the settings again. True: exit, so the next ft-camd attaches them.
@@ -1055,6 +1071,8 @@ static bool color_came(void)
             node_format(path, &w, &h, &pix, &bpl) == 0)
             color = colorlate_is_color(pix, w);
         colorlate_answer(&late, minor, color);
+        if (color && has_new_buffers(path))
+            late.changed = true;
     }
 
     char view_setting[8];

@@ -57,6 +57,10 @@ int main(void)
     streams(&failed);
     CHECK(!colorlate_restart(&failed), "tried already");
 
+    /* ... but ft-camd looked before XRService had set their buffers up: they're there now */
+    failed.changed = true;
+    CHECK(colorlate_restart(&failed), "buffers came after the look: start again");
+
     colorlate_t attached = { .allowed = true, .wanted_start = true, .wanted_now = true, .attached = true };
     streams(&attached);
     CHECK(!colorlate_restart(&attached), "attached already");

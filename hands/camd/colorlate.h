@@ -3,10 +3,12 @@
  * them.
  *
  * ft-camd attaches the Arcturus colour cameras only if XRService has them open when it looks
- * (camstart.h), and only if a reader could ask for them (HANDS_VIEW_COLOR). Two
+ * (camstart.h), and only if a reader could ask for them (HANDS_VIEW_COLOR). Three
  * ways that missed them, and left the camera hands grey with the colour switch on:
  *   - after a SteamVR restart XRService opens the colour cameras some seconds after the tracking
  *     ones (2026-12-08 20:25: ft-camd started at :09, the colour cameras came at :12);
+ *   - at a SteamVR restart it can also look between XRService opening their nodes and giving them
+ *     their buffers (2026-12-09 22:12:01: left out, and its buffers came a second later);
  *   - HANDS_VIEW_COLOR switched on (Frametop Settings' Hands page) while ft-camd ran without them.
  * ft-camd can't attach a camera itself once set up (its privileges are gone), so it exits and
  * systemd starts it on them (frametop-camd.service: Restart=always).
@@ -49,6 +51,7 @@ typedef struct {
     bool     wanted_start;  /* a reader could ask for them at start (colorlate_wanted)        */
     bool     wanted_now;    /* ... as the settings say now                                    */
     bool     xr_had_color;  /* XRService had colour cameras open when ft-camd looked          */
+    bool     changed;       /* ... and one of them has other buffers now than it had then     */
     bool     attached;      /* ft-camd attached at least one                                  */
     uint8_t  node[COLORLATE_MINORS];  /* colorlate_node_t, by minor                            */
 } colorlate_t;
@@ -79,13 +82,14 @@ static inline void colorlate_answer(colorlate_t *s, int minor, bool color)
  * Whether to exit so the next ft-camd attaches the colour cameras: they're wanted now, none is
  * attached, and one streams on a node of its own. Not when they were wanted from the start and
  * XRService had them then: ft-camd tried and couldn't map their buffers (setup_camera), and would
- * only fail the same way again, every few seconds.
+ * only fail the same way again, every few seconds. Unless one has other buffers now than when
+ * ft-camd looked: it looked before XRService had set them up.
  */
 static inline bool colorlate_restart(const colorlate_t *s)
 {
     if (!s->allowed || !s->wanted_now || s->attached)
         return false;
-    if (s->wanted_start && s->xr_had_color)
+    if (s->wanted_start && s->xr_had_color && !s->changed)
         return false;
     for (int m = 0; m < COLORLATE_MINORS; m++)
         if (s->node[m] == COLORLATE_COLOR)

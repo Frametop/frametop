@@ -2,6 +2,8 @@
 
 Research only. With `npu/install.sh install --quest`, ft-npud serves the image backbone of Meta's Quest 3 hand pose model instead of hand tracking's landmark model, for ft-hands' `HANDS_ENGINE=quest` ([hands/quest/README.md](../../hands/quest/README.md)). Nothing of Meta's is in this repo or in a release: the backbone is made on the headset from the wearer's own Quest's model files by [hands/quest/convert.py](../../hands/quest/convert.py), and this folder holds only the code that runs it.
 
+Its math is int8 ([int8/README.md](int8/README.md)), which takes the DSP 0.84 ms for four views where FP16 took 9.1. A backbone that `int8/tuning.json` doesn't know, from another firmware than the one Frametop's installer reads, runs in FP16 as before; `npu/install.sh` says so when it happens. The rest of this page is the FP16 server, whose session, protocol and self-test crops the int8 one shares.
+
 ```
 scripts/in-box /opt/frametop/venv/bin/python hands/quest/convert.py ~/.local/share/frametop-research/quest3
 npu/install.sh install --quest            # serve DIR/quest_backbone.npz (DIR: that folder unless named)
@@ -19,9 +21,10 @@ ft-npud serves one model at a time. While it serves the Quest backbone, ft-hands
 | `quest_plan.py` | reads `quest_backbone.npz`, quantizes the weights to int8 (one FP16 scale per output channel) and plans the kernel's descriptors; its reference, with the weights the DSP sees, is what the self-test checks against |
 | `build_link.py` | builds the DSP kernel from npu-hands' landmark kernel with five changes (its docstring lists them). Run only when it changes; it needs the npu-hands checkout and its Hexagon clang |
 | `link/` | that kernel, committed: `teacher_link.bin` (sha256 `a0f347a230fb...`), its loader and `link.json`. No weights |
-| `tree.sh` | `tree.sh TREE MODEL_DIR` makes `TREE-quest`: the tree with `graphs/quest_backbone.npz` (0600) and the unit's `ExecStart` running `quest/quest_serve.py` on it |
+| `int8/` | the int8 server, its kernel and what it needs from the model ([int8/README.md](int8/README.md)) |
+| `tree.sh` | `tree.sh TREE MODEL_DIR` makes `TREE-quest`: the tree with `graphs/quest_backbone.npz` (0600) and the unit's `ExecStart` running `quest/int8/serve.py` on it, or `quest/quest_serve.py` |
 
-`npu/build.sh` copies the first two and `link/` into every tree, and checks the server imports with the tree's Python. `npu/root.sh` installs a Quest tree like any other, after the same checks, and keeps the backbone root's alone. `npu/install.sh uninstall` and `uninstall.sh` remove the whole tree, the backbone with it.
+`npu/build.sh` copies both servers with their plans and links into every tree, and checks they import with the tree's Python. `npu/root.sh` installs a Quest tree like any other, after the same checks, and keeps the backbone root's alone. `npu/install.sh uninstall` and `uninstall.sh` remove the whole tree, the backbone with it.
 
 ## The protocol
 

@@ -1,6 +1,6 @@
 """npu/quest/tree.sh, offline: it makes TREE-quest from a tree with the real ft-npud.service, with the wearer's
-backbone at graphs/quest_backbone.npz (0600) and the unit's ExecStart running quest_serve.py on it, the rest of
-the unit unchanged; it leaves the tree it copied alone, and refuses a missing backbone or a unit it doesn't
+backbone at graphs/quest_backbone.npz (0600) and the unit's ExecStart running the int8 server on it, or
+quest_serve.py when the model has no int8 backbone, the rest of the unit unchanged; it leaves the tree it copied alone, and refuses a missing backbone or a unit it doesn't
 know."""
 import pathlib
 import shutil
@@ -18,14 +18,22 @@ class QuestTree(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="ft-npud-quest-"))
         self.tree = self.tmp / "tree"
-        (self.tree / "quest").mkdir(parents=True)
+        (self.tree / "quest/int8").mkdir(parents=True)
+        (self.tree / "quest/int8/serve.py").write_text("")
         (self.tree / "graphs").mkdir()
         (self.tree / "quest/quest_serve.py").write_text("")
         (self.tree / "graphs/landmarks.npz").write_bytes(b"hdq")
         shutil.copy(UNIT, self.tree / "ft-npud.service")
+        # in place of the tree's Python: extract.py MODEL_DIR OUT writes OUT if MODEL_DIR holds an int8 model
+        python = self.tree / "python/bin/python3"
+        python.parent.mkdir(parents=True)
+        python.write_text('#!/bin/bash\n[[ "$1 $2 $3" == "-I -B "*/npu/quest/int8/extract.py ]] || exit 9\n'
+                          'cp "$4/fwdpe_2view_int8.onnx" "$5"\n')
+        python.chmod(0o755)
         self.model = self.tmp / "model"
         self.model.mkdir()
         (self.model / "quest_backbone.npz").write_bytes(b"backbone")
+        (self.model / "fwdpe_2view_int8.onnx").write_bytes(b"int8")
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -35,16 +43,16 @@ class QuestTree(unittest.TestCase):
                            timeout=60)
         return r.returncode, r.stdout + r.stderr
 
-    def test_the_quest_tree_serves_the_backbone(self):
+    def serves(self, server, backbone):
         code, out = self.tree_sh()
         self.assertEqual(code, 0, out)
         dst = self.tmp / "tree-quest"
         npz = dst / "graphs/quest_backbone.npz"
-        self.assertEqual(npz.read_bytes(), b"backbone")
+        self.assertEqual(npz.read_bytes(), backbone)
         self.assertEqual(stat.S_IMODE(npz.stat().st_mode), 0o600)
         unit = (dst / "ft-npud.service").read_text()
-        self.assertIn("ExecStart=/var/lib/ft-npud/python/bin/python3 -I -B /var/lib/ft-npud/quest/quest_serve.py \\\n"
-                      "    --graph /var/lib/ft-npud/graphs/quest_backbone.npz \\\n", unit)
+        self.assertIn("ExecStart=/var/lib/ft-npud/python/bin/python3 -I -B /var/lib/ft-npud/%s \\\n"
+                      "    --graph /var/lib/ft-npud/graphs/quest_backbone.npz \\\n" % server, unit)
         self.assertNotIn("hnet_serve.py", unit)
         # only those two lines differ, so the sandbox, the preflight and the rest stay the unit's
         before = UNIT.read_text().splitlines()
@@ -54,6 +62,15 @@ class QuestTree(unittest.TestCase):
         self.assertEqual((self.tree / "ft-npud.service").read_text(), UNIT.read_text())
         self.assertFalse((self.tree / "graphs/quest_backbone.npz").exists())
         self.assertFalse((self.tmp / "tree-quest.new").exists())
+        self.assertFalse((dst / "int8.npz").exists())
+        return out
+
+    def test_the_quest_tree_serves_the_backbone_in_int8(self):
+        self.assertNotIn("warning", self.serves("quest/int8/serve.py", b"int8"))
+
+    def test_a_model_with_no_int8_backbone_is_served_in_fp16(self):
+        (self.model / "fwdpe_2view_int8.onnx").unlink()
+        self.assertIn("FP16", self.serves("quest/quest_serve.py", b"backbone"))
 
     def test_no_backbone_is_refused(self):
         (self.model / "quest_backbone.npz").unlink()

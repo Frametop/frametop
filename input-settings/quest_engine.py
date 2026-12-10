@@ -14,7 +14,7 @@ switch did nothing you could see (user, 2026-12-07: "Hot swapping didn't seem to
 finds that folder by itself. ft-hands reads both as it starts (hands/track/main.cpp).
 
 The NPU runs either Frametop's landmark model or the Quest model's backbone (npu/install.sh install
-[--quest]); its unit names quest_serve.py when it serves the Quest backbone (npu/quest/tree.sh). A switch
+[--quest]); its unit runs a server of /var/lib/ft-npud/quest when it serves the Quest backbone (npu/quest/tree.sh). A switch
 moves it too when ft-npud is installed and serves the other one (move_npu: root.sh through pkexec, which
 asks for the password, as the Bluetooth fixes do): on its own it stayed where it was, so Frametop's model
 ran on the CPU after a switch back (user, 2026-12-07, a password prompt with each switch). Cancelled or
@@ -77,7 +77,7 @@ def npu_serves(roots=None):
     for root in handsnpu.ROOTS if roots is None else roots:
         try:
             with open(root + handsnpu.UNIT) as f:
-                return "quest" if "quest_serve.py" in f.read() else "frametop"
+                return "quest" if "/ft-npud/quest/" in f.read() else "frametop"
         except OSError:
             continue
     return ""

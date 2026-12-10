@@ -82,6 +82,8 @@ class Folder(unittest.TestCase):
         self.assertEqual(qe.npu_serves(roots=(self.dir,)), "frametop")
         unit.write_text("ExecStart=/var/lib/ft-npud/python/bin/python3 -I -B /var/lib/ft-npud/quest/quest_serve.py\n")
         self.assertEqual(qe.npu_serves(roots=("/nonexistent", self.dir)), "quest")
+        unit.write_text("ExecStart=/var/lib/ft-npud/python/bin/python3 -I -B /var/lib/ft-npud/quest/int8/serve.py\n")
+        self.assertEqual(qe.npu_serves(roots=(self.dir,)), "quest")
 
 
 class Engine(unittest.TestCase):

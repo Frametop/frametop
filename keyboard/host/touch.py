@@ -11,6 +11,8 @@ import placement
 
 IDLE = 0.6
 STUCK = 3.0   # a hand's press heard nothing more of for this long is cancelled (it never types)
+X_CORNER = (0.8, 0.4)   # right of this u and above this v is the panel's X, whatever the layout...
+X_WAIT = 0.4            # s; ...and after a tap there, a hover doesn't forward again for this long
 SIDES = ("left", "right")
 
 
@@ -21,6 +23,7 @@ class Touch:
         self.last = {}            # side -> when it was last heard of
         self.pressed = set()
         self.drags = {}           # side -> handle.Drag: a press on the move handle
+        self.native_until = 0.0   # a hover leaves the panel to the keyboard until then (its X)
 
     def poke(self, now, words, geometry):
         """words: SIDE VERB [X Y Z], or SIDE scroll DX DY; geometry: (matrix, width, height[, case bottom in v]) as last
@@ -67,6 +70,8 @@ class Touch:
                 self.drags[side] = handle.Drag(now, point, geometry[0])
             return
         if not self.forwarded:
+            if verb != "press" and now < self.native_until:
+                return
             self.send("pointer_mode", mode="forwarded")
             self.forwarded = True
             self.pressed.clear()
@@ -86,7 +91,10 @@ class Touch:
             # Full Keyboard acts on its X (a hide, in hosted mode) only on its own pointers' frames:
             # a forwarded X did nothing until forwarding went idle, which a ray resting on the
             # panel never lets it (user, 2026-11-21: "It doesn't disapear when I click hide"). So
-            # each release hands the panel back; the next poke forwards again.
+            # each release hands the panel back; the next poke forwards again. A laser resting there
+            # pokes at once, so after a tap near the X only a press does, for a moment.
+            if u > X_CORNER[0] and v < X_CORNER[1]:
+                self.native_until = now + X_WAIT
             if not self.pressed:
                 self.native()
 

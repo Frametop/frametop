@@ -32,6 +32,7 @@ namespace {
 
 constexpr float kLift = 0.002f;      // metres in front of the panel
 constexpr float kHoldWide = 4.0f;    // times the panel's size while held
+constexpr int kW = 512;              // the picture's width, and the mouse scale's
 constexpr int64_t kSettleMs = 60;    // after a resize: points from before it are dropped
 constexpr int64_t kKeepMs = 250;     // a still laser says where it is again this often (touch.py's IDLE, STUCK)
 constexpr int64_t kKeepMaxMs = 30000; // ...a press for at most this long: its release was lost
@@ -87,12 +88,12 @@ public:
         switch (ev.eventType) {
             case vr::VREvent_MouseMove:
                 if (NowMs() < settleMs_) return;
-                l.on = true, l.u = ev.data.mouse.x, l.v = 1 - ev.data.mouse.y;   // (OpenVR's mouse origin is bottom left)
+                l.on = true, Point(l, ev);
                 Say(side, l.pressed ? "move" : "hover");
                 break;
             case vr::VREvent_MouseButtonDown:
                 if (ev.data.mouse.button != vr::VRMouseButton_Left || l.pressed) return;
-                l.on = l.pressed = true, l.u = ev.data.mouse.x, l.v = 1 - ev.data.mouse.y;
+                l.on = l.pressed = true, Point(l, ev);
                 l.pressMs = NowMs();
                 Say(side, "press");
                 break;
@@ -134,6 +135,11 @@ private:
 
     static const char *Name(int side) { return side ? "right" : "left"; }
 
+    void Point(Laser &l, const vr::VREvent_t &ev) const {
+        if (texH_ < 1) return;
+        l.u = ev.data.mouse.x / kW, l.v = 1 - ev.data.mouse.y / float(texH_);   // (OpenVR's mouse origin is bottom left)
+    }
+
     void Place() {
         if (!visible_ || !panel_.known()) return;
         Texture();
@@ -153,12 +159,14 @@ private:
 
     // Nothing to see, in the panel's shape: an overlay is as tall as its picture says.
     void Texture() {
-        constexpr int kW = 512;
         const int texH = int(kW * panel_.height / panel_.width + 0.5f);
         if (texH == texH_ || texH < 1 || texH > 4 * kW) return;
         texH_ = texH;
         std::string clear(size_t(kW) * size_t(texH) * 4, '\0');
         ov_->SetOverlayRaw(h_, clear.data(), kW, uint32_t(texH), 4);
+        // (SteamVR's lasers hit the mouse scale's shape, not the picture's: docs/design.md)
+        const vr::HmdVector2_t shape{{float(kW), float(texH)}};
+        ov_->SetOverlayMouseScale(h_, &shape);
     }
 
     void Say(int side, const char *verb) {
@@ -206,8 +214,6 @@ int main() {
     }
     ov->SetOverlaySortOrder(h, 16);   // (over frunner's search, 14, which opens with the keyboard)
     ov->SetOverlayInputMethod(h, vr::VROverlayInputMethod_Mouse);
-    const vr::HmdVector2_t unit{{1, 1}};
-    ov->SetOverlayMouseScale(h, &unit);
     ov->SetOverlayFlag(h, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, true);
     ov->SetOverlayFlag(h, vr::VROverlayFlags_MultiCursor, true);   // (both hands type at once)
     ov->SetOverlayFlag(h, vr::VROverlayFlags_SendVRSmoothScrollEvents, true);

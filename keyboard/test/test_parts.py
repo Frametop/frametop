@@ -142,6 +142,26 @@ class TouchTest(unittest.TestCase):
         self.touch.tick(3.0 + 0.6)
         self.assertEqual(self.sent[-1], ("pointer_mode", {"mode": "native"}))
 
+    def test_a_tap_on_the_x_closes(self):
+        closed = []
+        self.touch.close = lambda: closed.append(1)
+        geometry = (*self.GEOMETRY, 0.772, 0.2)   # as Full Keyboard reports its case
+
+        def at(verb, u, v):
+            m = self.GEOMETRY[0]
+            x, y = (u - 0.5) * 0.6, (0.5 - v) * 0.25
+            self.touch.poke(0.0, ["right", verb, *(f"{m[r][3] + m[r][0] * x + m[r][1] * y:.5f}" for r in range(3))],
+                            geometry)
+
+        at("hover", 0.97, 0.233), at("press", 0.97, 0.233)
+        self.assertNotIn("down", [f.get("phase") for _, f in self.sent])
+        at("up", 0.97, 0.233)
+        self.assertEqual(closed, [1])
+        at("press", 0.97, 0.233), at("up", 0.5, 0.5)   # slid off: no
+        at("press", 0.5, 0.5), at("up", 0.97, 0.233)   # a key's press that ends there: no
+        at("press", 0.97, 0.42), at("up", 0.97, 0.42)  # the keys under it: no
+        self.assertEqual(closed, [1])
+
     def test_malformed_pokes_and_no_geometry(self):
         self.touch.poke(0.0, self.centre_words("right", "press"), None)
         self.touch.poke(0.0, ["middle", "press", "0", "0", "0"], self.GEOMETRY)

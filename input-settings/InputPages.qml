@@ -764,7 +764,7 @@ Item {
         Kirigami.ScrollablePage {
             id: kpage
             title: "Keyboard & shortcuts"
-            // Pass-through keyboards connected now: with "no_keyboard", the keyboard waits for none.
+            // Pass-through keyboards connected now: with "no_keyboard", someone typing on one gets no keyboard.
             // A program's uinput keyboard (a remote desktop's, say) doesn't count.
             property var keyboards: backend.devices.filter(d => d.connected && (d.role === "passthrough" || d.role === "combo")
                                                                 && d.kinds.indexOf("keyboard") >= 0 && !d.uinput)

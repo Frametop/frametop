@@ -21,7 +21,7 @@ Use Tab, Shift+Tab, or the arrow keys to move through the results, and Enter or 
 
 Esc goes back from a menu and closes the search. Meta+Space again, or a click anywhere else, closes it too.
 
-Frunner works while the Frametop desktop is running and Frametop isn't paused for a VR game. It's the `frunner` action in Frametop Settings, so a mouse button, a controller button, or another key combination can open it too. When it opens from a mouse or controller, Frametop's keyboard opens with it.
+Frunner works while the Frametop desktop is running and Frametop isn't paused for a VR game. It's the `frunner` action in Frametop Settings, so a mouse button, a controller button, or another key combination can open it too. The palm menu's Open Frunner tile opens it too. Opened from anything but a keyboard, it opens Frametop's keyboard by the Keyboard setting, as for any text field, and that keyboard stays open for what you launch. An app you launch gets the typing without a click on its window first.
 
 ## The key list
 
@@ -29,7 +29,7 @@ The `keys_list` action (`Meta+/` by default) opens frunner as a list of every ke
 
 ## The OS menu
 
-The `os_menu` action opens frunner as an OS menu: before you type, it lists Frametop's own actions instead of nothing. Pick one with Tab, the arrow keys, the lasers or the 3D mouse, and Enter or a click does it. Typing searches everything as usual, and an empty query lists the actions again. `os_menu` has no default. Bind it to a controller button, a mouse button or a key combination in Frametop Settings. Opened from a controller or mouse, Frametop's keyboard opens too, as with `frunner`.
+The `os_menu` action opens frunner as an OS menu: before you type, it lists Frametop's own actions instead of nothing. Pick one with Tab, the arrow keys, the lasers or the 3D mouse, and Enter or a click does it. Typing searches everything as usual, and an empty query lists the actions again. `os_menu` has no default. Bind it to a controller button, a mouse button or a key combination in Frametop Settings. Frametop's keyboard opens with it as with `frunner`.
 
 The actions, in the menu's order (`MENU_ACTIONS` in `conf/ft_input_actions.py`):
 
@@ -64,7 +64,7 @@ These were settled with the user on 2026-10-10. The numbers may be cited in the 
 | 4 | What it searches | Apps and remote displays only. Hidden remote displays are left out, and disconnected ones show with Connect |
 | 5 | Disconnected remote displays | Enter connects the display (`ft-layout remote connect`), waits for its panel, then spins to it |
 | 6 | When it works | Only while Frametop is running and active: the session starts it, and the input relay doesn't run the action while Frametop is paused. A pause while it's open closes it |
-| 7 | Without a keyboard | `frunner` is an action like the others, so it can be bound to a mouse button or a controller button. Opened that way, Frametop's keyboard opens too and closes with it |
+| 7 | Without a keyboard | `frunner` is an action like the others, so it can be bound to a mouse button or a controller button. Opened that way, Frametop's keyboard opens too, by its setting, and stays for what you launch |
 | 8 | The menu | The app's desktop actions, Open new window (the app's own new-window action when it has one, else a plain launch), Open docked on this screen (the screen nearest straight ahead), and its windows |
 | 9 | An app that isn't running | It floats, where ft-floatd puts any launched app (where it last floated, or in front of you) |
 | 10 | A window on a pinned panel | Pinned panels don't spin. Typing goes to it where it is (`front N`), and a short note says where it is ("on your left wrist") |

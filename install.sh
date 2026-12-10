@@ -490,6 +490,7 @@ build "$root/stream/build.sh"  # ft-stream: remote displays (Frametop Settings >
 # keyboard build: begin
 if [ "$keyboard" = 1 ]; then
   build "$root/keyboard/build.sh"  # Frametop's keyboard: Full Keyboard's newest release, by TaiKeid (keyboard/FRAMETOP.md)
+  build "$root/keyboard/glass/build.sh"  # the glass over it that lasers type on
 fi
 # keyboard build: end
 "$root/desktops.sh" install >/dev/null

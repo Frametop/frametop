@@ -37,7 +37,7 @@ constexpr const char *kDefault =
     "menu\t1\tlayout_reset\tReset Layout…\n"
     "menu\t1\tspin_prev\tSpin Left\n"
     "menu\t1\tspin_next\tSpin Right\n"
-    "menu\t1\tdock_all\tDock Windows\n"
+    "menu\t1\tfrunner\tOpen Frunner\n"
     "quick\t1\tscreens_toggle\tScreens\n"
     "quick\t1\tkeyboard_toggle\tKeyboard\n"
     "quick\t1\tdesktopless_toggle\tDesktopless\n"

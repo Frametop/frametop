@@ -21,7 +21,7 @@ int main() {
     };
 
     const Menu d = Defaults(nullptr);
-    check("the default first page", names(d.first) == "steam_menu screens_toggle layout_reset spin_prev spin_next dock_all" &&
+    check("the default first page", names(d.first) == "steam_menu screens_toggle layout_reset spin_prev spin_next frunner" &&
                                         d.first[2].label == "Reset Layout…" && d.first[0].label == "Steam Menu");
     check("the default Quick Settings", names(d.quick) == "screens_toggle keyboard_toggle desktopless_toggle hands_toggle pause_toggle dictate");
     check("the default eye row", d.eyes.action == "gaze_quickcal" && d.eyesShown);

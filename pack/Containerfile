@@ -99,6 +99,9 @@ RUN --mount=type=secret,id=github_token,required=false \
     GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" \
     FULLKB_VERSION="$FULLKB_VERSION" keyboard/build.sh \
  && test -x keyboard/build/release/bin/framekeyboard
+# The glass over it that lasers type on (it runs on the host, beside ft-kbhost).
+RUN keyboard/glass/build.sh \
+ && test -x keyboard/glass/build/ft-kbglass
 RUN power/build.sh \
  && install -t /runtime/opt/frametop/bin power/build/ft-powerd
 RUN stream/build.sh \

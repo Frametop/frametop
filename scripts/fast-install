@@ -90,6 +90,7 @@ COMPONENTS = {
     'gaze/tracker': ((), ('ft-eyegrab',)),
     # Full Keyboard's newest release (keyboard/fetch.py), unpacked as it comes: a fetch is its build
     'keyboard': (('keyboard/fetch.py',), ('release/**/*',)),
+    'keyboard/glass': ((OPENVR,), ('ft-kbglass',)),   # it runs on the host, beside ft-kbhost
     'power': ((OPENVR,), ('ft-powerd',)),
     'stream': ((OPENVR,), ('ft-stream', 'ft-appless', 'ft-clip')),   # the spikes only with build.sh --spikes
     'voice': ((), ('bin/whisper-server',)),

@@ -21,8 +21,11 @@ moves the pointer, so the relay turns surface drags into REL_WHEEL / REL_HWHEEL 
   combo        a keyboard with a touchpad (its touchpad is a mouse node): mouse nodes are pointer,
                keyboard nodes passthrough, as if they were two devices. Keys that come on a mouse node
                (a keyboard with a mouse-key layer on one node) still make key combinations, unless the
-               device's button map has that key. Never a default: the
-               Z3's keyboard node has to stay with its mouse, and nothing on the nodes tells the two apart
+               device's button map has that key. The default for a keyboard that also has a
+               mouse node: one whose mouse node's name says keyboard ("Bluetooth 5.1 Keyboard Mouse";
+               user, 2026-12-09, so its key combinations work without a visit to the settings). Not for
+               the rest: the Z3's keyboard node has to stay with its mouse, and nothing else on the
+               nodes tells the two apart
   ignore       not grabbed, only observed for identification in the settings app
 Buttons and keys of pointer devices go through a per-device map to actions
 (left, right, middle, back, scroll_up, scroll_down, dashboard, recenter,
@@ -201,7 +204,9 @@ Frametop's keyboard (Full Keyboard, below): the desktop's input method (input/ft
 says "textfield 1|0" when a text field on the desktop gains or loses keyboard focus, and
 the relay tells ft-screens to open ("vrkeyboard show") or close ("vrkeyboard hide") the
 keyboard, depending on "vr_keyboard" in the rules file: "always", "no_keyboard" (the
-default: only while no pass-through keyboard is connected; a program's uinput keyboard
+default: when a hand, a controller or the gaze pressed last, or while no pass-through keyboard is
+connected, so it stays shut for someone at a real mouse and keyboard, and typing on one closes it;
+ft-screens' "panelpress" says something pressed on a panel; a program's uinput keyboard
 doesn't count, and a host's lent keyboard counts only for HOST_KEYBOARD_IN_USE seconds after
 its last key: it's at the host, which the wearer may not be), "button" (only the keyboard_toggle
 action opens it), or "never"
@@ -218,8 +223,7 @@ that keyboard. While it isn't running, nothing opens (ft-screens' old panel was 
 asking for it). ft-kbhost says "kbhello OPEN" on the control socket every second, only taken
 from this user, and gets "kb DESKTOP SURFACE SHUT" back: whether its typing goes through the
 relay (to the Frametop desktop, or to Native Desktop while that has gamescope's focus),
-whether the screens show with Frametop not paused (it may show over them with the dashboard
-closed), and whether Steam's own keyboard stays shut (steam_keyboard_shut: Full Keyboard is
+whether Frametop isn't paused (an open one closes with a pause), and whether Steam's own keyboard stays shut (steam_keyboard_shut: Full Keyboard is
 the keyboard in Steam too, user 2026-11-28, "make it the keyboard across the board", unless
 "vr_keyboard" is "never"). The relay tells ft-screens "fullkb OPEN", and while that's fresh ft-screens
 passes its "vrkeyboard" commands on as "kbpanel show [head|dash POSE] | hide", which the relay
@@ -366,6 +370,7 @@ import unicodedata
 import game_pause
 import game_pose_keys
 import kb_revive
+from last_press import LastPress
 import pc_game
 import magicmouse
 from gamescope_focus import GamescopeFocus  # Native Desktop's focus, for its typing
@@ -1304,16 +1309,27 @@ class Node:
                 "kinds": kinds, "role": self.role, "grabbed": self.grabbed, "uinput": self.uinput}
 
 
-def node_role(rule, node, nodes):
-    """A candidate node's role, from its device's rule in frametop-input.json ({} for none) and
-    the nodes there are: "combo" splits the device by node (see the top), the other roles
-    take every node of it, and without one a device with a mouse node is a pointer."""
-    if rule.get("role") == "combo":
-        return "pointer" if node.is_mouse else "passthrough"
-    if rule.get("role") in ("pointer", "passthrough", "ignore"):
+def device_role(rule, node, nodes):
+    """The role of a candidate node's device, from its rule in frametop-input.json ({} for none)
+    and the nodes there are. Without a saved one, a device with a mouse node is a pointer, except
+    a keyboard that has one beside its keys (a mouse node named as a keyboard's, and a node of
+    keys alone): that is "combo", so its keys stay a keyboard's."""
+    if rule.get("role") in ("pointer", "passthrough", "combo", "ignore"):
         return rule["role"]
-    has_mouse = any(n.is_mouse for n in nodes if n.id == node.id) or node.is_mouse
-    return "pointer" if has_mouse else "passthrough"
+    mine = [n for n in nodes if n.id == node.id] + [node]
+    if any(n.is_mouse and "keyboard" in n.name.lower() for n in mine) \
+            and any(n.is_keyboard and not n.is_mouse for n in mine):
+        return "combo"
+    return "pointer" if any(n.is_mouse for n in mine) else "passthrough"
+
+
+def node_role(rule, node, nodes):
+    """A candidate node's role: its device's (device_role), except that "combo" splits the device
+    by node (see the top)."""
+    role = device_role(rule, node, nodes)
+    if role == "combo":
+        return "pointer" if node.is_mouse else "passthrough"
+    return role
 
 
 def probe(path):
@@ -1463,6 +1479,7 @@ class FullKeyboardLink:
         self.addr = None  # its address
         self.until = 0.0  # it counts as running until then (its hello renews it)
         self.said = None  # the "kb DESKTOP SURFACE STEAM" it was told last
+        self.open = False  # its last hello said it's up
 
 
 CREDS = struct.Struct("3i")  # struct ucred: pid, uid, gid, as the kernel adds it to each datagram
@@ -1502,6 +1519,7 @@ class Relay:
         self.tile_focus_until = 0.0  # ft-screens' "tilefocus 1" or "2": the tiling keys are its until then
         self.tile_focus_app = False  # ...1: an app's tile (every tiling key); 2: a display's (the nudges)
         self.text_field_said, self.text_field_said_at = None, 0.0  # text_field's last log line, and when
+        self.last_press = LastPress()  # a real mouse or keyboard, or a hand (text_field)
         # ft-textinput's address while a desktop text field is focused (its "textfield 1"), for the
         # characters the desktop's layout has no key for, until text_input_until; None without one.
         self.text_input, self.text_input_until = None, 0.0
@@ -1611,6 +1629,8 @@ class Relay:
 
     def vr_button(self, button, value, now):
         """A Frame controller button from the pointer helper."""
+        if value == 1:
+            self.last_press.hand()
         for addr, until in list(self.watchers.items()):
             if now > until:
                 del self.watchers[addr]
@@ -1665,23 +1685,35 @@ class Relay:
             return False  # ft-screens not running, or behind: the joystick then
         return True
 
-    def text_field(self, focused, what="text field focused", steam=False):
+    def keyboard_shut_by_typing(self):
+        """Typing on a real keyboard closes Frametop's (not with the setting on "always")."""
+        if self.kb.open and self.vr_keyboard_mode() != "always":
+            self.kb.open = False
+            if not self.vr_keyboard("close"):
+                self.kb_tell(time.monotonic(), "kb hide")
+            log("typing on a real keyboard: Frametop's keyboard closes")
+
+    def text_field(self, focused, what="text field focused", anywhere=False, by_hand=None):
         """A text field on the desktop gained or lost keyboard focus (the input method), a click
-        on a remote display stood in for one, or Steam asked for its keyboard or put it away
-        (steam; what says which, for the log)."""
+        on a remote display stood in for one, Frunner opened, or Steam asked for its keyboard or
+        put it away (what says which, for the log). anywhere: with the screens hidden too, where
+        Steam and Frunner still are. by_hand: a hand, a controller or the gaze pressed for it
+        (None: as the last press was)."""
         mode = self.vr_keyboard_mode()
         if not focused:
             if not self.rules.get("vr_keyboard_persist", True):
                 self.vr_keyboard("hide")  # ft-screens closes it only if it opened it for a text field
             return
         keyboards = self.physical_keyboards()
-        if mode == "always" or (mode == "no_keyboard" and not keyboards):
-            if not self.vr_keyboard("show steam" if steam else "show") and steam:
+        if by_hand is None:
+            by_hand = self.last_press.by_hand
+        if mode == "always" or (mode == "no_keyboard" and (by_hand or not keyboards)):
+            if not self.vr_keyboard("show steam" if anywhere else "show") and anywhere:
                 self.kb_tell(time.monotonic(), "kb show")  # no ft-screens to say where: it opens where it is
             why = "asking ft-screens to open Frametop's keyboard"
         elif mode == "no_keyboard":
             why = (f"not opening Frametop's keyboard: a keyboard is connected ({', '.join(keyboards)}), "
-                   "and the Keyboard setting opens it only without one")
+                   "and the last press was a real mouse's or keyboard's")
         else:
             why = f"not opening Frametop's keyboard (Keyboard setting: {mode})"
         # For bug reports (scripts/report.sh): once per decision, again after 30 s.
@@ -1702,6 +1734,8 @@ class Relay:
             return
         if self.pause.paused and not works_paused(action):
             return
+        if value == 1 and action in GAZE_ACTIONS:
+            self.last_press.hand()  # the key or button it's on stands for the gaze
         if action == "keyboard_toggle":
             if value == 1 and self.vr_keyboard_mode() != "never":
                 if self.kb.addr is not None:
@@ -2385,6 +2419,10 @@ class Relay:
     def role_of(self, node):
         return node_role(self.rules["devices"].get(node.id, {}), node, self.nodes.values())
 
+    def combo(self, node):
+        """The node's device is Keyboard + 3D pointer, saved or by default."""
+        return device_role(self.rules["devices"].get(node.id, {}), node, self.nodes.values()) == "combo"
+
     def release_held(self, node):
         for code in node.held:
             (self.mouse if code >= BTN_MISC else self.keyboard).emit(EV_KEY, code, 0)
@@ -2578,8 +2616,7 @@ class Relay:
     def kb_tell(self, now, message=None):
         """Tell Full Keyboard message, or with none, "kb DESKTOP SURFACE SHUT" if that changed:
         its typing goes through the relay 0|1 (to the Frametop desktop, or Native Desktop while
-        that has gamescope's focus), the screens show with Frametop not paused 0|1 (what it opened
-        over them closes when they hide), and Steam's own keyboard stays shut 0|1
+        that has gamescope's focus), Frametop isn't paused 0|1 (an open one closes with a pause), and Steam's own keyboard stays shut 0|1
         (steam_keyboard_shut). From the control socket: it takes word from @frametop_relay only."""
         addr = self.kb.addr
         if addr is None:
@@ -2587,7 +2624,7 @@ class Relay:
         if message is None:
             through = self.target_layout(self.typing_target(now)) is not None
             message = (f"kb {int(through)}"
-                       f" {int(now < self.shown_until and not self.pause.paused)}"
+                       f" {int(not self.pause.paused)}"
                        f" {int(self.steam_keyboard_shut())}")
             if message == self.kb.said:
                 return
@@ -2765,6 +2802,18 @@ class Relay:
             if words[2:] != ["renew"]:
                 self.text_field(words[1] == "1")
             return
+        if cmd == "searchfield" and words[1:] in (["1"], ["0"]):
+            # From frunner: its search opened (1), from anything but a keyboard. Its pill is a text
+            # field like the desktop's, so the Keyboard setting decides. Closing it (0, from an older
+            # one) closes no keyboard: what it launched is typed into next.
+            if uid == os.getuid() and words[1] == "1":
+                self.text_field(True, "frunner opened", anywhere=True)
+            return
+        if cmd == "panelpress" and len(words) == 1:
+            # From ft-screens (no reply): something pressed on one of its panels.
+            if uid == os.getuid():
+                self.last_press.panel(now)
+            return
         if cmd == "remoteclick" and len(words) == 1:
             # From ft-screens: a click on a remote display, whose host never says when a text
             # field takes focus. It opens the keyboard, so only from this user.
@@ -2803,6 +2852,7 @@ class Relay:
             self.kb.addr, self.kb.until, self.kb.said = addr, now + 3.0, None
             self.kb_tell(now)
             opened = "1" if len(words) > 1 and words[1] == "1" else "0"
+            self.kb.open = opened == "1"
             try:
                 self.screens_sock.sendto(f"fullkb {opened}".encode(), SCREENS)
             except OSError:
@@ -2819,7 +2869,16 @@ class Relay:
             if uid != os.getuid() or addr is None or addr != self.kb.addr:
                 return
             if words[1] == "0" or ft_pinlock.allowed():
-                self.text_field(words[1] == "1", "Steam asked for a keyboard", steam=True)
+                if words[1] == "1":
+                    # A field of Steam's has the focus: typing goes there, as after a click on
+                    # Steam's panel (a hand's or a controller's laser there tells ft-screens
+                    # nothing), until something on a panel of Frametop's is pressed.
+                    try:
+                        self.screens_sock.sendto(b"click steam", SCREENS)
+                    except OSError:
+                        pass  # ft-screens not running: typing goes to Steam already
+                self.text_field(words[1] == "1", "Steam asked for a keyboard", anywhere=True,
+                                by_hand=self.last_press.hand_on_steam(now))
             return
         if cmd == "kbsteam" and words[1:] == ["button"]:
             # From Full Keyboard (ft-kbhost), only the one that said hello: SteamOS's keyboard
@@ -3087,6 +3146,8 @@ class Relay:
                 self.held.tap = None
             if (etype == EV_KEY and value == 1 and code not in MODIFIERS) or (etype == EV_REL and code in SCROLLS):
                 self.cancel_talk()
+            if etype == EV_KEY and value == 1 and not node.uinput and node.role in ("pointer", "passthrough"):
+                self.last_press.real(now)
             if etype == EV_KEY and ((node.remapped and code in VOLUME_ORIGINAL)
                                     or (node.grabbed and code in VOLUME_STANDIN)):
                 self.volume.key(fd, code, value, now)
@@ -3107,6 +3168,8 @@ class Relay:
                 if node.role == "passthrough" and etype == EV_KEY and code < BTN_MISC and self.key_binding(code, value, now):
                     continue
                 if node.role == "passthrough" and etype == EV_KEY:
+                    if value == 1 and code < BTN_MISC and code not in MODIFIERS and not node.uinput:
+                        self.keyboard_shut_by_typing()
                     if value == 1 and code < BTN_MISC and now - self.last_typing >= 0.25:
                         self.last_typing = now
                         try:
@@ -3122,7 +3185,7 @@ class Relay:
                         (node.held.add if value else node.held.discard)(code)
                 continue
             if etype == EV_KEY and code < BTN_MISC and (str(code) not in buttons or code in self.held.combos) \
-                    and self.rules["devices"].get(node.id, {}).get("role") == "combo" \
+                    and self.combo(node) \
                     and self.key_binding(code, value, now):
                 # A Keyboard + 3D pointer device that sends its keys on its mouse node (one node
                 # for both): key combinations work on it as on a pass-through keyboard. A key held in

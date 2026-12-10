@@ -37,7 +37,7 @@ DEFAULT = (
     "menu\t1\tlayout_reset\tReset Layout…\n"
     "menu\t1\tspin_prev\tSpin Left\n"
     "menu\t1\tspin_next\tSpin Right\n"
-    "menu\t1\tdock_all\tDock Windows\n"
+    "menu\t1\tfrunner\tOpen Frunner\n"
     "quick\t1\tscreens_toggle\tScreens\n"
     "quick\t1\tkeyboard_toggle\tKeyboard\n"
     "quick\t1\tdesktopless_toggle\tDesktopless\n"
@@ -54,7 +54,7 @@ CATALOGUE = (
     ("pause_toggle", "Game Pause"), ("dictate", "Dictation"), ("gaze_quickcal", "Quick Eye Calibrate"),
     ("gaze_toggle", "Gaze Pointer"), ("pointer_toggle", "Pointer"), ("recenter", "Recenter Pointer"),
     ("follow_toggle", "Head Follow"), ("sens_up", "Faster Pointer"), ("sens_down", "Slower Pointer"),
-    ("dashboard", "SteamVR Dashboard"), ("frunner", "Search"), ("os_menu", "OS Menu"),
+    ("dashboard", "SteamVR Dashboard"), ("frunner", "Open Frunner"), ("os_menu", "OS Menu"),
     ("keys_list", "Shortcut List"), ("float_toggle", "Float Window"), ("carry_toggle", "Carry Panel"),
     ("anchor_toggle", "Anchor Panel"), ("close_app", "Close App"), ("release_keys", "Release Keys"),
     ("tile_left", "Tile Left"), ("tile_right", "Tile Right"), ("tile_up", "Tile Up"), ("tile_down", "Tile Down"),

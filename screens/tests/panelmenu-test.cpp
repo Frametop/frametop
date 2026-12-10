@@ -96,17 +96,17 @@ int main() {
         const auto on = std::find(a.begin(), a.end(), panelmenu::Row{Item::Tiled});
         return on != a.end() && on + 1 != a.end() && (on + 1)->item == Item::StayShown && panelmenu::RuleAbove(a, size_t(on + 1 - a.begin()));
     }());
-    check("a tile that can be the centre: Centre Display, right after Stay Shown, no rule above it", [&] {
+    check("a tile that can be the centre: Main Display on the main page, right after Placement", [&] {
         panelmenu::Kind c = anchored;
         c.centres = true;
-        const auto a = panelmenu::Placement(c);
-        const auto stay = std::find(a.begin(), a.end(), panelmenu::Row{Item::StayShown});
-        return stay != a.end() && stay + 1 == a.end() - 1 && a.back().item == Item::CentreDisplay &&
-               !panelmenu::RuleAbove(a, a.size() - 1) && panelmenu::Label(a.back()) == "Centre Display";
+        const auto a = panelmenu::Main(c);
+        const auto at = std::find(a.begin(), a.end(), panelmenu::Row{Item::Placement});
+        return at != a.end() && at + 1 != a.end() && (at + 1)->item == Item::CentreDisplay && panelmenu::Label(*(at + 1)) == "Main Display" &&
+               !panelmenu::RuleAbove(a, size_t(at + 1 - a.begin())) && !has(panelmenu::Placement(c), Item::CentreDisplay);
     }());
-    check("anchored but not one that can be the centre (Steam's page, a satellite): no Centre Display",
-          !has(panelmenu::Placement(anchored), Item::CentreDisplay));
-    check("not anchored: no Centre Display, whatever it says", [&] {
+    check("anchored but not one that can be the centre (Steam's page, a satellite): no Main Display",
+          !has(panelmenu::Main(anchored), Item::CentreDisplay));
+    check("not anchored: no Main Display, whatever it says", [&] {
         panelmenu::Kind c;
         c.centres = true;
         return !has(panelmenu::Placement(c), Item::CentreDisplay) && !has(panelmenu::Main(c), Item::CentreDisplay);

@@ -19,8 +19,11 @@ dashboard's) goes as "kbsteam button", which opens it with a keyboard connected 
 shows, closes it here (issue 124). Not while Steam's PIN lock holds, whose screen needs Steam's
 keyboard.
 
+Lasers type on the glass over the panel (glass.py), which shows and moves with it; a fingertip's
+pokes come from the relay. Both are touch.Touch's.
+
 Collaborators come in (DIP): keyboard (hosted.Hosted's send), relay (relaylink.RelayLink),
-steam (steamhook.SteamHook's shut), allowed (ft_pinlock.allowed), clock.
+steam (steamhook.SteamHook's shut), allowed (ft_pinlock.allowed), glass (glass.Glass), clock.
 """
 import collections
 import time
@@ -34,10 +37,11 @@ ECHO_WAIT = 1.0        # s: the target event a request causes comes well within 
 
 
 class Host:
-    def __init__(self, keyboard, relay, steam, allowed, clock=time.monotonic):
+    def __init__(self, keyboard, relay, steam, allowed, clock=time.monotonic, glass=None):
         self.keyboard, self.relay, self.steam, self.allowed = keyboard, relay, steam, allowed
         self.clock = clock
-        self.touch = Touch(self.send)
+        self.glass = glass
+        self.touch = Touch(self.send, self.hide)
         self.visible = False
         self.geometry = None          # (matrix, width, height)
         self.pending_spot = None      # (kind, pose) to place once geometry is known
@@ -112,6 +116,10 @@ class Host:
         # No context here: update_route set it with its hints, and a show's context comes without them.
         self.send("show", view="keyboard")
 
+    def show_glass(self):
+        if self.glass:
+            self.glass.show(self.visible)
+
     def place(self, kind, pose):
         width, height = self.geometry[1:3]
         self.send("set_pose", matrix=placement.spot(kind, pose, width, height))
@@ -149,7 +157,7 @@ class Host:
             surface = words[1] == "1"
             self.desktop, self.shut = words[0] == "1", words[2] == "1"
             if self.surface and not surface and self.visible:
-                self.hide()  # the screens it opened over hid, or Frametop paused
+                self.hide()  # Frametop paused
             self.surface = surface
             self.shut_steam(now)
             if self.visible:
@@ -161,10 +169,18 @@ class Host:
             self.early_show = None
             if self.visible or self.opened:
                 self.hide()
-        elif words[:1] == ["poke"] and self.visible:
-            self.touch.poke(now, words[1:], self.geometry)
+        elif words[:1] == ["poke"]:
+            self.poke(now, words[1:])
         elif words[:1] == ["turn"] and self.visible:
             self.touch.turn(now, words[1:])
+
+    def poke(self, now, words):
+        """A fingertip or a laser on the panel (the glass's words, and the relay's "kb poke")."""
+        if not self.visible:
+            return
+        self.touch.poke(now, words, self.geometry)
+        if self.glass:
+            self.glass.hold(bool(self.touch.drags))
 
     # ---- from the keyboard
     def on_keyboard(self, now, message):
@@ -177,6 +193,7 @@ class Host:
             self.route = self.context = self.stopped = None
             self.opened = False
             self.geometry = self.pending_spot = None
+            self.show_glass()
             self.echoes.clear()
             self.touch.reset()
             self.ready = True
@@ -187,6 +204,7 @@ class Host:
             visible = message.get("visible") is True
             if visible != self.visible:
                 self.visible = visible
+                self.show_glass()
                 self.relay.hello(visible)
                 if not visible:  # the user's X, a lease or tracking loss: nothing holds it now
                     self.touch.hidden()
@@ -198,10 +216,13 @@ class Host:
             if (isinstance(matrix, list) and len(matrix) == 3 and isinstance(width, (int, float))
                     and isinstance(height, (int, float)) and width > 0 and height > 0):
                 case = message.get("keys_uv")   # the case, whose bottom edge tops the move handle
-                bottom = None
+                top = bottom = None
                 if isinstance(case, dict) and all(isinstance(case.get(k), (int, float)) for k in ("v", "height")):
-                    bottom = float(case["v"]) + float(case["height"])
-                self.geometry = (matrix, float(width), float(height), bottom)
+                    top = float(case["v"])
+                    bottom = top + float(case["height"])
+                self.geometry = (matrix, float(width), float(height), bottom, top)
+                if self.glass:
+                    self.glass.place(*self.geometry[:3])
                 if self.pending_spot:
                     self.place(*self.pending_spot)
                     self.pending_spot = None
@@ -249,5 +270,7 @@ class Host:
         if self.visible:
             self.update_route(now)
         self.touch.tick(now)
+        if self.glass:
+            self.glass.hold(bool(self.touch.drags))
         self.relay.flush()
 

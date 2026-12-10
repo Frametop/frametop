@@ -32,9 +32,10 @@ second; see compositor.c), from keyboards and Frametop's keyboard alike, so noth
 app or Steam meanwhile.
 
 Datagrams on @ft_frunner (--socket NAME); a sender with an address gets "ok ..." or "error":
-  toggle [keyboard|mouse|left|right] [actions|keys]   the input relay's frunner action, and what
+  toggle [keyboard|mouse|left|right|palm] [actions|keys]   the input relay's frunner action, and what
                                        pressed it: from a mouse or controller, Frametop's keyboard
-                                       opens too; actions: its os_menu, the OS menu; keys: its
+                                       opens too (from the palm menu, if the Keyboard
+                                       setting opens it for a text field); actions: its os_menu, the OS menu; keys: its
                                        keys_list, the key list
   open [SOURCE] [actions|keys] | close | status   (status -> "ok open|closed list|menu <query>")
   rows                                 -> "ok [titles]" (JSON): what's listed now, for tests
@@ -401,7 +402,6 @@ class Frunner:
         self.held = set()       # key codes held (from the search's own typing)
         self.repeat = None      # (code, GLib source)
         self.renew = None
-        self.opened_keyboard = False
         self.panel = None
         self.panel_backoff = 5
         self.panel_started = 0.0
@@ -859,14 +859,16 @@ class Frunner:
         self.keys_menu = keys
         self.key_items = keylist.items(keylist.bindings()) if keys else []
         self.refilter()
-        reply = self.ask(self.args.panel_socket, "show") if not self.args.no_panel else "ok"
+        reply = self.ask(self.args.panel_socket, "show level" if source == "palm" else "show") if not self.args.no_panel else "ok"
         if not reply or not reply.startswith("ok"):
             log(f"ft-spotpanel: show: {reply or 'no answer'}")
             self.close("the panel can't show")
             return "error " + (reply or "the panel didn't answer")
         self.renew = GLib.timeout_add(RENEW_MS, self.renew_lease)
-        # Opened from a mouse or controller button: maybe no keyboard at hand.
-        self.opened_keyboard = source != "keyboard" and self.screens("vrkeyboard show") == "ok opened"
+        # Opened from a palm menu, a mouse or a controller button: maybe no keyboard at hand. The input
+        # relay opens Frametop's as for a text field, and it stays for what this launches.
+        if source != "keyboard":
+            self.tell_relay("searchfield 1")
         log(f"open (from the {source}{', the OS menu' if actions else ', the key list' if keys else ''})")
         return "ok"
 
@@ -890,10 +892,13 @@ class Frunner:
         self.stop_repeat()
         if tell:
             self.screens("frunner off")
-        if self.opened_keyboard:
-            self.screens("vrkeyboard close")
-            self.opened_keyboard = False
         log(f"closed ({why})")
+
+    def tell_relay(self, text):
+        try:
+            self.fire.sendto(text.encode(), "\0" + self.args.relay)
+        except OSError:
+            pass   # the input relay isn't running
 
     def toast(self, text, seconds=2.5):
         """A word on the panel, without the search (where a pinned panel is)."""
@@ -975,6 +980,8 @@ class Frunner:
             log(f"{cmd}: {reply}")
             if not reply.startswith("ok"):   # (else nothing seems to happen)
                 self.toast(f"Couldn't start {item.title}")
+            else:
+                self.screens("typing desktop")   # its window gets the keys, without a click on it first
             return
         # No ft-floatd (no floating slots): the desktop opens it as it would from its menu.
         try:

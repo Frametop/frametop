@@ -14,12 +14,19 @@ StartLimitBurst=12
 # hands/run.sh install) let it borrow the buffers; it drops them once set up. It exits when
 # XRService restarts, and comes back to attach to the new one.
 # --with-color: the Arcturus module's colour cameras too, where a headset has them and while
-# SteamVR runs them (Room View in colour). Nothing of theirs is copied until a reader asks:
-# ft-handview, to draw your real hands in colour, or ft-hands with HANDS_CAMERAS=auto, color or
-# all. HANDS_CAMERAS=mono with HANDS_VIEW_COLOR=0 in frametop.conf leaves them out. Colour
+# SteamVR runs them (Room View in colour). Nothing of theirs is copied until ft-handview asks, to
+# draw your real hands in colour; hand tracking never uses them. HANDS_VIEW_COLOR=0 in
+# frametop.conf leaves them out; Room View in colour doesn't need ft-camd. Colour
 # cameras that start after it does, or the colour setting switched on, make it exit and come back
 # with them (camd/colorlate.h).
 ExecStart=@REPO@/hands/build/ft-camd --with-color --status 60
+# Off the two small cores, and onto the ones SteamOS keeps its own programs off (it starts them on
+# 0-4): beside every app there it waited for a CPU 2.4 s in 15, and an app starting up held it up
+# for over a second, which hand tracking took for its end. On 2-7 it waited 0.1 s (2026-12-09).
+CPUAffinity=2-7
+# And ahead of the desktop's apps there (ten times their share), never of SteamVR, whose programs are
+# in another slice.
+CPUWeight=1000
 Restart=always
 # 1 s at first, so hand tracking is back soon after a colour module hot plug (it can't restart
 # itself: it has dropped its capabilities), then longer: 1.7, 2.9, 5 s (the count only resets

@@ -9,6 +9,9 @@
 #   SHARE_KEYS: gone on 2026-10-10. It sent the keys of keyboards grabbed for the desktop to
 #   @frametop_keys for frame-voice, which is now Frametop Voice and gets its keys from the relay.
 #   The example's line goes; a changed one stays, unread, and gets a note.
+#   HANDS_CAMERAS, HANDS_BRIGHT, HANDS_BRIGHT_ON, HANDS_BRIGHT_OFF, HANDS_COLOR_LEFT, HANDS_COLOR_CROP:
+#   gone on 2026-12-09. They tracked hands with the colour module's cameras too, which was unsteady; hand
+#   tracking is the IR cameras alone now. Nothing reads the lines, so they go, changed or not.
 #   HANDS_NEAR_REACH=0.30: the example's value from the hands-reach branch (2026-10-10, a foot). The
 #   live test that day asked for about 3 inches: 0.075.
 #   HANDS_POKE_TRAVEL=0.025: the example's value from the hands-touch branch (2026-10-10). The second
@@ -18,6 +21,7 @@
 #   the role and lost: the pointer let go a second after each wake, so no clicks landed and the
 #   dashboard key did nothing (a 2026-12-07 report). The helper makes it a treadmill while they're on;
 #   this writes treadmill too, unless HANDS_CONTROLLERS=0.
+#   HANDS_SWEEP=1: the example's value until 2026-12-09. The side-sweep screen switcher is off now.
 # Then input/rules-migrate.py makes its one-time changes to ~/.config/frametop-input.json: a
 # key_bindings list of your own gets Meta+Shift+H, which was a KWin shortcut before, and
 # Ctrl+Alt+Shift+Esc, which lets go of a stuck modifier.
@@ -72,6 +76,26 @@ if grep -qxF "$old" "$f"; then
   rm -f "$tmp"
 elif grep -q '^SHARE_KEYS=1' "$f"; then
   echo "settings: SHARE_KEYS=1 does nothing now: nothing sends keys to @frametop_keys (Frametop Voice gets them from the input relay)"
+fi
+# the example's own spacing: a line Frametop Settings wrote has three spaces there
+if grep -qE '^HANDS_SWEEP=1 {14}# the lazy susan by hand:' "$f"; then
+  tmp=$(mktemp)
+  sed -E 's/^HANDS_SWEEP=1( {14}# the lazy susan by hand:)/HANDS_SWEEP=0\1/' "$f" > "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$tmp"
+  echo "settings: the side-sweep screen switcher (HANDS_SWEEP) is off by default now; Frametop Settings turns it on"
+fi
+gone='^HANDS_(CAMERAS|BRIGHT|BRIGHT_ON|BRIGHT_OFF|COLOR_LEFT|COLOR_CROP)='
+if grep -qE "$gone" "$f"; then
+  was=$(grep -oE '^HANDS_CAMERAS=[A-Za-z]+' "$f" | tail -n1 || true)
+  tmp=$(mktemp)
+  awk -v gone="$gone" '$0 !~ gone { print }' "$f" > "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$tmp"
+  case $was in
+    ''|HANDS_CAMERAS=mono) ;;
+    *) echo "settings: $was is gone: hand tracking uses the IR cameras alone now (colour Room View and colour hands stay)" ;;
+  esac
 fi
 EOF
 on_frame "python3 -I input/rules-migrate.py" ||

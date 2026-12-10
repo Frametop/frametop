@@ -186,7 +186,7 @@ HAND_INTERACTIONS = [
      "Flick an open hand outward at a nearby screen to send it back to 3 m away."),
     ("HANDS_THROW", True, "1", "Screen gestures", "Throw screens",
      "Release a grabbed screen while moving your hand quickly to toss it outward."),
-    ("HANDS_SWEEP", True, "1", "Screen gestures", "Side-sweep screen switcher (lazy susan)",
+    ("HANDS_SWEEP", False, "1", "Screen gestures", "Side-sweep screen switcher (lazy susan)",
      "Sweep an open hand sideways (palm leading) to cycle to the next screen (same as Meta+Alt+Tab)."),
     ("SCREEN_FRONT_AWAY", False, "1", "Screen gestures", "Send brought screen back when looking away",
      "Automatically returns a screen brought forward once you look away. Off: keeps it in front until you move or switch it."),
@@ -248,7 +248,7 @@ DEFAULT_BUTTONS = {0x110: "left", 0x111: "right", 0x112: "middle", 0x113: "back"
 # VR_KEYBOARD_MODES). "no_keyboard" is the default.
 VR_KEYBOARD_MODES = {
     "always": "Automatically whenever a text box is selected",
-    "no_keyboard": "Automatically when no physical keyboard is connected",
+    "no_keyboard": "Automatically, unless you're using a real mouse and keyboard",
     "button": "Only when opened with a shortcut or button",
     "never": "Never",
 }
@@ -771,8 +771,9 @@ class Backend(QObject):
         all_rules = read_json(RULES_PATH)
         rules = all_rules.get("devices", {})
         bindings = all_rules.get("buttons", {})
-        grouped = {}
+        grouped, node_roles = {}, {}
         for n in self._nodes:
+            node_roles.setdefault(n["id"], set()).add(n["role"])
             d = grouped.setdefault(n["id"], {"id": n["id"], "name": n["name"], "bus": n["bus"], "kinds": [],
                                              "nodes": [], "role": n["role"], "grabbed": False,
                                              "uinput": n.get("uinput", False)})
@@ -783,8 +784,8 @@ class Backend(QObject):
                 d["name"] = n["name"].replace(" Mouse", "")  # the Z3's nodes are "Z3 Mouse"/"Z3 Keyboard"
         for d in grouped.values():
             d["connected"] = True
-            if rules.get(d["id"], {}).get("role") == "combo":
-                d["role"] = "combo"  # its nodes say pointer and passthrough
+            if rules.get(d["id"], {}).get("role") == "combo" or {"pointer", "passthrough"} <= node_roles[d["id"]]:
+                d["role"] = "combo"  # saved, or the relay's default for a keyboard with a mouse node
         for device_id in set(rules) | {i for i, b in bindings.items() if b}:
             if device_id in grouped:
                 continue

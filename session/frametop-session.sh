@@ -551,6 +551,14 @@ if [ -n "$hide" ]; then
   kwriteconfig6 --file "$frametoprc" --group Defaults --key autostart 2
 fi
 
+# KDE's file indexer (Baloo) is off in this desktop by default: it reads every file in the home
+# folder, on the cores SteamVR shares (2026-12-09: a million files in a 559 MB index, 8% of a
+# core for an hour). Written once, so file search switched back on in System Settings stays on.
+if [ "$(kreadconfig6 --file "$frametoprc" --group Defaults --key indexer)" != 1 ]; then
+  default "$XDG_CONFIG_HOME/baloofilerc" "Basic Settings" Indexing-Enabled false
+  kwriteconfig6 --file "$frametoprc" --group Defaults --key indexer 1
+fi
+
 # Profiles reopen apps (docs/profiles.md), so Plasma's own session restore stays off here;
 # with both, apps would open twice.
 kwriteconfig6 --file "$XDG_CONFIG_HOME/ksmserverrc" --group General --key loginMode emptySession

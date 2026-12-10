@@ -1151,10 +1151,11 @@ const char *ModelName(int model) {
 Look ReadLook(std::string &log) {
     Look k;
     ScanModels();
-    // the default (avatar/hand_models.py's DEFAULT too), also for a setting naming no model
+    // the drawn default (avatar/hand_models.py's DEFAULT too), for a setting naming no model; with no
+    // setting at all, your real hands
     constexpr const char *kDefaultModel = "ultraleap";
     ParseModel(kDefaultModel, k.model);
-    const std::string m = handcut::Setting("HANDS_VIEW_MODEL", kDefaultModel), st = handcut::Setting("HANDS_VIEW_STYLE", "quest"),
+    const std::string m = handcut::Setting("HANDS_VIEW_MODEL", "camera"), st = handcut::Setting("HANDS_VIEW_STYLE", "quest"),
                       r = handcut::Setting("HANDS_VIEW_ROOMVIEW", "1"), g = handcut::Setting("HANDS_VIEW_GIRTH", "");
     if (!ParseModel(m.c_str(), k.model)) log += "HANDS_VIEW_MODEL=" + m + " (ignored: " + ModelNames() + ") ";
     if (const Style *f = handstyle::Find(st.c_str())) k.style = f;
@@ -1268,10 +1269,10 @@ void Render(Gpu &gpu, Output &o, const Look &look, const handcut::Hand &h, const
 
 // The camera hands' look from the settings: HANDS_VIEW_CAMERA_GROW and HANDS_VIEW_CAMERA_SOFT in
 // millimetres and HANDS_VIEW_CAMERA_BRIGHT (0.05 to 1), as the camera command takes them, and
-// HANDS_VIEW_COLOR (unset or 0, the default: never from the colour cameras).
+// HANDS_VIEW_COLOR (0: never from the colour cameras; else from them while they run).
 handcamera::Params ReadCameraLook() {
     handcamera::Params p;
-    p.colour = handcut::Setting("HANDS_VIEW_COLOR", "0") != "0";
+    p.colour = handcut::Setting("HANDS_VIEW_COLOR", "1") != "0";
     p.room = handcut::Setting("HANDS_VIEW_CAMERA_ROOM", "0") == "1";
     p.glide = handcut::Setting("HANDS_VIEW_CAMERA_GLIDE", "1") != "0";
     const std::pair<const char *, const char *> keys[] = {{"HANDS_VIEW_CAMERA_GROW", "grow"}, {"HANDS_VIEW_CAMERA_SOFT", "soft"},

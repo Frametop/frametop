@@ -24,7 +24,9 @@ class Settings(unittest.TestCase):
         self.assertIn(ch.MODEL, hand_models.TITLES)
 
     def test_on_remembers_the_drawn_model_and_off_goes_back(self):
-        self.assertEqual(ch.switch({}, True), ({"HANDS_VIEW_MODEL_DRAWN": "ultraleap", "HANDS_VIEW_MODEL": "camera"}, "camera"))
+        self.assertTrue(ch.is_on({}))                                   # on by default
+        self.assertEqual(ch.switch({}, True), ({}, "camera"))
+        self.assertEqual(ch.switch({}, False), ({"HANDS_VIEW_MODEL": "ultraleap"}, "ultraleap"))
         conf = {"HANDS_VIEW_MODEL": "robot"}
         writes, model = ch.switch(conf, True)
         self.assertEqual((writes["HANDS_VIEW_MODEL_DRAWN"], model), ("robot", "camera"))
@@ -73,7 +75,7 @@ class Object(unittest.TestCase):
         self.assertFalse(self.hands.cutoutsOn)
 
     def test_colour_switch_writes_and_tells_ft_handview(self):
-        self.assertFalse(self.hands.colour)   # black and white unless switched on
+        self.assertTrue(self.hands.colour)   # colour where there's a module, unless switched off
         self.hands.setColour(True)
         self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("1", "camera colour on"))
         self.assertTrue(self.hands.colour)

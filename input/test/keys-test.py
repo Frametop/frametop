@@ -1403,9 +1403,17 @@ def tests():
     typed(), said()
     check("text field, a keyboard connected (default setting): no keyboard", text_field(), [])
     check("...and the log says why", said(), [("text field focused: not opening Frametop's keyboard: a keyboard is "
-                                               "connected (test keyboard), and the Keyboard setting opens it only "
-                                               "without one")])
+                                               "connected (test keyboard), and the last press was a real "
+                                               "mouse's or keyboard's")])
     check("the same again: not logged twice", (text_field(), said()), ([], []))
+    to_relay("panelpress")
+    time.sleep(0.1)
+    check("...the last press a hand's, on a panel: it opens", text_field(), ["vrkeyboard show"])
+    key(30, 1), key(30, 0)
+    to_relay("panelpress")
+    time.sleep(0.1)
+    check("...a press right after a real one is that one's (the 3D mouse's)", text_field(), [])
+    said()
     vr_keyboard["mode"] = "always"
     use(None)
     check("text field, setting always: it opens", text_field(), ["vrkeyboard show"])
@@ -1593,7 +1601,7 @@ def tests():
           (len(KB_STARTS), [m for m in typed() if m.startswith("vrkeyboard")]), (1, ["vrkeyboard toggle"]))
     heard()
     from_kb("kbhello 0")
-    check("Full Keyboard's hello: the word back (Steam, nothing shown, Steam's own keyboard shut)", heard(), ["kb 0 0 1"])
+    check("Full Keyboard's hello: the word back (Steam, not paused, Steam's own keyboard shut)", heard(), ["kb 0 1 1"])
     check("...and ft-screens hears it's there", [m for m in typed() if m.startswith("fullkb")], ["fullkb 0"])
     check("...logged", [m for m in LOG if m.startswith("Full Keyboard")][-1:], ["Full Keyboard connected"])
     to_relay("keyboard desktop 1")
@@ -1694,10 +1702,21 @@ def tests():
     LOG.clear()
     steam_said = lambda: [m for m in LOG if m.startswith("Steam asked")]
     from_kb("kbsteam 1")
-    check("Steam asks, a keyboard connected (default setting): no keyboard, and the log says why",
+    check("Steam asks, a keyboard connected (default setting), nothing pressed on it just now: it opens",
+          [m for m in typed() if m.startswith(("vrkeyboard", "click"))], ["click steam", "vrkeyboard show steam"])
+    from_kb("kbhello 0")
+    key(30, 1), key(30, 0)
+    from_kb("kbhello 1")
+    key(30, 1), key(30, 0)
+    check("typing on a real keyboard closes an open one, once",
+          [m for m in typed() if m.startswith("vrkeyboard")], ["vrkeyboard close"])
+    heard()
+    LOG.clear()
+    from_kb("kbsteam 1")
+    check("Steam asks just after a key on a connected keyboard: no keyboard, and the log says why",
           ([m for m in typed() if m.startswith("vrkeyboard")], steam_said()),
           ([], ["Steam asked for a keyboard: not opening Frametop's keyboard: a keyboard is connected (test keyboard), "
-                "and the Keyboard setting opens it only without one"]))
+                "and the last press was a real mouse's or keyboard's"]))
     from_kb("kbsteam button")
     check("SteamOS's keyboard button, a keyboard connected (default setting): it opens all the same (issue 124)",
           [m for m in typed() if m.startswith("vrkeyboard")], ["vrkeyboard show steam"])

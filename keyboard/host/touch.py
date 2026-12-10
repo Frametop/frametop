@@ -1,31 +1,45 @@
-"""Fingertips on Full Keyboard's panel: ft-screens' pokes (through the relay, "kb poke SIDE VERB
-[X Y Z]") as the hosted keyboard's forwarded pointer.
+"""Fingertips and lasers on Full Keyboard's panel, as the hosted keyboard's forwarded pointer:
+ft-screens' pokes (through the relay, "kb poke SIDE VERB [X Y Z]") and the glass's (glass.py).
 
-ft-screens' hand input decides hovers and presses, as on Frametop's screens; this only puts the
-point on the panel. Forwarding turns the keyboard's own lasers off, so it's on only while a
-fingertip is near: from the first poke until both hands' last one is IDLE seconds old, or the last
-press lets go.
+ft-screens' hand input and SteamVR's lasers decide hovers and presses, as on Frametop's screens;
+this only puts the point on the panel. Forwarding turns the keyboard's own lasers off, so it's on
+only while one is there: from the first poke until both sides' last one is IDLE seconds old, or the
+last press lets go.
 """
 import handle
 import placement
 
 IDLE = 0.6
 STUCK = 3.0   # a hand's press heard nothing more of for this long is cancelled (it never types)
+X_ZONE = (0.9, 0.11)   # the panel's X: right of this u, in this much of the case's top (its header, over the keys)
 SIDES = ("left", "right")
 
 
+def in_x(u, v, geometry):
+    """Whether texture point (u, v) is on the panel's X: the case's top right corner."""
+    if len(geometry) < 5 or None in geometry[3:5]:
+        return False
+    bottom, top = geometry[3:5]
+    return u > X_ZONE[0] and top <= v < top + X_ZONE[1] * (bottom - top)
+
+
 class Touch:
-    def __init__(self, send):
+    def __init__(self, send, close=lambda: None):
         self.send = send          # Hosted.send
+        self.close = close        # a tap on the panel's X
         self.forwarded = False
         self.last = {}            # side -> when it was last heard of
         self.pressed = set()
         self.drags = {}           # side -> handle.Drag: a press on the move handle
+        self.on_x = set()         # sides whose press began on the panel's X
 
     def poke(self, now, words, geometry):
-        """words: SIDE VERB [X Y Z]; geometry: (matrix, width, height[, case bottom in v]) as last
-        reported, or None."""
-        if len(words) not in (2, 5) or words[0] not in SIDES or geometry is None:
+        """words: SIDE VERB [X Y Z], or SIDE scroll DX DY; geometry: (matrix, width, height[, case bottom in v, case
+        top in v]) as last reported, or None."""
+        if len(words) not in (2, 4, 5) or words[0] not in SIDES or geometry is None:
+            return
+        if words[1] == "scroll" and len(words) == 4:
+            self.scroll(words[0], words[2:])
             return
         side, verb = words[0], words[1]
         drag = self.drags.get(side)
@@ -33,6 +47,7 @@ class Touch:
             del self.drags[side]
             drag = None
         if verb == "end":
+            self.on_x.discard(side)
             if self.forwarded:
                 self.send("pointer", hand=side, phase="cancel")
             self.pressed.discard(side)
@@ -52,6 +67,20 @@ class Touch:
                 del self.drags[side]
             return
         u, v = placement.touch(point, *geometry[:3])
+        # Its X closes it here: Full Keyboard acts on its X (a hide, in hosted mode) only on its own
+        # pointers' frames, and those get nothing while the glass takes every laser's press (the
+        # dashboard's most of all: user, 2026-12-09).
+        x = side not in self.pressed and in_x(u, v, geometry)
+        if verb == "press":
+            self.on_x.discard(side)
+            if x:
+                self.on_x.add(side)
+        if side in self.on_x:
+            if verb == "up":
+                self.on_x.discard(side)
+                if x:
+                    self.close()
+            return
         if side not in self.pressed and handle.in_zone(u, v, geometry[3] if len(geometry) > 3 else None):
             # The move handle: the keyboard's own line, so its pointer isn't forwarded there (it
             # hides the line while one is). A key's press that slides onto it stays the key's.
@@ -80,12 +109,18 @@ class Touch:
         elif verb == "up":
             self.send("pointer", hand=side, phase="up", **where)
             self.pressed.discard(side)
-            # Full Keyboard acts on its X (a hide, in hosted mode) only on its own pointers' frames:
-            # a forwarded X did nothing until forwarding went idle, which a ray resting on the
-            # panel never lets it (user, 2026-11-21: "It doesn't disapear when I click hide"). So
-            # each release hands the panel back; the next poke forwards again.
+            # Each release hands the panel back to the keyboard's own pointers; the next poke
+            # forwards again.
             if not self.pressed:
                 self.native()
+
+    def scroll(self, side, amounts):
+        try:
+            dx, dy = (float(a) for a in amounts)
+        except ValueError:
+            return
+        if self.forwarded:
+            self.send("pointer", hand=side, phase="scroll", dx=dx, dy=dy)
 
     def turn(self, now, words):
         """The pointer helper's two-hand turn ("kb turn ...", handle.Drag.turn) of a panel being
@@ -123,10 +158,12 @@ class Touch:
         """The panel hid: nothing holds it, its handle neither."""
         self.native()
         self.drags.clear()
+        self.on_x.clear()
 
     def reset(self):
         """The keyboard restarted: it begins with its own pointers."""
         self.drags.clear()
+        self.on_x.clear()
         self.forwarded = False
         self.pressed.clear()
         self.last.clear()

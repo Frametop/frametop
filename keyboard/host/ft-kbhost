@@ -29,6 +29,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent.parent / "conf"))
 import ft_pinlock  # noqa: E402
 import hosted  # noqa: E402
+from glass import Glass  # noqa: E402
 from host import Host  # noqa: E402
 from relaylink import RelayLink  # noqa: E402
 from steamhook import SteamHook  # noqa: E402
@@ -103,7 +104,8 @@ def main():
     messages = []
     keyboard = hosted.Hosted(program, dist / "share" / "framekeyboard", hosted.config_dir(),
                              messages.append, client_version=release(dist))
-    host = Host(keyboard, relay, steam, ft_pinlock.allowed)
+    glass = Glass()
+    host = Host(keyboard, relay, steam, ft_pinlock.allowed, glass=glass)
     log(f"Full Keyboard {release(dist)} (hosted) started")
     steam.start()
 
@@ -131,6 +133,13 @@ def main():
                         code = keyboard.wait()
                         log(f"Full Keyboard exited ({code})")
                         return exit_status(code, keyboard.why, keyboard.version)
+                elif key.data == "glass":
+                    said = glass.receive()
+                    if said is None:
+                        selector.unregister(key.fileobj)
+                        log("ft-kbglass stopped")
+                    for words in said or ():
+                        host.poke(now, words)
                 elif key.data == "relay":
                     for words in relay.receive(now):
                         host.on_relay(now, words)
@@ -147,6 +156,9 @@ def main():
                                  "button": "SteamOS's keyboard button was pressed"}[item[0]])
                             host.on_steam(now, item[0])
             now = time.monotonic()
+            if glass.start(now):
+                selector.register(glass.fileno(), selectors.EVENT_READ, "glass")
+                log("ft-kbglass started: lasers type on it")
             keyboard.tick(now)
             host.tick(now)
             if now - hello_at >= HELLO_EVERY:
@@ -157,6 +169,7 @@ def main():
         # Within the unit's TimeoutStopSec=8: 3 s to quit, 2 s after SIGTERM, 2 s for the hook.
         keyboard.close()  # the keyboard quits as Settings -> Quit does
         keyboard.wait(timeout=3, grace=2)
+        glass.stop()
         steam.stop(timeout=2)
         relay.hello(False)
         relay.close()

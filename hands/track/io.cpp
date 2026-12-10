@@ -43,9 +43,9 @@ bool Ring::open(const char *path, std::string &err) {
     return true;
 }
 
-bool Ring::alive() const {
+bool Ring::alive(uint64_t max_age_ns) const {
     const uint64_t hb = __atomic_load_n(&hdr_->heartbeat_ns, __ATOMIC_ACQUIRE);
-    return hb && mono_ns() - hb < 1'000'000'000;
+    return hb && mono_ns() - hb < max_age_ns;
 }
 
 uint64_t Ring::latest(int i) const { return __atomic_load_n(&hdr_->cams[i].latest, __ATOMIC_ACQUIRE); }

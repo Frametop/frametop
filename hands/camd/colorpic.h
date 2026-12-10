@@ -40,6 +40,11 @@
 #include <stdint.h>
 #include <string.h>
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#define COLORPIC_NEON 1
+#endif
+
 #define COLORPIC_MAX_INDEX  32
 #define COLORPIC_HALF_AFTER 2   /* pictures in a row changing in the quarter alone */
 #define COLORPIC_REST       20  /* places watched outside the quarter */
@@ -176,9 +181,15 @@ static inline size_t colorpic_bytes(unsigned out_w, unsigned out_h)
  *
  * A whole picture's Y is every scale'th pixel of every scale'th row, averaged with the
  * pixel after it (its row is read anyway); a half-size one's is taken from the quarter.
+ *
+ * It runs for every colour picture a hand is drawn from (two cameras, 30 a second each), so the
+ * half-size copy of a whole picture has a NEON path: the same bytes as the plain loops, which
+ * `plain` keeps to (tests/colorpic_test.c compares the two).
  */
-static inline double colorpic_copy(const colorpic_t *p, const uint8_t *data, unsigned scale, uint8_t *dst)
+static inline double colorpic_copy_as(const colorpic_t *p, const uint8_t *data, unsigned scale, uint8_t *dst, bool plain)
 {
+    (void)plain;
+
     if (p->kind == COLORPIC_UNKNOWN || scale < 2 || scale % 2)
         return -1;
 
@@ -192,9 +203,19 @@ static inline double colorpic_copy(const colorpic_t *p, const uint8_t *data, uns
         const uint8_t *row = data + (size_t)y * step * p->pitch;
         uint8_t *out = dst + (size_t)y * out_w;
 
-        if (whole)
-            for (unsigned x = 0; x < out_w; x++)
+        if (whole) {
+            unsigned x = 0;
+#ifdef COLORPIC_NEON
+            /* half size, the usual: sixteen pixels a step, each the same rounded mean of its pair */
+            if (step == 2 && !plain)
+                for (; x + 16 <= out_w; x += 16) {
+                    const uint8x16x2_t pair = vld2q_u8(row + 2 * x);
+                    vst1q_u8(out + x, vrhaddq_u8(pair.val[0], pair.val[1]));
+                }
+#endif
+            for (; x < out_w; x++)
                 out[x] = (uint8_t)((row[x * step] + row[x * step + 1] + 1) >> 1);
+        }
         else if (step == 1)
             memcpy(out, row, out_w);
         else
@@ -226,11 +247,25 @@ static inline double colorpic_copy(const colorpic_t *p, const uint8_t *data, uns
             continue;
         }
 
-        for (unsigned x = 0; x < out_w / 2; x++) {
+        unsigned x = 0;
+#ifdef COLORPIC_NEON
+        if (step == 2 && !plain)      /* every other Cb,Cr pair, sixteen a step */
+            for (; x + 16 <= out_w / 2; x += 16) {
+                const uint8x16x4_t four = vld4q_u8(row + 4 * x);
+                const uint8x16x2_t pair = {{four.val[0], four.val[1]}};
+                vst2q_u8(out + 2 * x, pair);
+            }
+#endif
+        for (; x < out_w / 2; x++) {
             out[2 * x]     = row[2 * x * step];
             out[2 * x + 1] = row[2 * x * step + 1];
         }
     }
 
     return n ? (double)sum / (double)n : 0.0;
+}
+
+static inline double colorpic_copy(const colorpic_t *p, const uint8_t *data, unsigned scale, uint8_t *dst)
+{
+    return colorpic_copy_as(p, data, scale, dst, false);
 }

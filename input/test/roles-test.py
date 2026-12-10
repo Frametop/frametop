@@ -40,13 +40,15 @@ def roles(rule, nodes):
 combo = [node("Bluetooth 5.1 Keyboard", "d1:01:0b:5d:87:05", False, True),
          node("Bluetooth 5.1 Keyboard Mouse", "d1:01:0b:5d:87:05", True, False)]
 check("one device: both nodes have the address as id", {n.id for n in combo}, {"d1:01:0b:5d:87:05"})
-check("no rule: the whole device is a pointer (it has a mouse node)", roles({}, combo), ["pointer", "pointer"])
+check("no rule: a keyboard with a mouse node keeps its keys (combo by default)", roles({}, combo),
+      ["passthrough", "pointer"])
+check("no rule: its device role says combo", relay.device_role({}, combo[0], combo), "combo")
 check("combo: keys pass through, the touchpad is the pointer", roles({"role": "combo"}, combo),
       ["passthrough", "pointer"])
 check("pointer saved: every node", roles({"role": "pointer"}, combo), ["pointer", "pointer"])
 check("passthrough saved: every node", roles({"role": "passthrough"}, combo), ["passthrough", "passthrough"])
 check("ignore saved: every node", roles({"role": "ignore"}, combo), ["ignore", "ignore"])
-check("an unknown role: the default", roles({"role": "bogus"}, combo), ["pointer", "pointer"])
+check("an unknown role: the default", roles({"role": "bogus"}, combo), ["passthrough", "pointer"])
 
 # The Swiftpoint Z3: its keyboard node is its extra buttons, so it stays with its mouse by default.
 z3 = [node("Z3 Mouse", "aa:bb:cc:dd:ee:ff", True, False), node("Z3 Keyboard", "aa:bb:cc:dd:ee:ff", False, True)]
@@ -57,6 +59,9 @@ check("a plain keyboard: pass through", roles({}, kb), ["passthrough"])
 check("combo on a plain keyboard: still pass through", roles({"role": "combo"}, kb), ["passthrough"])
 mouse = [node("Some Mouse", "77:88:99:aa:bb:cc", True, False)]
 check("combo on a plain mouse: still the pointer", roles({"role": "combo"}, mouse), ["pointer"])
+check("a plain mouse, no rule: the pointer", roles({}, mouse), ["pointer"])
+onekb = [node("Mini Keyboard Mouse", "dd:ee:ff:00:11:33", True, True)]
+check("one node named a keyboard's mouse, no rule: the pointer (nothing to split)", roles({}, onekb), ["pointer"])
 both = [node("One Node Combo", "dd:ee:ff:00:11:22", True, True)]
 check("combo on one node with keys and motion: the pointer (keys go through its button map)",
       roles({"role": "combo"}, both), ["pointer"])

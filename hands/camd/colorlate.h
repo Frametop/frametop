@@ -3,7 +3,7 @@
  * them.
  *
  * ft-camd attaches the Arcturus colour cameras only if XRService has them open when it looks
- * (camstart.h), and only if a reader could ask for them (HANDS_CAMERAS, HANDS_VIEW_COLOR). Two
+ * (camstart.h), and only if a reader could ask for them (HANDS_VIEW_COLOR). Two
  * ways that missed them, and left the camera hands grey with the colour switch on:
  *   - after a SteamVR restart XRService opens the colour cameras some seconds after the tracking
  *     ones (2026-12-08 20:25: ft-camd started at :09, the colour cameras came at :12);
@@ -27,14 +27,12 @@
 
 #define COLORLATE_MINORS 256
 
-/* Whether a reader could ask for the colour cameras: ft-hands tracking with them (HANDS_CAMERAS
- * other than mono or unset) or ft-handview drawing a hand from them (HANDS_VIEW_COLOR other than 0
- * or unset), as ft-camd reads the two at start. */
-static inline bool colorlate_wanted(const char *cams_setting, const char *view_setting)
+/* Whether a reader could ask for the colour cameras: ft-handview drawing a hand from them
+ * (HANDS_VIEW_COLOR other than 0; unset is on), as ft-camd reads it at start. Hand tracking never
+ * does: it uses the mono cameras alone. */
+static inline bool colorlate_wanted(const char *view_setting)
 {
-    bool cams_mono = !cams_setting[0] || !strcmp(cams_setting, "mono");
-    bool view_grey = !view_setting[0] || !strcmp(view_setting, "0");
-    return !(cams_mono && view_grey);
+    return strcmp(view_setting, "0") != 0;
 }
 
 /* A node's format is an Arcturus colour camera's: NV12 and wider than any tracking camera (the

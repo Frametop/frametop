@@ -4912,13 +4912,8 @@ int OurPointer(uint32_t d) {
     }
     return int(ours[d]);
 }
-// One of Frametop's hand controllers (pointer/driver/hands, conf/vrdevices.h), while Frametop's own
-// hand input runs (the pointer helper's "hands" word, allowed). Their SteamVR laser works SteamVR's
-// panels and Frametop's hand ray works ours then (user, 2026-12-06: "Split by panel"), so PollOverlay
-// drops their events on ours: one pinch would click twice. Without Frametop's hand input (no
-// POINTER_HANDS, or paused for a game) their laser works ours too. Looked up every 10 s.
-bool DropHandLaser(uint32_t d) {
-    if (NowMs() - g_handsWord.atMs >= 3000 || !g_handsWord.allowed) return false;
+// One of Frametop's hand controllers (pointer/driver/hands, conf/vrdevices.h). Looked up every 10 s.
+bool FrametopHand(uint32_t d) {
     if (d >= vr::k_unMaxTrackedDeviceCount || vr::VRSystem()->GetTrackedDeviceClass(d) != vr::TrackedDeviceClass_Controller) return false;
     static int8_t hand[vr::k_unMaxTrackedDeviceCount] = {};
     static int64_t lookedMs[vr::k_unMaxTrackedDeviceCount] = {};
@@ -4929,8 +4924,10 @@ bool DropHandLaser(uint32_t d) {
     }
     return hand[d] > 0;
 }
-// ft_pointer while a hand ray is up (the pointer helper's "ray", every second).
+// A hand's laser: SteamVR's from a hand controller, or ft_pointer while a hand ray is up (the pointer
+// helper's "ray", every second).
 bool HandRay(uint32_t d) {
+    if (FrametopHand(d)) return true;
     return OurPointer(d) > 0 && NowMs() - g_rayWord.atMs < 3000 && (g_rayWord.side[0] || g_rayWord.side[1]);
 }
 bool FromLaser(const vr::VREvent_t &ev) {
@@ -5998,7 +5995,7 @@ bool ft_vr_init(void) {
     k.fistPair = handcut::Setting("HANDS_FIST_PAIR", "1") != "0";
     k.twoFingerScroll = handcut::Setting("HANDS_TWO_FINGER_SCROLL", "1") != "0";
     k.motionPress = handcut::Setting("HANDS_MOTION_PRESS", "1") != "0";
-    k.sweep = handcut::Setting("HANDS_SWEEP", "1") != "0";
+    k.sweep = handcut::Setting("HANDS_SWEEP", "0") != "0";
     k.sweepBack = handcut::Setting("HANDS_SWEEP_BACK", "0") != "0";
     {
         const std::string aim = handcut::Setting("HANDS_TAP_AIM", "path");

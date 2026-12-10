@@ -25,10 +25,9 @@ static void streams(colorlate_t *s)
 
 int main(void)
 {
-    CHECK(!colorlate_wanted("", ""), "nothing set: the defaults leave them out");
-    CHECK(!colorlate_wanted("mono", "0"), "mono and grey");
-    CHECK(colorlate_wanted("", "1"), "colour hands");
-    CHECK(colorlate_wanted("auto", "0"), "tracking with them");
+    CHECK(colorlate_wanted(""), "nothing set: colour hands are the default");
+    CHECK(!colorlate_wanted("0"), "grey hands");
+    CHECK(colorlate_wanted("1"), "colour hands");
 
     CHECK(colorlate_is_color(V4L2_PIX_FMT_NV12, 2464), "the Arcturus sensor");
     CHECK(!colorlate_is_color(V4L2_PIX_FMT_NV12, 1056), "the side pair through the ISP");

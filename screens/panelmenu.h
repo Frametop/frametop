@@ -28,7 +28,7 @@ enum class Item {
     OnDashboard,   // placement: pinned to the SteamVR dashboard on its own, a panel in the room that rides on it (any panel)
     Tiled,         // placement: on the dashboard's tiles (dashtiles.h)
     StayShown,     // ...and shown with the dashboard closed too (checked when on, while anchored)
-    CentreDisplay, // ...and the tiles' centre display, straight ahead (checked when it is; a tile)
+    CentreDisplay, // the tiles' main (centre) display, straight ahead (checked when it is; a tile)
     MoveAll,       // held: carry every panel, in the room and on the dashboard, as they stand (not from one on the head or a wrist)
     Theater,       // View in Theater (Steam's tile, a Steam game's panel)
     BarPosition,   // the edges page (its value: the bar's edge)
@@ -87,6 +87,9 @@ inline std::vector<Row> Main(const Kind &k) {
     // the first one hid it there, and Curved "closed the menu and re-opening it doesn't show the slider")
     if (k.curved) r.push_back({Item::CurveRadius}), r.push_back({Item::CurveAuto});
     r.push_back({Item::Placement});
+    // (here, not on Placement's page: Tiled there closes the menu, so it took a second trip to find:
+    // user, 2026-12-09, "our tiled windows don't have a main display, and so it's impossible to set one")
+    if (k.anchored && k.centres) r.push_back({Item::CentreDisplay});
     if (k.scales) r.push_back({Item::Scale});
     if (k.theater) r.push_back({Item::Theater});
     if (!k.rides) r.push_back({Item::MoveAll});
@@ -99,8 +102,7 @@ inline std::vector<Row> Main(const Kind &k) {
 
 // Where the panel lives: in the room, in view (the layout's panels), on the dashboard (any panel, user
 // 2026-11-27: "All displays should be able to do the on dashboard option. Even if they're just single
-// apps"), tiled, and Stay Shown while it's tiled (the dashboard pin "completely separate from tiled mode"); a tile, Centre Display (user, 2026-11-26: a drop onto the centre display
-// took it only within 4 degrees of its middle, hard to hit with a big panel).
+// apps"), tiled, and Stay Shown while it's tiled (the dashboard pin "completely separate from tiled mode").
 inline std::vector<Row> Placement(const Kind &k) {
     std::vector<Row> r;
     r.reserve(7);
@@ -108,7 +110,6 @@ inline std::vector<Row> Placement(const Kind &k) {
     if (LayoutRows(k)) r.push_back({Item::KeepInView});
     r.push_back({Item::OnDashboard}), r.push_back({Item::Tiled});
     if (k.anchored) r.push_back({Item::StayShown});
-    if (k.anchored && k.centres) r.push_back({Item::CentreDisplay});
     return r;
 }
 
@@ -149,7 +150,7 @@ inline std::string Label(const Row &r) {
         case Item::OnDashboard: return "On Dashboard";
         case Item::Tiled: return "Tiled";
         case Item::StayShown: return "Stay Shown";
-        case Item::CentreDisplay: return "Centre Display";
+        case Item::CentreDisplay: return "Main Display";
         case Item::MoveAll: return "Move All Windows";
         case Item::Theater: return "View in Theater";
         case Item::BarPosition: return "Bar Position";
@@ -172,7 +173,7 @@ inline bool Choice(Item i) {
     return i == Item::InRoom || i == Item::KeepInView || i == Item::OnDashboard || i == Item::Tiled || i == Item::Edge || i == Item::Inside ||
            i == Item::Outside || i == Item::ScaleStep;
 }
-// On or off (Curved's tile blue, Stay Shown, Centre Display and Lock Size checked; Centre Display once
+// On or off (Curved's tile blue, Stay Shown, Main Display and Lock Size checked; Main Display once
 // on is turned off only by choosing another).
 inline bool Toggle(Item i) {
     return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay || i == Item::LockSize || i == Item::CurveAuto;

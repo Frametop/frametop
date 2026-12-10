@@ -19,7 +19,7 @@
 // to put it straight ahead, not the middle of the strip (two as wide: the seam between them); moves by
 // hand keep it where they leave it, as they keep the others. It's the one you chose (a drop right onto the
 // one before: TakeCentre), else Steam's window while it's a tile (it was over its bar), else the
-// widest. It's its column's base, on the desk line (tilegrid.h's Pin; user, 2026-11-27: "We want the
+// widest that isn't hidden. It's its column's base, on the desk line (tilegrid.h's Pin; user, 2026-11-27: "We want the
 // desk line to be the display that is in the main slot", chosen or the widest by default: "keep it
 // consistent"): what's let go under it hangs under it, and it and the row it stands in stay where
 // they are. It alone may curve (ToggleArc: round the tiles' arc, vrtiles.cpp). Any tile may be nudged
@@ -73,6 +73,8 @@ public:
     // screen and a PC's display wasn't live, and their columns left "a massive gap in the middle").
     // `tiles pack` packs them at their own size (Repack), so one shown again comes back where it was.
     std::set<int> absent;
+    // The ones of them you hid yourself: never the centre display while another tile isn't hidden (CentreOf).
+    std::set<int> concealed;
     bool stayDefault = false;   // DASH_TILE_STAY: a panel whose stay is Default stays shown
 
     bool Anchored(int id) const { return spots_.count(id) != 0; }
@@ -655,12 +657,18 @@ private:
         return std::clamp(pan, -l.az1, -l.az0);
     }
     // The centre display: the one chosen (TakeCentre, or remembered) while it's a tile, else the
-    // widest (its own size, shown or not: one hidden keeps its place as the centre), of ones as wide
-    // the one nearest the middle column. Steam's window only when it's alone: gone with the dashboard
+    // widest (its own size, shown or not: one with no picture yet keeps its place as the centre), of
+    // ones as wide the one nearest the middle column. Not one you hid, while another tile isn't: a
+    // hidden desktop screen was the widest, so no tile you could see was the main display, and none
+    // could take its place (user, 2026-12-09). Shown again, the one chosen is the centre again. Steam's window only when it's alone: gone with the dashboard
     // closed, it's at the strip's end, so straight ahead it put all the others to one side (user, 2026-11-23).
     template <typename InfoOf>
     int CentreOf(InfoOf info) const {
-        if (grid_.Has(centre_)) return centre_;
+        bool allHidden = true;
+        for (const tilegrid::Col &col : grid_.Cols())
+            for (const tilegrid::Cell &cell : col.cells) allHidden = allHidden && (cell.id == steam || concealed.count(cell.id));
+        const auto hidden = [&](int id) { return !allHidden && concealed.count(id); };
+        if (grid_.Has(centre_) && !hidden(centre_)) return centre_;
         int best = grid_.Has(steam) ? steam : -1;
         double widest = 0, off = 0;
         int fromDesk = 0;
@@ -669,7 +677,7 @@ private:
             const tilegrid::Col &col = grid_.Cols()[c];
             for (size_t r = 0; r < col.cells.size(); ++r) {
                 const tilegrid::Cell &cell = col.cells[r];
-                if (cell.id == steam) continue;
+                if (cell.id == steam || hidden(cell.id)) continue;
                 // (of ones as wide in one column, the one on the desk line, else the nearest it: the
                 // centre is held there, Pin, so the top of a stack of them took the desk from the rest)
                 const double w = info(cell.id).widthM * cell.scale, o = std::fabs(double(c) - mid);

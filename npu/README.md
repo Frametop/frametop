@@ -47,7 +47,7 @@ Everything ft-npud runs is root's and writable by root only, from `/` down: the 
 
 ## The Quest hand model (research)
 
-`npu/install.sh install --quest` makes ft-npud serve the image backbone of Meta's Quest 3 hand model instead, made from the wearer's own Quest's model files, for ft-hands' `HANDS_ENGINE=quest`; a plain `install` puts the landmark model back. Nothing of Meta's ships. See [quest/README.md](quest/README.md).
+`npu/install.sh install --quest` makes ft-npud serve the image backbone of Meta's Quest 3 hand model instead, made from the wearer's own Quest's model files, for ft-hands' `HANDS_ENGINE=quest`; a plain `install` puts the landmark model back. Its math is int8, about eleven times faster on the DSP than FP16. Nothing of Meta's ships. See [quest/README.md](quest/README.md).
 
 ## After a SteamOS update
 

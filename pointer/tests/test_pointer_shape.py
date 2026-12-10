@@ -97,8 +97,8 @@ SETTINGS = [
 SCALED = {"POINTER_RAY_THREE_WAIT": 1000, "POINTER_RAY_READY": 100, "POINTER_RAY_READY_HIDE": 100,
           "POINTER_RAY_RAISED": 100, "POINTER_RAY_FORWARD": 100}
 # Settings read as text (conf.find), in their order.
-TEXT = ["POINTER_GAZE_DOT", "HANDS_SOURCE", "HANDS_NEAR", "POINTER_DESK_MODEL", "POINTER_GAZE_MOUSE", "POINTER_GAZE_MOUSE_MOVE",
-        "POINTER_ROLE", "POINTER_IGNORE"]
+TEXT = ["POINTER_GAZE_DOT", "HANDS_SOURCE", "HANDS_NEAR", "HANDS_PALM_MENU", "HANDS_MODE", "POINTER_DESK_MODEL",
+        "POINTER_GAZE_MOUSE", "POINTER_GAZE_MOUSE_MOVE", "POINTER_ROLE", "POINTER_IGNORE"]
 
 SECTIONS = ["HeadsetOff", "GazeAwake", "RelayCommands", "ReadFrame", "ClaimAndTouch", "OverlaysAndRole",
             "LastUsedWins", "RecenterAndGaze", "Handoff", "NearClaims", "DeviceAndKeyPresses", "ReadHands",

@@ -76,15 +76,17 @@ class Page(unittest.TestCase):
 
     def test_camera_hands_through_the_backend(self):
         # The page's real-hand passthrough (camera_hands.py): the switch tells ft-handview, a slider too.
+        # On by default (an unset HANDS_VIEW_MODEL is camera), so off comes first here.
         hands = self.b.cameraHands
+        self.assertTrue(hands.on)
+        hands.setOn(False)
+        self.assertEqual(self.sent[-1], ("model ultraleap", fis.HANDVIEW))
         self.assertFalse(hands.on)
         hands.setOn(True)
         self.assertEqual(self.sent[-1], ("model camera", fis.HANDVIEW))
         self.assertEqual(fis.read_conf()["HANDS_VIEW_MODEL"], "camera")
         hands.setLook("grow", 4)
         self.assertEqual(self.sent[-1], ("camera grow 4", fis.HANDVIEW))
-        hands.setOn(False)
-        self.assertEqual(self.sent[-1], ("model ultraleap", fis.HANDVIEW))
         self.assertIn("# mine", Path(fis.CONF_PATH).read_text())
 
     def test_rate_switch_shows_the_camera_mode_and_runs_handsrate(self):

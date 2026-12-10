@@ -106,12 +106,6 @@ HANDS_SWAP_SIDES=auto      # hand tracking: which side camera is which. auto = f
 HANDS_CPUS=5,6,7           # hand tracking: the CPUs its model threads run on
 HANDS_MAX_HZ=30            # hand tracking: the most frame sets a second it tracks, 10-120 (a fast hand gets this, a slow one half, no hand 5). SteamVR's cameras give 30 bright sets a second; Frametop Settings' Smoother hands mode (hands/handsrate.py, on by default) sets 60 here with the cameras' 60 fps mode, where the controllers keep tracking
 HANDS_FULL_RATE=0          # hand tracking: 1 = a slow hand is tracked at HANDS_MAX_HZ too, so every frame set with a hand in view (Smoother hands mode sets it)
-HANDS_CAMERAS=mono         # hand tracking: mono (the IR cameras) | auto (by the light) | color | all: the last three track with the Arcturus module's colour cameras too, still a trial. mono with HANDS_VIEW_COLOR=0 also keeps ft-camd off the colour cameras
-HANDS_BRIGHT=all           # hand tracking, auto: the cameras in bright light, all | color
-HANDS_BRIGHT_ON=40         # hand tracking, auto: the colour frames' mean brightness (0-255) that counts as bright (a dim room reads about 9)
-HANDS_BRIGHT_OFF=25        # ... and back to the mono cameras under this
-HANDS_COLOR_LEFT=color_video0  # hand tracking: which colour camera is passthrough_left (hands/tools/check_color.py tells)
-HANDS_COLOR_CROP=none      # hand tracking: how the colour calibration's crop applies, none | subtract (check_color.py tells)
 #HANDS_MODEL=latest        # hand tracking: latest = the fine-tuned models we recommend, following new versions (hands/models/student) | stock = Google's MediaPipe models | a version's name (hands/models.json). Pick it on Frametop Settings' Hands page, which downloads it
 #HANDS_NPU=auto            # hand tracking's finger positions: auto (or unset) = on the headset's NPU through its service (ft-npud), and on the CPU by itself wherever that service isn't running or stops answering | 0 = the CPU only | a folder = the service's, if it isn't /run/ft-npud. Pick it on Frametop Settings' Hands page (Runs on), which restarts hand tracking
 #HANDS_MODELS=            # hand tracking: a folder of palm.ncnn.* and hand.ncnn.* to use instead of the fine-tuned models (hands/models/student; hands/models/ncnn has the stock ones)

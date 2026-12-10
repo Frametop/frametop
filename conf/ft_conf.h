@@ -7,7 +7,7 @@
  * reads differently or runs: it's left out with a warning on stderr, and the key keeps its
  * default. The last line of a name wins, as when bash sources the file.
  *
- * C:   char v[64]; if (ft_conf_setting("HANDS_CAMERAS", v, sizeof v)) ...  (FT_<name> first)
+ * C:   char v[64]; if (ft_conf_setting("HANDS_CPUS", v, sizeof v)) ...  (FT_<name> first)
  *      double x; if (ft_conf_number(v, &x)) ...                           (strict: no garbage = 0)
  * C++: auto conf = ft_conf::Read();  ft_conf::Double(conf, "POINTER_IDLE", 30);
  *      ft_conf::Setting("HANDS_MATTE", "circle");                         (FT_<name> first)

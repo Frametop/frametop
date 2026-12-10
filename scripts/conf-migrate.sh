@@ -9,6 +9,9 @@
 #   SHARE_KEYS: gone on 2026-10-10. It sent the keys of keyboards grabbed for the desktop to
 #   @frametop_keys for frame-voice, which is now Frametop Voice and gets its keys from the relay.
 #   The example's line goes; a changed one stays, unread, and gets a note.
+#   HANDS_CAMERAS, HANDS_BRIGHT, HANDS_BRIGHT_ON, HANDS_BRIGHT_OFF, HANDS_COLOR_LEFT, HANDS_COLOR_CROP:
+#   gone on 2026-12-09. They tracked hands with the colour module's cameras too, which was unsteady; hand
+#   tracking is the IR cameras alone now. Nothing reads the lines, so they go, changed or not.
 #   HANDS_NEAR_REACH=0.30: the example's value from the hands-reach branch (2026-10-10, a foot). The
 #   live test that day asked for about 3 inches: 0.075.
 #   HANDS_POKE_TRAVEL=0.025: the example's value from the hands-touch branch (2026-10-10). The second
@@ -19,8 +22,6 @@
 #   dashboard key did nothing (a 2026-12-07 report). The helper makes it a treadmill while they're on;
 #   this writes treadmill too, unless HANDS_CONTROLLERS=0.
 #   HANDS_SWEEP=1: the example's value until 2026-12-09. The side-sweep screen switcher is off now.
-#   HANDS_VIEW_COLOR: no line until 2026-12-09, which was black and white. Real hands now come in
-#   colour where the headset has the Arcturus module; ft-camd attaches its cameras only when told.
 # Then input/rules-migrate.py makes its one-time changes to ~/.config/frametop-input.json: a
 # key_bindings list of your own gets Meta+Shift+H, which was a KWin shortcut before, and
 # Ctrl+Alt+Shift+Esc, which lets go of a stuck modifier.
@@ -84,9 +85,17 @@ if grep -qE '^HANDS_SWEEP=1 {14}# the lazy susan by hand:' "$f"; then
   rm -f "$tmp"
   echo "settings: the side-sweep screen switcher (HANDS_SWEEP) is off by default now; Frametop Settings turns it on"
 fi
-if ! grep -q '^HANDS_VIEW_COLOR=' "$f"; then
-  [ -z "$(tail -c1 "$f")" ] || echo >> "$f"
-  printf 'HANDS_VIEW_COLOR=1   # your real hands in colour where the headset has the Arcturus module, black and white otherwise | 0 = always black and white\n' >> "$f"
+gone='^HANDS_(CAMERAS|BRIGHT|BRIGHT_ON|BRIGHT_OFF|COLOR_LEFT|COLOR_CROP)='
+if grep -qE "$gone" "$f"; then
+  was=$(grep -oE '^HANDS_CAMERAS=[A-Za-z]+' "$f" | tail -n1 || true)
+  tmp=$(mktemp)
+  awk -v gone="$gone" '$0 !~ gone { print }' "$f" > "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$tmp"
+  case $was in
+    ''|HANDS_CAMERAS=mono) ;;
+    *) echo "settings: $was is gone: hand tracking uses the IR cameras alone now (colour Room View and colour hands stay)" ;;
+  esac
 fi
 EOF
 on_frame "python3 -I input/rules-migrate.py" ||

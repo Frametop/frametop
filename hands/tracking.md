@@ -70,7 +70,7 @@ ft-hands detects a pinch per hand (`track/pinch.h`) and publishes it to the gest
 
 ## Pinches and grips in the pointer
 
-With `POINTER_HANDS=1`, the pointer helper (`pointer/helper/ft-pointer.cpp`) reads the gestures file every frame. It's off by default.
+With `POINTER_HANDS=1`, the pointer helper (`pointer/helper/ft-pointer.cpp`) reads the gestures file every frame. It's off until hand tracking is installed: `hands/run.sh install` turns it on (`hands/handsinput.py`), and after that it stays as the Hands page of Frametop Settings sets it.
 
 **The hand ray** (`POINTER_HAND_RAY=1`, the default with `POINTER_HANDS`): a bare hand in front and pointing, palm away, high or low, out in front or lowered toward you (not while it types: the typing guard; `POINTER_RAY_RAISED=30` brings back the old height limit, the knuckles within 30 cm under the eyes, and `POINTER_RAY_FORWARD=25` the old reach limit, at least 25 cm in front of them), shows a ray from it, Quest-style (`include/fh_ray.h`: from a shoulder estimated from the head, through the knuckles), and the ray drives the pointer's virtual controller, so it works on SteamVR's dashboard, Steam's pages, overlays and Frametop's panels like a controller's laser. The ray comes up as the thumb nears the index or middle tip (`POINTER_RAY_READY`). With the ray up, a pinch clicks (a held pinch drags), a middle pinch right-clicks (held and moved, it scrolls), a three-finger pinch (thumb, index and middle together) scrolls as the hand moves, and while a pinch carries a panel, reaching out pushes it away and pulling in brings it near. With the hand low or the palm toward you, there's no ray, and pinches and grips work as below. In gaze mode there's no ray at all unless `POINTER_GAZE_HAND_RAY=1`. A hand holding a controller, or whose controller was used in the last seconds, has no ray and no gestures (the helper's handoff, `pointer/helper/handoff.h`). The rules, timings and measurements are at the top of `ft-pointer.cpp` ("Handoff", "Hand ray") and in frame-hands' `notes/hand-interaction.md`. `pointer/tools/rayeval` runs the ray over a replay (`ft-handreplay --ray`).
 
@@ -82,7 +82,7 @@ With `POINTER_HANDS=1`, the pointer helper (`pointer/helper/ft-pointer.cpp`) rea
 
 Settings in `~/.config/frametop.conf`:
 
-- `POINTER_HANDS` (0): 1 turns pinches and grips on.
+- `POINTER_HANDS` (0, and 1 once hand tracking is installed): 1 turns on pinches, grips, the hand ray and direct touch, and with them the palm menu.
 - `POINTER_GAZE_PINCH` (1): in gaze mode, 0 turns clicks at the gaze off (pinches and grips with no ray do nothing), leaving the ray when gaze is off and direct touch. Frametop Settings' Hands page has the three hand inputs as switches of their own (`hands/handsmode.py`, `methods_of`).
 - `POINTER_PINCH_GAIN` (0.5): without gaze mode, a held pinch moves the pointer this many times the hand's angle, seen from the eye. Under 1 gives precision.
 - `POINTER_PINCH_DEADZONE` (1.5): without gaze mode, how many degrees the pinching hand moves before the pointer does, so a tap's jitter and the pinch point shifting as the fingers close don't move it.

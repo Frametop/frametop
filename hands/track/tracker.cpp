@@ -493,8 +493,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     const double det_blocked = rounds_ ? rounds_->blocked_ms : 0;
     if (rounds_) rounds_->begin_step();
     // Views in cameras without a frame in this set wait, as they are, for their camera's
-    // next one: the colour cameras run on their own clock, so a set can hold the mono
-    // cameras, the colour ones, or both (drop_camera ends them when a camera stops being used).
+    // next one: a set can lack the upper cameras, and ft-handreplay --cams's colour cameras run on
+    // their own clock (drop_camera ends them when a camera stops being used).
     std::vector<View> live, waiting;
     for (View &v : views_) {
         (images.count(v.cam->name) ? live : waiting).push_back(v);

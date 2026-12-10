@@ -3,7 +3,7 @@
 // Python prototype: the same scheduling, with the models on a few threads.
 //
 //   ft-hands [--seconds N] [--threads N] [--int8] [--status S] [--models DIR] [--nice N]
-//            [--no-publish] [--no-gestures] [--record DIR] [--sides auto|0|1] [--cams auto|mono|color|all] ...
+//            [--no-publish] [--no-gestures] [--record DIR] [--sides auto|0|1] ...
 //            (--help lists them all)
 //
 // Parked (hand interaction in VR games): while run_dir/park exists (/run/user/UID/frametop-hands/park;
@@ -28,19 +28,10 @@
 // --no-gestures: hands for the cutouts only. No pinch or grip detection, so nothing reaches
 // the pointer and a closing hand doesn't raise the rate; the gestures file is removed.
 //
-// Which cameras (--cams, HANDS_CAMERAS): the four mono IR cameras light the hands with their
-// own IR and track well in dim rooms, but in bright light (a sunny room, a window behind the
-// hands) they expose for the room and the hands come out dark. The two Arcturus colour
-// cameras (the passthrough pair, forward-facing, 145 degrees) are the other way round: dark
-// and grainy in a dim room, clear in a lit one. mono (the default) tracks with the four alone.
-// auto picks by how bright the colour cameras' frames are: at HANDS_BRIGHT_ON (mean luma) or
-// over for 2 s, it tracks with HANDS_BRIGHT (all: every camera, so hands low at the sides stay
-// in the side cameras; or color); under HANDS_BRIGHT_OFF for 2 s, with the mono cameras again.
-// ft-camd copies the colour cameras' frames only as often as it's asked
-// (/run/user/UID/frametop-hands/color-fps): 2 a second, enough to tell the light, and 30 while
-// tracking with them. The colour frames' capture times are on their
-// own clock, so they're placed on the mono cameras' by when they were dequeued, less the
-// mono cameras' measured delay.
+// Which cameras: the four mono IR cameras, always. They light the hands with their own IR. The Arcturus
+// colour cameras are never tracked with (a setting for it, HANDS_CAMERAS, went on 2026-12-09: tracking
+// with them was too unsteady); they're for the colour Room View and ft-handview's colour hands, which
+// takes their frames from ft-camd itself. A recording keeps whatever frames of theirs ft-camd publishes.
 //
 // Which side camera is which (--sides, HANDS_SWAP_SIDES): the names come from XRService's log
 // (cameras_from_xrservice_log) and ft-camd matches each camera's buffers exactly (VIDIOC_QUERYBUF),
@@ -55,9 +46,7 @@
 //
 // Settings in ~/.config/frametop.conf (FT_<name> in the environment overrides them, and
 // options override both): HANDS_SWAP_SIDES (auto, 0 or 1), HANDS_CPUS (as --cpus),
-// HANDS_CAMERAS, HANDS_BRIGHT, HANDS_BRIGHT_ON, HANDS_BRIGHT_OFF, HANDS_COLOR_LEFT (which
-// colour camera is passthrough_left: color_video0 or color_video3), HANDS_COLOR_CROP
-// (none, or subtract: tools/check_color.py tells both), HANDS_MISREAD_GUARD (0 or 1: the
+// HANDS_MISREAD_GUARD (0 or 1: the
 // tracker's guards for fine-tuned landmark models, Tracker::set_misread_guard), HANDS_MODEL (latest,
 // stock, or a version's name: models/catalog.py), HANDS_MODELS (as --models: a folder with palm.ncnn.*
 // and hand.ncnn.*, used instead of HANDS_MODEL), HANDS_NPU (as --npu: ft-npud's folder, /run/ft-npud unless set, found at /run/host/run/ft-npud from the container: landmarks
@@ -227,44 +216,6 @@ double cpu_seconds() {
     return r.ru_utime.tv_sec + r.ru_stime.tv_sec + (r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6;
 }
 
-enum class Cams { Mono, Color, All };
-
-const char *cams_name(Cams c) { return c == Cams::Mono ? "mono" : c == Cams::Color ? "color" : "all"; }
-
-bool parse_cams(const std::string &s, Cams &out) {
-    if (s == "mono") out = Cams::Mono;
-    else if (s == "color") out = Cams::Color;
-    else if (s == "all") out = Cams::All;
-    else return false;
-    return true;
-}
-
-// How bright it is, for auto (see the top): the colour frames' mean luma, smoothed over about
-// a second, with hysteresis and a 2 s hold each way. No colour frames for 3 s (ft-camd paused
-// them, or has none) reads as dim.
-struct Lighting {
-    double on = 40, off = 25;
-    double level = -1;
-    bool bright = false;
-    uint64_t at_ns = 0, since_ns = 0;   // the last frame; since when it's wanted the other way
-
-    void add(double mean, uint64_t t_ns) {
-        const double dt = at_ns && t_ns > at_ns ? (t_ns - at_ns) / 1e9 : 1.0;
-        level = level < 0 ? mean : level + (mean - level) * std::min(1.0, dt / 1.0);
-        at_ns = t_ns;
-    }
-    // True when it switched.
-    bool update(uint64_t now_ns) {
-        if (level >= 0 && now_ns - at_ns > 3'000'000'000ull) level = -1;
-        const bool want = level >= 0 && (bright ? level > off : level >= on);
-        if (want == bright) return since_ns = 0, false;
-        if (!since_ns) since_ns = now_ns;
-        if (now_ns - since_ns < 2'000'000'000ull) return false;
-        bright = want, since_ns = 0;
-        return true;
-    }
-};
-
 // Writes path through a temporary file, so a reader never sees half of it.
 bool write_file(const std::string &path, const std::string &text) {
     const std::string tmp = path + ".tmp";
@@ -306,16 +257,6 @@ int main(int argc, char **argv) {
     // Which side camera is which (see the top): auto, 0 or 1, and where that came from
     std::string sides_mode = setting("HANDS_SWAP_SIDES"), sides_from = "config";
     if (sides_mode.empty()) sides_mode = "auto", sides_from = "default";
-    // Which cameras (see the top).
-    std::string cams_arg = setting("HANDS_CAMERAS"), bright_arg = setting("HANDS_BRIGHT");
-    std::string color_left = setting("HANDS_COLOR_LEFT"), color_crop = setting("HANDS_COLOR_CROP");
-    if (cams_arg.empty()) cams_arg = "mono";
-    if (bright_arg.empty()) bright_arg = "all";
-    if (color_left.empty()) color_left = "color_video0";
-    if (color_crop.empty()) color_crop = "none";
-    Lighting light;
-    setting_number("HANDS_BRIGHT_ON", light.on);
-    setting_number("HANDS_BRIGHT_OFF", light.off);
     // How crops are equalized. CLAHE helps the palm search find hands (about 10% more in the
     // dim recording), but makes the landmarks jitter, so they get plain crops.
     Contrast palm_contrast, hand_contrast{Contrast::None};
@@ -415,12 +356,6 @@ int main(int argc, char **argv) {
             if (!profile_on) profile_path.clear();
         }
         else if (a == "--flag-buffer" && more) flag_on = std::string(argv[++i]) != "0";
-        else if (a == "--cams" && more) cams_arg = argv[++i];
-        else if (a == "--bright" && more) bright_arg = argv[++i];
-        else if (a == "--bright-on" && more) light.on = std::atof(argv[++i]);
-        else if (a == "--bright-off" && more) light.off = std::atof(argv[++i]);
-        else if (a == "--color-left" && more) color_left = argv[++i];
-        else if (a == "--color-crop" && more) color_crop = argv[++i];
         else if (a == "--contrast" && more) {
             if (!Contrast::parse_pair(argv[++i], palm_contrast, hand_contrast))
                 return std::fprintf(stderr, "--contrast MODE or PALM/HAND, each clahe[:CLIP]|none|stretch\n"), 1;
@@ -448,8 +383,6 @@ int main(int argc, char **argv) {
                         "          [--profile FILE|0] (the wearer's hand size and shape, kept between runs: track/profile.h;\n"
                         "          0: none, the default; HANDS_PROFILE=1 keeps it in ~/.local/state/frametop/hands/profile)\n"
                         "          [--flag-buffer 0|1] (1: keep the last seconds for `ft-handsctl flag`; HANDS_FLAG_BUFFER)\n"
-                        "          [--cams mono|auto|color|all] (mono) [--bright all|color] (all) [--bright-on L] (40) [--bright-off L] (25)\n"
-                        "          [--color-left color_video0|color_video3] [--color-crop none|subtract] (none)\n"
                         "          [--pinch-begin M] (0.020) [--pinch-end M] (0.045) [--pinch-triangulated] [--pinch-palm-down MAX] (1: off)\n"
                         "          [--pinch-dip 0|1] (0; 1: also on a sharp dip, see PinchParams::dip; HANDS_PINCH_DIP)\n"
                         "          [--pinch-early S] (0: off; a pinch begins S seconds before closing fingers meet, see\n"
@@ -463,9 +396,8 @@ int main(int argc, char **argv) {
                         "starts one in ~/.local/share/frametop/hands/rec-<time>. --record-only records without tracking, so it\n"
                         "can run beside a tracking ft-hands. With ft-camd --with-dark, recordings also get each\n"
                         "camera's newest dark frame, as <name>_dk; with --with-color, the color cameras' as color_video<N>.\n"
-                        "auto picks the cameras by the light (see the top of track/main.cpp).\n"
-                        "Settings in ~/.config/frametop.conf: HANDS_SWAP_SIDES=auto|0|1, HANDS_CPUS=5,6,7, HANDS_CAMERAS, HANDS_BRIGHT,\n"
-                        "HANDS_BRIGHT_ON, HANDS_BRIGHT_OFF, HANDS_COLOR_LEFT, HANDS_COLOR_CROP, HANDS_MISREAD_GUARD=0|1, HANDS_MODELS=DIR,\n"
+                        "Settings in ~/.config/frametop.conf: HANDS_SWAP_SIDES=auto|0|1, HANDS_CPUS=5,6,7,\n"
+                        "HANDS_MISREAD_GUARD=0|1, HANDS_MODELS=DIR,\n"
                         "HANDS_PINCH_DIP=0|1, HANDS_PINCH_FIST_CURL, HANDS_FLAG_BUFFER=0|1, HANDS_FLAG_SECONDS, HANDS_FLAG_CROP, HANDS_FLAG_MB,\n"
                         "HANDS_PROFILE=0|1, HANDS_PROFILE_SEARCH=0|1, HANDS_PROFILE_PINCH=0|1\n"
                         "(FT_<name> overrides).\n",
@@ -473,11 +405,6 @@ int main(int argc, char **argv) {
             return a == "--help" ? 0 : 1;
         }
     }
-    const bool automatic = cams_arg == "auto";
-    Cams fixed = Cams::Mono, bright_cams = Cams::All;
-    if ((!automatic && !parse_cams(cams_arg, fixed)) || !parse_cams(bright_arg, bright_cams) || bright_cams == Cams::Mono)
-        return std::fprintf(stderr, "--cams auto|mono|color|all, --bright all|color\n"), 1;
-    if (color_crop != "subtract" && color_crop != "none") return std::fprintf(stderr, "--color-crop subtract|none\n"), 1;
     if (sides_mode != "auto" && sides_mode != "0" && sides_mode != "1")
         return std::fprintf(stderr, "--sides (HANDS_SWAP_SIDES) auto, 0 or 1, not %s\n", sides_mode.c_str()), 1;
     std::setvbuf(stdout, nullptr, _IOLBF, 0);   // whole lines to the journal as they come
@@ -581,7 +508,6 @@ int main(int argc, char **argv) {
     if (publish && !gestures_on) unlink((run_dir() + "/gestures").c_str());
 
     std::map<std::string, int> index;   // mono calibration name -> ring camera
-    std::map<std::string, int> color;   // colour calibration name (color_video<N>) -> ring camera
     // Recorded as they are with each set: "<name>_dk" (ft-camd --with-dark) and "color_video<N>"
     // (--with-color). Recorded names hold 15 characters, so "upper_right_dark" wouldn't fit.
     std::map<std::string, int> dark;
@@ -594,7 +520,7 @@ int main(int argc, char **argv) {
         const fh_ring_cam_t &rc = ring.camera(i);
         if (rc.flags & FH_CAM_COLOR) {
             const std::string name = "color_video" + std::to_string(rc.node);
-            dark[name] = i, color[name] = i;
+            dark[name] = i;
             continue;
         }
         const auto it = by_log.find(rc.node);
@@ -635,7 +561,7 @@ int main(int argc, char **argv) {
         exchange_sides();
         std::printf("side cameras exchanged (%s)\n", sides_from == "option" ? "--sides 1" : "HANDS_SWAP_SIDES=1");
     }
-    // the mono cameras the side check may pair (not the colour ones)
+    // the cameras the side check may pair
     std::map<std::string, Camera> side_cams;
     for (auto &[name, i] : index) side_cams[name] = calib[name];
     SideCheck side_check(side_cams);
@@ -643,29 +569,6 @@ int main(int argc, char **argv) {
     int side_round = 0;   // auto: 0 deciding, then each check after a decision
     if (!track && sides_mode == "auto" && have_sides)
         std::printf("side cameras: as ft-camd names them (--record-only can't tell; the recording's sides.json says so)\n");
-    // The colour pair, calibrated (see the top), unless only the mono cameras are wanted.
-    if (color.size() == 2 && (automatic || fixed != Cams::Mono)) {
-        const std::string left = color.count(color_left) ? color_left : color.begin()->first;
-        const std::string right = color.begin()->first == left ? std::next(color.begin())->first : color.begin()->first;
-        const fh_ring_cam_t &lc = ring.camera(color[left]);
-        std::map<std::string, Camera> cc;
-        std::string e, how;
-        if (load_color_calibration(cc, left, right, color_crop == "subtract", int(lc.width), int(lc.height), e, &how)) {
-            for (auto &[name, cam] : cc) used[name] = cam;
-            std::printf("colour cameras: %s is passthrough_left, crop %s, %u x %u, placed by %s\n", left.c_str(), color_crop.c_str(), lc.width,
-                        lc.height, how.c_str());
-        } else {
-            std::fprintf(stderr, "colour cameras left out: %s\n", e.c_str());
-            color.clear();
-        }
-    } else {
-        color.clear();
-    }
-    if (color.empty() && (automatic || fixed != Cams::Mono)) {
-        if (!automatic) std::printf("no colour cameras (ft-camd --with-color): tracking with the mono ones\n");
-        fixed = Cams::Mono;
-    }
-    const bool switching = automatic && !color.empty();
     CalibPublisher calib_pub;
     bool calib_on = false;
     if (publish) {
@@ -676,18 +579,14 @@ int main(int argc, char **argv) {
     auto write_calib = [&] {
         if (!calib_on) return;
         std::vector<CalibCam> cc;
-        for (const auto *m : {&index, &color})
-            for (const auto &[name, i] : *m)
-                if (const auto it = used.find(name); it != used.end()) cc.push_back({name, i, ring.camera(i).node, it->second});
+        for (const auto &[name, i] : index)
+            if (const auto it = used.find(name); it != used.end()) cc.push_back({name, i, ring.camera(i).node, it->second});
         calib_pub.write(cc, ring.writer_pid(), mono_ns());
     };
     write_calib();
-    Cams mode = switching || color.empty() ? Cams::Mono : fixed;
     std::printf("cameras (by %s):", named_by);
     for (auto &[name, i] : index) std::printf(" %s=video%d", name.c_str(), ring.camera(i).node);
-    for (auto &[name, i] : color) std::printf(" %s", name.c_str());
-    std::printf("  tracking with %s%s  models: %s%s, %d threads on CPUs", cams_name(mode),
-                switching ? " (auto: by the light)" : "", models.c_str(), int8 ? " (int8)" : "", threads);
+    std::printf("  models: %s%s, %d threads on CPUs", models.c_str(), int8 ? " (int8)" : "", threads);
     for (int c : cpus) std::printf(" %d", c);
     std::printf("\n");
 
@@ -973,13 +872,13 @@ int main(int argc, char **argv) {
         std::string cpu_list;
         for (int c : cpus) cpu_list += (cpu_list.empty() ? "" : ",") + std::to_string(c);
         std::snprintf(cfg, sizeof cfg,
-                      "{\"models\": %s, \"int8\": %s, \"threads\": %d, \"cpus\": \"%s\", \"cams\": \"%s\", \"bright\": \"%s\", "
+                      "{\"models\": %s, \"int8\": %s, \"threads\": %d, \"cpus\": \"%s\", "
                       "\"keep_presence\": %.2f, \"misread_guard\": %s, \"reacquire\": %.2f, \"pair_sides\": %s, \"hold\": %.2f, "
                       "\"skeleton\": %s, \"gestures\": %s, \"pinch_begin\": %.3f, \"pinch_end\": %.3f, \"pinch_dip\": %s, \"pinch_early\": %.3f, "
                       "\"pinch_fist_curl\": %.2f, \"grip_begin\": %.2f, "
                       "\"grip_end\": %.2f, \"sides\": \"%s\", \"flag_seconds\": %.1f, \"flag_crop\": %d, \"flag_mb\": %.0f}",
-                      json_string(models).c_str(), int8 ? "true" : "false", threads, cpu_list.c_str(), cams_arg.c_str(),
-                      bright_arg.c_str(), keep_presence, misread_guard ? "true" : "false", reacquire, pair_sides ? "true" : "false",
+                      json_string(models).c_str(), int8 ? "true" : "false", threads, cpu_list.c_str(),
+                      keep_presence, misread_guard ? "true" : "false", reacquire, pair_sides ? "true" : "false",
                       hold, skeleton ? "true" : "false", gestures_on ? "true" : "false", pinch_params.begin_m, pinch_params.end_m,
                       pinch_params.dip ? "true" : "false", pinch_params.early.lead_s, pinch_params.fist_curl, grip_params.begin, grip_params.end,
                       sides_mode.c_str(), flag_cfg.before_s, flag_cfg.crop_px,
@@ -992,17 +891,12 @@ int main(int argc, char **argv) {
     int passed_by = 0;   // camera sets skipped at the current rate since the last status line
     size_t flags_told = 0;
     std::string flag_error_told;
-    std::map<std::string, uint64_t> lit_seen;   // per colour camera: the frame last counted for the light
     const uint64_t start = mono_ns();
-    uint64_t t_status = start, next_ns = 0, t_want = 0, t_glog = 0;
+    uint64_t t_status = start, next_ns = 0, t_glog = 0;
     double cpu0 = cpu_seconds();
     std::vector<double> lat;
     double hands_sum = 0, resid_sum = 0;
-    int resid_n = 0, left_sets = 0, right_sets = 0, both_sets = 0, color_steps = 0;
-    // The mono cameras' delay from capture to dequeue (their capture clock is CLOCK_MONOTONIC_RAW),
-    // to place the colour frames, whose capture clock is their own (see the top).
-    double mono_delay_ns = -1;
-    const std::string want_file = run_dir() + "/color-fps";
+    int resid_n = 0, left_sets = 0, right_sets = 0, both_sets = 0;
     // A reader that needs the full rate writes it to want-hz and keeps the file fresh: ft-screens,
     // while a hand is near one of its panels (a poke's latency at 15 Hz doubles). Older than 1 s
     // (by its mtime), it lapses. Checked 5 times a second.
@@ -1079,43 +973,6 @@ int main(int argc, char **argv) {
         write_sides();
     };
 
-    // The colour pair's newest frames if both are newer than last used and taken together
-    // (their own clock): their time, on the mono cameras' capture clock, else 0.
-    auto color_pair = [&](int64_t raw_off, bool copy, std::map<std::string, Image> &images) -> uint64_t {
-        fh_ring_slot_t meta[2];
-        std::string names[2];
-        uint64_t n[2];
-        int k = 0;
-        for (auto &[name, i] : color) {
-            names[k] = name, n[k] = ring.latest(i);
-            if (n[k] <= last[name] || !ring.meta(i, n[k], &meta[k])) return 0;
-            ++k;
-        }
-        if (k != 2 || mono_delay_ns < 0) return 0;
-        const int64_t apart = int64_t(meta[0].capture_ns) - int64_t(meta[1].capture_ns);
-        if (std::llabs(apart) > 3'000'000) return 0;   // one is a frame ahead: wait for the other
-        const uint64_t dq = std::min(meta[0].dqbuf_ns, meta[1].dqbuf_ns);
-        const uint64_t t = uint64_t(int64_t(dq) - int64_t(mono_delay_ns) + raw_off);
-        if (!copy) return t;
-        for (int j = 0; j < 2; ++j) {
-            const int i = color[names[j]];
-            if (!ring.read(i, n[j], pixels[names[j]], &meta[j])) return 0;
-            const auto &c = ring.camera(i);
-            images[names[j]] = {pixels[names[j]].data(), int(c.width), int(c.height), int(c.width)};
-        }
-        for (int j = 0; j < 2; ++j) last[names[j]] = n[j];
-        return t;
-    };
-    auto switch_to = [&](Cams to, const char *why) {
-        if (to == mode) return;
-        for (auto &[name, cam] : used) {
-            const bool is_color = color.count(name) > 0;
-            const bool keep = to == Cams::All || (to == Cams::Color) == is_color;
-            if (!keep) tracker.drop_camera(name);
-        }
-        std::printf("cameras: %s -> %s (%s)\n", cams_name(mode), cams_name(to), why);
-        mode = to;
-    };
     auto ambient = [&] {   // the mono cameras' dark frames: the room's IR light
         double sum = 0;
         int n = 0;
@@ -1153,9 +1010,8 @@ int main(int argc, char **argv) {
         const std::string dir = kv["dir"];
         if (dir.empty() || dir[0] != '/') return (void)std::printf("flag: no folder in the request\n");
         auto num = [&](const char *k) { return kv[k].empty() ? std::string("null") : std::to_string(std::atof(kv[k].c_str())); };
-        char light_json[160];
-        std::snprintf(light_json, sizeof light_json, "{\"cams\": \"%s\", \"level\": %.1f, \"ambient_ir\": %.1f}", cams_name(mode),
-                      light.level, ambient());
+        char light_json[64];
+        std::snprintf(light_json, sizeof light_json, "{\"ambient_ir\": %.1f}", ambient());
         FlagRequest req;
         req.dir = dir;
         req.fields = "\"source\": \"ft-hands\", \"flag_unix\": " + num("flag_unix") + ", \"note\": " + json_string(kv["note"], true) +
@@ -1255,29 +1111,6 @@ int main(int argc, char **argv) {
         const uint64_t now0 = mono_ns();
         const int64_t raw_off = raw_minus_mono_ns();
 
-        // The light, from the colour frames' brightness (their slot headers only).
-        for (auto &[name, i] : color) {
-            fh_ring_slot_t m;
-            const uint64_t n = ring.latest(i);
-            if (n && n != lit_seen[name] && ring.meta(i, n, &m)) light.add(m.mean, m.dqbuf_ns), lit_seen[name] = n;
-        }
-        if (switching && light.update(now0)) {
-            char why[96];
-            std::snprintf(why, sizeof why, "colour frames at %.0f, ambient IR %.1f", light.level, ambient());
-            switch_to(light.bright ? bright_cams : Cams::Mono, why);
-        }
-        // Ask ft-camd for the colour cameras' full rate while tracking or recording with them.
-        const bool want_color = !color.empty() && (mode != Cams::Mono || rec || g_record);
-        if (!color.empty() && now0 - t_want > 1'000'000'000) {
-            t_want = now0;
-            // ...and a couple a second for telling the light by them (ft-camd sends none unasked)
-            if (want_color || switching) {
-                if (FILE *f = std::fopen(want_file.c_str(), "w")) std::fputs(want_color ? "30\n" : "2\n", f), std::fclose(f);
-            } else {
-                unlink(want_file.c_str());
-            }
-        }
-
         if (now0 - t_want_hz > 200'000'000) {
             t_want_hz = now0, want_hz = 0;
             struct stat st;
@@ -1291,174 +1124,139 @@ int main(int argc, char **argv) {
                     std::fclose(f);
                 }
         }
-        const bool use_mono = mode != Cams::Color, use_color = mode != Cams::Mono;
-        const bool mono_driven = use_mono || rec || g_record || !track;
         std::map<std::string, Image> images;
         uint64_t tmin = UINT64_MAX, dq = 0;
 
-        if (mono_driven) {
-            // a new frame set: the side pair has newer frames, taken at the same moment (see lead)
-            std::map<std::string, uint64_t> latest;
-            bool ready = true;
-            for (const std::string &name : lead) {
-                latest[name] = ring.latest(index[name]);
-                ready = ready && latest[name] > last[name];
+        // a new frame set: the side pair has newer frames, taken at the same moment (see lead)
+        std::map<std::string, uint64_t> latest;
+        bool ready = true;
+        for (const std::string &name : lead) {
+            latest[name] = ring.latest(index[name]);
+            ready = ready && latest[name] > last[name];
+        }
+        if (!ready) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
+        uint64_t t0 = UINT64_MAX, t1 = 0, lead_dq = 0;
+        bool met = true;
+        for (const std::string &name : lead) {
+            fh_ring_slot_t meta;
+            met = met && ring.meta(index[name], latest[name], &meta);
+            if (met) t0 = std::min(t0, meta.capture_ns), t1 = std::max(t1, meta.capture_ns), lead_dq = std::max(lead_dq, meta.dqbuf_ns);
+        }
+        if (!met || t1 - t0 > 3'000'000) {   // one is a frame ahead: wait for the other
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        // the uppers' frames from the same moment: in step, theirs may be a few ms behind
+        std::map<std::string, uint64_t> with;
+        const bool loose = !follow_in_step && upper_slack;   // out of step: the nearest frame, or none
+        if (follow_in_step)
+            for (const std::string &name : follow)
+                if (const uint64_t n = follow_frame(index[name], t0, t1, last[name])) with[name] = n;
+        if (follow_in_step && with.size() < follow.size() && mono_ns() < lead_dq + 8'000'000) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        if (loose) {
+            bool coming = false;   // a frame near enough may still arrive: wait a little for it
+            for (const std::string &name : follow) {
+                const std::vector<frameset::Shot> shots = recent_shots(index[name], last[name]);
+                if (const uint64_t n = frameset::nearest(shots, t0, t1, upper_slack)) with[name] = n;
+                else coming = coming || may_follow(index[name], t1);
             }
-            if (!ready) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                continue;
-            }
-            uint64_t t0 = UINT64_MAX, t1 = 0, lead_dq = 0;
-            bool met = true;
-            for (const std::string &name : lead) {
-                fh_ring_slot_t meta;
-                met = met && ring.meta(index[name], latest[name], &meta);
-                if (met) t0 = std::min(t0, meta.capture_ns), t1 = std::max(t1, meta.capture_ns), lead_dq = std::max(lead_dq, meta.dqbuf_ns);
-            }
-            if (!met || t1 - t0 > 3'000'000) {   // one is a frame ahead: wait for the other
+            if (coming && with.size() < follow.size() && mono_ns() < lead_dq + upper_slack + 2'000'000) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
-            }
-            // the uppers' frames from the same moment: in step, theirs may be a few ms behind
-            std::map<std::string, uint64_t> with;
-            const bool loose = !follow_in_step && upper_slack;   // out of step: the nearest frame, or none
-            if (follow_in_step)
-                for (const std::string &name : follow)
-                    if (const uint64_t n = follow_frame(index[name], t0, t1, last[name])) with[name] = n;
-            if (follow_in_step && with.size() < follow.size() && mono_ns() < lead_dq + 8'000'000) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                continue;
-            }
-            if (loose) {
-                bool coming = false;   // a frame near enough may still arrive: wait a little for it
-                for (const std::string &name : follow) {
-                    const std::vector<frameset::Shot> shots = recent_shots(index[name], last[name]);
-                    if (const uint64_t n = frameset::nearest(shots, t0, t1, upper_slack)) with[name] = n;
-                    else coming = coming || may_follow(index[name], t1);
-                }
-                if (coming && with.size() < follow.size() && mono_ns() < lead_dq + upper_slack + 2'000'000) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                    continue;
-                }
-            }
-            const bool full = follow_in_step && with.size() == follow.size();   // recordings keep only these
-            // not needed at the current rate, and not recorded: skip it without copying images
-            if (track && !rec && !g_record && t0 < next_ns) {
-                ++passed_by;
-                note_step(t0, t1);
-                for (const std::string &name : lead) last[name] = latest[name];
-                for (auto &[name, n] : with) last[name] = n;
-                continue;
-            }
-            for (auto &[name, n] : with) latest[name] = n;
-            std::vector<SetFrame> frames;
-            uint64_t tmax = 0;
-            bool ok = true;
-            for (auto &[name, n] : latest) {
-                const int i = index[name];
-                fh_ring_slot_t meta;
-                if (loose && with.count(name)) {   // an out-of-step upper: left out if it was overwritten
-                    if (!ring.read(i, n, pixels[name], &meta) || !frameset::nearest({{n, meta.capture_ns}}, t0, t1, upper_slack))
-                        continue;
-                    const auto &c = ring.camera(i);
-                    images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
-                    continue;
-                }
-                ok = ok && ring.read(i, n, pixels[name], &meta);
-                if (!ok) break;
-                const auto &c = ring.camera(i);
-                images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
-                frames.push_back({name, pixels[name].data(), c.width, c.height, meta.capture_ns, meta.dqbuf_ns});
-                tmin = std::min(tmin, meta.capture_ns), tmax = std::max(tmax, meta.capture_ns), dq = std::max(dq, meta.dqbuf_ns);
-                const double delay = double(int64_t(meta.dqbuf_ns) - (int64_t(meta.capture_ns) - raw_off));
-                mono_delay_ns = mono_delay_ns < 0 ? delay : mono_delay_ns + 0.02 * (delay - mono_delay_ns);
-            }
-            if (!ok || tmax - tmin > 3'000'000) {   // torn, or a camera is a frame behind
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                continue;
-            }
-            note_step(t0, t1);
-            for (auto &[name, n] : latest) last[name] = n;
-            if (loose) {
-                ++loose_sets;
-                for (const std::string &name : follow)
-                    if (images.count(name)) {
-                        ++loose_joined;
-                        break;
-                    }
-            }
-            if (g_record && !rec) {
-                g_record = 0;
-                char name[64];
-                const std::time_t now = std::time(nullptr);
-                std::strftime(name, sizeof name, "rec-%Y%m%d-%H%M%S", std::localtime(&now));
-                const std::string dir = recordings_dir();
-                std::string e;
-                if (!start_recording(dir + "/" + name, e)) std::fprintf(stderr, "%s\n", e.c_str());
-            }
-            if (rec) {   // about 80 MB/s; dark frames double that, color frames add 70 MB/s
-                const bool due = record_hz <= 0 || tmin >= rec_next_ns;   // --record-hz skips the sets between
-                if (due && record_hz > 0) rec_next_ns = tmin + uint64_t(1e9 / record_hz) - 5'000'000;
-                if ((mono_ns() - rec_start) / 1e9 >= record_for) {
-                    write_rec_sides();
-                    const size_t n = rec->written(), d = rec->dropped();
-                    rec.reset();   // writes out what's queued
-                    std::printf("recording done: %zu sets, %zu dropped\n", n, d);
-                    std::fflush(stdout);
-                    if (!track) break;
-                } else if (due && full) {   // a set without the uppers isn't recorded
-                    for (auto &[name, i] : dark) {   // the newest dark and color frames, as they are
-                        fh_ring_slot_t meta;
-                        const uint64_t n = ring.latest(i);
-                        const auto &c = ring.camera(i);
-                        if (n && ring.read(i, n, pixels[name + "#rec"], &meta))
-                            frames.push_back({name, pixels[name + "#rec"].data(), c.width, c.height, meta.capture_ns,
-                                              meta.dqbuf_ns});
-                    }
-                    rec->add(frames);
-                }
-            }
-            if (!track && rec && status > 0 && (mono_ns() - t_status) / 1e9 >= status) {
-                std::printf("%5.1fs  recorded %zu sets, dropped %zu\n", (mono_ns() - start) / 1e9, rec->written(), rec->dropped());
-                std::fflush(stdout);
-                t_status = mono_ns();
-            }
-            if (!track) continue;
-            if (tmin < next_ns) {   // not needed yet at the current rate
-                ++passed_by;
-                continue;
-            }
-            if (!use_mono) images.clear();            // colour only, driven by mono while recording
-            if (use_color && color_pair(raw_off, true, images)) ++color_steps;
-            if (images.empty()) continue;
-        } else {
-            // colour only: a new pair of colour frames
-            for (auto &[name, i] : index) {   // keep the mono cameras' delay current
-                fh_ring_slot_t meta;
-                const uint64_t n = ring.latest(i);
-                if (n && ring.meta(i, n, &meta)) {
-                    const double delay = double(int64_t(meta.dqbuf_ns) - (int64_t(meta.capture_ns) - raw_off));
-                    mono_delay_ns = mono_delay_ns < 0 ? delay : mono_delay_ns + 0.02 * (delay - mono_delay_ns);
-                }
-                break;
-            }
-            const uint64_t t = color_pair(raw_off, false, images);
-            if (!t) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                continue;
-            }
-            if (t < next_ns) {   // not needed yet: pass it by without copying
-                ++passed_by;
-                for (auto &[name, i] : color) last[name] = ring.latest(i);
-                continue;
-            }
-            if (!color_pair(raw_off, true, images)) continue;
-            tmin = t, ++color_steps;
-            for (auto &[name, i] : color) {
-                fh_ring_slot_t meta;
-                if (ring.meta(i, last[name], &meta)) dq = std::max(dq, meta.dqbuf_ns);
             }
         }
+        const bool full = follow_in_step && with.size() == follow.size();   // recordings keep only these
+        // not needed at the current rate, and not recorded: skip it without copying images
+        if (track && !rec && !g_record && t0 < next_ns) {
+            ++passed_by;
+            note_step(t0, t1);
+            for (const std::string &name : lead) last[name] = latest[name];
+            for (auto &[name, n] : with) last[name] = n;
+            continue;
+        }
+        for (auto &[name, n] : with) latest[name] = n;
+        std::vector<SetFrame> frames;
+        uint64_t tmax = 0;
+        bool ok = true;
+        for (auto &[name, n] : latest) {
+            const int i = index[name];
+            fh_ring_slot_t meta;
+            if (loose && with.count(name)) {   // an out-of-step upper: left out if it was overwritten
+                if (!ring.read(i, n, pixels[name], &meta) || !frameset::nearest({{n, meta.capture_ns}}, t0, t1, upper_slack))
+                    continue;
+                const auto &c = ring.camera(i);
+                images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
+                continue;
+            }
+            ok = ok && ring.read(i, n, pixels[name], &meta);
+            if (!ok) break;
+            const auto &c = ring.camera(i);
+            images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
+            frames.push_back({name, pixels[name].data(), c.width, c.height, meta.capture_ns, meta.dqbuf_ns});
+            tmin = std::min(tmin, meta.capture_ns), tmax = std::max(tmax, meta.capture_ns), dq = std::max(dq, meta.dqbuf_ns);
+        }
+        if (!ok || tmax - tmin > 3'000'000) {   // torn, or a camera is a frame behind
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        note_step(t0, t1);
+        for (auto &[name, n] : latest) last[name] = n;
+        if (loose) {
+            ++loose_sets;
+            for (const std::string &name : follow)
+                if (images.count(name)) {
+                    ++loose_joined;
+                    break;
+                }
+        }
+        if (g_record && !rec) {
+            g_record = 0;
+            char name[64];
+            const std::time_t now = std::time(nullptr);
+            std::strftime(name, sizeof name, "rec-%Y%m%d-%H%M%S", std::localtime(&now));
+            const std::string dir = recordings_dir();
+            std::string e;
+            if (!start_recording(dir + "/" + name, e)) std::fprintf(stderr, "%s\n", e.c_str());
+        }
+        if (rec) {   // about 80 MB/s; dark frames double that, color frames add 70 MB/s
+            const bool due = record_hz <= 0 || tmin >= rec_next_ns;   // --record-hz skips the sets between
+            if (due && record_hz > 0) rec_next_ns = tmin + uint64_t(1e9 / record_hz) - 5'000'000;
+            if ((mono_ns() - rec_start) / 1e9 >= record_for) {
+                write_rec_sides();
+                const size_t n = rec->written(), d = rec->dropped();
+                rec.reset();   // writes out what's queued
+                std::printf("recording done: %zu sets, %zu dropped\n", n, d);
+                std::fflush(stdout);
+                if (!track) break;
+            } else if (due && full) {   // a set without the uppers isn't recorded
+                for (auto &[name, i] : dark) {   // the newest dark and color frames, as they are
+                    fh_ring_slot_t meta;
+                    const uint64_t n = ring.latest(i);
+                    const auto &c = ring.camera(i);
+                    if (n && ring.read(i, n, pixels[name + "#rec"], &meta))
+                        frames.push_back({name, pixels[name + "#rec"].data(), c.width, c.height, meta.capture_ns,
+                                          meta.dqbuf_ns});
+                }
+                rec->add(frames);
+            }
+        }
+        if (!track && rec && status > 0 && (mono_ns() - t_status) / 1e9 >= status) {
+            std::printf("%5.1fs  recorded %zu sets, dropped %zu\n", (mono_ns() - start) / 1e9, rec->written(), rec->dropped());
+            std::fflush(stdout);
+            t_status = mono_ns();
+        }
+        if (!track) continue;
+        if (tmin < next_ns) {   // not needed yet at the current rate
+            ++passed_by;
+            continue;
+        }
+        if (images.empty()) continue;
 
         // the gate sees every hand, held back or not (Tracker::published)
         const auto hands = tracker.published(gate.filter(tracker.step(images, int64_t(tmin)), int64_t(tmin)));
@@ -1563,11 +1361,6 @@ int main(int argc, char **argv) {
                 std::printf("        npu detector: %d cameras searched (%.2f ms of the steps each), %d searches on the CPU tiles, %d requests (%s)\n",
                             s.det_rounds, s.det_rounds ? s.det_ms / s.det_rounds : 0.0, s.det_fallbacks,
                             npu_detector->times.requests, npu_detector->times.summary().c_str());
-            if (!color.empty())
-                std::printf("        cameras %s%s: colour frames at %.1f (bright at %.0f, dim under %.0f), ambient IR %.1f, "
-                            "%d steps with colour, colour placed %.1f ms after capture\n",
-                            cams_name(mode), switching ? " (auto)" : "", light.level, light.on, light.off, ambient(),
-                            color_steps, mono_delay_ns / 1e6);
             // sets/s under the cameras' rate (ft-camd's status) with few passed by: steps ran late, not the rate rule
             std::printf("        rate: %d camera sets passed by (fast hands %.0f Hz, slow %.0f, none 5)\n", passed_by,
                         max_hz, full_rate ? max_hz : max_hz / 2);
@@ -1631,12 +1424,10 @@ int main(int argc, char **argv) {
             tracker.stats = Stats{};
             t_status = now, cpu0 = cpu1;
             lat.clear(), hands_sum = 0, resid_sum = 0, resid_n = 0, left_sets = right_sets = both_sets = 0;
-            color_steps = 0;
         }
     }
     save_profile(true);   // before the exec below too: the next ft-hands starts from it
     if (flags) flags->finish(), flags->wait();
-    if (!color.empty()) unlink(want_file.c_str());
     if (parked) unlink(hands_want_file.c_str());
     if (write_sides_file) unlink(sides_file.c_str());
     write_rec_sides();

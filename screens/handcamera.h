@@ -28,7 +28,8 @@
 // another clock, so a hand's colour frame is the one dequeued nearest its tracking frame
 // (Params::lagMs moves that): up to half a colour frame (17 ms at 30 a second) off the hand's
 // place, which shows as the picture sliding on a fast hand. A hand the colour cameras don't see
-// (they look ahead, 145 degrees), or have no frame for, is drawn from the tracking cameras as before.
+// (they look ahead, 145 degrees), or have no frame for, is drawn from the tracking cameras as before;
+// one across their picture's edge turns grey there, gradually (handcamerashader.h).
 //
 // No GPU or SteamVR calls here (tests/handview_test.cpp).
 #pragma once
@@ -167,15 +168,16 @@ public:
         return false;
     }
     // Colour camera i's frame (FH_FMT_NV12) dequeued nearest dequeuedNs (CLOCK_MONOTONIC), within
-    // 25 ms: its Y rows y0..y1 (both even) copied into out, then the Cb,Cr rows y0/2..y1/2 that go
+    // `within` ns: its Y rows y0..y1 (both even) copied into out, then the Cb,Cr rows y0/2..y1/2 that go
     // with them, each `stride` bytes; when it was dequeued in *at.
-    bool ReadColour(int i, int64_t dequeuedNs, int y0, int y1, std::vector<uint8_t> &out, int64_t *at) const {
+    bool ReadColour(int i, int64_t dequeuedNs, int y0, int y1, std::vector<uint8_t> &out, int64_t *at,
+                    int64_t within = 25'000'000) const {
         const fh_ring_cam_t &c = hdr()->cams[i];
         const uint64_t latest = c.latest;
         if (!latest || c.format != FH_FMT_NV12 || !Holds(c, c.height + c.height / 2) || y0 < 0 || y1 > int(c.height) || y0 >= y1 || (y0 | y1) & 1)
             return false;
         uint64_t best = 0;
-        int64_t off = 25'000'001;
+        int64_t off = within + 1;
         for (uint64_t n = latest; n + c.nslots > latest && n > 0; --n) {
             const fh_ring_slot_t *s = Slot(c, n);
             if (s->seq != 2 * n + 2) continue;
@@ -319,13 +321,13 @@ inline Spot See(const Cam &c, const Mat &head, const float p[3]) {
 }
 inline bool Usable(const Cam &c, const Spot &s) { return s.ok && std::hypot(s.x - c.cal.cx, s.y - c.cal.cy) <= c.usable; }
 
-// How well `c` sees the hand (bigger is better; < 0: it doesn't): at least 15 of its 21 points
+// How well `c` sees the hand (bigger is better; < 0: it doesn't): at least `least` of its 21 points
 // inside the image circle, less for the palm away from the middle. Rows *y0..*y1 hold what's drawn
 // of it (what to copy from the ring): the surface reaches `reach` m past each point's own radius,
 // and `back` m more behind the wrist. Only those rows are this frame's, so what's drawn must stay
 // inside them: a fixed margin of rows didn't cover a hand near the lens, and its edge showed an
 // older frame's pixels while it moved.
-inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float reach, float back, int *y0, int *y1) {
+inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float reach, float back, int *y0, int *y1, int least = 15) {
     int inside = 0;
     double lo = 1e9, hi = -1e9, palmOff = 90;
     for (int j = 0; j < 21; ++j) {
@@ -339,10 +341,10 @@ inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float
         lo = std::min(lo, s.y - pad), hi = std::max(hi, s.y + pad);
         if (j == 9) palmOff = c.cal.off_axis({s.x, s.y});
     }
-    if (inside < 15) return -1;
+    if (inside < least) return -1;
     *y0 = std::clamp(int(std::floor(lo)), 0, c.cal.height), *y1 = std::clamp(int(std::ceil(hi)) + 1, 0, c.cal.height);
     if (*y1 <= *y0) return -1;
-    return inside - palmOff / 10;
+    return std::max(0.0, inside - palmOff / 10);
 }
 
 // The palm's brightness (0..1) in rows y0.. of c's frame (`rows`, full width): a patch's mean
@@ -406,10 +408,12 @@ struct Use {
     float f[4] = {}, k[4] = {}, s[4] = {};
     float rows[2] = {};  // the rows of it that are this frame's: [0] up to [1]
     float gain = 1, palm = 0.5f;
+    float vivid = 1;     // a colour picture's colour: 0 grey up to 1 all of it (Feed::Vivid)
 };
 // A hand's Uses: [0] and [1] the cameras its picture comes from; with a colour picture, [2] and [3]
 // the tracking cameras it's keyed by (their frame is the one the hand's pose was found in, and the
-// IR lights the hand and not the room: the colour cameras' pictures have no such cue).
+// IR lights the hand and not the room: the colour cameras' pictures have no such cue). Their picture
+// is also the hand's where it's past the colour picture's edge.
 constexpr int kUses = 4;
 
 }  // namespace handcamera

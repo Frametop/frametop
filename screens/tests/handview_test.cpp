@@ -1309,7 +1309,7 @@ void TestCameraColour() {
     CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 1 && feed.missed == 0);
     CHECK(use[0].ok && use[1].ok && use[0].colour && use[1].colour && use[0].tex2 && use[0].tex2 != use[0].tex && use[0].gain == 1);
     // keyed by the tracking camera's frame from then
-    CHECK(use[2].ok && !use[2].colour && use[2].tex == feed.tex[0] && !use[3].ok);
+    CHECK(use[2].ok && !use[2].colour && use[2].tex == feed.tex[0] && !use[3].ok && use[0].vivid == 1 && use[1].vivid == 1);
     CHECK(gpu.ups.size() == 5 && gpu.ups[4].tex == feed.tex[0] && !gpu.ups[0].pairs && gpu.ups[1].pairs && gpu.ups[0].tex == use[0].tex && gpu.ups[1].tex == use[0].tex2);
     const int y0 = gpu.ups[0].y0, y1 = gpu.ups[0].y1;
     CHECK(y0 % 2 == 0 && y1 % 2 == 0 && y1 > y0 && y1 <= 480 && use[0].rows[0] == y0 && use[0].rows[1] == y1);
@@ -1320,11 +1320,46 @@ void TestCameraColour() {
         gpu.ups.clear();
         feed.inColour = 0;
         if (pass == 0) feed.params.colour = false;
-        else feed.params.colour = true, feed.params.lagMs = 50;
-        CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 0 && use[0].ok && !use[1].ok && !use[0].colour && !use[2].ok);
+        else feed.params.colour = true, feed.params.lagMs = 80;
+        CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 0 && feed.greyLate == pass && feed.greyOut == 0 && use[0].ok && !use[1].ok && !use[0].colour && !use[2].ok);
         CHECK(gpu.ups.size() == 1 && !gpu.ups[0].pairs && gpu.ups[0].tex == feed.tex[0]);
     }
+    // one a little late (41 ms off) is better than a grey flash
+    feed.params.lagMs = 50, feed.vividAt[0] = INT64_MIN / 2;
+    CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 1 && use[0].colour && use[0].vivid == 1);
     feed.params.lagMs = 0;
+    // a hand across the colour picture's edge is still drawn from it, with the tracking cameras' picture for the
+    // rest of it; one past it is the tracking cameras'
+    {
+        const handcut::Hand past = OpenHand(0, -0.1, 0.4);
+        for (int c : {1, 2}) feed.cams[c].usable = 1e-3;   // none of it in their picture
+        gpu.ups.clear();
+        CHECK(feed.Take(gpu, 1, past, head, T, rawOff, use) && !use[0].colour && feed.greyOut == 1 && feed.greyLate == 1);
+        // ...and some of it: the point nearest the middle of their picture
+        double off = 1e9;
+        for (int j = 0; j < 21; ++j) {
+            const handcamera::Spot s = handcamera::See(feed.cams[1], head, past.p[j]);
+            off = std::min(off, std::hypot(s.x - feed.cams[1].cal.cx, s.y - feed.cams[1].cal.cy));
+        }
+        for (int c : {1, 2}) feed.cams[c].usable = off + 1;
+        CHECK(feed.Take(gpu, 1, past, head, T, rawOff, use) && use[0].colour && use[2].ok && !use[2].colour);
+        CHECK(use[0].vivid == 0);   // just after a grey picture of it: the colour fades in
+        // a quarter second to come in (the same camera frames under a later name), and as long to go
+        float &v = feed.vividNow[1];
+        r.Frame(0, 1, T + 100'000'000 + rawOff, D + 100'000'000);
+        for (int i : {1, 2}) r.Frame(i, 2, 99, D + 100'000'000);
+        r.Write();
+        CHECK(feed.ring.Check(r.path) && feed.Take(gpu, 1, past, head, T + 100'000'000, rawOff, use));
+        NEAR(use[0].vivid, 0.4, 1e-5);
+        CHECK(use[1].vivid == use[0].vivid && v == use[0].vivid);
+        for (int c : {1, 2}) feed.cams[c].usable = 1e-3;
+        CHECK(feed.Take(gpu, 1, past, head, T + 100'000'000, rawOff, use) && !use[0].colour && use[0].vivid == 1);
+        for (int c : {1, 2}) feed.cams[c].usable = 1000;
+        r.Frame(0, 1, T + rawOff, D);
+        for (int i : {1, 2}) r.Frame(i, 2, 99, D + 9'000'000);
+        r.Write();
+        CHECK(feed.ring.Check(r.path));
+    }
     // no tracking frame from then: nothing to place a colour one by, and nothing to draw
     CHECK(!feed.Take(gpu, 0, h, head, T + 40'000'000, rawOff, use) && feed.missed == 1);
     // a colour frame half written is passed over for the one before, if that's near enough
@@ -1333,7 +1368,7 @@ void TestCameraColour() {
     CHECK(feed.ring.Check(r.path));
     CHECK(feed.ring.ReadColour(1, D - 5'000'000, 100, 104, rows, &at) && at == D - 20'000'000 && !feed.ring.ReadColour(1, D + 9'000'000, 100, 104, rows, &at));
 
-    // the ask: while the camera hands are on and one was drawn in the last 10 s
+    // the ask: while the camera hands are on and one was drawn in the last minute
     feed.askFile = dir + "/color-fps.view";
     const int64_t s = 1'000'000'000;
     feed.Ask(100 * s, true, true);
@@ -1341,16 +1376,16 @@ void TestCameraColour() {
     unlink(feed.askFile.c_str());
     feed.Ask(100 * s + s / 2, true, false);   // (once a second)
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
-    feed.Ask(109 * s, true, false);
+    feed.Ask(159 * s, true, false);
     CHECK(handcamera::ReadFile(feed.askFile) == "30\n");
-    feed.Ask(111 * s, true, false);
+    feed.Ask(161 * s, true, false);
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
-    feed.Ask(112 * s, true, true);
-    feed.Ask(113 * s, false, true);   // another model
+    feed.Ask(162 * s, true, true);
+    feed.Ask(163 * s, false, true);   // another model
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
-    feed.Ask(114 * s, true, true);
+    feed.Ask(164 * s, true, true);
     feed.params.colour = false;       // told to stay grey
-    feed.Ask(115 * s, true, true);
+    feed.Ask(165 * s, true, true);
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
     unlink(r.path.c_str());
     rmdir(dir.c_str());

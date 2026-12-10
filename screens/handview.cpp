@@ -821,6 +821,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     const bool colour = a.colour && b.colour;
     float range[3], k[4];
     handcamera::YuvToRgb(p, range, k);
+    range[2] *= a.vivid;   // fading in from grey
     // ...keyed by the tracking cameras' frames (handcamera::kUses), when there are any
     const handcamera::Use &ia = use[2], &ib = use[3].ok ? use[3] : use[2];
     const bool irKey = colour && ia.ok;
@@ -840,6 +841,8 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glUniform4f(U("sIB"), ib.s[0], ib.s[1], ib.s[2], use[3].ok ? 1.f : 0.f);
     glUniform4f(U("rowsI"), ia.rows[0], ia.rows[1], ib.rows[0], ib.rows[1]);
     glUniform2f(U("palmI"), ia.palm, ib.palm);
+    glUniform2f(U("gainI"), ia.gain, ib.gain);
+    glUniform3fv(U("tintI"), 1, p.tint);
     glUniform1f(U("spreadI"), p.keySpread);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, colour ? b.tex2 : b.tex);
@@ -1812,7 +1815,7 @@ int main(int argc, char **argv) {
 
         if (now - lastStatus >= int64_t((statusS > 0 ? statusS : 2) * 1e9)) {
             const double dt = (now - lastStatus) / 1e9, cpu1 = CpuSeconds();
-            char line[1024];
+            char line[2048];
             int k = std::snprintf(line, sizeof line, "room view %s (%s%s), helper %s; %s, %s; CPU %.1f%%", roomOn ? "on" : "off",
                                   room.why(), roomOn && !look.inRoom ? ": not drawn" : "", heard ? "heard" : "silent",
                                   ModelName(look.model), look.style->name, 100 * (cpu1 - cpu0) / dt);
@@ -1824,9 +1827,9 @@ int main(int argc, char **argv) {
                                    s.draws ? s.gpuMs / s.draws : 0.0, s.busy, s.hold.holds, s.hold.jumps);
             if (look.model == kCamera)
                 k += std::snprintf(line + k, sizeof line - k, "; camera hands: drawn %.0f mm past the hand, the last %.0f fading, "
-                                   "%d frames without a picture, %d in colour (%s), %s", camHands.params.grow * 1000,
+                                   "%d frames without a picture, %d in colour (%s; grey beside them %d out of its picture, %d with no frame), %s", camHands.params.grow * 1000,
                                    (camHands.params.grow - handcamera::Core(camHands.params)) * 1000, camHands.missed, camHands.inColour,
-                                   !camHands.params.colour ? "off" : camHands.HasColour() ? "the colour cameras run" : "no colour cameras",
+                                   !camHands.params.colour ? "off" : camHands.HasColour() ? "the colour cameras run" : "no colour cameras", camHands.greyOut, camHands.greyLate,
                                    !roomOn ? "whole (Room View off)" : camHands.params.room ? "over the room too"
                                    : !behind.fresh(now / 1000000) ? "whole (no panels from ft-screens)"
                                    : ("only over " + std::to_string(behind.panels()) + " panels").c_str());
@@ -1838,7 +1841,7 @@ int main(int argc, char **argv) {
                                        n ? (sides[0].glideMm + sides[1].glideMm) / n : 0.0,
                                        1000 * std::max(sides[0].glide.lagS, sides[1].glide.lagS));
             }
-            camHands.missed = camHands.inColour = 0;
+            camHands.missed = camHands.inColour = camHands.greyOut = camHands.greyLate = 0;
             k += std::snprintf(line + k, sizeof line - k, "; %s", stages.Line().c_str());
             statusLine = line;
             if (statusS > 0) std::printf("%s\n", line);

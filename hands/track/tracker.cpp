@@ -153,10 +153,10 @@ void Tracker::add_tiles(const Camera &cam, double frac, int gx, int gy) {
         }
 }
 
-bool Tracker::blind(int id, int64_t until_ns) {
+bool Tracker::blind(int id, int64_t until_ns, int keep) {
     const auto h = hands_.find(id);
     if (h == hands_.end() || !h->second.has_pts) return false;
-    blind_id_ = id, blind_until_ = until_ns, blind_at_ = h->second.pts[9];
+    blind_id_ = id, blind_keep_ = keep, blind_until_ = until_ns, blind_at_ = h->second.pts[9];
     note("blind %d", id);
     return true;
 }
@@ -572,6 +572,10 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     auto blinded = [&](const View &v) {   // a view near where the blinded hand was
         if (!blinding || !v.has_lm) return false;
         if (v.hand == blind_id_) return true;
+        if (const auto k = hands_.find(blind_keep_); k != hands_.end()) {
+            V3 g[21];
+            return v.hand != blind_keep_ && !(single_view(*v.cam, v.lm, 1.0, g) && norm(g[9] - k->second.pts[9]) < 0.08);
+        }
         const auto h = hands_.find(v.hand);
         if (h != hands_.end() && h->second.frames >= 2) return false;   // another hand, established
         V3 g[21];
@@ -637,6 +641,12 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         for (const Lost &l : lost_) targets.push_back(l);
         std::sort(targets.begin(), targets.end(), [](const Lost &a, const Lost &b) { return a.t_ns > b.t_ns; });
     }
+    std::vector<HiddenHand::Seen> seen_now;
+    for (int id : tracked)
+        if (const auto h = hands_.find(id); h != hands_.end() && h->second.has_pts) seen_now.push_back({id, h->second.pts[9]});
+    for (auto &[id, h] : hands_)
+        if (!tracked.count(id) && h.has_pts && h.frames >= 3) hidden_.lost(h.pts[9], seen_now, t_ns);
+    const HiddenHand::Seen *cover = look_behind_ && tracked.size() < 2 ? hidden_.around(seen_now, t_ns) : nullptr;
     const bool due = (t_ns - search_ns_) / 1e9 >= kSearchInterval - 0.01 || (reacquire_fast_ && !targets.empty());
     if (tracked.size() >= 2 && due && trace_) {
         std::string ids;
@@ -648,6 +658,11 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         const bool rotation_due = (t_ns - search_ns_) / 1e9 >= kSearchInterval - 0.01;
         search_ns_ = rotation_due ? t_ns : search_ns_;
         const int budget = tracked.empty() ? search_budget_ : search_budget1_;
+        if (cover && rotation_due) {
+            targets.push_back({cover->id, cover->palm, {0, 0, 0}, t_ns});
+            ++stats.looked_behind;
+            note("look-behind %d", cover->id);
+        }
         // the detector's cameras: the palms it found there last step, and no CPU tiles there while it works; a
         // search due starts its next round (posted at the end of this step)
         std::vector<std::pair<const Camera *, std::vector<Palm>>> detected;

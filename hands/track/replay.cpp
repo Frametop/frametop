@@ -24,7 +24,9 @@
 // --drop-every S: the re-acquire test. Every S s, while two hands are tracked, one of them (left and
 //             right in turn) is made invisible for 0.35 s (Tracker::blind: just past the 0.3 s the tracker
 //             holds a lost hand), and the report says how long it then took to have two hands again:
-//             the time to find a hand that never left the view.
+//             the time to find a hand that never left the view. --drop-for S: invisible that long instead;
+//             --drop-near M: only with the palms within M m, as one hand hides the other.
+//             --no-look-behind: without the search around the hiding hand (track/hidden.h).
 // --stack-every S: the stacked hands test (track/stacked.h). Every S s, while Meta's model leads two hands 12 cm
 //             or more apart, one of them (left and right in turn) is put on the other, as when hands cross, and the
 //             report says how long it took to have two hands apart again. --no-unstack: without the tracker's fix.
@@ -197,6 +199,8 @@ int main(int argc, char **argv) {
     int reacquire_tiles = 2;
     bool reacquire_fast = false, pair_sides = false;
     double drop_every = 0;   // seconds; 0: off
+    double drop_for = 0.35, drop_near = 0;   // --drop-for, --drop-near (0: any)
+    bool look_behind = true;
     double stack_every = 0;  // --stack-every
     bool unstack = true;
     double reacquire_clear = 0.12;
@@ -265,6 +269,9 @@ int main(int argc, char **argv) {
         else if (a == "--reacquire-clear" && more) reacquire_clear = std::atof(argv[++i]);
         else if (a == "--pair-sides") pair_sides = true;
         else if (a == "--drop-every" && more) drop_every = std::atof(argv[++i]);
+        else if (a == "--drop-for" && more) drop_for = std::atof(argv[++i]);
+        else if (a == "--drop-near" && more) drop_near = std::atof(argv[++i]);
+        else if (a == "--no-look-behind") look_behind = false;
         else if (a == "--stack-every" && more) stack_every = std::atof(argv[++i]);
         else if (a == "--no-unstack") unstack = false;
         else if (a == "--near" && more) near_frac = std::atof(argv[++i]);
@@ -405,6 +412,7 @@ int main(int argc, char **argv) {
     tracker.set_quest(quest.get(), quest_lead);
     tracker.set_quest_fallback(quest_fallback);
     tracker.set_unstack(unstack);
+    tracker.set_look_behind(look_behind);
     tracker.set_hand_budget(hand_budget);
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);
@@ -619,10 +627,12 @@ int main(int argc, char **argv) {
         if (t >= busy_until && t >= next_ns) {
             const auto w0 = std::chrono::steady_clock::now();
             const Stats before = tracker.stats;
-            if (drop_every > 0 && drop_end < 0 && ts >= drop_next && last_out.size() == 2) {
+            if (drop_every > 0 && drop_end < 0 && ts >= drop_next && last_out.size() == 2 &&
+                (drop_near <= 0 || norm(last_out[0]->pts[9] - last_out[1]->pts[9]) < drop_near)) {
                 const Hand *h = last_out[0]->right() == bool(drop_turn) ? last_out[0] : last_out[1];
-                if (tracker.blind(h->id, int64_t(t) + 350'000'000)) {
-                    drop_end = ts + 0.35, ++drops, drop_turn ^= 1;
+                const Hand *o = h == last_out[0] ? last_out[1] : last_out[0];
+                if (tracker.blind(h->id, int64_t(t) + int64_t(drop_for * 1e9), drop_near > 0 ? o->id : 0)) {
+                    drop_end = ts + drop_for, ++drops, drop_turn ^= 1;
                     if (tl) std::fprintf(tl, "%.3f drop %d\n", ts, h->id);
                 }
                 drop_next = ts + drop_every;

@@ -19,6 +19,7 @@ void Tracker::lead_with_quest(const std::map<std::string, Image> &images, int64_
                               std::set<int> &led, std::set<int> &ran) {
     std::vector<QuestHands::Hand> batch;
     for (auto &[id, h] : hands_) {
+        if (blind_until_ > t_ns && (id == blind_id_ || (hands_.count(blind_keep_) && id != blind_keep_))) continue;
         if (!h.has_pts || !quest_->holds(id, t_ns)) continue;
         QuestHands::Hand q;
         q.id = id, q.right = h.right(), q.palm_vel = h.dpalm;   // kept when the model's filter starts afresh
@@ -54,6 +55,9 @@ void Tracker::drop_stacked(int64_t t_ns, std::set<int> &led, std::vector<View> &
         note("stacked %d", id);
         ++stats.stacked;
         led.erase(id);
+        std::vector<HiddenHand::Seen> others;
+        for (int o : led) others.push_back({o, hands_[o].pts[9]});
+        hidden_.lost(hands_[id].pts[9], others, t_ns);   // it was there as its own hand went out of sight
         hands_.erase(id);
         for (auto *views : {&live, &waiting})
             views->erase(std::remove_if(views->begin(), views->end(), [&](const View &v) { return v.hand == id; }),

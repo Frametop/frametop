@@ -73,7 +73,7 @@ struct Params {
     float bright = 0.44f;
     float tint[3] = {1.0f, 0.95f, 0.9f};   // the grey picture times this
     // The colour cameras' pictures (the Arcturus module's), when they have the hand:
-    bool colour = false;    // draw from them (HANDS_VIEW_COLOR=1; black and white by default)
+    bool colour = false;    // draw from them (HANDS_VIEW_COLOR, on unless 0: handview.cpp sets it)
     int matrix = 601;       // their Y, Cb, Cr are BT.601's or BT.709's
     bool tv = false;        // ...in the TV range (16 to 235) rather than the whole
     float colourGain = 1;   // their brightness

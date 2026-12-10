@@ -18,6 +18,9 @@
 #   the role and lost: the pointer let go a second after each wake, so no clicks landed and the
 #   dashboard key did nothing (a 2026-12-07 report). The helper makes it a treadmill while they're on;
 #   this writes treadmill too, unless HANDS_CONTROLLERS=0.
+#   HANDS_SWEEP=1: the example's value until 2026-12-09. The side-sweep screen switcher is off now.
+#   HANDS_VIEW_COLOR: no line until 2026-12-09, which was black and white. Real hands now come in
+#   colour where the headset has the Arcturus module; ft-camd attaches its cameras only when told.
 # Then input/rules-migrate.py makes its one-time changes to ~/.config/frametop-input.json: a
 # key_bindings list of your own gets Meta+Shift+H, which was a KWin shortcut before, and
 # Ctrl+Alt+Shift+Esc, which lets go of a stuck modifier.
@@ -72,6 +75,18 @@ if grep -qxF "$old" "$f"; then
   rm -f "$tmp"
 elif grep -q '^SHARE_KEYS=1' "$f"; then
   echo "settings: SHARE_KEYS=1 does nothing now: nothing sends keys to @frametop_keys (Frametop Voice gets them from the input relay)"
+fi
+# the example's own spacing: a line Frametop Settings wrote has three spaces there
+if grep -qE '^HANDS_SWEEP=1 {14}# the lazy susan by hand:' "$f"; then
+  tmp=$(mktemp)
+  sed -E 's/^HANDS_SWEEP=1( {14}# the lazy susan by hand:)/HANDS_SWEEP=0\1/' "$f" > "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$tmp"
+  echo "settings: the side-sweep screen switcher (HANDS_SWEEP) is off by default now; Frametop Settings turns it on"
+fi
+if ! grep -q '^HANDS_VIEW_COLOR=' "$f"; then
+  [ -z "$(tail -c1 "$f")" ] || echo >> "$f"
+  printf 'HANDS_VIEW_COLOR=1   # your real hands in colour where the headset has the Arcturus module, black and white otherwise | 0 = always black and white\n' >> "$f"
 fi
 EOF
 on_frame "python3 -I input/rules-migrate.py" ||

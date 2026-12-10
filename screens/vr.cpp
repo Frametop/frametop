@@ -5995,7 +5995,7 @@ bool ft_vr_init(void) {
     k.fistPair = handcut::Setting("HANDS_FIST_PAIR", "1") != "0";
     k.twoFingerScroll = handcut::Setting("HANDS_TWO_FINGER_SCROLL", "1") != "0";
     k.motionPress = handcut::Setting("HANDS_MOTION_PRESS", "1") != "0";
-    k.sweep = handcut::Setting("HANDS_SWEEP", "1") != "0";
+    k.sweep = handcut::Setting("HANDS_SWEEP", "0") != "0";
     k.sweepBack = handcut::Setting("HANDS_SWEEP_BACK", "0") != "0";
     {
         const std::string aim = handcut::Setting("HANDS_TAP_AIM", "path");

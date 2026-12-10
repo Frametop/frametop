@@ -12,9 +12,9 @@ setting ft-handview reads as it starts and a `camera` command it takes at once:
   HANDS_VIEW_CAMERA_SOFT    ... the last this many mm of it fading out
   HANDS_VIEW_CAMERA_BRIGHT  how bright the hand is lifted to (0.05 to 1)
 
-A second switch, HANDS_VIEW_COLOR (off unless "1"), lets the hands come in colour when the
-Arcturus camera module puts Room View in colour; off keeps them black and white, which lines up
-better (the colour cameras are slower and aren't the ones the hand is tracked with). ft-handview
+A second switch, HANDS_VIEW_COLOR (on unless "0"), lets the hands come in colour when the
+Arcturus camera module puts Room View in colour (black and white without the module); off keeps
+them black and white, which lines up better (the colour cameras are slower and aren't the ones the hand is tracked with). ft-handview
 takes it at once as `camera colour on|off`.
 
 Plain functions for the settings, and CameraHands, the page's object ("backend.cameraHands"),
@@ -40,7 +40,8 @@ LOOK = {
 
 
 def is_on(conf):
-    return conf.get(MODEL_KEY, "") == MODEL
+    """Your real hands are what's drawn: the default, as ft-handview reads an unset model."""
+    return (conf.get(MODEL_KEY, "") or MODEL) == MODEL
 
 
 def clamp(what, value):
@@ -62,7 +63,7 @@ def look(conf):
 def switch(conf, on, default=DEFAULT_MODEL):
     """({key: value} to write, the model ft-handview is told) for the switch going ON or off.
     On remembers the model drawn until now; off goes back to it. Cut-outs still on go off."""
-    now = conf.get(MODEL_KEY, "") or default
+    now = conf.get(MODEL_KEY, "") or MODEL
     writes = {}
     if on:
         if now != MODEL:
@@ -100,8 +101,8 @@ class CameraHands(QObject):
 
     @Property(bool, notify=changed)
     def colour(self):
-        """Colour hands while Room View is in colour; off forces black and white."""
-        return self._read().get(COLOUR_KEY, "0").strip() not in ("", "0")
+        """Colour hands while Room View is in colour (the default); off forces black and white."""
+        return self._read().get(COLOUR_KEY, "").strip() != "0"
 
     @Slot(bool)
     def setColour(self, on):

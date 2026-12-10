@@ -186,7 +186,7 @@ HAND_INTERACTIONS = [
      "Flick an open hand outward at a nearby screen to send it back to 3 m away."),
     ("HANDS_THROW", True, "1", "Screen gestures", "Throw screens",
      "Release a grabbed screen while moving your hand quickly to toss it outward."),
-    ("HANDS_SWEEP", True, "1", "Screen gestures", "Side-sweep screen switcher (lazy susan)",
+    ("HANDS_SWEEP", False, "1", "Screen gestures", "Side-sweep screen switcher (lazy susan)",
      "Sweep an open hand sideways (palm leading) to cycle to the next screen (same as Meta+Alt+Tab)."),
     ("SCREEN_FRONT_AWAY", False, "1", "Screen gestures", "Send brought screen back when looking away",
      "Automatically returns a screen brought forward once you look away. Off: keeps it in front until you move or switch it."),

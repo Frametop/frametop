@@ -16,7 +16,6 @@ does what this writes, so switching the hands off on the Hands page lasts. Direc
 
 On the host, system Python, standard library only.
 """
-import os
 import re
 import socket
 import sys

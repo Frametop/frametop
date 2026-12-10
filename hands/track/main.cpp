@@ -1369,9 +1369,9 @@ int main(int argc, char **argv) {
             passed_by = 0;
             if (s.sets)
                 std::printf("        sets with a hand: left %2.0f%% right %2.0f%% both %2.0f%%  views lost %d, handoff misses %d, "
-                            "dups %d, splits %d  hands new %d merged %d forgotten %d, held back %d%s\n",
+                            "dups %d, stacked %d, splits %d  hands new %d merged %d forgotten %d, held back %d%s\n",
                             100.0 * left_sets / s.sets, 100.0 * right_sets / s.sets, 100.0 * both_sets / s.sets, s.lost,
-                            s.handoff_miss, s.dups, s.splits, s.created, s.merged, s.forgotten, s.held_back,
+                            s.handoff_miss, s.dups, s.stacked, s.splits, s.created, s.merged, s.forgotten, s.held_back,
                             !rec ? "" : ("  recorded " + std::to_string(rec->written()) + " dropped " +
                                          std::to_string(rec->dropped())).c_str());
             if (!follow.empty() && !follow_in_step && !upper_slack)

@@ -100,6 +100,8 @@ public:
     // The model was sure of hand ID at its last run, and that run is recent enough to carry its memory to T_NS:
     // it holds the hand, so the hand's next crops can come from its own points.
     bool holds(int id, int64_t t_ns) const;
+    // Its uncertainty about hand ID at that run: its landmarks' mean (m).
+    double doubt(int id) const;
 
     struct Stats {
         int calls = 0, used = 0, unsure = 0, no_crop = 0, errors = 0, two_view = 0;
@@ -117,6 +119,7 @@ private:
         std::vector<float> mem;
         quest::Mat4 prev_cam0;
         bool has_mem = false, right = false, sure = false;
+        double doubt = 0;  // the last run's mean landmark uncertainty
         int doubted = 0;   // keep_points' count
         unsigned turn = 0;  // QuestSettings::one_view's steps
         QuestFilter filter;

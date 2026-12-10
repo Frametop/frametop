@@ -104,6 +104,11 @@ bool QuestHands::holds(int id, int64_t t_ns) const {
     return it != state_.end() && it->second.sure && it->second.has_mem && t_ns - it->second.t_ns <= kMemGapNs;
 }
 
+double QuestHands::doubt(int id) const {
+    const auto it = state_.find(id);
+    return it != state_.end() ? it->second.doubt : 0;
+}
+
 void QuestHands::run(std::vector<Hand> &hands, const std::map<std::string, Image> &images,
                      const std::map<std::string, const Camera *> &cams, int64_t t_ns) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -289,6 +294,7 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
 
     double sigma = 0;
     for (size_t i = 0; i < 21 && i < sg.data.size(); ++i) sigma += sg.data[i] / 21;
+    st.doubt = sigma;
     const double existence = existence_ && !he.data.empty() ? he.data[0] : 1.0;
     const bool exists = existence >= s_.existence_min, sure = exists && sigma <= s_.doubt_sigma;
     // the model's memory goes on only from a view with a hand in it (one without would seed the next)

@@ -258,6 +258,7 @@ def items(root, env=os.environ):
         single("hands/tests/pubgate_test.cpp", CXX2, out="pubgate-test"),
         single("hands/tests/frameset_test.cpp", CXX2, out="frameset-test"),
         single("hands/tests/stacked_test.cpp", CXX2, out="stacked-test"),
+        single("hands/tests/hidden_test.cpp", CXX2, out="hidden-test"),
         single("hands/tests/shm_test.cpp", CXX2, out="shm-test"),
         P("calibfile-test", "hands/tests/calibfile_test.cpp", "hands/track/calibfile.cpp",
           flags=f"{CXX2} -Wno-unused-parameter"),

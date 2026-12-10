@@ -25,11 +25,14 @@
 //             right in turn) is made invisible for 0.35 s (Tracker::blind: just past the 0.3 s the tracker
 //             holds a lost hand), and the report says how long it then took to have two hands again:
 //             the time to find a hand that never left the view.
+// --stack-every S: the stacked hands test (track/stacked.h). Every S s, while Meta's model leads two hands 12 cm
+//             or more apart, one of them (left and right in turn) is put on the other, as when hands cross, and the
+//             report says how long it took to have two hands apart again. --no-unstack: without the tracker's fix.
 // --pair-sides: two hands seen at once get one left and one right (Tracker::set_pair_sides).
 // --misread-guard: the tracker's guards for fine-tuned landmark models (Tracker::set_misread_guard).
 // --quest DIR: research only, Meta's Quest hand model sets each hand's points (track/questhands.h, as ft-hands'
-//             HANDS_QUEST); --quest-float uses its float files, --quest-threads N (2). --quest-lead: it also leads the
-//             hands it holds, as ft-hands' HANDS_ENGINE=quest (with --npu, its backbone through ft-npud when it serves
+//             HANDS_QUEST); --quest-float uses its float files, --quest-threads N (2), --quest-ort FILE the libonnxruntime.so
+//             that runs it, off the Frame. --quest-lead: it also leads the hands it holds, as ft-hands' HANDS_ENGINE=quest (with --npu, its backbone through ft-npud when it serves
 //             it, as live). --quest-filter 0|1: its own filter on the hands it leads (1, track/questfilter.h; as
 //             HANDS_QUEST_FILTER). --quest-one-view: each hand one view a step (as HANDS_QUEST_ONE_VIEW=1).
 //             --quest-fallback: with --quest-lead, also the hands it doesn't have, from Frametop's models (as
@@ -185,6 +188,7 @@ int main(int argc, char **argv) {
     double keep_presence = 0.5;   // landmark presence a tracked view needs to stay
     bool misread_guard = false;
     std::string quest_dir;   // --quest
+    std::string quest_ort;   // --quest-ort; "": the image's
     bool quest_int8 = true;
     int quest_threads = 2;
     bool quest_lead = false, quest_filter = true, quest_one_view = false, quest_fallback = false;
@@ -193,6 +197,8 @@ int main(int argc, char **argv) {
     int reacquire_tiles = 2;
     bool reacquire_fast = false, pair_sides = false;
     double drop_every = 0;   // seconds; 0: off
+    double stack_every = 0;  // --stack-every
+    bool unstack = true;
     double reacquire_clear = 0.12;
     double near_frac = 0.5, hold = 0.3;
     int search_budget1 = 2, max_views = 2, hand_budget = 4;
@@ -245,6 +251,7 @@ int main(int argc, char **argv) {
         else if (a == "--keep-presence" && more) keep_presence = std::atof(argv[++i]);
         else if (a == "--misread-guard") misread_guard = true;
         else if (a == "--quest" && more) quest_dir = argv[++i];
+        else if (a == "--quest-ort" && more) quest_ort = argv[++i];
         else if (a == "--quest-float") quest_int8 = false;
         else if (a == "--quest-threads" && more) quest_threads = std::atoi(argv[++i]);
         else if (a == "--quest-lead") quest_lead = true;
@@ -258,6 +265,8 @@ int main(int argc, char **argv) {
         else if (a == "--reacquire-clear" && more) reacquire_clear = std::atof(argv[++i]);
         else if (a == "--pair-sides") pair_sides = true;
         else if (a == "--drop-every" && more) drop_every = std::atof(argv[++i]);
+        else if (a == "--stack-every" && more) stack_every = std::atof(argv[++i]);
+        else if (a == "--no-unstack") unstack = false;
         else if (a == "--near" && more) near_frac = std::atof(argv[++i]);
         else if (a == "--hold" && more) hold = std::atof(argv[++i]);
         else if (a == "--full-rate" && more) full_rate = std::atoi(argv[++i]) != 0;
@@ -380,7 +389,7 @@ int main(int argc, char **argv) {
     std::unique_ptr<NpuDetector> npu_detector;
     std::unique_ptr<QuestFeatures> quest_features;
     std::unique_ptr<QuestHands> quest;
-    if (!quest_dir.empty() && !(quest = make_quest_hands(quest_dir, "", quest_int8, quest_threads))) return 1;
+    if (!quest_dir.empty() && !(quest = make_quest_hands(quest_dir, quest_ort, quest_int8, quest_threads))) return 1;
     std::unique_ptr<FILE, int (*)(FILE *)> runs_out(nullptr, fclose);
     if (quest) {
         quest->set_filter(quest_filter), quest->set_one_view(quest_one_view);
@@ -395,6 +404,7 @@ int main(int argc, char **argv) {
     Tracker tracker(used, nets, pool, max_views);
     tracker.set_quest(quest.get(), quest_lead);
     tracker.set_quest_fallback(quest_fallback);
+    tracker.set_unstack(unstack);
     tracker.set_hand_budget(hand_budget);
     if (!npu_dir.empty()) {
         npu_session = std::make_unique<NpuSession>(npu_dir);
@@ -509,6 +519,9 @@ int main(int argc, char **argv) {
     int o_hands = 0, o_missed = 0;
     // the re-acquire test
     double drop_next = drop_every, drop_end = -1;
+    double stack_next = stack_every, stack_at = -1;
+    int stacks = 0;
+    std::vector<double> unstacked;
     int drop_turn = 0, drops = 0;
     std::vector<double> reacq;
     double busy_ms = 0;
@@ -614,7 +627,22 @@ int main(int argc, char **argv) {
                 }
                 drop_next = ts + drop_every;
             }
+            const auto palms_apart = [](const std::vector<const Hand *> &hs) {
+                double most = 0;
+                for (const Hand *a : hs)
+                    for (const Hand *b : hs) most = std::max(most, norm(a->pts[9] - b->pts[9]));
+                return most;
+            };
+            if (stack_every > 0 && stack_at < 0 && ts >= stack_next && last_out.size() == 2 && palms_apart(last_out) > 0.12) {
+                const int k = stacks & 1;
+                if (tracker.stack(last_out[size_t(k)]->id, last_out[size_t(1 - k)]->id)) ++stacks, stack_at = ts;
+            }
             const auto out = tracker.published(tracker.step(images, int64_t(t)));
+            if (stack_at >= 0 && (ts > stack_at + 0.02) && (palms_apart(out) > 0.08 || ts - stack_at > 10)) {
+                unstacked.push_back(std::min(ts - stack_at, 10.0));   // 10 s: given up on
+                if (tl) std::fprintf(tl, "%.3f two hands again after %.2f s\n", ts, ts - stack_at);
+                stack_at = -1, stack_next = ts + stack_every;
+            }
             if (drop_end >= 0 && ts >= drop_end && out.size() >= 2) {
                 reacq.push_back(ts - drop_end);
                 if (tl) std::fprintf(tl, "%.3f reacquired after %.2f s\n", ts, ts - drop_end);
@@ -950,8 +978,14 @@ int main(int argc, char **argv) {
                     "mean %.2f s\n", drops, reacq.size(), q(0.5), q(0.75), q(0.9), reacq.empty() ? 0 : reacq.back(),
                     reacq.empty() ? 0 : sum / reacq.size());
     }
-    std::printf("views lost %d, handoff misses %d, dups %d, splits %d;  hands new %d, merged %d, forgotten %d\n", s.lost,
-                s.handoff_miss, s.dups, s.splits, s.created, s.merged, s.forgotten);
+    if (stack_every > 0) {
+        std::sort(unstacked.begin(), unstacked.end());
+        const auto q = [&](double f) { return unstacked.empty() ? 0.0 : unstacked[std::min(unstacked.size() - 1, size_t(f * unstacked.size()))]; };
+        std::printf("stacked hands test: %d stacked; two hands again after: median %.2f s, 75%% %.2f s, 90%% %.2f s, max %.2f s\n",
+                    stacks, q(0.5), q(0.75), q(0.9), q(1.0));
+    }
+    std::printf("views lost %d, handoff misses %d, dups %d, stacked %d, splits %d;  hands new %d, merged %d, forgotten %d\n", s.lost,
+                s.handoff_miss, s.dups, s.stacked, s.splits, s.created, s.merged, s.forgotten);
     std::printf("model calls: palm %d (%.1f/s), hand %d (%.1f/s)\n", s.palm_calls, s.palm_calls / std::max(secs, 1e-9),
                 s.hand_calls, s.hand_calls / std::max(secs, 1e-9));
     if (npu)

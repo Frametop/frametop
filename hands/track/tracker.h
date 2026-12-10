@@ -9,6 +9,7 @@
 #include "palmdetector.h"
 #include "profile.h"
 #include "skeleton.h"
+#include "stacked.h"
 
 #include <algorithm>
 #include <condition_variable>
@@ -87,6 +88,7 @@ struct Stats {
     int lost = 0;         // a tracked view's landmarks fell below min presence
     int handoff_miss = 0; // a view projected from the hand's 3D (new camera or retry) found no hand
     int dups = 0;         // the same hand twice in one camera
+    int stacked = 0;      // hands forgotten for sitting on another (track/stacked.h)
     int held_back = 0;    // hand frames not published: the Quest model leads and didn't have them (publish_hand)
     int splits = 0;       // a hand's views disagreed in 3D and were split
     int created = 0, merged = 0, forgotten = 0;   // merged: views re-paired across cameras
@@ -194,6 +196,10 @@ public:
     // this hand: its views read presence 0, and new views within 15 cm of where it was are dropped.
     // Returns false if there's no such hand with 3D.
     bool blind(int id, int64_t until_ns);
+    // Testing stacked hands (ft-handreplay --stack-every): puts hand ID's points and side on hand ONTO's, as when its
+    // crop slides onto the other hand. False unless Meta's model leads both.
+    bool stack(int id, int onto);
+    void set_unstack(bool on) { unstack_ = on; }   // dropping them (track/stacked.h); on
     // The palm search's tiles, a line each: index, camera, centre, size, rotation, weight.
     std::vector<std::string> describe_tiles() const;
     // The skeleton fit (track/skeleton.h), after each hand's 3D. On by default.
@@ -252,6 +258,8 @@ private:
     bool follow_quest(Hand &hand, const V3 pts[21], const std::map<std::string, Image> &images, std::vector<View> &live);
     // a led hand's points and palm velocity from the model's own filter (QuestHands::Hand::smooth), this step
     static void take_quest_smooth(Hand &hand, const V3 smooth[21], V3 palm_vel);
+    // forgets the led hands on another's real hand (track/stacked.h), with their views in LIVE and WAITING
+    void drop_stacked(int64_t t_ns, std::set<int> &led, std::vector<View> &live, std::vector<View> &waiting);
     bool hand_3d(Hand &hand, std::vector<View *> views, int64_t t_ns);
     double pair_cost(const View &a, const View &b) const;
     double size_misfit(const std::vector<const View *> &views, const V3 *pts) const;
@@ -293,6 +301,8 @@ private:
     QuestHands *quest_ = nullptr;
     bool quest_lead_ = false, quest_fallback_ = false;
     std::set<int> quest_led_;   // the last step()'s hands with Meta's points
+    StackedHands stacked_;
+    bool unstack_ = true;
     skel::Skeleton skel_;
     bool user_scale_on_ = false;
     profile::Running prior_scale_[2];  // left, right (loaded prior; read-only during a run)

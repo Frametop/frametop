@@ -41,6 +41,26 @@ void Tracker::lead_with_quest(const std::map<std::string, Image> &images, int64_
     }
 }
 
+void Tracker::drop_stacked(int64_t t_ns, std::set<int> &led, std::vector<View> &live, std::vector<View> &waiting) {
+    std::vector<StackedHands::Hand> hands;
+    for (int id : led) hands.push_back({id, hands_[id].pts, hands_[id].frames, quest_->doubt(id)});
+    for (size_t i = 0; trace_ && i < hands.size(); ++i)
+        for (size_t j = i + 1; j < hands.size(); ++j) {
+            const double mm = 1000 * StackedHands::apart(hands[i].pts, hands[j].pts);
+            if (mm < 80) note("led-apart %d %d %.1f mm doubt %.4f %.4f", hands[i].id, hands[j].id, mm, hands[i].doubt, hands[j].doubt);
+        }
+    if (!unstack_) return;
+    for (int id : stacked_.step(hands, t_ns)) {
+        note("stacked %d", id);
+        ++stats.stacked;
+        led.erase(id);
+        hands_.erase(id);
+        for (auto *views : {&live, &waiting})
+            views->erase(std::remove_if(views->begin(), views->end(), [&](const View &v) { return v.hand == id; }),
+                         views->end());
+    }
+}
+
 // The model's own filter's points and palm velocity (track/questfilter.h) in place of Tracker::smooth's, this step.
 void Tracker::take_quest_smooth(Hand &hand, const V3 smooth[21], V3 palm_vel) {
     std::copy(smooth, smooth + 21, hand.smooth);

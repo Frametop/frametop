@@ -161,6 +161,19 @@ bool Tracker::blind(int id, int64_t until_ns) {
     return true;
 }
 
+bool Tracker::stack(int id, int onto) {
+    if (id == onto || !quest_led_.count(id) || !quest_led_.count(onto)) return false;
+    const auto a = hands_.find(id), b = hands_.find(onto);
+    if (a == hands_.end() || b == hands_.end()) return false;
+    Hand &h = a->second;
+    const Hand &o = b->second;
+    std::copy(o.pts, o.pts + 21, h.pts);
+    h.dpalm = o.dpalm;
+    h.right_score = o.right_score, h.side_evidence = o.side_evidence, h.side = o.side;
+    note("stack %d on %d", id, onto);
+    return true;
+}
+
 std::vector<std::string> Tracker::describe_tiles() const {
     std::vector<std::string> out;
     for (size_t i = 0; i < tiles_.size(); ++i) {
@@ -503,7 +516,10 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     // 0. Meta's model leads the hands it holds (set_quest): their crops come from its own points of the step before.
     // LED: the hands with Meta's points this step (step 6 adds the ones it takes over)
     std::set<int> led, quest_ran;
-    if (quest_ && quest_lead_) lead_with_quest(images, t_ns, live, led, quest_ran);
+    if (quest_ && quest_lead_) {
+        lead_with_quest(images, t_ns, live, led, quest_ran);
+        drop_stacked(t_ns, led, live, waiting);
+    }
 
     // 1. hand-over: give hands with too few views a crop in other cameras
     for (auto &[id, hand] : hands_) {

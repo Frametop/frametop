@@ -771,8 +771,9 @@ class Backend(QObject):
         all_rules = read_json(RULES_PATH)
         rules = all_rules.get("devices", {})
         bindings = all_rules.get("buttons", {})
-        grouped = {}
+        grouped, node_roles = {}, {}
         for n in self._nodes:
+            node_roles.setdefault(n["id"], set()).add(n["role"])
             d = grouped.setdefault(n["id"], {"id": n["id"], "name": n["name"], "bus": n["bus"], "kinds": [],
                                              "nodes": [], "role": n["role"], "grabbed": False,
                                              "uinput": n.get("uinput", False)})
@@ -783,8 +784,8 @@ class Backend(QObject):
                 d["name"] = n["name"].replace(" Mouse", "")  # the Z3's nodes are "Z3 Mouse"/"Z3 Keyboard"
         for d in grouped.values():
             d["connected"] = True
-            if rules.get(d["id"], {}).get("role") == "combo":
-                d["role"] = "combo"  # its nodes say pointer and passthrough
+            if rules.get(d["id"], {}).get("role") == "combo" or {"pointer", "passthrough"} <= node_roles[d["id"]]:
+                d["role"] = "combo"  # saved, or the relay's default for a keyboard with a mouse node
         for device_id in set(rules) | {i for i, b in bindings.items() if b}:
             if device_id in grouped:
                 continue

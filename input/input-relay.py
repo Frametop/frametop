@@ -21,8 +21,11 @@ moves the pointer, so the relay turns surface drags into REL_WHEEL / REL_HWHEEL 
   combo        a keyboard with a touchpad (its touchpad is a mouse node): mouse nodes are pointer,
                keyboard nodes passthrough, as if they were two devices. Keys that come on a mouse node
                (a keyboard with a mouse-key layer on one node) still make key combinations, unless the
-               device's button map has that key. Never a default: the
-               Z3's keyboard node has to stay with its mouse, and nothing on the nodes tells the two apart
+               device's button map has that key. The default for a keyboard that also has a
+               mouse node: one whose mouse node's name says keyboard ("Bluetooth 5.1 Keyboard Mouse";
+               user, 2026-12-09, so its key combinations work without a visit to the settings). Not for
+               the rest: the Z3's keyboard node has to stay with its mouse, and nothing else on the
+               nodes tells the two apart
   ignore       not grabbed, only observed for identification in the settings app
 Buttons and keys of pointer devices go through a per-device map to actions
 (left, right, middle, back, scroll_up, scroll_down, dashboard, recenter,
@@ -1306,16 +1309,27 @@ class Node:
                 "kinds": kinds, "role": self.role, "grabbed": self.grabbed, "uinput": self.uinput}
 
 
-def node_role(rule, node, nodes):
-    """A candidate node's role, from its device's rule in frametop-input.json ({} for none) and
-    the nodes there are: "combo" splits the device by node (see the top), the other roles
-    take every node of it, and without one a device with a mouse node is a pointer."""
-    if rule.get("role") == "combo":
-        return "pointer" if node.is_mouse else "passthrough"
-    if rule.get("role") in ("pointer", "passthrough", "ignore"):
+def device_role(rule, node, nodes):
+    """The role of a candidate node's device, from its rule in frametop-input.json ({} for none)
+    and the nodes there are. Without a saved one, a device with a mouse node is a pointer, except
+    a keyboard that has one beside its keys (a mouse node named as a keyboard's, and a node of
+    keys alone): that is "combo", so its keys stay a keyboard's."""
+    if rule.get("role") in ("pointer", "passthrough", "combo", "ignore"):
         return rule["role"]
-    has_mouse = any(n.is_mouse for n in nodes if n.id == node.id) or node.is_mouse
-    return "pointer" if has_mouse else "passthrough"
+    mine = [n for n in nodes if n.id == node.id] + [node]
+    if any(n.is_mouse and "keyboard" in n.name.lower() for n in mine) \
+            and any(n.is_keyboard and not n.is_mouse for n in mine):
+        return "combo"
+    return "pointer" if any(n.is_mouse for n in mine) else "passthrough"
+
+
+def node_role(rule, node, nodes):
+    """A candidate node's role: its device's (device_role), except that "combo" splits the device
+    by node (see the top)."""
+    role = device_role(rule, node, nodes)
+    if role == "combo":
+        return "pointer" if node.is_mouse else "passthrough"
+    return role
 
 
 def probe(path):
@@ -2405,6 +2419,10 @@ class Relay:
     def role_of(self, node):
         return node_role(self.rules["devices"].get(node.id, {}), node, self.nodes.values())
 
+    def combo(self, node):
+        """The node's device is Keyboard + 3D pointer, saved or by default."""
+        return device_role(self.rules["devices"].get(node.id, {}), node, self.nodes.values()) == "combo"
+
     def release_held(self, node):
         for code in node.held:
             (self.mouse if code >= BTN_MISC else self.keyboard).emit(EV_KEY, code, 0)
@@ -3167,7 +3185,7 @@ class Relay:
                         (node.held.add if value else node.held.discard)(code)
                 continue
             if etype == EV_KEY and code < BTN_MISC and (str(code) not in buttons or code in self.held.combos) \
-                    and self.rules["devices"].get(node.id, {}).get("role") == "combo" \
+                    and self.combo(node) \
                     and self.key_binding(code, value, now):
                 # A Keyboard + 3D pointer device that sends its keys on its mouse node (one node
                 # for both): key combinations work on it as on a pass-through keyboard. A key held in

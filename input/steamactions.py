@@ -2,13 +2,8 @@
 game on a Frametop panel).
 
 Such a game ships its action list, controller_config/game_actions_<app id>.vdf in its install
-folder, and asks Steam for "the Joystick action" instead of reading a pad's stick. Steam Input
-answers only the game gamescope has focused, which a game on a Frametop panel never is (2026-11-27:
-Steam Input stayed on Steam's own UI, 769), so every action is idle there. What such a game still
-reads from a pad itself is whatever its engine binds to plain buttons: Slay the Spire 2 (2868840,
-v0.114.0, Godot 4.5) took Frametop's pad's d-pad and buttons and neither stick nor trigger. Its
-SteamControllerInputStrategy runs its Godot fallback, the one that turns a stick into directions,
-only while Steam reports no controller at all, and Steam always reports the Frame's.
+folder, and asks Steam for "the Joystick action" instead of reading a pad's stick, so gamepad mode
+gives it a pad that Steam itself takes (vrpad.ACTIONS).
 
 The folders are Steam's own layout (steamapps/libraryfolders.vdf, appmanifest_<app id>.acf), read
 and never written; scripts/update-check.py has the retest hint.

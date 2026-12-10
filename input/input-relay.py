@@ -141,9 +141,9 @@ typing goes to while the Steam menu is open) takes its lasers off every panel, a
 controller reader (game_pause.py, vrserver's web socket) then reads every controller button, both
 sticks and both triggers raw, and says the pad's state here ("vrpad B LT RT LX LY RX RY"). A
 remote display gets it through ft-screens ("pad ..."), a desktop panel as a virtual Xbox 360 pad
-on uinput, a game's panel as a second one under Steam's ids; for a Steam game that reads its
-controller through Steam Input's actions ("gamepad game <app id>"; steamactions.py) the left stick
-presses that pad's d-pad too. Both grips squeezed (the reader's
+on uinput, a game's panel as a second one under Steam's ids, or, for a Steam game that reads its
+controller through Steam Input's actions ("gamepad game <app id>"; steamactions.py), as one that
+Steam takes and gives to the game. Both grips squeezed (the reader's
 "vrgrips") or the mouse waking the pointer ask ft-screens to end it ("padmode off grips|mouse"):
 the pointer steps aside as the mode comes on, since an awake one keeps SteamVR's laser on for the
 controllers too. It ends too when Frametop pauses or a VR game starts, and with the dashboard open
@@ -321,6 +321,8 @@ Control socket (abstract datagram @frametop_relay, JSON replies to the sender):
                     panel, a gamescope app's panel (with the game's Steam app id, when it has one)
                     or a remote display (every second while it is), or it ended (above); ignored
                     from another user
+  steampad APP|stream|0   from ft-screens: the Steam game that has every gamepad (input/steampad.py;
+                    every second while there is one); ignored from another user
   vrpad B LT RT LX LY RX RY   from the controller reader in gamepad mode: the pad's state (above);
                     ignored from another user
   vrgrips           from the controller reader in gamepad mode: both grips were squeezed, the way
@@ -399,6 +401,7 @@ from ft_evdev import (  # the Linux input ABI (input.h, uinput.h)
     eviocguniq,
 )
 import steamactions
+import steampad
 import vrpad
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "commands"))
@@ -1552,8 +1555,9 @@ class Relay:
         self.pc_game = pc_game.PcGame(log)
         self.gamepad = vrpad.GamepadMode(log, self.pad_send,
                                          lambda identity: vrpad.VirtualPad(log, self.stored, notify, identity),
-                                         lambda on: self.pause.set_pad(on),
+                                         self.pad_reading,
                                          steam_actions=steamactions.native)
+        self.steampad = steampad.SteamPad(log)
         self.load_config()
 
     def pause_changed(self, paused):
@@ -1565,6 +1569,11 @@ class Relay:
         else:
             self.lease.pause(False)
         self.apply_roles()
+        self.vr_bind(time.monotonic())
+
+    def pad_reading(self, on):
+        """Gamepad mode came on or ended: the controllers' buttons are the pad's, and no binding's."""
+        self.pause.set_pad(on)
         self.vr_bind(time.monotonic())
 
     def pad_send(self, to, message):
@@ -1616,7 +1625,7 @@ class Relay:
             self.vr_capture_until = 0.0
             buttons = " ".join(b for b, a in self.rules["controller_buttons"].items()
                                if b in VR_BUTTONS and known_action(a) and a not in ("key", "none")
-                               and a not in GAZE_ACTIONS and (not self.pause.paused or works_paused(a))) or "-"
+                               and a not in GAZE_ACTIONS and self.controller_works(a)) or "-"
             if self.rules.get("controller_in_games"):
                 buttons = "+games " + buttons
         self.vr_bind_retry = False
@@ -1626,6 +1635,16 @@ class Relay:
             self.vr_bind_retry = True  # the helper is behind: again on the next loop
         except OSError:
             pass  # helper not running; it says vrhello when it starts
+
+    def controller_works(self, action):
+        """A controller button's action works now. In gamepad mode none does, and while Frametop is
+        paused the controllers are a flat game's: no dictation from them (issue 125), unless
+        they're bound in games too."""
+        if self.gamepad.on:
+            return False
+        if not self.pause.paused:
+            return True
+        return works_paused(action) and (bool(self.rules.get("controller_in_games")) or action not in ("dictate", "dictate_hold"))
 
     def vr_button(self, button, value, now):
         """A Frame controller button from the pointer helper."""
@@ -2728,6 +2747,13 @@ class Relay:
                 self.gamepad.screens_word(None if words[1] == "off" else words[1], now, self.gamepad_blocked(),
                                           int(words[2]) if len(words) == 3 else 0)
             return
+        if cmd == "steampad" and len(words) == 2:
+            # From ft-screens (no reply): the Steam game that has the gamepads. It moves Steam's
+            # input, so only from this user.
+            app = steampad.parse(words[1])
+            if uid == os.getuid() and app is not None:
+                self.steampad.word(app, now)
+            return
         if cmd == "vrpad" and len(words) == 8:
             # From the controller reader in gamepad mode. It presses buttons, so only from
             # this user.
@@ -3029,6 +3055,7 @@ class Relay:
     def run(self):
         """The loop: devices, the control socket and the timers."""
         self.pc_game.start()
+        self.steampad.start()
         while True:
             now = time.monotonic()
             pointer = self.lease.current
@@ -3114,6 +3141,7 @@ class Relay:
         self.kb_tell(now)
         self.pause.tick(now)
         self.gamepad.tick(now)
+        self.steampad.tick(now)
         self.gamepad.pointer(self.lease.current, now)
         if self.vr_capture_until and now >= self.vr_capture_until:
             self.vr_bind(now)  # capture over: back to the mapped buttons

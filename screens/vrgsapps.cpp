@@ -242,6 +242,7 @@ void GsPanelEvents(Screen &s, int index) {
                     }
                 } else {
                     s.useMs = now;
+                    SteamPadClicked(index);
                     if (g_meta || g_alt || g_ctrl || g_shift) SendRelay("notap");
                     if (ModCarry(s, index, ev.trackedDeviceIndex, button, ev.data.mouse.x, s.height - ev.data.mouse.y)) return;
                 }
@@ -324,12 +325,13 @@ void GsToTheater(int index) {
     UpdateVisibility();
 }
 
+unsigned g_theaterApp = 0;   // the game SteamVR's theater shows
 void GsTheaterWord(unsigned app) {
-    static unsigned was = 0;
-    if (app != was && g_gsControl) g_gsControl->TheaterChanged();
-    was = app;
+    if (app != g_theaterApp && g_gsControl) g_gsControl->TheaterChanged();
+    g_theaterApp = app;
     g_gsTheater.Heard(app);
 }
+unsigned GsTheaterApp() { return g_theaterApp; }
 bool GsInTheater() { return g_gsTheater.Showing(); }
 
 }  // namespace ftvr

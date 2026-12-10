@@ -16,11 +16,10 @@ change and every 250 ms. The relay sends it on:
   - a gamescope app's panel (a Steam game left on a Frametop panel): a second VirtualPad under the
     identity of Steam's own virtual gamepad (STEAM), there only while gamepad mode is on for it.
     Steam starts a game with every other pad on SDL's ignore list, the desktop's 045e:028e among
-    them (2026-11-27, Slay the Spire 2: it never opened that one, and opened this one). For a game
+    them (2026-11-27, Slay the Spire 2: it never opened that one, and opened this one). A game
     that reads its controller through Steam Input's actions (steamactions.py; ft-screens says the
-    game's app id) the left stick presses that pad's d-pad as well (StickDpad): Steam Input has
-    nothing for a game on a panel, and such a game reads no stick from a pad itself (the same day:
-    the d-pad and buttons moved Slay the Spire 2, the sticks didn't).
+    game's app id) gets one Steam itself takes instead (ACTIONS), and Steam gives it to the game,
+    which has the gamepads (steampad.py).
 The way out is the relay's to see: both grips squeezed (the reader's "vrgrips"), or the mouse
 waking the pointer, which stepped aside as the mode came on (pointer), has it ask ft-screens to end
 the mode ("padmode off grips|mouse"; leave), and the pad lets go at once. Until 2026-11-27 the mode was SteamVR's own Gamepad mode for a dashboard overlay of
@@ -44,7 +43,6 @@ STALE = 1.0  # no "vrpad" line from the controller reader this long: everything 
 LEASE = 3.0  # no "gamepad desktop|game|remote" from ft-screens this long: gamepad mode ends
 LEAVING = 1.0  # ft-screens was asked to end the mode: the pad takes nothing this long, then asks anew
 NEUTRAL = (0, 0, 0, 0, 0, 0, 0)  # buttons, LT, RT, LX, LY, RX, RY
-STICK_ON, STICK_OFF = 19660, 13107  # a stick pressing the d-pad: from 0.6 of its travel, until under 0.4
 SOUNDS = {True: "/usr/share/sounds/ocean/stereo/message-contact-in.oga",
           False: "/usr/share/sounds/ocean/stereo/message-contact-out.oga",
           None: "/usr/share/sounds/ocean/stereo/completion-fail.oga"}  # couldn't start
@@ -73,7 +71,7 @@ from ft_evdev import (  # noqa: E402
 BTN_A, BTN_B, BTN_X, BTN_Y, BTN_TL, BTN_TR = 0x130, 0x131, 0x133, 0x134, 0x136, 0x137
 BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR = 0x13A, 0x13B, 0x13C, 0x13D, 0x13E
 ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11
-BUS_USB = 0x03
+BUS_USB, BUS_BLUETOOTH = 0x03, 0x05
 # What xpad makes of an Xbox 360 pad: buttons, the d-pad as a hat, sticks down-positive.
 KEYS = {PAD_A: BTN_A, PAD_B: BTN_B, PAD_X: BTN_X, PAD_Y: BTN_Y, PAD_LB: BTN_TL, PAD_RB: BTN_TR,
         PAD_BACK: BTN_SELECT, PAD_START: BTN_START, PAD_LS: BTN_THUMBL, PAD_RS: BTN_THUMBR}
@@ -93,6 +91,7 @@ class Identity(NamedTuple):
     version: int
     keys: tuple
     store: str
+    bus: int = BUS_USB
 
 
 # An Xbox 360 pad, as xpad names it: what a desktop panel's apps know.
@@ -106,6 +105,12 @@ XBOX = Identity(b"frametop virtual gamepad", 0x045E, 0x028E, 0x0114, (), STORE_N
 # stick clicks after it (SDL 3.4: guide b8, the sticks b9 and b10). Not kept: a game in SteamVR's
 # theater could take an idle second 28de:11ff beside Steam's own for another player.
 STEAM = Identity(b"Frametop gamepad for Steam games", 0x28DE, 0x11FF, 0x0001, (BTN_MODE,), "")
+# A pad Steam takes for a wireless Xbox one, and gives to the game that has the gamepads (steampad.py):
+# for a game that reads its controller through Steam Input's actions. (Steam leaves both pads above
+# alone, 045e:028e too; it took this one within a second, and Slay the Spire 2 its d-pad and sticks,
+# 2026-12-09.) Not for every game: the Frame controllers hold Steam's first slot, so a game that takes
+# one player would see this pad as the second.
+ACTIONS = Identity(b"Frametop gamepad for Steam Input", 0x045E, 0x0B13, 0x0500, (BTN_MODE,), "", BUS_BLUETOOTH)
 # The pad each kind of panel on this machine reads (ft-screens' word for it). A remote display's
 # goes to its host instead.
 LOCAL = {"desktop": XBOX, "game": STEAM}
@@ -129,24 +134,6 @@ def parse(words):
 def screens_line(state):
     """ft-screens' (and ft-stream's) "pad" message for a state."""
     return "pad %x %d %d %d %d %d %d" % state
-
-
-class StickDpad:
-    """The left stick as d-pad presses, for a game that takes directions from the d-pad only:
-    feed(x, y) (up-positive) is the d-pad's bits. A direction is down from STICK_ON until the stick
-    is back under STICK_OFF, so one held at the edge doesn't chatter, and a diagonal is two."""
-
-    def __init__(self):
-        self.bits = 0
-
-    def feed(self, x, y):
-        for value, low, high in ((x, PAD_LEFT, PAD_RIGHT), (y, PAD_DOWN, PAD_UP)):
-            for bit, travel in ((high, value), (low, -value)):
-                if travel >= STICK_ON:
-                    self.bits |= bit
-                elif travel < STICK_OFF:
-                    self.bits &= ~bit
-        return self.bits
 
 
 class VirtualPad:
@@ -180,7 +167,7 @@ class VirtualPad:
         for code, low, high, fuzz, flat in AXES:
             fcntl.ioctl(self.fd, UI_SET_ABSBIT, code)
             fcntl.ioctl(self.fd, UI_ABS_SETUP, ABS_SETUP.pack(code, 0, low, high, fuzz, flat, 0))
-        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack("HHHH80sI", BUS_USB, identity.vendor, identity.product,
+        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack("HHHH80sI", identity.bus, identity.vendor, identity.product,
                                                        identity.version, identity.name, 0))
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
         if identity.store:
@@ -230,7 +217,7 @@ class GamepadMode:
         self.on = False
         self.target = None  # "desktop", "game" or "remote" while on
         self.app = 0  # the game's Steam app id (target "game"; 0: none, or not Steam's)
-        self.dpad = None  # a StickDpad while the left stick presses the d-pad too
+        self.actions = False  # the game reads its controller through Steam Input's actions
         self.until = 0.0  # ft-screens' word lapses then
         self.state = NEUTRAL
         self.seen = 0.0  # the reader's last state came then
@@ -286,10 +273,7 @@ class GamepadMode:
             self.log(f"gamepad mode: now for {self.where()}")
         else:
             return
-        self.dpad = StickDpad() if target == "game" and app and self.steam_actions(app) else None
-        if self.dpad:
-            self.log(f"gamepad mode: steam:{app} reads its controller through Steam Input, which has nothing "
-                     "for a game on a panel: the left stick presses the d-pad too")
+        self.actions = bool(target == "game" and app and self.steam_actions(app))
         # A game needs a moment to find a new pad: its panel's is there before the first press.
         self.local_pad()
 
@@ -298,7 +282,7 @@ class GamepadMode:
             return
         self.let_go()
         self.drop()
-        self.on, self.target, self.app, self.dpad = False, None, 0, None
+        self.on, self.target, self.app, self.actions = False, None, 0, False
         self.read(False)
         self.log(f"gamepad mode off ({why})")
         self.sound(False)
@@ -359,10 +343,14 @@ class GamepadMode:
     def where(self):
         return {"remote": "a remote display", "game": "a gamescope app's panel"}.get(self.target, "a Frametop desktop panel")
 
+    def identity(self):
+        """The pad the target reads on this machine, None for a remote display."""
+        return ACTIONS if self.actions else LOCAL.get(self.target)
+
     def local_pad(self):
         """The target's pad on this machine, made now if it has none yet. None for a remote
         display, and when it can't be made: gamepad mode is off then."""
-        identity = LOCAL.get(self.target)
+        identity = self.identity()
         if identity is None:
             return None
         if self.target not in self.pads:
@@ -379,7 +367,7 @@ class GamepadMode:
 
     def drop(self):
         """The target's pad goes away, unless it's one that is kept (Identity.store)."""
-        identity = LOCAL.get(self.target)
+        identity = self.identity()
         if identity is not None and not identity.store and self.target in self.pads:
             try:
                 self.pads.pop(self.target).close()
@@ -401,7 +389,7 @@ class GamepadMode:
         self.seen = now
         if self.dash_opened or (self.left is not None and now - self.left < LEAVING):
             return
-        buttons = state[0] | (self.dpad.feed(state[3], state[4]) if self.dpad else 0)
+        buttons = state[0]
         if self.fresh:
             self.held, self.fresh = buttons, False
         self.held &= buttons

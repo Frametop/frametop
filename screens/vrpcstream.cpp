@@ -5,6 +5,7 @@
 #include "vrpanel.h"
 #include "pcstream.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace ftvr {
@@ -12,7 +13,13 @@ namespace {
 bool g_apps = false, g_steam = false;   // GSAPP_PANELS and STEAM_DASH_PANEL, as set
 pcstream::Kind g_stream = pcstream::Kind::None;
 
-void ApplyApps() { GsSwitch(pcstream::Forwards(g_apps, g_stream), pcstream::Why(g_stream, "GSAPP_PANELS")); }
+// Paused by hand, with no VR game: every panel is hidden, so a flat game is gamescope's own to show and play.
+int g_pausedSteps = 0;                  // PcStreamSteps in a row paused like that
+constexpr int kPausedSteps = 4;         // 2 s: a VR game's start pauses a moment before it's known
+void ApplyApps() {
+    const bool paused = g_pausedSteps >= kPausedSteps;
+    GsSwitch(pcstream::Forwards(g_apps, g_stream) && !paused, paused ? "Frametop is paused" : pcstream::Why(g_stream, "GSAPP_PANELS"));
+}
 void ApplySteam() {
     SteamDashSwitch(pcstream::Forwards(g_steam, g_stream), pcstream::Why(g_stream, "STEAM_DASH_PANEL"));
 }
@@ -29,6 +36,9 @@ void ForwardSteam(bool on) {
 }
 
 void PcStreamStep(bool linkIsScene) {
+    const bool was = g_pausedSteps >= kPausedSteps;
+    g_pausedSteps = g_paused && !g_gameRunning ? std::min(g_pausedSteps + 1, kPausedSteps) : 0;
+    if (was != (g_pausedSteps >= kPausedSteps)) ApplyApps();
     const bool remotePlay = vr::VRApplications()->GetApplicationProcessId(pcstream::kRemotePlayKey) != 0;
     const pcstream::Kind kind = pcstream::Of(remotePlay, linkIsScene);
     if (kind == g_stream) return;
@@ -40,6 +50,8 @@ void PcStreamStep(bool linkIsScene) {
     ApplyApps();
     ApplySteam();
 }
+
+bool RemotePlays() { return g_stream == pcstream::Kind::RemotePlay; }
 
 const char *PcStreamName() { return pcstream::Name(g_stream); }
 

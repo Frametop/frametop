@@ -8,7 +8,7 @@ What the pixels mean (which camera is which, its intrinsics and where it sits on
 
 ft-camd creates the file when it starts: it unlinks the old one and creates a new one, mode 0600, sized once. A reader therefore maps it once per ft-camd, and opens it again when `writer_pid` changes, the file's inode changes, or the heartbeat stops.
 
-- `heartbeat_ns` (`CLOCK_MONOTONIC`) is refreshed at least every 0.2 s while ft-camd runs. It is set to 0 when ft-camd exits. A reader treats a heartbeat older than about a second as a writer that is gone.
+- `heartbeat_ns` (`CLOCK_MONOTONIC`) is refreshed at least every 0.2 s while ft-camd runs. It is set to 0 when ft-camd exits. A reader treats an old heartbeat as a writer that is gone: after a second when it looks for one, after three once it reads it (ft-hands), since a busy headset can hold ft-camd up for a while.
 - `file_bytes` is the size the writer made. A reader refuses a file shorter than that.
 
 ## Layout

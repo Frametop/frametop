@@ -1046,7 +1046,9 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (!ring.alive()) {
+        // One that leaves says so (a heartbeat of 0): noticed at once. One that's only late is given 3 s:
+        // on a busy headset it can fall behind for over a second (an app starting up, 2026-12-09).
+        if (!ring.alive(3'000'000'000)) {
             std::fprintf(stderr, "ft-camd stopped\n");
             exit_code = 2;
             break;
@@ -1452,7 +1454,8 @@ int main(int argc, char **argv) {
             if (next_ino == ring_st.st_ino && stat(ring_path.c_str(), &st) == 0 && st.st_ino != ring_st.st_ino &&
                 next.open(ring_path.c_str(), e))
                 next_ino = st.st_ino;
-            if (next_ino != ring_st.st_ino && next.alive()) {
+            // the same one, after all: it was only held up
+            if (ring.alive() || (next_ino != ring_st.st_ino && next.alive())) {
                 std::printf("ft-camd is back: starting again on its cameras\n");
                 std::fflush(stdout);
                 execv("/proc/self/exe", argv);

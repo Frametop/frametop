@@ -18,7 +18,7 @@ extern "C" {
 class Ring {
 public:
     bool open(const char *path, std::string &err);
-    bool alive() const;                      // the writer's heartbeat is fresh
+    bool alive(uint64_t max_age_ns = 1'000'000'000) const;   // the writer's heartbeat is fresh (0: it left)
     int64_t writer_pid() const { return hdr_->writer_pid; }
     int cameras() const { return int(hdr_->ncams); }
     const fh_ring_cam_t &camera(int i) const { return hdr_->cams[i]; }

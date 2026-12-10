@@ -20,6 +20,10 @@ StartLimitBurst=12
 # cameras that start after it does, or the colour setting switched on, make it exit and come back
 # with them (camd/colorlate.h).
 ExecStart=@REPO@/hands/build/ft-camd --with-color --status 60
+# Off the two small cores, and onto the ones SteamOS keeps its own programs off (it starts them on
+# 0-4): beside every app there it waited for a CPU 2.4 s in 15, and an app starting up held it up
+# for over a second, which hand tracking took for its end. On 2-7 it waited 0.1 s (2026-12-09).
+CPUAffinity=2-7
 Restart=always
 # 1 s at first, so hand tracking is back soon after a colour module hot plug (it can't restart
 # itself: it has dropped its capabilities), then longer: 1.7, 2.9, 5 s (the count only resets

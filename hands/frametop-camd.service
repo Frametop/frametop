@@ -24,6 +24,9 @@ ExecStart=@REPO@/hands/build/ft-camd --with-color --status 60
 # 0-4): beside every app there it waited for a CPU 2.4 s in 15, and an app starting up held it up
 # for over a second, which hand tracking took for its end. On 2-7 it waited 0.1 s (2026-12-09).
 CPUAffinity=2-7
+# And ahead of the desktop's apps there (ten times their share), never of SteamVR, whose programs are
+# in another slice.
+CPUWeight=1000
 Restart=always
 # 1 s at first, so hand tracking is back soon after a colour module hot plug (it can't restart
 # itself: it has dropped its capabilities), then longer: 1.7, 2.9, 5 s (the count only resets

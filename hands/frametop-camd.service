@@ -16,7 +16,7 @@ StartLimitBurst=12
 # --with-color: the Arcturus module's colour cameras too, where a headset has them and while
 # SteamVR runs them (Room View in colour). Nothing of theirs is copied until ft-handview asks, to
 # draw your real hands in colour; hand tracking never uses them. HANDS_VIEW_COLOR=0 in
-# frametop.conf (the default) leaves them out; Room View in colour doesn't need ft-camd. Colour
+# frametop.conf leaves them out; Room View in colour doesn't need ft-camd. Colour
 # cameras that start after it does, or the colour setting switched on, make it exit and come back
 # with them (camd/colorlate.h).
 ExecStart=@REPO@/hands/build/ft-camd --with-color --status 60

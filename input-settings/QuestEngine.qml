@@ -89,7 +89,7 @@ ColumnLayout {
             textFormat: Text.StyledText
             text: "1. On this headset, download the newest <b>FrametopInstaller.flatpak</b> from "
                 + "<a href=\"" + box.releases + "\">Frametop's releases page on GitHub</a> and open it to install "
-                + "it. The newest release is at the top of the page; the one marked Latest may be too old."
+                + "it. The newest release is at the top of the page; the latest stable release may be too old."
             onLinkActivated: link => Qt.openUrlExternally(link)
         }
         Controls.Button {

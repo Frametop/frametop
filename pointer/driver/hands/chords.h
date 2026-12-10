@@ -218,7 +218,8 @@ private:
 //
 // Outside a VR game it's the three-finger scroll instead (Frametop's own, which hands lost when they
 // took SteamVR's laser, 2026-12-09): the hand's height is the stick's y, SteamVR's laser scrolls with
-// it, and no tap clicks (SteamVR makes the stick's click a right click).
+// it, and no tap clicks (SteamVR makes the stick's click a right click). Frametop's panels scroll with how
+// far the hand moved instead (DragX, DragY: scrolllink.h, screens/handscroll.h).
 struct StickParams {
     double dead_m = 0.01, range_m = 0.05;
     double scroll_dead_m = 0.005, scroll_range_m = 0.035;
@@ -243,6 +244,7 @@ public:
         if (held) {
             const Vec3 d = point - begin_;
             const double ax = md::Dot(d, right_), ay = scroll_ ? d.y : md::Dot(d, ahead_);
+            dragX_ = ax, dragY_ = ay;
             const double len = std::sqrt(ax * ax + ay * ay);
             if (len > p_.tap_move_m) moved_ = true;
             if (scroll_) {
@@ -253,7 +255,7 @@ public:
             }
         } else {
             if (held_ && !scroll_ && !moved_ && t - since_ <= p_.tap_s) click_ = true;
-            x_ = y_ = 0;
+            x_ = y_ = dragX_ = dragY_ = 0;
         }
         held_ = held;
     }
@@ -265,6 +267,9 @@ public:
     bool Touched() const { return held_; }
     bool Click() const { return click_; }
     bool Scrolling() const { return held_ && scroll_; }
+    // How far the hand is from where the chord began, m: right, and up (a drag's: ahead).
+    double DragX() const { return dragX_; }
+    double DragY() const { return dragY_; }
 
 private:
     // One axis of the scroll, each with its own dead zone: up and down doesn't drift sideways.
@@ -276,7 +281,7 @@ private:
     StickParams p_;
     bool held_ = false, moved_ = false, click_ = false, scroll_ = false;
     Vec3 begin_, ahead_{0, 0, -1}, right_{1, 0, 0};
-    double since_ = 0, x_ = 0, y_ = 0;
+    double since_ = 0, x_ = 0, y_ = 0, dragX_ = 0, dragY_ = 0;
 };
 
 }  // namespace fthand

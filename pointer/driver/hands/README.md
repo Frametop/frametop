@@ -93,7 +93,7 @@ In a VR game (`in-game`, the dashboard open or not), index to thumb with the pal
 
 The stick (`StickTracker`) measures how far the hand has moved since the chord closed, on the level plane the head faced then: 1 cm is the dead zone and 5 cm is full deflection. A hold shorter than 0.3 s that moved less than 1.5 cm clicks the stick instead.
 
-Outside a VR game with the view the same chord is the three-finger scroll: the hand's height is the stick's y, so moving up or down scrolls what the laser is on (sideways too), from 0.5 cm to full speed at 4 cm. The laser holds still until the fingers let go, a tap doesn't click (SteamVR's laser makes the stick's click a right click), and the second finger joins more easily (`ChordParams::loose_m`). `POINTER_RAY_SCROLL` sets its speed, and -1 inverts it (the Hands page's Invert pinch scroll).
+Outside a VR game with the view the same chord is the three-finger scroll: the hand's height is the stick's y, so moving up or down scrolls what the laser is on (sideways too), from 0.5 cm to full speed at 4 cm, the content going the way the hand does. On Frametop's own panels it scrolls as a touch screen does instead, following the hand, with a fling when it lets go moving: the driver sends ft-screens how far the hand has moved (`scrolllink.h`), and ft-screens drops SteamVR's scroll there (`screens/handscroll.h`). The laser holds still until the fingers let go, a tap doesn't click (SteamVR's laser makes the stick's click a right click), and the second finger joins more easily (`ChordParams::loose_m`). `POINTER_RAY_SCROLL` sets its speed, and -1 inverts it (the Hands page's Invert pinch scroll).
 
 ## Files
 
@@ -103,6 +103,7 @@ Outside a VR game with the view the same chord is the three-finger scroll: the h
 | `skeleton.h` | ft-hands' joints to the controller's pose and SteamVR's bones |
 | `touch.h` | Thumb and finger touches that meet on the avatar's hand |
 | `chords.h` | The finger chords and the drag stick |
+| `scrolllink.h` | The three-finger scroll, to ft-screens |
 | `buttonmap.h` | The chord-to-button map and its file |
 | `handdevice.h`, `handdevice.cpp` | One hand as a SteamVR device |
 | `held.h` | Whether a real controller is in a hand (UmeFrame's rules) |

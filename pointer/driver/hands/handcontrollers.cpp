@@ -99,6 +99,7 @@ void HandControllers::Aim(Side &s, double now) {
         s.scrolling = !s.scrolling;
         s.scrollRaw = s.state.raw;
         s.motion.Reset();   // the aim held, or back on the hand: a jump, not motion
+        if (!s.scrolling) scrollLink_.End(s.device.Id(), s.scrollId);
     }
     if (now - s.seenAt > kHandStale) {
         s.motion.Reset();
@@ -367,7 +368,11 @@ void HandControllers::Press(Side &s, int held, bool tapped, const Pose &head, do
         }
         s.logged = held;
     }
-    s.stick.Update(stick && !tapped, s.ctl.aim.p, Rotate(head.q, {0, 0, -1}), t, !gameAim_, scrollRate_);
+    s.stick.Update(stick && !tapped, s.ctl.aim.p, Rotate(head.q, {0, 0, -1}), t, !gameAim_, -scrollRate_);   // (up: a wheel's down, so the content goes with the hand)
+    if (s.stick.Scrolling()) {
+        if (!s.scrolling) s.scrollId = scrollLink_.Begin();   // (Aim, next, sees it began)
+        scrollLink_.Move(s.device.Id(), s.scrollId, s.stick.DragX(), s.stick.DragY(), scrollRate_);
+    }
     if (stick && tapped && gameAim_) s.stick.Tap();
     std::memset(s.state.pressed, 0, sizeof s.state.pressed);
     if (b != Btn::None && !stick) s.state.pressed[int(b)] = true;

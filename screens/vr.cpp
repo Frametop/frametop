@@ -7012,6 +7012,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         vr::VREvent_t ev;
         // The screen itself (and a floating window's popups): input for KWin.
         auto panelEvent = [&](const vr::VREvent_t &ev, bool sub) {
+            if (HandScrollEvent(index, ev, handle, data)) return;
             ft_event e{};
             e.screen = index;
             if (ev.eventType != vr::VREvent_FocusLeave) {
@@ -7228,6 +7229,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         else if (ev.eventType == vr::VREvent_MouseButtonUp && !CarryClick(ev)) ReleaseAwayBy(ev.trackedDeviceIndex, ev.data.mouse.button, handle, data);
     }
     if (g_press.upAt >= 0 && g_tick >= g_press.upAt) ReleaseAway(BTN_LEFT, handle, data);
+    UpdateHandScroll(handle, data);
     UpdateLayoutGrab();   // (after the panels' own moves, above)
     PollPill(handle, data);
     PollBarMenu(handle, data);

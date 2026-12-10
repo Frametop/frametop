@@ -88,6 +88,7 @@ def items(root, env=os.environ):
         P("handinput-test", "screens/tests/handinput_test.cpp", "screens/handcut.cpp", "screens/handinput.cpp",
           "screens/palmmenu.cpp", "screens/grabthat.cpp", "screens/steampanels.cpp", flags=CXX2_NUP),
         single("screens/tests/handshape-test.cpp", CXX2),
+        single("screens/tests/handscroll-test.cpp", CXX2),
         single("screens/tests/handbacking-test.cpp", CXX2),
         Generate(HANDASSET, ("python3", "-I", "screens/tools/hand-asset.py", "--cpp", "{out}"),
                  watch=("screens/tools/hand-asset.py", "screens/assets/hands")),

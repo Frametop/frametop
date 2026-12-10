@@ -576,6 +576,13 @@ bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // neither comes back; a press by a laser whose bar press is still on means its release was lost.
 bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev);
 
+// ---------------------------------------------------------------- vrhandscroll.cpp's
+
+bool FrametopHand(uint32_t d);   // one of Frametop's hand controllers (vr.cpp's)
+// A panel's event, seen first: true if a hand's scroll or fling there takes it (no more of it).
+bool HandScrollEvent(int index, const vr::VREvent_t &ev, void (*handle)(const struct ft_event *, void *), void *data);
+void UpdateHandScroll(void (*handle)(const struct ft_event *, void *), void *data);   // each tick: it scrolls
+
 // ---------------------------------------------------------------- vrbarmenu.cpp's
 
 // Its menu (panelmenu.h): a tap on its bar opens the main page, a right click the edges, `along` metres

@@ -1469,7 +1469,7 @@ static int control_readable(int fd, uint32_t mask, void *data) {
         // show/resume commands cannot clear the separate OpenVR security gate.
         if (s->vr && !ft_pin_allowed() &&
             (!strncmp(buf, "input ", 6) || !strncmp(buf, "key ", 4) || !strncmp(buf, "pad ", 4) || !strncmp(buf, "peer ", 5) ||
-             !strncmp(buf, "wheel ", 6) || !strncmp(buf, "hwheel ", 7) || !strncmp(buf, "vrkeyboard ", 11) || !strcmp(buf, "frunner on") ||
+             !strncmp(buf, "wheel ", 6) || !strncmp(buf, "hwheel ", 7) || !strncmp(buf, "handscroll ", 11) || !strncmp(buf, "vrkeyboard ", 11) || !strcmp(buf, "frunner on") ||
              !strcmp(buf, "typing desktop"))) {
             const char *locked = "error Steam PIN locked";
             if (len > offsetof(struct sockaddr_un, sun_path))
@@ -1559,6 +1559,11 @@ static int control_readable(int fd, uint32_t mask, void *data) {
                     ft_vr_held_wheel(value, handle_vr_event, s);
                 }
             }
+            len = sizeof from;
+            continue;
+        } else if (strncmp(buf, "handscroll ", 11) == 0) {
+            // A hand's three-finger scroll, from the SteamVR driver. No reply.
+            ft_vr_hand_scroll(buf + 11);
             len = sizeof from;
             continue;
         } else if (sscanf(buf, "hwheel %d", &value) == 1) {

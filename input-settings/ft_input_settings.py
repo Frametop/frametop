@@ -248,7 +248,7 @@ DEFAULT_BUTTONS = {0x110: "left", 0x111: "right", 0x112: "middle", 0x113: "back"
 # VR_KEYBOARD_MODES). "no_keyboard" is the default.
 VR_KEYBOARD_MODES = {
     "always": "Automatically whenever a text box is selected",
-    "no_keyboard": "Automatically when no physical keyboard is connected",
+    "no_keyboard": "Automatically, unless you're using a real mouse and keyboard",
     "button": "Only when opened with a shortcut or button",
     "never": "Never",
 }

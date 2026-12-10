@@ -744,6 +744,8 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
         wl_display_terminate(s->display);
         return;
     }
+    // The relay's Frametop keyboard goes by what pressed last (input/last_press.py).
+    if (e->type == FT_BUTTON && e->pressed && !s->beside) relay_send(s, "panelpress");
     if (ft_remote_is(e->screen)) {
         // Another machine's display: its stream takes the input, and a click or a spin to it
         // takes the typing there too. That machine has one pointer as well, and someone of a
@@ -1395,8 +1397,8 @@ static void keyboard_command(struct server *s, const char *what, char *reply, in
         return (void)snprintf(reply, size, toggle ? "ok closed" : "ok");
     }
     if (s->fullkb_open) return (void)snprintf(reply, size, "ok open");
-    if (!steam && !ft_vr_screens_shown()) {
-        wlr_log(WLR_INFO, "Full Keyboard not opened (%s): the screens are hidden", toggle ? "button" : "text field");
+    if (!steam && !toggle && !ft_vr_screens_shown()) {
+        wlr_log(WLR_INFO, "Full Keyboard not opened (text field): the screens are hidden");
         return (void)snprintf(reply, size, "ok screens hidden");
     }
     const char *why = steam ? "Steam asked" : toggle ? "button" : "text field";
@@ -1450,7 +1452,8 @@ static void keys_state(struct server *s, char *reply, int size) {
 // (the relay: a KWin screen's wheel goes to it, as "kwinscroll", for KWin's EIS),
 // "voice ..." (dictation's notice, from ft-voiced: vrvoice.cpp),
 // "notice SECONDS TITLE[|DETAIL]" and "notice off" (a notice in the wearer's view: vrnotice.cpp),
-// "frunner on|off" (frunner's search has the typing; see spot_open), "keys" (what's held:
+// "frunner on|off" (frunner's search has the typing; see spot_open), "typing desktop" (frunner
+// launched an app), "keys" (what's held:
 // keys_state), "keys release" (every key up: release_all_keys), and "click <overlay key>"
 // (from the pointer helper: a mouse click landed on that panel, "-" for none); the rest is in
 // vrcommand.cpp (ft_vr_command).
@@ -1466,7 +1469,8 @@ static int control_readable(int fd, uint32_t mask, void *data) {
         // show/resume commands cannot clear the separate OpenVR security gate.
         if (s->vr && !ft_pin_allowed() &&
             (!strncmp(buf, "input ", 6) || !strncmp(buf, "key ", 4) || !strncmp(buf, "pad ", 4) || !strncmp(buf, "peer ", 5) ||
-             !strncmp(buf, "wheel ", 6) || !strncmp(buf, "hwheel ", 7) || !strncmp(buf, "vrkeyboard ", 11) || !strcmp(buf, "frunner on"))) {
+             !strncmp(buf, "wheel ", 6) || !strncmp(buf, "hwheel ", 7) || !strncmp(buf, "vrkeyboard ", 11) || !strcmp(buf, "frunner on") ||
+             !strcmp(buf, "typing desktop"))) {
             const char *locked = "error Steam PIN locked";
             if (len > offsetof(struct sockaddr_un, sun_path))
                 sendto(fd, locked, strlen(locked), MSG_DONTWAIT, (struct sockaddr *)&from, len);
@@ -1679,6 +1683,12 @@ static int control_readable(int fd, uint32_t mask, void *data) {
                 wlr_log(WLR_INFO, "frunner closed");
             }
             s->spot_until = on ? (now_ms() + SPOT_LEASE_MS) | 1 : 0;
+            keys_update(s);
+            snprintf(reply, sizeof reply, "ok");
+        } else if (strcmp(buf, "typing desktop") == 0) {
+            // Frunner launched an app (no click on a screen says so): typing goes to the desktop,
+            // where KWin gives its window the keys. A click on another panel takes it from there.
+            typing_to(s, s->seat->keyboard_state.focused_surface ? -1 : focused_screen(s));
             keys_update(s);
             snprintf(reply, sizeof reply, "ok");
         } else if (strcmp(buf, "keys") == 0) {

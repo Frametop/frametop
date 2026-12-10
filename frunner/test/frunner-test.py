@@ -182,8 +182,6 @@ def screens_answer(text):
         return f"ok {x} 1.6 -1.5  1 0 0  0 1 0  0 0 1  1.6 0.9 0.000 {pins.get(n, 'none')}"
     if text.startswith("spin to "):
         return "error pinned" if pins.get(int(text.split()[2]), "none") != "none" else "ok 12.0"
-    if text == "vrkeyboard show":
-        return "ok opened"
     return "ok"
 
 
@@ -358,14 +356,11 @@ try:
     pins.clear()
 
     ask("toggle mouse")
-    check("from a mouse or controller: Frametop's keyboard opens too", "vrkeyboard show" in screens.take(), True)
     ask("toggle mouse")
-    check("...and closes with it", "vrkeyboard close" in screens.take(), True)
-    relay.take()
     ask("toggle palm")
     ask("toggle palm")
-    check("from the palm menu: the relay's Keyboard setting decides",
-          (relay.take(), "vrkeyboard show" in screens.take()), (["searchfield 1", "searchfield 0"], False))
+    check("from a mouse, a controller or the palm menu: the relay's Keyboard setting decides, and closing it closes no "
+          "keyboard", (relay.take(), [m for m in screens.take() if m.startswith("vrkeyboard")]), (["searchfield 1"] * 2, []))
 
     ask("open")
     tell("dismiss click")
@@ -435,7 +430,7 @@ try:
 
     screens.take()
     check("toggle ... actions opens the OS menu", ask("toggle left actions"), "ok")
-    check("...Frametop's keyboard too, from a controller", "vrkeyboard show" in screens.take(), True)
+    check("...Frametop's keyboard too, from a controller", "searchfield 1" in relay.take(), True)
     check("...with every action listed, in the menu's order", json.loads(ask("rows")[3:]),
           ["Steam menu", "Hide or show the screens", "Spin to the next panel", "Spin to the previous panel",
            "Put every floating window back", "Desktopless mode on or off", "Hand tracking on or off", "Pause for a VR game", "Let go of every key"])

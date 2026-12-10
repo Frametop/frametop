@@ -157,7 +157,7 @@ class Host:
             surface = words[1] == "1"
             self.desktop, self.shut = words[0] == "1", words[2] == "1"
             if self.surface and not surface and self.visible:
-                self.hide()  # the screens it opened over hid, or Frametop paused
+                self.hide()  # Frametop paused
             self.surface = surface
             self.shut_steam(now)
             if self.visible:

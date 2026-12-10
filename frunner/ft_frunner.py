@@ -402,7 +402,6 @@ class Frunner:
         self.held = set()       # key codes held (from the search's own typing)
         self.repeat = None      # (code, GLib source)
         self.renew = None
-        self.opened_keyboard = self.asked_relay = False
         self.panel = None
         self.panel_backoff = 5
         self.panel_started = 0.0
@@ -866,13 +865,10 @@ class Frunner:
             self.close("the panel can't show")
             return "error " + (reply or "the panel didn't answer")
         self.renew = GLib.timeout_add(RENEW_MS, self.renew_lease)
-        # Opened from a mouse or controller button: maybe no keyboard at hand.
-        # From the palm menu, as a text field would: the input relay goes by the Keyboard setting.
-        if source == "palm":
-            self.asked_relay = True
+        # Opened from a palm menu, a mouse or a controller button: maybe no keyboard at hand. The input
+        # relay opens Frametop's as for a text field, and it stays for what this launches.
+        if source != "keyboard":
             self.tell_relay("searchfield 1")
-        else:
-            self.opened_keyboard = source != "keyboard" and self.screens("vrkeyboard show") == "ok opened"
         log(f"open (from the {source}{', the OS menu' if actions else ', the key list' if keys else ''})")
         return "ok"
 
@@ -896,12 +892,6 @@ class Frunner:
         self.stop_repeat()
         if tell:
             self.screens("frunner off")
-        if self.opened_keyboard:
-            self.screens("vrkeyboard close")
-            self.opened_keyboard = False
-        if self.asked_relay:
-            self.tell_relay("searchfield 0")
-            self.asked_relay = False
         log(f"closed ({why})")
 
     def tell_relay(self, text):
@@ -990,6 +980,8 @@ class Frunner:
             log(f"{cmd}: {reply}")
             if not reply.startswith("ok"):   # (else nothing seems to happen)
                 self.toast(f"Couldn't start {item.title}")
+            else:
+                self.screens("typing desktop")   # its window gets the keys, without a click on it first
             return
         # No ft-floatd (no floating slots): the desktop opens it as it would from its menu.
         try:

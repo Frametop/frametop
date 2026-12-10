@@ -627,6 +627,7 @@ bool GsInTheater();                   // SteamVR's theater shows a lent game (th
 
 void UpdateSteamPad();            // each tick: which Steam game has the gamepads (steampad.h)
 void SteamPadClicked(int index);  // a click on an app's panel
+void SteamPadSteamClicked();      // a click on Steam's own window
 
 // ---------------------------------------------------------------- vrsteamwin.cpp's
 

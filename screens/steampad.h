@@ -9,7 +9,9 @@
 //
 // The game: the app panel clicked or opened last, as long as it's there; else the game in SteamVR's
 // theater; else what Remote Play streams. The Steam menu opening takes the pads, so it can be used with
-// one, until it closes or a game's panel is clicked or opens.
+// one, until it closes or a game's panel is clicked or opens. Not from a game whose panel rides on the
+// dashboard (tiled there, say): opening the menu is how that game comes into view, so there it takes a
+// click on Steam's own window.
 #pragma once
 
 #include <cstdint>
@@ -23,23 +25,30 @@ constexpr uint32_t kStream = 0xffffffffu;
 struct Panel {
     int index;
     uint32_t app;   // Steam's app id
+    bool onMenu;    // shows with the dashboard
 };
 
 class Owner {
 public:
     // A click on an app's panel.
     void Clicked(int index) { clicked_ = index; }
+    // A click on a window of Steam's own.
+    void SteamClicked() { steamClicked_ = true; }
     // Each tick: the Steam games' panels there are, the game in SteamVR's theater (0: none), Remote
     // Play running, the Steam menu open, and `blocked` (a VR game runs). The app with the pads, 0 Steam's own UI.
     uint32_t Tick(const std::vector<Panel> &panels, uint32_t theater, bool stream, bool menu, bool blocked) {
-        if (menu != menuWas_) menuWas_ = menuHas_ = menu;
+        const bool opened = menu && !menuWas_;
+        bool picked = false;
         for (const Panel &p : panels)
-            if (!Find(was_, p.index) || p.index == clicked_) owner_ = p.index, menuHas_ = false;
+            if (!Find(was_, p.index) || p.index == clicked_) owner_ = p.index, picked = true;
         clicked_ = -1;
         was_ = panels;
         const Panel *own = Find(was_, owner_);
         if (!own && !was_.empty()) own = &was_.back();
         owner_ = own ? own->index : -1;
+        if (steamClicked_ || (opened && !(own && own->onMenu))) menuHas_ = true;
+        if (!menu || picked) menuHas_ = false;
+        menuWas_ = menu, steamClicked_ = false;
         if (blocked || menuHas_) return 0;
         return own ? own->app : theater ? theater : stream ? kStream : 0;
     }
@@ -52,7 +61,7 @@ private:
     }
     std::vector<Panel> was_;
     int owner_ = -1, clicked_ = -1;
-    bool menuWas_ = false, menuHas_ = false;
+    bool menuWas_ = false, menuHas_ = false, steamClicked_ = false;
 };
 
 }  // namespace steampad

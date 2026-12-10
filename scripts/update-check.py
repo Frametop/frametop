@@ -116,7 +116,8 @@ PACKAGES = {
                  "Full Keyboard types into a Steam field and a game (libei); a Steam game with "
                  "steam/ft-ondesktop in its launch options opens on a Frametop screen, with no theater; in "
                  "Native Desktop with a French layout, Full Keyboard types \u00e9 and \u00ea, and a Steam "
-                 "field over it still types \"a\" (the relay's GamescopeFocus)",
+                 "field over it still types \"a\" (the relay's GamescopeFocus); a Bluetooth gamepad plays a "
+                 "Steam game on a Frametop panel (steam://forceinputappid, input/steampad.py)",
     "libei": "Full Keyboard types into a game and a gamescope app (its own libei client, in its "
              "release, talks to gamescope's EIS server from this package); the wheel scrolls Zed "
              "(input/kwin_ei.py loads libei.so.1 through ctypes into KWin's EIS)",

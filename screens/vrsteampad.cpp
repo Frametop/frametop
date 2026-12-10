@@ -15,12 +15,13 @@ std::string Word(uint32_t app) { return app == steampad::kStream ? "stream" : st
 }  // namespace
 
 void SteamPadClicked(int index) { g_owner.Clicked(index); }
+void SteamPadSteamClicked() { g_owner.SteamClicked(); }
 
 void UpdateSteamPad() {
     std::vector<steampad::Panel> games;
     for (const auto &[i, s] : g_screens)
         if (s.gsapp && !s.steamDash && s.shown)
-            if (const uint32_t app = GsSteamApp(i)) games.push_back({i, app});
+            if (const uint32_t app = GsSteamApp(i)) games.push_back({i, app, TileTiled(i) || s.pinned == kDashboard});
     const uint32_t app = g_owner.Tick(games, GsTheaterApp(), RemotePlays(), vr::VROverlay()->IsDashboardVisible(), g_gameRunning);
     const int64_t now = NowMs();
     if (app == g_said && (!app || now - g_saidMs < 1000)) return;

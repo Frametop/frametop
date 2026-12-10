@@ -2,7 +2,7 @@
 // bottom centre of Steam's page while SteamVR's dashboard shows it (Frametop's tile of the page,
 // frametop.steamdash, when Steam's window is ours: vrsteamwin.cpp), else the headset's pose. The
 // relay passes it on in "kbpanel show" (compositor.c's keyboard_command). Also whether a laser is on
-// the panel (LaserOnFullKeyboard).
+// the panel (LaserOnFullKeyboard), and where the panel is (FullKeyboardPanel).
 
 #include "vr.h"
 #include "vrpanel.h"
@@ -67,5 +67,30 @@ bool LaserOnFullKeyboard(vr::TrackedDeviceIndex_t dev, vr::VROverlayHandle_t beh
     if (!ov->ComputeOverlayIntersection(h, &params, &r)) return false;
     return behind == vr::k_ulOverlayHandleInvalid || !ov->ComputeOverlayIntersection(behind, &params, &b) ||
            r.fDistance <= b.fDistance;
+}
+
+bool FullKeyboardPanel(handbacking::Surface *out) {
+    vr::IVROverlay *ov = vr::VROverlay();
+    static vr::VROverlayHandle_t h = vr::k_ulOverlayHandleInvalid;
+    static int64_t lookAt = 0;   // (its handle is new each time the keyboard starts)
+    if (!ov) return false;
+    if (const int64_t now = NowMs(); now >= lookAt) {
+        lookAt = now + 250;
+        if (ov->FindOverlay("org.framekeyboard.panel", &h) != vr::VROverlayError_None) h = vr::k_ulOverlayHandleInvalid;
+    }
+    if (h == vr::k_ulOverlayHandleInvalid || !ov->IsOverlayVisible(h)) return false;
+    vr::ETrackingUniverseOrigin origin = vr::TrackingUniverseStanding;
+    vr::HmdVector2_t scale{};   // the shape: its pixels
+    float bend = 0;             // the part of a whole circle it's bent into
+    if (ov->GetOverlayTransformAbsolute(h, &origin, &out->pose) != vr::VROverlayError_None ||
+        origin != vr::TrackingUniverseStanding ||
+        ov->GetOverlayWidthInMeters(h, &out->width) != vr::VROverlayError_None ||
+        ov->GetOverlayMouseScale(h, &scale) != vr::VROverlayError_None || !(out->width > 0) || !(scale.v[0] > 0) ||
+        !(scale.v[1] > 0))
+        return false;
+    out->height = out->width * scale.v[1] / scale.v[0];
+    out->curve = ov->GetOverlayCurvature(h, &bend) == vr::VROverlayError_None && bend > 0
+                     ? float(out->width / (2 * M_PI * bend)) : 0;
+    return true;
 }
 }  // namespace ftvr

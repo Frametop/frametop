@@ -153,6 +153,23 @@ int main(void)
     CHECK(colorpic_look(&p, COLORPIC_MAX_INDEX, bufs[0]) == COLORPIC_UNKNOWN && colorpic_look(&p, -1, bufs[0]) == COLORPIC_UNKNOWN,
           "an index out of range is left alone");
 
+    /* the fast copy of a whole picture is the plain one, byte for byte: sizes that leave a tail
+     * after the sixteen-pixel steps, and one too narrow for any */
+    for (unsigned w = 24; w <= 232; w += 104) {
+        const unsigned h = 64, pitch = w + 24;
+        static uint8_t src[(232 + 24) * 64 * 3 / 2], fast[232 * 64], slow[232 * 64];
+        colorpic_init(&p, w, h, pitch);
+        p.kind = COLORPIC_WHOLE;
+        for (size_t i = 0; i < (size_t)pitch * h * 3 / 2; i++)
+            src[i] = rnd();
+        for (unsigned scale = 2; scale <= 4; scale += 2) {
+            memset(fast, 1, sizeof fast), memset(slow, 2, sizeof slow);
+            const double a = colorpic_copy_as(&p, src, scale, fast, false), b = colorpic_copy_as(&p, src, scale, slow, true);
+            const size_t n = colorpic_bytes(w / scale, h / scale);
+            CHECK(a == b && memcmp(fast, slow, n) == 0 && fast[n] == 1, "the fast copy is the plain one (%u wide, 1/%u)", w, scale);
+        }
+    }
+
     if (failures)
         return fprintf(stderr, "%d failed\n", failures), 1;
     printf("colorpic: ok\n");

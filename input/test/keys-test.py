@@ -1703,7 +1703,7 @@ def tests():
     steam_said = lambda: [m for m in LOG if m.startswith("Steam asked")]
     from_kb("kbsteam 1")
     check("Steam asks, a keyboard connected (default setting), nothing pressed on it just now: it opens",
-          [m for m in typed() if m.startswith("vrkeyboard")], ["vrkeyboard show steam"])
+          [m for m in typed() if m.startswith(("vrkeyboard", "click"))], ["click steam", "vrkeyboard show steam"])
     from_kb("kbhello 0")
     key(30, 1), key(30, 0)
     from_kb("kbhello 1")

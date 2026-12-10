@@ -2851,6 +2851,14 @@ class Relay:
             if uid != os.getuid() or addr is None or addr != self.kb.addr:
                 return
             if words[1] == "0" or ft_pinlock.allowed():
+                if words[1] == "1":
+                    # A field of Steam's has the focus: typing goes there, as after a click on
+                    # Steam's panel (a hand's or a controller's laser there tells ft-screens
+                    # nothing), until something on a panel of Frametop's is pressed.
+                    try:
+                        self.screens_sock.sendto(b"click steam", SCREENS)
+                    except OSError:
+                        pass  # ft-screens not running: typing goes to Steam already
                 self.text_field(words[1] == "1", "Steam asked for a keyboard", anywhere=True,
                                 by_hand=self.last_press.hand_on_steam(now))
             return

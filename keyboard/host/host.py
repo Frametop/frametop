@@ -41,7 +41,7 @@ class Host:
         self.keyboard, self.relay, self.steam, self.allowed = keyboard, relay, steam, allowed
         self.clock = clock
         self.glass = glass
-        self.touch = Touch(self.send)
+        self.touch = Touch(self.send, self.hide)
         self.visible = False
         self.geometry = None          # (matrix, width, height)
         self.pending_spot = None      # (kind, pose) to place once geometry is known
@@ -216,10 +216,11 @@ class Host:
             if (isinstance(matrix, list) and len(matrix) == 3 and isinstance(width, (int, float))
                     and isinstance(height, (int, float)) and width > 0 and height > 0):
                 case = message.get("keys_uv")   # the case, whose bottom edge tops the move handle
-                bottom = None
+                top = bottom = None
                 if isinstance(case, dict) and all(isinstance(case.get(k), (int, float)) for k in ("v", "height")):
-                    bottom = float(case["v"]) + float(case["height"])
-                self.geometry = (matrix, float(width), float(height), bottom)
+                    top = float(case["v"])
+                    bottom = top + float(case["height"])
+                self.geometry = (matrix, float(width), float(height), bottom, top)
                 if self.glass:
                     self.glass.place(*self.geometry[:3])
                 if self.pending_spot:

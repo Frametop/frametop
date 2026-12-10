@@ -57,6 +57,9 @@ void main() {
 // at different moments, and a pixel-sharp key punched holes in the colour picture wherever the IR
 // one was dark (a knuckle's shadow, noise), the panel behind showing through as dots that came and
 // went (user, 2026-12-08: "little white dots on the back of my hand", "flashing").
+// Past the colour picture's edge (the tracking cameras see wider) the same tracking frames are the
+// hand's picture too, grey, the two mixed over `kEdge` px inside it: a hand crossing the edge used to
+// be all colour or all grey, and flashed from one to the other.
 // The key only shapes the outline: inside the tracked hand (Params::solid in from its surface, drawn
 // first into the core buffer's green) it never cuts. Over a panel a key hole showed the panel, in
 // grey too (with the hand cut-outs on, a hole showed the room, your hand, so it went unseen).
@@ -94,6 +97,8 @@ uniform vec4 sIA;
 uniform vec4 sIB;
 uniform vec4 rowsI;
 uniform vec2 palmI;    // the palm's brightness in each
+uniform vec2 gainI;    // ...and its gain
+uniform vec3 tintI;    // what their grey is tinted with, where it stands in for the colour
 uniform float spreadI; // ...and the brightest pixel this far round (px) is the key's
 uniform sampler2D solid; // .g: 1 where the hand's solid middle is (the tracked surface, Params::solid inside it)
 uniform vec3 solidp;     // 1 / its width, 1 / its height, on (1/0)
@@ -109,6 +114,11 @@ vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
                 px.x > 1.0 && px.y > 1.0 && px.x < s.x - 2.0 && px.y < s.y - 2.0 &&
                 px.y >= rw.x && px.y <= rw.y - 1.0) ? 1.0 : 0.0;
     return vec3((px + 0.5) / s.xy, ok);
+}
+const float kEdge = 60.0;
+float within(vec2 uv, vec4 s) {   // 0 at the picture's edge, 1 from kEdge px inside it
+    vec2 d = min(uv, 1.0 - uv) * s.xy;
+    return smoothstep(3.0, kEdge, min(d.x, d.y));
 }
 float irmax(sampler2D t, vec2 uv, vec4 s, vec2 rw) {
     float m = texture2D(t, uv).r;
@@ -127,15 +137,29 @@ void main() {
     if (!gl_FrontFacing || vback > fade.y) discard;
     float l = 0.0, ref = 1.0, g = 1.0;
     vec2 cc = vec2(0.5);
-    vec3 a = proj(toA, fA, kA, sA, rows.xy, wp);
+    bool colour = yuv.x > 0.5;
+    vec3 a = proj(toA, fA, kA, sA, rows.xy, wp), b = vec3(0.0), ia = vec3(0.0), ib = vec3(0.0);
+    float much = 1.0;   // how much of the pixel is the colour picture's
+    if (colour) {
+        ia = proj(toIA, fIA, kIA, sIA, rowsI.xy, wp);
+        ib = proj(toIB, fIB, kIB, sIB, rowsI.zw, wp);
+        much = a.z > 0.5 ? within(a.xy, sA) : 0.0;
+    }
+    if (a.z < 0.5 || much < 1.0) {   // the other camera, where this one doesn't see it, or less far inside its picture
+        b = proj(toB, fB, kB, sB, rows.zw, wp);
+        float mb = !colour || b.z < 0.5 ? 0.0 : within(b.xy, sB);
+        if (a.z > 0.5 && mb > much) a.z = 0.0;
+        much = max(much, mb);
+    }
+    bool seen = a.z > 0.5 || b.z > 0.5, ir = ia.z > 0.5 || ib.z > 0.5;
+    if (!seen && !ir) discard;
+    if (!ir) much = 1.0;
     if (a.z > 0.5) {
         l = texture2D(camA, a.xy).r;
         if (yuv.x > 0.5) cc = texture2D(uvA, a.xy).ra;
         ref = keyp.z;
         g = look.x;
-    } else {
-        vec3 b = proj(toB, fB, kB, sB, rows.zw, wp);
-        if (b.z < 0.5) discard;
+    } else if (seen) {
         l = texture2D(camB, b.xy).r;
         if (yuv.x > 0.5) cc = texture2D(uvB, b.xy).ra;
         ref = keyp.w;
@@ -148,8 +172,6 @@ void main() {
         float kl = l, kref = ref;
         if (yuv.x > 0.5) {
             kref = -1.0;
-            vec3 ia = proj(toIA, fIA, kIA, sIA, rowsI.xy, wp);
-            vec3 ib = proj(toIB, fIB, kIB, sIB, rowsI.zw, wp);
             if (ia.z > 0.5) {
                 kl = irmax(irA, ia.xy, sIA, rowsI.xy);
                 kref = palmI.x;
@@ -172,7 +194,13 @@ void main() {
         vec2 c = (cc - 0.50196) * yuv.w;
         rgb = vec3(y + yuvk.x * c.y, y + yuvk.y * c.x + yuvk.z * c.y, y + yuvk.w * c.x);
     }
-    gl_FragColor = vec4(clamp(rgb * g, 0.0, 1.0), 0.5 + 0.5 * clamp(alpha, 0.0, 1.0));
+    rgb *= g;
+    if (much < 1.0) {
+        float li = ia.z > 0.5 ? texture2D(irA, ia.xy).r : texture2D(irB, ib.xy).r;
+        float lp = ia.z > 0.5 ? palmI.x : palmI.y;
+        rgb = mix(mix(max(li, lp * 0.9), li, keyA) * (ia.z > 0.5 ? gainI.x : gainI.y) * tintI, rgb, much);
+    }
+    gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 0.5 + 0.5 * clamp(alpha, 0.0, 1.0));
 })";
 
 // The core: the same surface (kCameraVs, a smaller `grow`), every pixel of it, into its own

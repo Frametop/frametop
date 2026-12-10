@@ -28,6 +28,10 @@ struct Feed {
     int64_t gainAt[2][2] = {{0, 0}, {0, 0}};
     int missed = 0;              // hands frames no camera had the picture of (the caller's count to clear)
     int inColour = 0;            // ...and those drawn from the colour cameras (the same)
+    int greyOut = 0, greyLate = 0;   // ...and from the tracking ones while the colour ones run: no colour camera saw the hand, or had a frame from then
+    // Each side's colour, eased (Vivid): a picture from the colour cameras after a grey one fades in.
+    float vividNow[2] = {0, 0};
+    int64_t vividAt[2] = {INT64_MIN / 2, INT64_MIN / 2};
     bool loaded = false, failed = false;
     int64_t namesAt = INT64_MIN / 2;
     std::vector<uint8_t> rows;
@@ -122,11 +126,12 @@ struct Feed {
     }
 
     // Asks ft-camd for the colour cameras' frames (color-fps.view, 30 a second) once a second
-    // while the camera hands are on and a hand was drawn in the last 10 s (`drawing`: one is now),
+    // while the camera hands are on and a hand was drawn in the last minute (`drawing`: one is now;
+    // the cameras take about half a second to start, and the hands are grey till then),
     // and takes the ask back otherwise. `on`: the camera hands are what's drawn.
     void Ask(int64_t now, bool on, bool drawing) {
         if (drawing) drawnAt = now;
-        const bool want = on && HasColour() && now - drawnAt < 10'000'000'000;
+        const bool want = on && HasColour() && now - drawnAt < kColourIdle;
         if (want && now - askedAt >= 1'000'000'000) {
             askedAt = now;
             if (FILE *f = std::fopen(askFile.c_str(), "w")) std::fputs("30\n", f), std::fclose(f), asking = true;
@@ -139,20 +144,47 @@ struct Feed {
     // The two cameras that see h best (seen with the head at `head`), their frames taken nearest
     // captureNs (CLOCK_MONOTONIC; rawOff = RAW - MONOTONIC) uploaded: false if no camera has it.
     // From the colour cameras when one of them sees the hand and has a frame from then, else from
-    // the tracking cameras: never one of each for a hand's picture. A colour picture is keyed by the
-    // tracking cameras' frame from captureNs (use[2] and [3], when they have it).
+    // the tracking cameras. A colour picture is keyed by the tracking cameras' frame from captureNs
+    // (use[2] and [3], when they have it), and goes on as theirs past its own edge: a hand with any
+    // point in the colour picture is drawn from it, so one at the edge doesn't flash between the two.
     template <class Gpu>
     bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[kUses]) {
         use[2] = use[3] = Use{};
         if (HasColour() && From(gpu, true, side, h, head, captureNs, rawOff, use)) {
-            if (params.key) From(gpu, false, side, h, head, captureNs, rawOff, use + 2);
+            From(gpu, false, side, h, head, captureNs, rawOff, use + 2);
+            use[0].vivid = use[1].vivid = Vivid(side, true, captureNs);
             return ++inColour, true;
         }
+        Vivid(side, false, captureNs);
+        if (HasColour()) ++(outOfColour ? greyOut : greyLate);
         if (From(gpu, false, side, h, head, captureNs, rawOff, use)) return true;
         return ++missed, why = "no camera frame", false;
     }
 
 private:
+    // How long the colour cameras' frames are asked for after the last hand drawn.
+    static constexpr int64_t kColourIdle = 60'000'000'000;
+    // How far a colour frame may be from its tracking frame (both by when they were dequeued). They come 33 ms
+    // apart at best, and the one nearest may still be on its way: within 25 ms, as it was until 2026-12-10, a
+    // frame a little late left the hand grey for one picture, a flash.
+    static constexpr int64_t kColourWithin = 60'000'000;
+    // A hand counts as in the colour picture with this many of its points there (the rest of it is drawn grey).
+    static constexpr int kColourPoints = 1;
+    bool outOfColour = false;   // From's last colour try: no colour camera saw the hand
+
+    // A side's colour (0 to 1) for a picture taken at `at`, from the colour cameras or not: over a quarter second
+    // in after grey ones and out while they last. A side not drawn for 0.3 s starts as its first picture is.
+    float Vivid(int side, bool colour, int64_t at) {
+        static constexpr double kFade = 0.25;
+        float &v = vividNow[side & 1];
+        int64_t &was = vividAt[side & 1];
+        const double dt = (at - was) / 1e9;
+        if (dt < 0 || dt > 0.3) v = colour ? 1.f : 0.f;
+        else v = std::clamp(v + float((colour ? dt : -dt) / kFade), 0.f, 1.f);
+        was = at;
+        return v;
+    }
+
     // The gain eased toward this frame's over about kGainTau (a quarter second); a side's first
     // picture, or one after a second without, takes it at once.
     float SmoothGain(int side, int k, float target, int64_t now) {
@@ -182,13 +214,14 @@ private:
         double score[2] = {-1, -1};
         for (int ci = 0; ci < int(cams.size()) && ci < FH_RING_MAX_CAMS; ++ci) {
             if (cams[ci].ring < 0 || cams[ci].colour != colour) continue;
-            double sc = Score(cams[ci], h, head, reach, params.wrist[1], &span[ci][0], &span[ci][1]);
+            double sc = Score(cams[ci], h, head, reach, params.wrist[1], &span[ci][0], &span[ci][1], colour ? kColourPoints : 15);
             if (sc < 0) continue;
             if (ci == primary[colour][side]) sc += 2;   // stay with the camera it had unless another is clearly better
             if (sc > score[0]) best[1] = best[0], score[1] = score[0], best[0] = ci, score[0] = sc;
             else if (sc > score[1]) best[1] = ci, score[1] = sc;
         }
         int64_t dequeued = 0;
+        if (colour) outOfColour = best[0] < 0;
         if (colour && (best[0] < 0 || !Dequeued(captureNs, rawOff, &dequeued))) return false;
         for (int k = 0; k < 2; ++k) {
             use[k] = Use{};
@@ -199,7 +232,7 @@ private:
             if (colour) {
                 // whole pairs of rows: a row of Cb,Cr goes with two of Y
                 y0 &= ~1, y1 = std::min(y1 + 1, c.cal.height) & ~1;
-                if (!ring.ReadColour(c.ring, dequeued + int64_t(params.lagMs * 1e6), y0, y1, rows, &at)) continue;
+                if (!ring.ReadColour(c.ring, dequeued + int64_t(params.lagMs * 1e6), y0, y1, rows, &at, kColourWithin)) continue;
                 gpu.Upload(tex[best[k]], c.cal.width, y0, y1, rows.data());
                 gpu.Upload2(tex2[best[k]], c.cal.width / 2, y0 / 2, y1 / 2, rows.data() + size_t(y1 - y0) * c.cal.width);
             } else {

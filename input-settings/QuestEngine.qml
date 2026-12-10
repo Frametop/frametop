@@ -1,6 +1,6 @@
 // The Hands page's Hand tracking engine (quest_engine.py, "backend.questEngine"): Frametop's own hand
 // model, or Meta's Quest 3 hand model from the wearer's own Quest (HANDS_ENGINE), with the steps to put
-// that model on the headset. One form row: InputPages.qml gives it its label.
+// that model on the headset (Frametop Installer does it). One form row: InputPages.qml gives it its label.
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -11,6 +11,7 @@ ColumnLayout {
     id: box
     property QtObject engine            // quest_engine.py's QuestEngine
     property string frametopModel: ""   // the hand model Frametop's engine runs (the picker's)
+    readonly property string releases: "https://github.com/Frametop/frametop/releases"
     readonly property var v: engine ? engine.view : ({})
     spacing: Kirigami.Units.smallSpacing
     Layout.maximumWidth: Kirigami.Units.gridUnit * 26
@@ -40,8 +41,17 @@ ColumnLayout {
     }
     Ft.Hint {
         visible: box.v.engine === "quest" && box.v.npu !== "quest"
-        text: "The whole Quest model runs on the CPU now: about one and a half cores with both hands. Step 4 "
-            + "moves most of it to the headset's NPU."
+        text: "The whole Quest model runs on the CPU now: about one and a half cores with both hands. With "
+            + "the NPU service installed, this command in a terminal moves most of it to the headset's NPU (it asks "
+            + "for your password):"
+    }
+    Controls.TextField {
+        objectName: "questNpuCommand"
+        visible: box.v.engine === "quest" && box.v.npu !== "quest"
+        readOnly: true
+        selectByMouse: true
+        text: box.v.npuCommand || ""
+        Layout.fillWidth: true
     }
     Ft.Hint {
         visible: box.v.engine === "frametop" && box.v.npu === "quest"
@@ -65,7 +75,7 @@ ColumnLayout {
         id: steps
         objectName: "questSteps"
         title: "Setting up the Quest 3 model"
-        summary: "4 steps"
+        summary: "3 steps"
         expanded: !box.v.ready
     }
     ColumnLayout {
@@ -73,56 +83,34 @@ ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
         Layout.leftMargin: Kirigami.Units.gridUnit
         Controls.Label {
+            objectName: "questDownload"
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            text: "1. On a computer, rebuild the hand model from your own Quest 3's firmware with UmeFrame's model "
-                + "tools (github.com/Minty245/UmeFrame, in docs/meta_runtime/tools). They write ONNX files."
+            textFormat: Text.StyledText
+            text: "1. On this headset, download the newest <b>FrametopInstaller.flatpak</b> from "
+                + "<a href=\"" + box.releases + "\">Frametop's releases page on GitHub</a> and open it to install "
+                + "it. The newest release is at the top of the page; the one marked Latest may be too old."
+            onLinkActivated: link => Qt.openUrlExternally(link)
+        }
+        Controls.Button {
+            text: "Open the releases page"
+            icon.name: "internet-services"
+            onClicked: Qt.openUrlExternally(box.releases)
         }
         Controls.Label {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: "2. Copy these 7 files onto this headset, into the folder below: fwdpe_1view.onnx, fwdpe_2view.onnx, "
-                + "fwdpe_scale.onnx, the same three ending in _int8.onnx, and hand_model.json. They stay on your "
-                + "headset; Frametop never sends them anywhere."
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            Controls.TextField {
-                objectName: "questFolder"
-                readOnly: true
-                selectByMouse: true
-                text: box.v.folder || ""
-                Layout.fillWidth: true
-            }
-            Controls.Button {
-                text: "Make the folder"
-                icon.name: "folder-new"
-                onClicked: box.engine.makeFolder()
-            }
+            text: "2. Open Frametop Installer and choose Quest 3 model setup (it's there with an experimental "
+                + "Frametop installed). Take the model from your Quest 3, plugged in with a USB-C cable, or pick "
+                + "Quest 3 firmware files you got elsewhere, as a .zip or a folder."
         }
         Controls.Label {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: "3. Pick Meta's Quest 3 model above. Frametop prepares the files once (a few seconds) and "
-                + "restarts hand tracking."
-        }
-        Controls.Label {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            text: "4. With the NPU service installed, a switch asks for your password and moves the headset's NPU "
-                + "to the model you picked: it runs one of them at a time. Cancelled, the model runs on the CPU "
-                + "instead; this command (in a terminal, with your password) moves the NPU to the Quest model."
-        }
-        Controls.TextField {
-            objectName: "questNpuCommand"
-            readOnly: true
-            selectByMouse: true
-            text: box.v.npuCommand || ""
-            Layout.fillWidth: true
+            text: "3. The installer puts the model on this headset and switches hand tracking to it. After that, "
+                + "switch models above any time."
         }
         Controls.Button {
             text: "Check again"

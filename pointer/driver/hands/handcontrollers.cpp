@@ -93,13 +93,19 @@ void HandControllers::RunFrame() {
 
 // A seen hand's pose at now, every SteamVR frame: the aim filter on its way to the newest tracker
 // frame, with its velocity and that frame's age, so SteamVR moves it on to when it's shown (motion.h).
+// A hand scrolling keeps the aim it began with: the laser stays on what it scrolls while the hand moves.
 void HandControllers::Aim(Side &s, double now) {
+    if (s.stick.Scrolling() != s.scrolling) {
+        s.scrolling = !s.scrolling;
+        s.scrollRaw = s.state.raw;
+        s.motion.Reset();   // the aim held, or back on the hand: a jump, not motion
+    }
     if (now - s.seenAt > kHandStale) {
         s.motion.Reset();
     } else {
         const bool right = &s == &side_[1];
         const Pose aim = s.heldAim ? HeldAim(aim_.HeldAt(right, now), TrimFor(right), right) : aim_.AimAt(right, now);
-        s.state.raw = aim * Inverse(TipOffset(right));
+        s.state.raw = s.scrolling ? s.scrollRaw : aim * Inverse(TipOffset(right));
         s.motion.Sample(s.state.raw, now);
     }
     s.state.velocity = s.motion.Velocity(now);
@@ -205,8 +211,8 @@ void HandControllers::CheckTyping(double now) {
     VRDriverLog()->Log(line);
 }
 
-// The held aim's trim (heldpose.h) and whether touches meet (touch.h) from frametop.conf, when it
-// changes (checked once a second).
+// The held aim's trim (heldpose.h), whether touches meet (touch.h) and the scroll's speed from
+// frametop.conf, when it changes (checked once a second).
 void HandControllers::CheckConf(double now) {
     if (now - confAt_ < 1.0) return;
     confAt_ = now;
@@ -224,6 +230,7 @@ void HandControllers::CheckConf(double now) {
         VRDriverLog()->Log(meet ? "ft_pointer: thumb and finger touches meet on the avatar"
                                 : "ft_pointer: thumb and finger touches as tracked (HANDS_TOUCH_MEET=0)");
     }
+    scrollRate_ = ft_conf::Double(conf, "POINTER_RAY_SCROLL", 1);
     const PoseTrim t{ft_conf::Double(conf, "HANDS_GAME_TILT", 0),    ft_conf::Double(conf, "HANDS_GAME_TURN", 0),
                      ft_conf::Double(conf, "HANDS_GAME_ROLL", 0),    ft_conf::Double(conf, "HANDS_GAME_FORWARD", 0),
                      ft_conf::Double(conf, "HANDS_GAME_INWARD", 0),  ft_conf::Double(conf, "HANDS_GAME_UP", 0)};
@@ -318,6 +325,7 @@ void HandControllers::ReadHands(double now) {
         std::memcpy(s.state.bones, s.ctl.bones, sizeof s.state.bones);
         s.palmUp = PalmUp(h, s.palmUp);
         s.chords.SetGunGrip(gameAim_);
+        s.chords.SetLoose(!gameAim_ && map_.For(h.right, kIndex | kMiddle) == Btn::Stick ? kIndex | kMiddle : 0);
         // a hand on a real keyboard is out of range and lets go of its chord at once (typinggate.h);
         // not in a game, where the guard's desk and keyboard don't apply. A hand Frametop's pointer
         // quiets (gaze mode, its Frametop ray on a Frametop panel) the same, never in a game.
@@ -359,8 +367,8 @@ void HandControllers::Press(Side &s, int held, bool tapped, const Pose &head, do
         }
         s.logged = held;
     }
-    s.stick.Update(stick && !tapped, s.ctl.aim.p, Rotate(head.q, {0, 0, -1}), t);
-    if (stick && tapped) s.stick.Tap();
+    s.stick.Update(stick && !tapped, s.ctl.aim.p, Rotate(head.q, {0, 0, -1}), t, !gameAim_, scrollRate_);
+    if (stick && tapped && gameAim_) s.stick.Tap();
     std::memset(s.state.pressed, 0, sizeof s.state.pressed);
     if (b != Btn::None && !stick) s.state.pressed[int(b)] = true;
     if (const Btn e = extra ? map_.For(right, extra) : Btn::None; e != Btn::None && e != Btn::Stick) s.state.pressed[int(e)] = true;

@@ -29,7 +29,7 @@ With `HANDS_CONTROLLERS` on, the input relay keeps hand tracking running through
 A hand's laser is SteamVR's own, from its hand controller, on every panel: SteamVR's and Frametop's. Frametop's pointer, whose beam starts close to what it hits, is for the 3D mouse and the gaze (user, 2026-12-09: "for the hand tracking controls, the laser should always turn on and start just barely ahead of the palm"). Until then the work was split by panel (2026-12-06), and a pinch at Steam's menu was also a press by Frametop's ray on nothing, which closed the menu.
 
 - `pointer/helper/ft-pointer.cpp` (`HandsUseSteamVRLaser`) takes no hand rays and no pinches while the controllers file is there, except in gaze mode with gaze pinches, and on Full Keyboard's panel: its keys take no SteamVR laser outside the dashboard, so the hand ray works them, forwarded as `kbpoke` (`RayAtKeyboard`).
-- On Frametop's panels the hand's buttons do what a controller's do. The ray's own gestures there (the middle pinch, the three-finger scroll, the aim from before the fingers closed, the two-hand turn) went with it.
+- On Frametop's panels the hand's buttons do what a controller's do. The ray's own gestures there (the middle pinch, the aim from before the fingers closed, the two-hand turn) went with it. The three-finger scroll is the thumbstick now, which SteamVR's laser scrolls with ("The stick" below).
 - A hand on a real keyboard is out of range in SteamVR, with nothing pressed, so it draws no laser and clicks nothing (user, 2026-12-07: "we need to stop the laser from activating when hands are detected on the keyboard"). The pointer helper's typing guard (`pointer/helper/typing.h`) decides which hands it holds back and writes them to `$XDG_RUNTIME_DIR/frametop-hands/typing` on a change and every second (`typinggate.h`); a file older than 3 s holds nothing back. A pinch held onto the keyboard lets go, and the hand has to open before its next chord counts. It stays connected, so no hand role moves. Not in a VR game with the view (`game-aim`).
 - Where Frametop's pointer already does a hand's work, that hand is out of range the same way, outside VR games only (user, 2026-12-07: "when nudging with the laser pointer or using the eye tracking it turns the laser pointer on the hands off. This shouldn't be the case in games"). That's both hands in gaze mode with gaze pinches, since a pinch clicks at the gaze and the hand's trigger would click twice; a hand whose Frametop hand ray is on Full Keyboard's panel; and a hand touching a Frametop panel or using the palm menu, whose pokes and pinches are ft-screens'. The helper adds these as `quiet L R` to the same file (`typing L R quiet L R`); the driver logs `ft_pointer: typing holds back the ..., Frametop's pointer quiets the ...`.
 - The pointer helper's handoff, the hand view and the input relay's controller reader (`input/vrws.py`) leave the hand controllers out: they're hands, not controllers anyone holds.
@@ -62,7 +62,7 @@ The map lives in `~/.config/frametop/hand-buttons.conf` (`buttonmap.h` reads it;
 | middle to thumb | A on the right, X on the left |
 | ring to thumb | B on the right, Y on the left |
 | pinky to thumb | menu on the right, view on the left |
-| index + middle to thumb | the thumbstick: hold and move the hand; a quick tap clicks it |
+| index + middle to thumb | the thumbstick: in a VR game, hold and move the hand, and a quick tap clicks it; elsewhere the three-finger scroll |
 | middle + ring to thumb | bumper |
 
 The file has one line per chord, `[left.|right.]chord = button`, and `#` starts a comment:
@@ -92,6 +92,8 @@ Games hold their controllers differently, so a game can have its own trim for ea
 In a VR game (`in-game`, the dashboard open or not), index to thumb with the palm turned toward the eyes, open, presses the Steam button (`palmup.h`, the palm menu's own test: `screens/palmmenu.cpp`), which opens and closes Steam's menu. Frametop's hand view stays off over the game meanwhile.
 
 The stick (`StickTracker`) measures how far the hand has moved since the chord closed, on the level plane the head faced then: 1 cm is the dead zone and 5 cm is full deflection. A hold shorter than 0.3 s that moved less than 1.5 cm clicks the stick instead.
+
+Outside a VR game with the view the same chord is the three-finger scroll: the hand's height is the stick's y, so moving up or down scrolls what the laser is on (sideways too), from 0.5 cm to full speed at 4 cm. The laser holds still until the fingers let go, a tap doesn't click (SteamVR's laser makes the stick's click a right click), and the second finger joins more easily (`ChordParams::loose_m`). `POINTER_RAY_SCROLL` sets its speed, and -1 inverts it (the Hands page's Invert pinch scroll).
 
 ## Files
 

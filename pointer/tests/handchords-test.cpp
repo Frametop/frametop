@@ -143,6 +143,51 @@ void StickDragsAndTaps() {
     CHECK(!s.Click(), "for one update");
 }
 
+void ScrollFollowsTheHandsHeight() {
+    StickTracker s;
+    const Vec3 ahead{0, 0, -1};
+    s.Update(true, {0, 1, -0.3}, ahead, 0, true);
+    s.Update(true, {0.004, 1.1, -0.5}, ahead, 0.1, true);
+    CHECK(s.Scrolling() && s.Y() > 0.99 && s.X() == 0, "up is +y, ahead and a little sideways nothing (%.2f, %.2f)", s.X(), s.Y());
+    s.Update(true, {0, 0.9775, -0.3}, ahead, 0.2, true);
+    CHECK(s.Y() > -0.51 && s.Y() < -0.49, "down is -y, half way (%.2f)", s.Y());
+    s.Update(true, {0, 1.1, -0.3}, ahead, 0.25, true, -1);
+    CHECK(s.Y() < -0.99, "inverted (%.2f)", s.Y());
+    s.Update(true, {0, 1.1, -0.3}, ahead, 0.28, false);
+    CHECK(s.Scrolling(), "one that began as a scroll stays one");
+    s.Update(false, {0, 1, -0.3}, ahead, 0.29, true);
+    CHECK(!s.Scrolling() && s.Y() == 0 && !s.Click(), "let go: centred, no click");
+    s.Update(true, {0, 1, -0.3}, ahead, 1, true);
+    s.Update(false, {0, 1, -0.3}, ahead, 1.1, true);
+    CHECK(!s.Click(), "a tap doesn't click either");
+}
+
+void LooseChordJoinsEasily() {
+    ChordTracker c;
+    c.SetMapped(kMapped);
+    c.SetLoose(kIndex | kMiddle);
+    HandSample s = Hand(0, kIndex);
+    s.tip[1] = 0.045;
+    CHECK(c.Update(s) == 0, "the middle on its way: waits");
+    s.t = 0.09;
+    CHECK(c.Update(s) == 0, "past the ordinary wait");
+    s.t = 0.10, s.tip[1] = 0.03;
+    CHECK(c.Update(s) == (kIndex | kMiddle), "near enough: the chord");
+    s.t = 0.2, s.tip[0] = s.tip[1] = kOpen;
+    CHECK(c.Update(s) == 0, "let go");
+    s = Hand(1, kIndex), s.tip[1] = 0.045;
+    c.Update(s);
+    s.t = 1.12;
+    CHECK(c.Update(s) == kIndex, "it never came: the index alone");
+    s.t = 1.2, s.tip[1] = 0.03;
+    CHECK(c.Update(s) == kIndex, "and a held one doesn't change");
+    c.Reset();
+    c.SetLoose(0);
+    s = Hand(2, kIndex), s.tip[1] = 0.03;
+    c.Update(s);
+    s.t = 2.07;
+    CHECK(c.Update(s) == kIndex, "not loose (a VR game): the index alone, at the ordinary wait");
+}
 
 void QuietStartsNothing() {
     Run r(kMapped);
@@ -232,6 +277,8 @@ int main() {
     HysteresisKeepsAHeldContact();
     LostHandLetsGo();
     StickDragsAndTaps();
+    ScrollFollowsTheHandsHeight();
+    LooseChordJoinsEasily();
     QuietStartsNothing();
     RaisedStillTouchingWaitsToOpen();
     QuietKeepsAHeldChord();

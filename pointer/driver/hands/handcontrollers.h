@@ -51,6 +51,8 @@ private:
         HandState state;
         HandController ctl;
         PoseMotion motion;          // its velocity and frame age for SteamVR (motion.h)
+        bool scrolling = false;    // the three-finger scroll holds its aim still (chords.h)
+        Pose scrollRaw;            // ... at this
         bool heldAim = false;       // its aim is a game's held aim (rayaim.h, Held), not the ray
         double seenAt = -1e9;       // monotonic seconds of its last frame
         bool otherHeld = false;     // a real controller of this side is in this hand (held.h)
@@ -91,6 +93,7 @@ private:
     PoseTrim trim_;          // frametop.conf's HANDS_GAME_* (heldpose.h)
     GamePoseWatch games_;    // the running game's own trims, which replace trim_ (gamepose.h)
     TouchSettings touch_;    // frametop.conf's HANDS_TOUCH_MEET (touch.h)
+    double scrollRate_ = 1;  // frametop.conf's POINTER_RAY_SCROLL: the three-finger scroll's speed, -1 inverted
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
     Other others_[vr::k_unMaxTrackedDeviceCount];

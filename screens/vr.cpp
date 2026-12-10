@@ -3882,9 +3882,12 @@ void ScanSteamPanels(const handinput::Input &in) {
     }
 }
 
+constexpr char kFullKeyboard[] = "org.framekeyboard.panel";
+
 // To ft-handview: the panels a camera hand is drawn over with Room View on (handbacking.h). Every
-// screen that shows, and SteamVR's panels the rays found past a hand lately. (Not from a second
-// ft-screens beside the desktop: ft-handview keeps one list, the desktop's.)
+// screen that shows, Full Keyboard, and SteamVR's panels the rays found past a hand lately. (The
+// keyboard is asked for by name: the helper lists none of them to a hand with a controller's laser.
+// Not from a second ft-screens beside the desktop: ft-handview keeps one list, the desktop's.)
 void SendHandBacking() {
     if (g_beside) return;
     static handbacking::Pace pace;
@@ -3898,8 +3901,9 @@ void SendHandBacking() {
             list.push_back({p, float(s.metres), float(s.heightMetres()), float(s.curve)});
     }
     for (const SteamPanel &sp : g_steam.panels)
-        if (sp.visible && sp.behind.ok && now - sp.behindMs <= kSteamFitMs)
+        if (sp.visible && sp.behind.ok && now - sp.behindMs <= kSteamFitMs && sp.key != kFullKeyboard)
             list.push_back({sp.behind.pose, float(sp.behind.width), float(sp.behind.height), 0});
+    if (handbacking::Surface keyboard; FullKeyboardPanel(&keyboard)) list.push_back(keyboard);
     const std::string msg = handbacking::Encode(list);
     if (pace.Due(msg, now)) SendFrom(fd, to, msg);
 }
@@ -3919,8 +3923,6 @@ void SteamInputPanels(std::vector<handinput::Panel> &panels) {
         panels.push_back(P);
     }
 }
-
-constexpr char kFullKeyboard[] = "org.framekeyboard.panel";
 
 void SendTouch(int side, const char *verb, const Mat *laser, const std::string &key = "") {
     if (g_steamTouch[side].key == kFullKeyboard) {

@@ -10,7 +10,7 @@
 // once a second (Pace): "backing <n>" and 15 numbers a panel: its centre's pose in the standing
 // universe, row by row (+x right, +y up, +z out of its front), then its width, height and curve in
 // metres (curve: the cylinder's radius, as OpenVR bends a panel toward its front; 0 flat). Its own
-// screens, and those of SteamVR's panels its rays find past a hand (steampanels.h). ft-handview keeps
+// screens, Full Keyboard, and those of SteamVR's panels its rays find past a hand (steampanels.h). ft-handview keeps
 // a list kFreshMs: with ft-screens gone, the hands are drawn whole again.
 //
 // No GPU or SteamVR calls (screens/tests/handbacking_test.cpp).

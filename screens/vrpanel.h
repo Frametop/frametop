@@ -11,6 +11,7 @@
 #include "dashtiles.h"
 #include "fillround.h"
 #include "gsforward.h"
+#include "handbacking.h"
 #include "handinput.h"
 #include "hoverhaptics.h"
 #include "levelpin.h"
@@ -699,6 +700,9 @@ void SendDesktopSize(const Screen &s);   // let go: KWin's output gets the stret
 // laser goes through it (its keys take the pointer helper's pokes, not mouse events), so the panel behind
 // still hears the device.
 bool LaserOnFullKeyboard(vr::TrackedDeviceIndex_t dev, vr::VROverlayHandle_t behind);
+
+// Full Keyboard's panel as it is now, if it's shown (a hand is drawn over it: handbacking.h).
+bool FullKeyboardPanel(handbacking::Surface *out);
 
 }  // namespace ftvr
 

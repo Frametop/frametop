@@ -322,6 +322,9 @@
 // it needs the handoff's "hands" word below, which goes out with POINTER_HANDS=1, or with
 // HANDS_NEAR=on without it (then the helper runs only the handoff and takes no gestures). HANDS_NEAR=1,
 // the default, keeps today's meaning: direct touch with POINTER_HANDS.
+//   ft-screens' palm menu (HANDS_PALM_MENU, on by default) needs that word too, so with hand tracking
+// installed (HANDS_MODE frametop or always) the handoff runs for it with all three hand inputs off
+// (user, 2026-12-09: "the palm menu always shows up when hand tracking is enabled (not in VR games)").
 //
 // Handoff (hand interaction, with POINTER_HANDS; frame-hands/notes/hand-interaction.md section 1):
 // per side, a controller used recently wins, otherwise the bare hand does (handoff.h has the
@@ -1238,7 +1241,8 @@ struct Pointer {
     // POINTER_GAZE_PINCH: in gaze mode, a hand with no ray up clicks at the gaze (see "Gaze pinch").
     // HANDS_NEAR=on: ft-screens' direct touch without POINTER_HANDS, so the handoff runs and its
     // "hands" word goes out for it (handsTrack) while the pointer takes no gestures (see "Hands").
-    bool gazePinchOn = true, nearOn = false, handsTrack = false;
+    // palmOn: the same for ft-screens' palm menu, with hand tracking installed.
+    bool gazePinchOn = true, nearOn = false, palmOn = false, handsTrack = false;
     // POINTER_PINCH_NO_RAY (0): without gaze mode, a pinch or a fist with no laser up presses where the
     // pointer is and drags it (the air mouse; "Hands" at the top). Off since the user's 2026-10-11 test:
     // most accidental clicks were these ("no ray up: a press where the pointer is", a dozen in 2 minutes,
@@ -1595,7 +1599,9 @@ struct Pointer {
         rayThreeWait = std::clamp(ConfDouble(conf, "POINTER_RAY_THREE_WAIT", 110), 0.0, 400.0) / 1000;
         const auto hn = conf.find("HANDS_NEAR");
         nearOn = hn != conf.end() && hn->second == "on";
-        handsTrack = handsOn || nearOn;
+        const auto pm = conf.find("HANDS_PALM_MENU"), hm = conf.find("HANDS_MODE");
+        palmOn = (pm == conf.end() || pm->second != "0") && hm != conf.end() && (hm->second == "frametop" || hm->second == "always");
+        handsTrack = handsOn || nearOn || palmOn;
         pinchGain = std::clamp(ConfDouble(conf, "POINTER_PINCH_GAIN", 0.5), 0.05, 3.0);
         pinchDeadzone = std::clamp(ConfDouble(conf, "POINTER_PINCH_DEADZONE", 1.5), 0.0, 10.0);
         gripGain = std::clamp(ConfDouble(conf, "POINTER_GRIP_GAIN", 1.0), 0.05, 3.0);

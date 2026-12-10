@@ -6,6 +6,7 @@
 #include "detrounds.h"
 #include "landmarkbatch.h"
 #include "nets.h"
+#include "hidden.h"
 #include "palmdetector.h"
 #include "profile.h"
 #include "skeleton.h"
@@ -91,6 +92,7 @@ struct Stats {
     int stacked = 0;      // hands forgotten for sitting on another (track/stacked.h)
     int held_back = 0;    // hand frames not published: the Quest model leads and didn't have them (publish_hand)
     int splits = 0;       // a hand's views disagreed in 3D and were split
+    int looked_behind = 0; // palm searches around a hand that hides another (track/hidden.h)
     int created = 0, merged = 0, forgotten = 0;   // merged: views re-paired across cameras
     // diagnostics: on stereo frames, each view's single-view palm distance / the stereo one
     std::vector<std::pair<int, double>> mono_ratio;   // (hand id, ratio)
@@ -195,11 +197,13 @@ public:
     // Testing re-acquisition (ft-handreplay --drop-every): until until_ns, the landmark model "misses"
     // this hand: its views read presence 0, and new views within 15 cm of where it was are dropped.
     // Returns false if there's no such hand with 3D.
-    bool blind(int id, int64_t until_ns);
+    // With keep, every hand but that one is missed, wherever it is (as when that one hides the other).
+    bool blind(int id, int64_t until_ns, int keep = 0);
     // Testing stacked hands (ft-handreplay --stack-every): puts hand ID's points and side on hand ONTO's, as when its
     // crop slides onto the other hand. False unless Meta's model leads both.
     bool stack(int id, int onto);
     void set_unstack(bool on) { unstack_ = on; }   // dropping them (track/stacked.h); on
+    void set_look_behind(bool on) { look_behind_ = on; }   // searching around a hand that hides another (track/hidden.h); on
     // The palm search's tiles, a line each: index, camera, centre, size, rotation, weight.
     std::vector<std::string> describe_tiles() const;
     // The skeleton fit (track/skeleton.h), after each hand's 3D. On by default.
@@ -276,7 +280,7 @@ private:
     };
     std::vector<Lost> lost_;
     bool pair_sides_ = false;
-    int blind_id_ = 0;
+    int blind_id_ = 0, blind_keep_ = 0;
     int64_t blind_until_ = 0;
     V3 blind_at_{};
     double near_frac_ = 0.5;
@@ -302,7 +306,8 @@ private:
     bool quest_lead_ = false, quest_fallback_ = false;
     std::set<int> quest_led_;   // the last step()'s hands with Meta's points
     StackedHands stacked_;
-    bool unstack_ = true;
+    HiddenHand hidden_;
+    bool unstack_ = true, look_behind_ = true;
     skel::Skeleton skel_;
     bool user_scale_on_ = false;
     profile::Running prior_scale_[2];  // left, right (loaded prior; read-only during a run)

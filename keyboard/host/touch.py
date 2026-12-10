@@ -1,10 +1,10 @@
-"""Fingertips on Full Keyboard's panel: ft-screens' pokes (through the relay, "kb poke SIDE VERB
-[X Y Z]") as the hosted keyboard's forwarded pointer.
+"""Fingertips and lasers on Full Keyboard's panel, as the hosted keyboard's forwarded pointer:
+ft-screens' pokes (through the relay, "kb poke SIDE VERB [X Y Z]") and the glass's (glass.py).
 
-ft-screens' hand input decides hovers and presses, as on Frametop's screens; this only puts the
-point on the panel. Forwarding turns the keyboard's own lasers off, so it's on only while a
-fingertip is near: from the first poke until both hands' last one is IDLE seconds old, or the last
-press lets go.
+ft-screens' hand input and SteamVR's lasers decide hovers and presses, as on Frametop's screens;
+this only puts the point on the panel. Forwarding turns the keyboard's own lasers off, so it's on
+only while one is there: from the first poke until both sides' last one is IDLE seconds old, or the
+last press lets go.
 """
 import handle
 import placement
@@ -23,9 +23,12 @@ class Touch:
         self.drags = {}           # side -> handle.Drag: a press on the move handle
 
     def poke(self, now, words, geometry):
-        """words: SIDE VERB [X Y Z]; geometry: (matrix, width, height[, case bottom in v]) as last
+        """words: SIDE VERB [X Y Z], or SIDE scroll DX DY; geometry: (matrix, width, height[, case bottom in v]) as last
         reported, or None."""
-        if len(words) not in (2, 5) or words[0] not in SIDES or geometry is None:
+        if len(words) not in (2, 4, 5) or words[0] not in SIDES or geometry is None:
+            return
+        if words[1] == "scroll" and len(words) == 4:
+            self.scroll(words[0], words[2:])
             return
         side, verb = words[0], words[1]
         drag = self.drags.get(side)
@@ -86,6 +89,14 @@ class Touch:
             # each release hands the panel back; the next poke forwards again.
             if not self.pressed:
                 self.native()
+
+    def scroll(self, side, amounts):
+        try:
+            dx, dy = (float(a) for a in amounts)
+        except ValueError:
+            return
+        if self.forwarded:
+            self.send("pointer", hand=side, phase="scroll", dx=dx, dy=dy)
 
     def turn(self, now, words):
         """The pointer helper's two-hand turn ("kb turn ...", handle.Drag.turn) of a panel being

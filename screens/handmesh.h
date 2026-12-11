@@ -51,6 +51,7 @@ void AddCapsule(const handcut::Capsule &c, Mesh &out);
 struct Quad {
     handcut::Mat pose;
     double size = 0, distance = 0;
+    double nearer = 1;   // drawn this much nearer than the hand is, and smaller (handfront.h)
 };
 
 // The square through the hand's centre, facing the middle of the eyes, just big enough for

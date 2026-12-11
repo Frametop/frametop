@@ -6,7 +6,8 @@
 // Two ways at once. A thing's mesh is written once, as a file in Dir() (`<session>-<mesh>`,
 // EncodeMesh), the first time it's near a hand. Where things are is a datagram on @ft_handview as
 // often as the hands are seen, and as they move: kWord, then a Head and its Things. It's good for
-// kFreshNs: with ft-space gone, the hands are drawn as with nothing there.
+// kFreshNs: with ft-space gone, the hands are drawn as with nothing there. The Head says where the
+// space's picture stands too, so that the hands are drawn in front of that (handfront.h).
 //
 // It holds for any hand ft-handview draws. With Room View on a camera hand is drawn over the space
 // and the panels (handbacking.h) and nowhere else, so a thing that only backs a hand (a window's
@@ -15,8 +16,11 @@
 // No GPU or SteamVR calls (screens/tests/handsolids-test.cpp).
 #pragma once
 
+#include "handfront.h"
+
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -39,6 +43,8 @@ enum Flags : uint32_t {
 struct Head {
     uint64_t session = 0;   // ft-space's: its meshes' numbers are its own
     uint32_t count = 0, size = 0;   // things, and the bytes each takes
+    uint32_t planes = 0, spare = 0;   // `sheet` is one (1), or there's none (0)
+    handfront::Plane sheet;
 };
 
 struct Thing {
@@ -56,9 +62,10 @@ constexpr size_t kMaxBytes = sizeof kWord + sizeof(Head) + kMost * sizeof(Thing)
 inline std::string Dir() { return "/run/user/" + std::to_string(getuid()) + "/frametop-space"; }
 inline std::string MeshName(uint64_t session, uint32_t mesh) { return std::to_string(session) + "-" + std::to_string(mesh); }
 
-inline std::string Encode(uint64_t session, const std::vector<Thing> &list) {
+inline std::string Encode(uint64_t session, const std::vector<Thing> &list, const handfront::Plane *sheet = nullptr) {
     Head h;
     h.session = session, h.count = uint32_t(list.size() < kMost ? list.size() : kMost), h.size = sizeof(Thing);
+    if (sheet) h.planes = 1, h.sheet = *sheet;
     std::string out(sizeof kWord + sizeof h + h.count * sizeof(Thing), 0);
     std::memcpy(&out[0], kWord, sizeof kWord);
     std::memcpy(&out[sizeof kWord], &h, sizeof h);
@@ -69,7 +76,7 @@ inline std::string Encode(uint64_t session, const std::vector<Thing> &list) {
 inline bool Is(const char *msg, size_t n) { return n >= sizeof kWord && std::memcmp(msg, kWord, sizeof kWord) == 0; }
 
 // False for anything but a whole list of sound numbers (what's given is left as it was).
-inline bool Decode(const char *msg, size_t n, uint64_t *session, std::vector<Thing> *out) {
+inline bool Decode(const char *msg, size_t n, Head *head, std::vector<Thing> *out) {
     Head h;
     if (!Is(msg, n) || n < sizeof kWord + sizeof h) return false;
     std::memcpy(&h, msg + sizeof kWord, sizeof h);
@@ -81,11 +88,12 @@ inline bool Decode(const char *msg, size_t n, uint64_t *session, std::vector<Thi
             if (!(std::fabs(v[i]) < 1e31f)) return false;
         return true;
     };
+    if (h.planes > 1 || !sound(h.sheet.at, 3) || !sound(h.sheet.out, 3)) return false;
     for (const Thing &t : list)
         if (!t.mesh || t.count % 3 || !sound(t.world, 12) || !sound(t.scene, 12) || !sound(t.lo, 3) || !sound(t.hi, 3) || !sound(t.mid, 3) ||
             !sound(&t.radius, 1) || t.radius < 0)
             return false;
-    *session = h.session;
+    *head = h;
     out->swap(list);
     return true;
 }
@@ -129,17 +137,44 @@ inline bool DecodeMesh(const std::string &file, Mesh *out) {
 class List {
 public:
     bool Take(const char *msg, size_t n, int64_t nowNs) {
-        if (!Decode(msg, n, &session_, &things_)) return false;
-        atNs_ = nowNs;
+        Head h;
+        if (!Decode(msg, n, &h, &things_)) return false;
+        session_ = h.session, atNs_ = nowNs;
+        // where it stood stays a moment: the picture that's up may still be there
+        const bool up = !planes_.empty() && planes_.back().tillNs == INT64_MAX;
+        if (up != bool(h.planes) || (up && std::memcmp(&planes_.back().plane, &h.sheet, sizeof h.sheet) != 0)) {
+            ++stands_;
+            for (Stood &s : planes_)
+                if (s.tillNs == INT64_MAX) s.tillNs = nowNs + kBothNs;
+            if (h.planes) planes_.push_back({h.sheet, INT64_MAX});
+        }
         return true;
     }
     bool fresh(int64_t nowNs) const { return nowNs - atNs_ <= kFreshNs; }
     uint64_t session() const { return session_; }
     const std::vector<Thing> &things() const { return things_; }
+    // The planes the space's picture is in: where it stands, and where it last did.
+    const std::vector<handfront::Plane> &planes(int64_t nowNs) {
+        planes_.erase(std::remove_if(planes_.begin(), planes_.end(), [&](const Stood &s) { return nowNs > s.tillNs; }), planes_.end());
+        at_.clear();
+        if (fresh(nowNs))
+            for (const Stood &s : planes_) at_.push_back(s.plane);
+        return at_;
+    }
+    int stands() const { return stands_; }   // changes as it's stood elsewhere
 
 private:
+    static constexpr int64_t kBothNs = 120'000'000;
+    struct Stood {
+        handfront::Plane plane;
+        int64_t tillNs;
+    };
+
     uint64_t session_ = 0;
     std::vector<Thing> things_;
+    std::vector<Stood> planes_;
+    std::vector<handfront::Plane> at_;
+    int stands_ = 0;
     int64_t atNs_ = INT64_MIN / 2;
 };
 

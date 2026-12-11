@@ -203,6 +203,7 @@ bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, dou
     P.m[0][3] = float(c.x), P.m[1][3] = float(c.y), P.m[2][3] = float(c.z);
     out.size = 2 * half;
     out.distance = dist;
+    out.nearer = 1;
     return true;
 }
 

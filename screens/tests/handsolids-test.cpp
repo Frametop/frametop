@@ -55,6 +55,21 @@ void TestList() {
     // more than a list holds: the first of them
     const std::string big = handsolids::Encode(7, std::vector<Thing>(handsolids::kMost + 9, A(3, 3)));
     CHECK(big.size() == handsolids::kMaxBytes && got.Take(big.data(), big.size(), 0) && got.things().size() == handsolids::kMost);
+    // where the space's picture stands: the last one too, for a moment
+    handfront::Plane one{{0, 1, -1}, {0, 0, 1}}, two{{0, 1, -2}, {0, 0, 1}};
+    handsolids::List stood;
+    auto say = [&](const handfront::Plane *p, int64_t at) {
+        const std::string m = handsolids::Encode(7, list, p);
+        return stood.Take(m.data(), m.size(), at);
+    };
+    CHECK(say(nullptr, 0) && stood.planes(0).empty() && stood.stands() == 0);
+    CHECK(say(&one, 0) && say(&one, 1000) && stood.planes(1000).size() == 1 && stood.stands() == 1);
+    CHECK(say(&two, 2000) && stood.planes(2000).size() == 2 && stood.stands() == 2);
+    CHECK(stood.planes(200'000'000).size() == 1 && stood.planes(200'000'000)[0].at[2] == -2);
+    CHECK(say(nullptr, 200'000'000) && stood.planes(400'000'000).empty() && stood.stands() == 3);
+    CHECK(say(&two, 400'000'000) && stood.planes(400'000'000).size() == 1 && stood.planes(1'000'000'000).empty());
+    one.out[1] = NAN;
+    CHECK(!say(&one, 0));
     // ft-handview's other words aren't it
     CHECK(!handsolids::Is("backing 0", 9) && !handsolids::Is("solids", 6));
 }

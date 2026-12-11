@@ -912,7 +912,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
         mesh();
     }
     // the core, into its own buffer: where the picture is whole, for the rim pass to fade it out from
-    const float core = handcamera::Core(p), soft = float((p.grow - core) * eye_ / std::max(q.size, 1e-3));   // texels
+    const float core = handcamera::Core(p), soft = float((p.grow - core) * eye_ * q.nearer / std::max(q.size, 1e-3));   // texels
     if (soft >= 0.5f) {
         glBindFramebuffer(GL_FRAMEBUFFER, core_);
         glViewport(0, 0, 2 * eye_, eye_);
@@ -1088,6 +1088,7 @@ struct Side {
     float flash = 0;                   // the flash's pulse it was last drawn with
     const char *why = "not tracked";   // why it's hidden
     handhold::Side hold;               // between frames, a lost hand held, jumps refused (handhold.h)
+    int stands = 0;                    // where the space's picture stood when it was drawn (handsolids.h)
     handglide::Glide glide;            // a camera hand's picture moved along between frames (handglide.h)
     double glided[3] = {};             // ...by this much, as the overlay was last placed
     // since the last status line
@@ -1622,7 +1623,7 @@ int main(int argc, char **argv) {
         double d[3] = {};
         if (o.captureNs > 0 && camHands.params.glide) s.glide.Shift(o.captureNs, photonNs, d);
         Mat pose = o.quad.pose;
-        for (int i = 0; i < 3; ++i) pose.m[i][3] += float(d[i]), s.glided[i] = d[i];
+        for (int i = 0; i < 3; ++i) pose.m[i][3] += float(d[i] * o.quad.nearer), s.glided[i] = d[i];
         vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &pose);
         if (o.captureNs > 0) s.glideMm += 1000 * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), ++s.glides;
     };
@@ -1817,7 +1818,7 @@ int main(int argc, char **argv) {
             const bool held = s.hold.frozen();
             const bool again = now - s.lastDraw >= 5'000'000;   // (not twice for one display frame)
             const bool want = (frame != s.lastFrame && !held) || (moved > 0.0005 && again) || (s.hold.blending(now) && again) ||
-                              !s.visible || flashing;
+                              !s.visible || flashing || s.stands != solids.stands();
             if (!want) continue;
             if (s.drawing >= 0) {   // the GPU is still on the last one
                 s.busy += s.visible;
@@ -1843,6 +1844,7 @@ int main(int argc, char **argv) {
                 handmesh::Build(*h, capPos, mesh, 0);
                 handmesh::RoundHulls(mesh);
                 if (!handmesh::Place(mesh, eyes, 0.04, q, camHands.params.grow)) continue;
+                handfront::Bring(q, eyes, solids.planes(now));
                 s.meshMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 int pick = 0;
                 while (pick == s.shown || pick == s.before) ++pick;
@@ -1856,11 +1858,12 @@ int main(int argc, char **argv) {
                 s.glide.Frame(palm, s.captureNs, s.photonNs);
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
-                s.lastFrame = frame, s.lastDraw = now;
+                s.lastFrame = frame, s.lastDraw = now, s.stands = solids.stands();
                 std::memcpy(s.lastPalm, palm, sizeof palm);
                 continue;
             }
             if (!Prepare(look, *h, headPos, eyes, mesh, bones, robot, q)) continue;
+            handfront::Bring(q, eyes, solids.planes(now));
             s.meshMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             int pick = 0;
             while (pick == s.shown || pick == s.before) ++pick;
@@ -1878,7 +1881,7 @@ int main(int argc, char **argv) {
             s.out[pick].captureNs = 0;
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
-            s.lastFrame = frame, s.lastDraw = now;
+            s.lastFrame = frame, s.lastDraw = now, s.stands = solids.stands();
             std::memcpy(s.lastPalm, palm, sizeof palm);
         }
 

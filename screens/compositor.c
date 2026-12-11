@@ -1007,7 +1007,15 @@ static int tick(int fd, uint32_t mask, void *data) {
     if (s->relay_buttons.held && !relay_can_press(s))
         release_relay_buttons(s, ft_vr_paused() ? "paused" : "its screen hid");
     if ((s->peer.buttons || s->peer.n_keys) && ft_vr_paused()) peer_command(s, "letgo");
-    if (++s->ticks % 9 == 0) keys_update(s);
+    if (++s->ticks % 9 == 0) {
+        keys_update(s);
+        // (again till its "fullkb 0": it would keep SteamVR's laser on, and the controllers from the pad)
+        if (ft_vr_gamepad_on() && fullkb(s) && s->fullkb_open) {
+            wlr_log(WLR_INFO, "Full Keyboard closed (gamepad mode)");
+            relay_send(s, "kbpanel hide");
+            s->fullkb_open = false, s->kb_close_at = 0;
+        }
+    }
     if (s->ticks % 450 == 0) ft_log_check(s->log_path, FT_LOG_CAP, FT_LOG_KEEP);
     if (s->kb_close_at && s->ticks >= s->kb_close_at) {
         s->kb_close_at = 0;
@@ -1397,6 +1405,15 @@ static void keyboard_command(struct server *s, const char *what, char *reply, in
         return (void)snprintf(reply, size, toggle ? "ok closed" : "ok");
     }
     if (s->fullkb_open) return (void)snprintf(reply, size, "ok open");
+    // Not in gamepad mode, where a text field's or Steam's ask would take the pad away; the button is
+    // pressed on purpose, so the mode gives way to it.
+    if (ft_vr_gamepad_on()) {
+        if (!toggle) {
+            wlr_log(WLR_INFO, "Full Keyboard not opened (%s): gamepad mode is on", steam ? "Steam asked" : "text field");
+            return (void)snprintf(reply, size, "ok gamepad mode");
+        }
+        ft_vr_gamepad_leave("the keyboard was opened");
+    }
     if (!steam && !toggle && !ft_vr_screens_shown()) {
         wlr_log(WLR_INFO, "Full Keyboard not opened (text field): the screens are hidden");
         return (void)snprintf(reply, size, "ok screens hidden");

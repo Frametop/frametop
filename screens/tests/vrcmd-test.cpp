@@ -96,7 +96,10 @@ int main() {
                                                                  c.steamTheater == 1);
     c = {};
     check("steamvrmode: the game in SteamVR's theater, the fifth", Parse("steamvrmode 0 7 0 0 7", c) == SteamvrMode &&
-                                                                     c.app == 7 && c.steamTheater == 0 && c.gameTheater == 7);
+                                                                     c.app == 7 && c.steamTheater == 0 && c.gameTheater == 7 && c.padHands == 0);
+    c = {};
+    check("steamvrmode: each hand's gamepad mode and the laser, the sixth", Parse("steamvrmode 0 7 0 0 7 6", c) == SteamvrMode &&
+                                                                               c.gameTheater == 7 && c.padHands == 6);
 
     // The order, and prefixes, as they have always been.
     c = {};

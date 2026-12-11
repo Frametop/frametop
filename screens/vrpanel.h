@@ -673,6 +673,7 @@ bool IndexTipIn(int side, const Mat &frame, double out[3]);   // that hand's ind
 bool PinchPointIn(int side, const Mat &frame, double out[3]);   // ...its pinch's contact, between thumb and index tips
 std::string DeviceLabel(vr::TrackedDeviceIndex_t dev);
 
+unsigned SteamVRHands();   // 1 the left, 2 the right controller in SteamVR's own gamepad mode, 4 SteamVR's laser is on (ft-dashpatch's word; 0 without it)
 bool ControllersInUse();   // a side is a controller's by the pointer helper's word, or no word: can't tell (vr.cpp's)
 
 // ---------------------------------------------------------------- vrgamepad.cpp's

@@ -31,7 +31,7 @@ Mat HeadRel(const Screen &s);
 uint64_t ReadUniverse();                       // SteamVR's universe, read now
 universefix::Kind UniverseKind(uint64_t id);
 bool SteamInFront();
-void SteamVRSays(bool pad, uint32_t app);   // ft-dashpatch's word: Gamepad mode, a theater game
+void SteamVRSays(bool pad, uint32_t app, unsigned hands);   // ft-dashpatch's word: Gamepad mode, a theater game, each hand's own
 void SpinToFront(int i);   // typing goes to panel i, as after a spin to it
 // ft_vr_command's handlers that live beside their state in vr.cpp
 void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *reply, int size);

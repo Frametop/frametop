@@ -82,4 +82,23 @@ private:
     int64_t endedMs_ = -1;  // -1: never, or on again since
 };
 
+// What the pill says. `ours`: our mode is on or starting. `steamvr`: SteamVR has a controller in its own
+// gamepad mode, which one squeezed grip switches and our mode knows nothing of (user, 2026-12-10: "The pill
+// above the display doesn't update with the state of the controllers"). Steady for kSteadyMs: it can pass in
+// a moment.
+enum class Says { Enter, Leave, SteamVR };
+constexpr int64_t kSteadyMs = 400;
+class Pill {
+public:
+    Says Step(bool ours, bool steamvr, int64_t nowMs) {
+        if (steamvr != was_) was_ = steamvr, sinceMs_ = nowMs;
+        if (nowMs - sinceMs_ >= kSteadyMs) steady_ = steamvr;
+        return ours ? Says::Leave : steady_ ? Says::SteamVR : Says::Enter;
+    }
+
+private:
+    bool was_ = false, steady_ = false;
+    int64_t sinceMs_ = 0;
+};
+
 }  // namespace padmode

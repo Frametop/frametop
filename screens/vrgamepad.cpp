@@ -17,10 +17,15 @@
 // Steam's own page reads the desktop's. With the
 // Steam menu open at the click, ft-dashpatch closes it first ("gamepad"): an open dashboard lasers everything.
 //
-// While it's on the pill says how to leave: both grips squeezed. The relay sees them and says "padmode off"
-// here, as it does when the mouse is used; ft-dashpatch then has SteamVR bring its laser back ("laser"). The
-// Steam menu opening ends it too, and so do its panel going, a pause, a VR game, and the
-// controllers going off.
+// While it's on the VR keyboard is closed and stays closed (compositor.c): open, it asks SteamVR for its laser
+// too (ft-kbglass), and the controllers were never quite the pad's (user, 2026-12-10: "clicking enter gamepad
+// mode doesn't enter gamepad mode, I have to manually press a grip"; with the laser on, one grip switches
+// SteamVR's own per-hand gamepad mode, which the pill shows when ours is off: padmode.h's Pill).
+//
+// The pill says how to leave: both grips squeezed. The relay sees them, waits for them to be let go (SteamVR
+// takes a squeezed grip for that switch of its own as its laser comes back) and says "padmode off" here, as it
+// does when the mouse is used; ft-dashpatch then has SteamVR bring its laser back ("laser"). The Steam menu
+// opening ends it too, and so do its panel going, a pause, a VR game, and the controllers going off.
 //
 // Until 2026-11-27 the mode was SteamVR's own, for a dashboard overlay of ours (frametop.gamepad) with the
 // dashboard dimmed on its tab: a card floated in front of the wearer for as long as it lasted, the grips did
@@ -55,9 +60,12 @@ struct GamepadPill {
     int px = 0;               // its texture's width
 } g_pill;
 padmode::Mode g_mode;
+padmode::Pill g_says;
+int64_t g_startedMs = -1;   // the mode came on then, until SteamVR's laser has been looked at (-1)
 constexpr int kPillH = 64, kPillText = 30;
 constexpr const char *kPillKey = "frametop.gamepad.pill";
-constexpr const char *kEnterLabel = "Enter Gamepad Mode", *kLeaveLabel = "Gamepad mode: squeeze both grips to leave";
+constexpr const char *kEnterLabel = "Enter Gamepad Mode", *kLeaveLabel = "Gamepad mode: squeeze both grips to leave",
+                    *kSteamVRLabel = "SteamVR's gamepad mode: squeeze a grip to leave";
 
 void HidePill() {
     if (g_pill.shown < 0) return;
@@ -132,7 +140,8 @@ void UpdatePill() {
         vr::VROverlay()->SetOverlayFlag(g_pill.overlay, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);   // (a carry's wheel over it: PollOverlay)
         AnnounceOverlay(kPillKey);   // (the 3D mouse's ray finds it)
     }
-    const char *text = on ? kLeaveLabel : kEnterLabel;
+    const padmode::Says says = g_says.Step(on, (SteamVRHands() & 3) != 0, NowMs());
+    const char *text = says == padmode::Says::Leave ? kLeaveLabel : says == padmode::Says::SteamVR ? kSteamVRLabel : kEnterLabel;
     const bool lit = g_pill.hover && !on;
     if (g_pill.drawn != text || g_pill.drawnLit != lit) DrawPill(text, lit);
     if (g_pill.lasers != s.lasers) {
@@ -182,6 +191,15 @@ void UpdatePad() {
                                       g_paused || g_gameRunning, !g_mode.Holds() || ControllerConnected(), now))
         Ended(why, !std::strcmp(why, padmode::kNoControllers));   // (its laser back, for the hands)
     const int want = g_mode.Panel();
+    // SteamVR's laser should be off by now: something else of someone's keeps it on (the keyboard did,
+    // 2026-12-10), and one grip then switches SteamVR's own gamepad mode. For the log.
+    if (want < 0) g_startedMs = -1;
+    else if (g_pill.pad < 0) g_startedMs = now;
+    else if (g_startedMs >= 0 && now - g_startedMs >= 2000) {
+        g_startedMs = -1;
+        std::printf("gamepad mode: SteamVR's laser is %s\n", SteamVRHands() & 4 ? "still on: some overlay asks for it" : "off");
+        std::fflush(stdout);
+    }
     if (want == g_pill.pad && (want < 0 || now - g_pill.padSaidMs < 1000)) return;
     const bool remote = want >= 0 && g_screens[want].remote;
     const bool game = want >= 0 && g_screens[want].gsapp && !g_screens[want].steamDash;
@@ -228,3 +246,9 @@ void ft_vr_gamepad_target(int screen) {
 }
 
 int ft_vr_gamepad_screen(void) { return g_vr ? g_pill.pad : -1; }
+
+bool ft_vr_gamepad_on(void) { return g_vr && g_mode.Holds(); }
+
+void ft_vr_gamepad_leave(const char *why) {
+    if (g_vr) PadLeave(why);
+}

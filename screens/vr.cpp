@@ -438,16 +438,18 @@ ftscene::Kind g_scene = ftscene::Kind::None;
 struct {
     bool gamepad = false;
     uint32_t theater = 0;  // the game's app id, 0 for none
+    unsigned hands = 0;    // 1 the left, 2 the right controller in SteamVR's own gamepad mode, 4 its laser is on
     int64_t atMs = 0;
 } g_steamvr;
 constexpr int64_t kSteamVRWordMs = 5000;
 // ft-dashpatch's word (the steamvr-mode command, vrcommand.cpp).
-void SteamVRSays(bool pad, uint32_t app) {
+void SteamVRSays(bool pad, uint32_t app, unsigned hands) {
     if (pad != g_steamvr.gamepad || app != g_steamvr.theater)
         std::printf("SteamVR: %s, %s\n", pad ? "gamepad mode (panels leave the laser alone)" : "laser mode",
                     app ? ("theater game " + std::to_string(app)).c_str() : "no theater game");
-    g_steamvr.gamepad = pad, g_steamvr.theater = app, g_steamvr.atMs = NowMs();
+    g_steamvr.gamepad = pad, g_steamvr.theater = app, g_steamvr.hands = hands, g_steamvr.atMs = NowMs();
 }
+unsigned SteamVRHands() { return NowMs() - g_steamvr.atMs < kSteamVRWordMs ? g_steamvr.hands : 0; }
 bool g_paused = false;                   // Frametop paused for a VR game: everything hidden (see the top)
 InGames g_inGames = InGames::Hide;       // during a VR game, the always mode acts like the dashboard mode
 

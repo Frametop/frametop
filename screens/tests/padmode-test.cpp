@@ -93,6 +93,18 @@ int main() {
         Mode m;
         CHECK(m.Tick(false, true, false, false, 999999) == nullptr);
     }
+    // what the pill says: SteamVR's own mode once it has lasted, and ours above it
+    {
+        Pill p;
+        CHECK(p.Step(false, false, 1000) == Says::Enter);
+        CHECK(p.Step(false, true, 2000) == Says::Enter);              // just switched
+        CHECK(p.Step(false, false, 2000 + kSteadyMs - 1) == Says::Enter);   // passed in a moment
+        CHECK(p.Step(false, true, 3000) == Says::Enter);
+        CHECK(p.Step(false, true, 3000 + kSteadyMs) == Says::SteamVR);
+        CHECK(p.Step(true, true, 3001 + kSteadyMs) == Says::Leave);
+        CHECK(p.Step(false, false, 5000) == Says::SteamVR);
+        CHECK(p.Step(false, false, 5000 + kSteadyMs) == Says::Enter);
+    }
     // SteamVR's own Gamepad mode takes our lasers for a pad only: the controllers', or a theater game's
     {
         CHECK(!SteamVRHolds(false, true, true));

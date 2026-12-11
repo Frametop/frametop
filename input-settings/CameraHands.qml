@@ -15,6 +15,7 @@ ColumnLayout {
     readonly property var ranges: hands.ranges
     spacing: Kirigami.Units.smallSpacing
     Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+    Component.onCompleted: hands.refresh()
 
     Controls.Switch {
         objectName: "cameraHandsSwitch"
@@ -33,6 +34,11 @@ ColumnLayout {
         checked: box.hands.colour
         enabled: box.hands.on
         onToggled: box.hands.setColour(checked)
+    }
+    Ft.Hint {
+        objectName: "cameraHandsColourNote"
+        visible: text !== ""
+        text: box.hands.colourNote
     }
     Ft.Hint {
         text: "With the Arcturus camera module in colour mode; without it your hands are black and white. Colour hands line up and track a little worse than black and white: the colour cameras run slower and aren't the ones your hand is tracked with. Off keeps your hands black and white."

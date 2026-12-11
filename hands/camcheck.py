@@ -347,7 +347,7 @@ def default_ring():
 
 
 def read_ring(path):
-    """{"alive", "writer_pid", "mono": [{"name", "sensor", "node"}]} or None (no ring)."""
+    """{"alive", "writer_pid", "mono": [{"name", "sensor", "node"}], "colour": [name]} or None (no ring)."""
     try:
         with open(path, "rb") as f:
             data = f.read(fhformat.ring_cam_offset(fhformat.RING_MAX_CAMS))
@@ -360,7 +360,7 @@ def read_ring(path):
         return None
     hb = struct.unpack_from("<Q", data, fhformat.RING_HEARTBEAT_OFF)[0]
     alive = hb != 0 and (time.clock_gettime_ns(time.CLOCK_MONOTONIC) - hb) / 1e9 < 2.0
-    mono = []
+    mono, colour = [], []
     for i in range(min(ncams, fhformat.RING_MAX_CAMS)):
         off = fhformat.ring_cam_offset(i)
         if off + RING_CAM.size > len(data):
@@ -368,10 +368,12 @@ def read_ring(path):
         f = RING_CAM.unpack_from(data, off)
         sensor = f[0].split(b"\0", 1)[0].decode(errors="replace")
         name = f[1].split(b"\0", 1)[0].decode(errors="replace")
+        if f[13] & FH_CAM_COLOR:
+            colour.append(name)
         if f[13] & (FH_CAM_DARK | FH_CAM_COLOR) or name.endswith("_dk") or name.startswith("color"):
             continue
         mono.append({"name": name, "sensor": sensor, "node": f[2]})
-    return {"alive": alive, "writer_pid": writer, "mono": mono}
+    return {"alive": alive, "writer_pid": writer, "mono": mono, "colour": colour}
 
 
 # ------------------------------------------------------------------------------------------
@@ -434,6 +436,8 @@ def check(log=None, proc=True, ring=True, ring_path=None):
             names = " ".join(c["name"] for c in r["mono"]) or "none"
             evidence.append("ft-camd (pid %d, %s): %d mono cameras: %s" % (
                 r["writer_pid"], "running" if r["alive"] else "stale ring", len(r["mono"]), names))
+            evidence.append("ft-camd: %s" % ("colour cameras: " + " ".join(r["colour"]) if r["colour"] else
+                                             "no colour cameras (your hands are black and white)"))
             have = {c["node"] for c in r["mono"]}
             want = state.tracking_nodes() if state else SIDE_NODES + UPPER_NODES
             missing = [n for n in want if n not in have]

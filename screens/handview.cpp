@@ -13,7 +13,7 @@
 // from the camera frame the hand was seen in, at its real depth for each eye.
 //
 //   ft-handview [--status S] [--res PX] [--demo] [--seconds S]
-//   ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour]
+//   ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour] [--solids]
 //   ft-handview --thumb FILE.png [--res PX]
 //   ft-handview --models
 //
@@ -26,7 +26,8 @@
 //                of both hands offscreen, each eye's half, into a PNG (left hands over dark, right
 //                over light), then draws both hands 30 times a second for S seconds (default 5) and
 //                prints the CPU it took, per draw and of one core, and the wait for the GPU after
-//                (--colour: the camera hands from a made-up colour camera's picture, handcamerademo.h)
+//                (--colour: the camera hands from a made-up colour camera's picture, handcamerademo.h;
+//                --solids: a box through each one's right side, handsoliddemo.h)
 //   --thumb      no SteamVR: the model's right hand, open, its back to you, PX square over nothing
 //                (a PNG with alpha): the model's picture in Settings
 //   --models     the models there are, a line each: its name, a tab, bundled|own|built (own: from
@@ -96,6 +97,7 @@
 #include "handhold.h"
 #include "handmesh.h"
 #include "handskin.h"
+#include "handsoliddemo.h"
 #include "handsolidgpu.h"
 #include "handstyle.h"
 #include "handglide.h"
@@ -518,9 +520,9 @@ public:
     bool Passed(Output &o);
     // What of the shared space is round the hands drawn from now on (null: nothing), and how far into
     // it, in metres, a hand goes before it's hidden.
-    void Among(const handsolids::List *things, float slack, int64_t nowNs) {
+    void Among(const handsolids::List *things, float slack, int64_t nowNs, const std::string &dir = handsolids::Dir()) {
         things_ = things, slack_ = slack;
-        if (things_) painter_.Keep(*things_, nowNs);
+        if (things_) painter_.Keep(*things_, nowNs, dir);
     }
     // The output's pixels, RGBA, its first row the top (--snapshot).
     void Read(Output &o, std::vector<uint8_t> &rgba);
@@ -1346,10 +1348,13 @@ bool DrawDemoCamera(Gpu &gpu, Output &o, const handcamera::Demo &cam, const hand
 }
 
 // --snapshot: demo poses of both hands drawn offscreen into a PNG, then the cost of drawing.
-int Snapshot(const char *path, int res, double seconds, const Look &look, bool colour) {
+int Snapshot(const char *path, int res, double seconds, const Look &look, bool colour, bool solid) {
     Gpu gpu;
     if (!gpu.Init({}, res)) return 1;
     const bool camera = look.model == kCamera;
+    handsolids::Demo box;
+    handsolids::List boxes;
+    if (solid && !box.Make()) return std::fprintf(stderr, "snapshot: no room in /tmp\n"), 1;
     const handcamera::Params camLook = ReadCameraLook();
     handcamera::Demo cam;
     if (camera) cam.Make(gpu, colour);
@@ -1380,6 +1385,12 @@ int Snapshot(const char *path, int res, double seconds, const Look &look, bool c
             handcut::Hand h;
             handmesh::Quad q;
             if (!handskin::DemoPose(sh.pose, right, at, palm, up, 0, h)) continue;
+            if (solid) {
+                double middle[3];
+                h.Palm(middle);
+                box.At(middle, &boxes);
+                gpu.Among(&boxes, kSlackM, 0, box.dir);
+            }
             if (camera) {
                 if (!DrawDemoCamera(gpu, out, cam, camLook, h, head, eyes, mesh)) continue;
             } else {
@@ -1477,7 +1488,7 @@ int ListModels() {
 int main(int argc, char **argv) {
     double statusS = 0, seconds = 0;
     int res = 320;
-    bool demo = false, models = false, demoColour = false;
+    bool demo = false, models = false, demoColour = false, demoSolid = false;
     const char *snapshot = nullptr, *thumb = nullptr;
     for (int i = 1; i < argc; ++i) {
         const bool more = i + 1 < argc;
@@ -1488,9 +1499,10 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--snapshot") && more) snapshot = argv[++i];
         else if (!std::strcmp(argv[i], "--thumb") && more) thumb = argv[++i];
         else if (!std::strcmp(argv[i], "--colour")) demoColour = true;
+        else if (!std::strcmp(argv[i], "--solids")) demoSolid = true;
         else if (!std::strcmp(argv[i], "--models")) models = true;
         else return std::fprintf(stderr, "usage: ft-handview [--status S] [--res PX] [--demo] [--seconds S]\n"
-                                         "       ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour]\n"
+                                         "       ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour] [--solids]\n"
                                          "       ft-handview --thumb FILE.png [--res PX]\n"
                                          "       ft-handview --models\n"), 2;
     }
@@ -1501,7 +1513,7 @@ int main(int argc, char **argv) {
     Look look = ReadLook(lookLog);
     if (!lookLog.empty()) std::fprintf(stderr, "%s\n", lookLog.c_str());
     if (models) return ListModels();
-    if (snapshot) return Snapshot(snapshot, res, seconds > 0 ? seconds : 5, look, demoColour);
+    if (snapshot) return Snapshot(snapshot, res, seconds > 0 ? seconds : 5, look, demoColour, demoSolid);
     if (thumb) return Thumbnail(thumb, res, look);
 
     const int sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);

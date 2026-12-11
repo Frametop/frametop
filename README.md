@@ -162,7 +162,7 @@ In gaze mode the 3D pointer follows your eyes, with fine corrections via keyboar
 ### Voice dictation & Full Keyboard
 
 - **Voice dictation**: Tap **Right Ctrl** (or hold **left d-pad down** on the controller), speak, and stop. Parakeet transcribes 25 languages locally on-device (with whisper GPU fallback for other languages) and types directly into the focused window or Steam. Optional wake words can trigger custom voice commands ([voice/README.md](voice/README.md)).
-- **Full Keyboard**: Opens automatically for desktop text fields (and replaces Steam's built-in keyboard in Steam menus/games unless configured otherwise in **Frametop Settings → Keyboard & shortcuts**). Supports fingertip pokes and controller lasers ([keyboard/FRAMETOP.md](keyboard/FRAMETOP.md)).
+- **Full Keyboard**: Opens automatically for desktop text fields (and replaces Steam's built-in keyboard in Steam menus/games unless configured otherwise in **Frametop Settings → Keyboard & shortcuts**). Type with your hands (tap the keys with your fingertips, or point and pinch), VR controllers, or the 3D mouse ([keyboard/FRAMETOP.md](keyboard/FRAMETOP.md)).
 
 ### Camera recording (Arcturus camera module)
 

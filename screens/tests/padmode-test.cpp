@@ -93,6 +93,13 @@ int main() {
         Mode m;
         CHECK(m.Tick(false, true, false, false, 999999) == nullptr);
     }
+    // SteamVR's own Gamepad mode takes our lasers for a pad only: the controllers', or a theater game's
+    {
+        CHECK(!SteamVRHolds(false, true, true));
+        CHECK(!SteamVRHolds(true, false, false));   // bare hands: SteamVR went into it by itself
+        CHECK(SteamVRHolds(true, true, false));
+        CHECK(SteamVRHolds(true, false, true));
+    }
     if (failures) return std::printf("padmode-test: %d failed\n", failures), 1;
     std::printf("padmode-test: ok\n");
     return 0;

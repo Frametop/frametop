@@ -63,8 +63,9 @@
 //     controllers to the game, pointing a controller at a panel (a screen, a floating window
 //     and its popups, their controls, the keyboard) turns the laser on for it until you
 //     point away, like SteamVR's own floating windows (UpdateAim). Not in SteamVR's Gamepad
-//     mode (Enter Gamepad Mode in the Steam menu): the pad stays in the game until the grips
-//     bring the laser back, whatever the mode.
+//     mode (Enter Gamepad Mode in the Steam menu) while the controllers are in use or a game is
+//     in the theater: the pad stays in the game until the grips bring the laser back, whatever
+//     the mode.
 //   - during a VR game the screens hide unless the dashboard is open (g_inGames, default),
 //     or stay visible over it; the hotkey still shows them.
 //   - paused ("pause on", from the input relay when Frametop pauses for a VR game,
@@ -124,6 +125,7 @@
 // time the dashboard moves (MoveFramePins).
 #include "vr.h"
 #include "vrpanel.h"
+#include "padmode.h"
 #include "vrcarry.h"
 #include "vrcommand.h"
 #include "../hands/include/fh_events.h"
@@ -1494,9 +1496,12 @@ void UpdateAttention() {
 // In SteamVR's Gamepad mode nothing of ours keeps the laser on: SteamVR would leave the mode at
 // once, and the game lose the pad. Nor in our own gamepad mode for a panel (vrgamepad.cpp): the
 // controllers are its pad. Just after that one our lasers come on whatever SteamVR's mode is
-// (padmode.h's Grace).
-bool SteamVRGamepad() { return g_steamvr.gamepad && NowMs() - g_steamvr.atMs < kSteamVRWordMs; }
+// (padmode.h's Grace). With bare hands and no theater game, SteamVR's mode has no pad to keep, and
+// the hands' lasers stay (padmode.h's SteamVRHolds).
 bool TheaterGame() { return g_steamvr.theater && NowMs() - g_steamvr.atMs < kSteamVRWordMs; }
+bool SteamVRGamepad() {
+    return padmode::SteamVRHolds(g_steamvr.gamepad && NowMs() - g_steamvr.atMs < kSteamVRWordMs, ControllersInUse(), TheaterGame());
+}
 bool LasersByMode() {
     if (PadHoldsLasers() || (SteamVRGamepad() && !PadLaserGrace())) return false;
     return g_lasers == Lasers::Always || (g_lasers == Lasers::OutsideGames && !g_gameRunning && !TheaterGame());

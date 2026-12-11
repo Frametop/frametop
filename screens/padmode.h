@@ -19,6 +19,16 @@
 
 namespace padmode {
 
+// SteamVR's own Gamepad mode keeps our lasers off only while there is a pad in it to keep: the wearer's
+// controllers are in use, or a game is in SteamVR's theater. SteamVR also goes into that mode by itself (as
+// the headset goes on, or the Steam menu closes) and leaves it once something points at a panel that takes a
+// laser. With bare hands our panels took none because of the mode, so each waited on the other until the
+// wearer opened the Steam menu (user, 2026-12-10: "after putting the headset on, I have to open the steam
+// menu before the hand tracking lasers come online").
+inline bool SteamVRHolds(bool gamepadMode, bool controllersInUse, bool theaterGame) {
+    return gamepadMode && (controllersInUse || theaterGame);
+}
+
 constexpr int64_t kCloseWaitMs = 3000;   // the Steam menu open at the click: it closes this soon, or no mode
 constexpr int64_t kNoControllersMs = 3000;   // no controller connected this long: over
 constexpr const char *kNoControllers = "the controllers went off";   // ...and why, as Tick says it

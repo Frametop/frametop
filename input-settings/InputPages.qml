@@ -791,7 +791,7 @@ Item {
                     enabled: backend.vrKeyboard !== "never"
                     onToggled: backend.setVrKeyboardPersist(checked)
                 }
-                Ft.Hint { text: "Close it with its X or your keyboard button." }
+                Ft.Hint { text: "Close it with its X, Keyboard in the palm menu, or your keyboard button." }
                 Controls.Button {
                     objectName: "toggleVrKeyboard"
                     Kirigami.FormData.label: "Now:"
@@ -973,9 +973,11 @@ Item {
             }
 
             footer: Ft.HelpFooter {
-                text: "Frametop's VR keyboard opens in front of you and works with controller lasers, the 3D mouse, or direct "
-                      + "fingertip taps. Some apps (such as Chrome or Electron apps) don't report when a text box is focused — "
-                      + "for those, map \"Open/close keyboard\" in Mouse buttons or Controllers, or click the button above."
+                text: "Frametop's VR keyboard opens in front of you. Type with your hands: tap the keys with your fingertips, or "
+                      + "point at them and pinch. VR controllers and the 3D mouse work too. Some apps (such as Chrome or "
+                      + "Electron apps) don't report when a text box is focused. For those, turn your palm toward you and choose "
+                      + "Keyboard in the palm menu, map \"Open/close keyboard\" in Mouse buttons or Controllers, or click the "
+                      + "button above."
             }
         }
     }

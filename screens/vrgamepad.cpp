@@ -37,6 +37,7 @@
 #include "label.h"
 #include "overlaytex.h"
 #include "padmode.h"
+#include "padpill.h"
 #include "../conf/vrdevices.h"
 
 #include <algorithm>
@@ -59,6 +60,9 @@ struct GamepadPill {
     bool hover = false;       // a laser is on it
     bool lasers = false;      // MakeOverlaysInteractiveIfVisible is set
     int px = 0;               // its texture's width
+    Mat at = Identity();      // where it is, and how big (m)
+    double w = 0, h = 0;
+    bool beside = false;      // off the middle: a grab bar is there
 } g_pill;
 padmode::Mode g_mode;
 padmode::Pill g_says;
@@ -108,6 +112,29 @@ bool ControllerConnected() {
                        [](vr::TrackedDeviceIndex_t i) { return vr::VRSystem()->IsTrackedDeviceConnected(i); });
 }
 
+// The grab bars round panel s (at p), its own and the other panels', on its surface (padpill.h).
+std::vector<barside::Box> BarsRound(const Screen &s, const Mat &p) {
+    const Mat inv = Inverse(p);
+    std::vector<barside::Box> bars;
+    for (const auto &[i, o] : g_screens) {
+        Mat op;
+        if (!o.visible || o.glueTo >= 0 || !ScreenPose(o, &op)) continue;
+        const barside::Box bar = BarBox(o);
+        barside::Box on{1e9, -1e9, 1e9, -1e9};
+        bool front = true;   // (not one round behind a curved panel's middle: that's nowhere on it)
+        for (const double cu : {bar.u0, bar.u1})
+            for (const double cv : {bar.v0, bar.v1}) {
+                const Mat c = Mul(inv, Mul(op, OnSurface(o, cu, cv, 0)));
+                const double x = c.m[0][3], v = c.m[1][3], z = c.m[2][3];
+                if (s.curve > 0 && z >= s.curve) front = false;
+                const double u = s.curve > 0 ? s.curve * std::atan2(x, s.curve - z) : x;
+                on = barside::Union(on, {u, u, v, v});
+            }
+        if (front) bars.push_back(on);
+    }
+    return bars;
+}
+
 // The mode ended (`why`): said once. `laser`: SteamVR is asked for its laser back.
 void Ended(const char *why, bool laser) {
     std::printf("gamepad mode: over (%s)\n", why);
@@ -150,15 +177,32 @@ void UpdatePill() {
         vr::VROverlay()->SetOverlayFlag(g_pill.overlay, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, s.lasers);
     }
     // 0.45 mm a pixel at 1 m (30 px text: about 0.8 deg), a third of its height over the edge
-    const double d = DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) ? std::max(0.3, Apart(head, p)) : 1.0;
-    const double mpp = 0.00045 * d, h = kPillH * mpp;
-    vr::VROverlay()->SetOverlayWidthInMeters(g_pill.overlay, float(g_pill.px * mpp));
-    const Mat at = Mul(p, OnSurface(s, 0, s.heightMetres() / 2 + h / 3 + h / 2, 0.003));
-    vr::VROverlay()->SetOverlayTransformAbsolute(g_pill.overlay, vr::TrackingUniverseStanding, &at);
+    const bool haveHead = DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head);
+    const double d = haveHead ? std::max(0.3, Apart(head, p)) : 1.0;
+    // ...beside a grab bar that's there, and a little nearer the head than its panel, the same size to the eye:
+    // in front of the bars and the resize edges, which else took the laser from it (padpill.h).
+    const double mpp = 0.00045 * d, h = kPillH * mpp, w = g_pill.px * mpp, v = s.heightMetres() / 2 + h / 3 + h / 2;
+    // (once beside one, till it's half a pill clear of the middle: not back and forth at the line)
+    const double reach = g_pill.beside && g_pill.shown == it->first ? h : h / 2;
+    const double u = padpill::Along(w / 2, v - reach, v + reach, h / 4, BarsRound(s, p));
+    g_pill.beside = u != 0;
+    g_pill.w = w * (1 - padpill::kNear), g_pill.h = h * (1 - padpill::kNear);
+    vr::VROverlay()->SetOverlayWidthInMeters(g_pill.overlay, float(g_pill.w));
+    vr::VROverlay()->SetOverlayCurvature(g_pill.overlay, s.curve > 0 ? float(std::min(1.0, w / (2 * M_PI * s.curve))) : 0.f);
+    g_pill.at = Mul(p, OnSurface(s, u, v, 0.003));
+    if (haveHead)
+        for (int i = 0; i < 3; ++i) g_pill.at.m[i][3] += float(padpill::kNear * (head.m[i][3] - g_pill.at.m[i][3]));
+    vr::VROverlay()->SetOverlayTransformAbsolute(g_pill.overlay, vr::TrackingUniverseStanding, &g_pill.at);
     if (g_pill.shown != it->first) {
         PinShow(g_pill.overlay);
         g_pill.shown = it->first;
     }
+}
+
+// A laser on it: it's the pill's, and lights no resize edge and brings up no bar under it (UpdateControls).
+bool LaserOnPill(const Mat &laser) {
+    double x, y;
+    return g_pill.shown >= 0 && RayOnPlane(g_pill.at, laser, &x, &y) && std::fabs(x) <= g_pill.w / 2 && std::fabs(y) <= g_pill.h / 2;
 }
 
 // Its input: a laser over it lights it, a click starts gamepad mode for its panel.

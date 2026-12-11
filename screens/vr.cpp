@@ -1440,8 +1440,6 @@ void UpdateVisibility() {
 constexpr double kFocusAngle = 12, kViewAngle = 60;  // degrees
 constexpr int64_t kFocusLinger = 1500, kViewLinger = 500, kInputFocus = 1500;  // ms
 
-bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y);
-
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
 }
@@ -1667,7 +1665,8 @@ void UpdateControls() {
     std::vector<Mat> lasers;
     for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
         Mat d;
-        if (vr::VRSystem()->GetTrackedDeviceClass(i) == vr::TrackedDeviceClass_Controller && LaserPose(i, &d))
+        if (vr::VRSystem()->GetTrackedDeviceClass(i) == vr::TrackedDeviceClass_Controller && LaserPose(i, &d) &&
+            !LaserOnPill(d))   // (on the gamepad pill, in front of the edges and bars under it)
             lasers.push_back(d);
     }
     g_laserCorner = g_laserCornerNext, g_laserCornerNext = {};   // (last tick's: UpdateCorner fills the next)

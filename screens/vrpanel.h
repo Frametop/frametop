@@ -543,6 +543,7 @@ Mat RayMat(const double eye[3], const double dir[3]);   // that ray as a laser's
 // Where a laser meets the screen's surface: u along it (along the arc when curved), v up, metres from
 // its centre, and how far along the laser.
 bool RayOnSurface(const Screen &s, const Mat &p, const Mat &laser, double *u, double *v, double *dist = nullptr);
+bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y);   // where a laser meets a pose's plane: x right, y up, from it
 bool LevelledPose(const Mat &p, const Mat &pivotLocal, Mat *out);   // p with its roll undone about pivotLocal
 void CarrySet(Screen &s, const Mat &l);   // the carried panel put at l, the carry kept on from there
 void Push(Screen &s, double notches);     // the wheel: away from the head, or nearer
@@ -684,6 +685,7 @@ int PadPanel();
 bool PadHoldsLasers();   // gamepad mode is on or starting: no laser of ours on any panel
 bool PadLaserGrace();    // ...just over: our lasers are on whatever SteamVR's mode says
 void UpdatePill();       // each tick: the pill over its panel
+bool LaserOnPill(const Mat &laser);   // a laser is on it
 void PollPill(void (*handle)(const struct ft_event *, void *), void *data);
 void UpdatePad();        // each tick: the mode's ends, and its word to the input relay
 bool PadLeave(const char *why);          // "padmode off": false when it wasn't on

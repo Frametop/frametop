@@ -226,6 +226,7 @@ def items(root, env=os.environ):
         single("screens/tests/pcstream-test.cpp", CXX2, cflags="-Iscreens"),   # a PC streaming: the windows their own
         single("screens/tests/padmode-test.cpp", CXX2, cflags="-Iscreens"),
         single("screens/tests/padpill-test.cpp", CXX2, cflags="-Iscreens"),
+        single("screens/tests/ondesktop-test.cpp", CXX2, cflags="-Iscreens"),
         single("screens/tests/steampad-test.cpp", CXX2, cflags="-Iscreens"),   # which Steam game has the gamepads
         P("gamecores-test", "screens/tests/gamecores-test.cpp", "screens/gamecores.cpp", flags=CXX2, cflags="-Iscreens"),
         P("gslink-test", "screens/tests/gslink-test.cpp", "screens/gslink.cpp", "screens/gsforward.cpp",

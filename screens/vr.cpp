@@ -1496,11 +1496,12 @@ void UpdateAttention() {
 // In SteamVR's Gamepad mode nothing of ours keeps the laser on: SteamVR would leave the mode at
 // once, and the game lose the pad. Nor in our own gamepad mode for a panel (vrgamepad.cpp): the
 // controllers are its pad. Just after that one our lasers come on whatever SteamVR's mode is
-// (padmode.h's Grace). With bare hands and no theater game, SteamVR's mode has no pad to keep, and
-// the hands' lasers stay (padmode.h's SteamVRHolds).
+// (padmode.h's Grace). With bare hands, or no game, SteamVR's mode has no pad to keep, and our
+// lasers stay (padmode.h's SteamVRHolds).
 bool TheaterGame() { return g_steamvr.theater && NowMs() - g_steamvr.atMs < kSteamVRWordMs; }
+bool SteamVRSaysGamepad() { return g_steamvr.gamepad && NowMs() - g_steamvr.atMs < kSteamVRWordMs; }
 bool SteamVRGamepad() {
-    return padmode::SteamVRHolds(g_steamvr.gamepad && NowMs() - g_steamvr.atMs < kSteamVRWordMs, ControllersInUse(), TheaterGame());
+    return SteamVRSaysGamepad() && padmode::SteamVRHolds(true, ControllersInUse(), PadOffered() || RemotePlays(), TheaterGame());
 }
 bool LasersByMode() {
     if (PadHoldsLasers() || (SteamVRGamepad() && !PadLaserGrace())) return false;

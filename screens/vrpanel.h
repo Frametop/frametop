@@ -675,6 +675,8 @@ bool PinchPointIn(int side, const Mat &frame, double out[3]);   // ...its pinch'
 std::string DeviceLabel(vr::TrackedDeviceIndex_t dev);
 
 unsigned SteamVRHands();   // 1 the left, 2 the right controller in SteamVR's own gamepad mode, 4 SteamVR's laser is on (ft-dashpatch's word; 0 without it)
+bool SteamVRSaysGamepad();   // SteamVR is in its own Gamepad mode (the same word)
+bool SteamVRGamepad();       // ...and it holds our lasers off (padmode.h's SteamVRHolds)
 bool ControllersInUse();   // a side is a controller's by the pointer helper's word, or no word: can't tell (vr.cpp's)
 
 // ---------------------------------------------------------------- vrgamepad.cpp's
@@ -683,6 +685,7 @@ bool ControllersInUse();   // a side is a controller's by the pointer helper's w
 // with the Steam menu, which the mode closes.
 int PadPanel();
 bool PadHoldsLasers();   // gamepad mode is on or starting: no laser of ours on any panel
+bool PadOffered();       // the pill may show over the panel typing goes to: a game's, with the controllers in use
 bool PadLaserGrace();    // ...just over: our lasers are on whatever SteamVR's mode says
 void UpdatePill();       // each tick: the pill over its panel
 bool LaserOnPill(const Mat &laser);   // a laser is on it

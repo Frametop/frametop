@@ -128,7 +128,7 @@ Key features: separate **Dongle / direct** and **Network** stream settings (auto
   ```bash
   /home/steamos/.local/bin/ft-ondesktop %command%
   ```
-  While Frametop is running, the game opens as a desktop window you can put on a portrait screen or float and rotate. Click the window and press **Enter Exclusive Gamepad Mode** above it to send the VR controllers' buttons/sticks to the game; squeeze both grips and let go to exit. It shows while the controllers are in use. A Bluetooth or USB gamepad doesn't need it: click the game and play.
+  While Frametop is running, the game opens as a desktop window you can put on a portrait screen or float and rotate. Click the window and press **Enter Exclusive Gamepad Mode** above it to send the VR controllers' buttons/sticks to the game; squeeze both grips and let go to exit. It shows while the controllers are in use, and the mode ends when the game closes. A Bluetooth or USB gamepad doesn't need it: click the game and play.
 
 ### Pause for VR games
 

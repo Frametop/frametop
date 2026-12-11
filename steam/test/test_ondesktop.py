@@ -49,6 +49,7 @@ class OnDesktop(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = pathlib.Path(self.tmp.name)
         self.home, self.proc, self.x11 = root / "home", root / "proc", root / "x11"
+        self.run_dir = root / "run"
         self.input = root / "input-devices"
         for d in (self.home, self.proc, self.x11):
             d.mkdir()
@@ -80,7 +81,7 @@ class OnDesktop(unittest.TestCase):
     def run_script(self, *args, env=None):
         full = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                 "FT_ONDESKTOP_PROC": str(self.proc), "FT_ONDESKTOP_X11": str(self.x11),
-                "FT_ONDESKTOP_INPUT": str(self.input)}
+                "FT_ONDESKTOP_INPUT": str(self.input), "FT_ONDESKTOP_RUN": str(self.run_dir)}
         full.update(STEAM_ENV if env is None else env)
         return subprocess.run([str(SCRIPT), *args], env=full, capture_output=True, text=True, timeout=30,
                               stdin=subprocess.DEVNULL)
@@ -114,6 +115,22 @@ class OnDesktop(unittest.TestCase):
             self.assertEqual(env[kept], STEAM_ENV[kept])
         self.assertIn("on the Frametop desktop (display :2)", err)
         self.assertIn("app 1234560: on the Frametop desktop (display :2)", self.log())
+
+    def test_says_a_game_runs_on_the_desktop(self):
+        """A file named for the game's process (ft-screens: gamepad mode only with a game there)."""
+        pid = [sys.executable, "-c", "import os; print(os.getpid())"]
+        self.assertEqual(self.run_script(*pid).returncode, 0)   # in the theater: none
+        self.assertFalse(self.run_dir.exists())
+        self.frametop_shell()
+        self.x_socket(2)
+        r = self.run_script(*pid)
+        self.assertEqual([p.name for p in (self.run_dir / "frametop-ondesktop").iterdir()], [r.stdout.strip()])
+        self.run_dir.joinpath("frametop-ondesktop").rename(self.run_dir / "old")
+        self.run_dir.chmod(0o500)   # it can't be written: the game starts all the same
+        try:
+            self.assertEqual(self.run_script(*pid).returncode, 0)
+        finally:
+            self.run_dir.chmod(0o700)
 
     def test_arguments_pass_through_unchanged(self):
         self.frametop_shell()

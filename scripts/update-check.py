@@ -96,7 +96,10 @@ PACKAGES = {
                            "inputFocusStore.ForceActivateLaserMouse, LASER there; screens/padmode.h); "
                            "a Remote Play stream from a PC, and a PC's SteamVR over Steam Link: screens.log says "
                            "\"PC stream: ...\" as each starts and ends, and meanwhile dashboard apps and Steam's "
-                           "windows are gamescope's and Steam's own panels (screens/pcstream.h)",
+                           "windows are gamescope's and Steam's own panels (screens/pcstream.h); "
+                           "your hands show over a shared space app's table, though they reach past the plane of "
+                           "ft-space's overlay (the compositor shows the nearer overlay, pixel by pixel: "
+                           "screens/handfront.h)",
     "kwin": "clicks near the far edge of a screen whose scale isn't 1, and that screen still has "
             "its scale a minute after the desktop starts (KWin's support information shows it; "
             "kscreen-doctor shows 1 from 6.6); every screen comes back "

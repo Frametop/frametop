@@ -63,10 +63,18 @@ void TestBring() {
         const handmesh::Quad far = q;
         CHECK(Nearest(q, sheet) < 0);
         const double k = Bring(q, kEyes, {sheet});
-        CHECK(k < 1 && q.nearer == k && std::fabs(q.size - far.size * k) < 1e-6 && std::fabs(q.distance - far.distance * k) < 1e-6);
+        CHECK(k < 1 && q.nearer == k && std::fabs(q.size - far.size * k - 0.064 * (1 - k)) < 1e-6 && std::fabs(q.distance - far.distance * k) < 1e-6);
         CHECK(Nearest(q, sheet) > handfront::kBefore - 1e-4);
         // it's seen the same way off: the square's middle, from between the eyes
         for (int i = 0; i < 3; ++i) CHECK(std::fabs((q.pose.m[i][3] - (i == 1 ? 1.5 : 0)) - k * (far.pose.m[i][3] - (i == 1 ? 1.5 : 0))) < 1e-5);
+        // nothing of it is cut off: what either eye saw on it, it sees there
+        for (const auto &eye : kEyes)
+            for (int c = 0; c < 4; ++c) {
+                double p[3], at[2];
+                for (int i = 0; i < 3; ++i) p[i] = far.pose.m[i][3] + ((c & 1 ? 1 : -1) * far.pose.m[i][0] + (c & 2 ? 1 : -1) * far.pose.m[i][1]) * far.size / 2;
+                Seen(q, eye, p, at);
+                CHECK(std::fabs(at[0]) < 1.0001 && std::fabs(at[1]) < 1.0001);
+            }
         // and a hand's point is drawn on it where the eye's line to it meets it
         const double p[3] = {x + 0.04, 1.13, -0.62};
         for (const auto &eye : kEyes) {

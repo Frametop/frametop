@@ -923,7 +923,7 @@ static void on_sample(void *ctx, const tp_sample_t *s)
     cam_t *c = cam_by_minor(tp_get(s->ev, f_dq_minor, s->raw, s->rawlen));
 
     if (!c) {
-        colorlate_frame(&late, tp_get(s->ev, f_dq_minor, s->raw, s->rawlen));
+        colorlate_frame(&late, tp_get(s->ev, f_dq_minor, s->raw, s->rawlen), (int)s->pid == xr.pid);
     } else {
         c->last_event_ns = mono_ns();
         on_frame(c, tp_get(s->ev, f_dq_index, s->raw, s->rawlen),

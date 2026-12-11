@@ -17,6 +17,11 @@
  * attached; each such node is asked its format once (colorlate_is_color). The eye cameras stream
  * on nodes of their own too, which is why the format is asked rather than any unknown node taken.
  *
+ * Only XRService's own frames count: the tracepoint hears every process, and an app that takes the
+ * colour cameras from XRService (Arcturus Camera Control, for its Room View) streams them itself.
+ * ft-camd can't attach those, and starting again for them looped, a few seconds without hands each
+ * time, for as long as Room View was on (user report, 2026-12-11).
+ *
  * Standard C only; the node questions are ft-camd's (camd.c).
  */
 #pragma once
@@ -56,10 +61,11 @@ typedef struct {
     uint8_t  node[COLORLATE_MINORS];  /* colorlate_node_t, by minor                            */
 } colorlate_t;
 
-/* A frame from a node ft-camd hasn't attached: ask its format once (colorlate_pending). */
-static inline void colorlate_frame(colorlate_t *s, int64_t minor)
+/* A frame from a node ft-camd hasn't attached, dequeued by XRService or not: ask its format once
+ * (colorlate_pending). */
+static inline void colorlate_frame(colorlate_t *s, int64_t minor, bool by_xr)
 {
-    if (minor >= 0 && minor < COLORLATE_MINORS && s->node[minor] == COLORLATE_UNASKED)
+    if (by_xr && minor >= 0 && minor < COLORLATE_MINORS && s->node[minor] == COLORLATE_UNASKED)
         s->node[minor] = COLORLATE_ASK;
 }
 

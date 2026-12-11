@@ -61,7 +61,7 @@ else
 fi
 [ -f ~/.config/frametop.conf ] || cp $session/frametop.conf.example ~/.config/frametop.conf
 echo \"installed ~/$override\"; grep ^Exec= ~/$override; echo; cat ~/.config/frametop.conf"
-    # Start with SteamVR: always enabled, and it does nothing unless AUTOSTART=1 (session/autostart.sh).
+    # Start with SteamVR: always enabled, and it does nothing with AUTOSTART=0 (session/autostart.sh).
     install_unit "$session_src/$autostart_unit"
     install_unit "$session_src/frametop-pin-lock.service"
     "$frame" --host "$(enable_units --quiet frametop-pin-lock.service)"
@@ -90,7 +90,7 @@ if grep -q '^AUTOSTART=' \$f; then sed -i 's/^AUTOSTART=[^ #]*/AUTOSTART=$v/' \$
 grep ^AUTOSTART \$f
 systemctl --user is-enabled --quiet $autostart_unit || echo 'frametop-autostart.service is not installed: run desktops.sh install'" ;;
       status)
-        "$frame" --host "grep ^AUTOSTART ~/.config/frametop.conf 2>/dev/null || echo 'AUTOSTART not set (off)'
+        "$frame" --host "grep ^AUTOSTART ~/.config/frametop.conf 2>/dev/null || echo 'AUTOSTART not set (on)'
 echo \"$autostart_unit: \$(systemctl --user is-enabled $autostart_unit 2>/dev/null || echo not installed)\"
 journalctl --user -u $autostart_unit --no-pager -o cat -n 3" ;;
       *) echo "usage: $0 autostart on|off|status" >&2; exit 2 ;;

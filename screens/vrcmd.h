@@ -34,7 +34,7 @@ struct Cmd {
     char word[16] = {}, hand[16] = {};
     float r[12] = {};
     int got = 0;                          // pin: how many it scanned (2, or 14 with a pose); arrangedfrom: 4 told, 0 asked
-    unsigned pad = 0, app = 0, mine = 0, steamTheater = 0, gameTheater = 0;  // steamvrmode (mine: read by nobody now; the fourth and fifth: optional, 0)
+    unsigned pad = 0, app = 0, mine = 0, steamTheater = 0, gameTheater = 0, padHands = 0;  // steamvrmode (mine: read by nobody now; the fourth to sixth: optional, 0)
     char key[48] = {};                    // handsetting
     double m = 0;                         // spindistance
     char sl[16] = {}, sr[16] = {};        // hands
@@ -124,7 +124,7 @@ inline Verb Parse(const char *cmd, Cmd &c) {
         return HideShowToggle;
     if (std::sscanf(cmd, "pause %15s", c.word) == 1) return Pause;
     if (std::sscanf(cmd, "ingames %15s", c.word) == 1) return InGames;
-    if (std::sscanf(cmd, "steamvrmode %u %u %u %u %u", &c.pad, &c.app, &c.mine, &c.steamTheater, &c.gameTheater) >= 3) return SteamvrMode;
+    if (std::sscanf(cmd, "steamvrmode %u %u %u %u %u %u", &c.pad, &c.app, &c.mine, &c.steamTheater, &c.gameTheater, &c.padHands) >= 3) return SteamvrMode;
     if (std::sscanf(cmd, "controllers %15s", c.word) == 1) return Controllers;
     // "padmode off [<why>]": the why is one word, or none
     if (!std::strcmp(cmd, "padmode off") || !std::strncmp(cmd, "padmode off ", 12)) {

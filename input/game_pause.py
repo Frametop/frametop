@@ -260,8 +260,10 @@ class TouchTracker:
 # Gamepad mode's pad (vrpad.py) from the raw components: each side's buttons as XInput's bits (the
 # Frame controllers are a split pad: View, the d-pad, a bumper, trigger and stick on the left; Menu,
 # A, B, X, Y, a bumper, trigger and stick on the right). The grips are no pad buttons: both squeezed
-# for GRIPS_HOLD is the way out of gamepad mode (GripsHeld; SteamVR 2.19's own Gamepad mode has no
-# grip switch, headset 2026-11-27).
+# for GRIPS_HOLD, then let go, is the way out of gamepad mode (GripsHeld). Let go first, because our
+# lasers come back as the mode ends, and while SteamVR's laser is on a squeezed grip switches that
+# hand into SteamVR's own gamepad mode (headset logs, 2026-12-10: the mode left with both grips, and
+# 15 ms later SteamVR had the left hand in its own).
 PAD_BUTTONS = {
     "left": {"/input/view/click": 0x0020, "/input/dpad_up/click": 0x0001, "/input/dpad_down/click": 0x0002,
              "/input/dpad_left/click": 0x0004, "/input/dpad_right/click": 0x0008,
@@ -273,7 +275,9 @@ PAD_BUTTONS = {
 PAD_REPEAT = 0.25  # the pad's state again this often while nothing changes (vrpad.STALE)
 PAD_SETTLE = 0.2  # a gamepad mode's first state goes out this long after its controllers were asked for
 GRIP_SQUEEZED = 0.9  # a grip's value from here counts as its click
+GRIP_LET_GO = 0.2  # ...and below here it's let go
 GRIPS_HOLD = 0.3  # both grips squeezed this long leave gamepad mode (not a clench in passing)
+GRIPS_LET_GO = 2.0  # ...once they're let go, or this long after that (one stuck, or no longer heard)
 
 
 def _number(v):
@@ -318,24 +322,36 @@ class PadReader:
                     if comps.get("/input/grip/click") or _number(comps.get("/input/grip/value")) >= GRIP_SQUEEZED}
         return {"left", "right"} <= squeezed
 
+    def grip_down(self, sides):
+        """A grip is still squeezed, however little."""
+        return any(comps.get("/input/grip/click") or _number(comps.get("/input/grip/value")) >= GRIP_LET_GO
+                   for path, comps in self.devices.items() if path in sides)
+
 
 class GripsHeld:
-    """Both grips held for GRIPS_HOLD: feed(both, now) is True once for each such squeeze."""
+    """Both grips held for GRIPS_HOLD, then let go: feed(both, down, now) is True once for each such
+    squeeze, where down is that either is still squeezed at all."""
 
     def __init__(self):
-        self.since = None  # both squeezed since then
+        self.since = None  # both squeezed since then, or held long enough and being let go
+        self.held = False  # ...for GRIPS_HOLD: waiting for them to be let go
         self.said = False
 
-    def feed(self, both, now):
+    def feed(self, both, down, now):
+        if self.held:
+            if down and now - self.since < GRIPS_HOLD + GRIPS_LET_GO:
+                return False
+            self.since, self.held, self.said = None, False, down
+            return True
         if not both:
             self.since, self.said = None, False
             return False
+        if self.said:
+            return False  # still the squeeze that was said
         if self.since is None:
             self.since = now
-        if self.said or now - self.since < GRIPS_HOLD:
-            return False
-        self.said = True
-        return True
+        self.held = now - self.since >= GRIPS_HOLD
+        return False
 
 
 class ControllerWatch(threading.Thread):
@@ -344,7 +360,7 @@ class ControllerWatch(threading.Thread):
     POINTER_HANDS=1), it also sends the pointer helper who holds a controller (TouchTracker).
     In gamepad mode (set_pad) it sends the relay the pad's state ("vrpad B LT RT LX LY RX RY",
     PadReader) on each change and every PAD_REPEAT, and "vrgrips" once both grips have been
-    squeezed for GRIPS_HOLD (the way out). Each gamepad mode reads the pad from nothing: it looks
+    squeezed for GRIPS_HOLD and let go (the way out). Each gamepad mode reads the pad from nothing: it looks
     the controllers up as it starts and asks for each, which answers with its whole state, and
     sends its first "vrpad" PAD_SETTLE after that, with the answers in it. (One that follows
     another so closely that the reader never saw the mode off keeps the pad it was reading.)
@@ -587,8 +603,8 @@ class ControllerWatch(threading.Thread):
                             self.sock.sendto(("vrpad %x %d %d %d %d %d %d" % st).encode(), RELAY)
                         except OSError:
                             pass
-                    if grips.feed(reader.grips(sides), at):
-                        self.log("gamepad mode: both grips squeezed")
+                    if grips.feed(reader.grips(sides), reader.grip_down(sides), at):
+                        self.log("gamepad mode: both grips squeezed and let go")
                         try:
                             self.sock.sendto(b"vrgrips", RELAY)
                         except OSError:

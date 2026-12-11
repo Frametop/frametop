@@ -63,8 +63,9 @@
 //     controllers to the game, pointing a controller at a panel (a screen, a floating window
 //     and its popups, their controls, the keyboard) turns the laser on for it until you
 //     point away, like SteamVR's own floating windows (UpdateAim). Not in SteamVR's Gamepad
-//     mode (Enter Gamepad Mode in the Steam menu): the pad stays in the game until the grips
-//     bring the laser back, whatever the mode.
+//     mode (Enter Gamepad Mode in the Steam menu) while the controllers are in use or a game is
+//     in the theater: the pad stays in the game until the grips bring the laser back, whatever
+//     the mode.
 //   - during a VR game the screens hide unless the dashboard is open (g_inGames, default),
 //     or stay visible over it; the hotkey still shows them.
 //   - paused ("pause on", from the input relay when Frametop pauses for a VR game,
@@ -116,7 +117,7 @@
 //     pointer stays put, so the window doesn't move on its output. The corner tab resizes the
 //     window (in pixels, at the same density) instead of scaling the panel, and two more
 //     buttons close it and put it back on the desktop (both through ft-floatd).
-//   - the gamepad pill: "Enter Gamepad Mode" over a gamescope app's panel, and over the panel
+//   - the gamepad pill: "Enter Exclusive Gamepad Mode" over a gamescope app's panel, and over the panel
 //     typing goes to while the Steam menu is open, like SteamVR's own over a game; its click makes
 //     the controllers a pad for that panel (vrgamepad.cpp, input/vrpad.py).
 // OpenVR has no overlay-relative transforms here (openvr v2.15.6), so the bar, button,
@@ -124,6 +125,7 @@
 // time the dashboard moves (MoveFramePins).
 #include "vr.h"
 #include "vrpanel.h"
+#include "padmode.h"
 #include "vrcarry.h"
 #include "vrcommand.h"
 #include "../hands/include/fh_events.h"
@@ -436,16 +438,18 @@ ftscene::Kind g_scene = ftscene::Kind::None;
 struct {
     bool gamepad = false;
     uint32_t theater = 0;  // the game's app id, 0 for none
+    unsigned hands = 0;    // 1 the left, 2 the right controller in SteamVR's own gamepad mode, 4 its laser is on
     int64_t atMs = 0;
 } g_steamvr;
 constexpr int64_t kSteamVRWordMs = 5000;
 // ft-dashpatch's word (the steamvr-mode command, vrcommand.cpp).
-void SteamVRSays(bool pad, uint32_t app) {
+void SteamVRSays(bool pad, uint32_t app, unsigned hands) {
     if (pad != g_steamvr.gamepad || app != g_steamvr.theater)
         std::printf("SteamVR: %s, %s\n", pad ? "gamepad mode (panels leave the laser alone)" : "laser mode",
                     app ? ("theater game " + std::to_string(app)).c_str() : "no theater game");
-    g_steamvr.gamepad = pad, g_steamvr.theater = app, g_steamvr.atMs = NowMs();
+    g_steamvr.gamepad = pad, g_steamvr.theater = app, g_steamvr.hands = hands, g_steamvr.atMs = NowMs();
 }
+unsigned SteamVRHands() { return NowMs() - g_steamvr.atMs < kSteamVRWordMs ? g_steamvr.hands : 0; }
 bool g_paused = false;                   // Frametop paused for a VR game: everything hidden (see the top)
 InGames g_inGames = InGames::Hide;       // during a VR game, the always mode acts like the dashboard mode
 
@@ -1436,8 +1440,6 @@ void UpdateVisibility() {
 constexpr double kFocusAngle = 12, kViewAngle = 60;  // degrees
 constexpr int64_t kFocusLinger = 1500, kViewLinger = 500, kInputFocus = 1500;  // ms
 
-bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y);
-
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
 }
@@ -1494,9 +1496,13 @@ void UpdateAttention() {
 // In SteamVR's Gamepad mode nothing of ours keeps the laser on: SteamVR would leave the mode at
 // once, and the game lose the pad. Nor in our own gamepad mode for a panel (vrgamepad.cpp): the
 // controllers are its pad. Just after that one our lasers come on whatever SteamVR's mode is
-// (padmode.h's Grace).
-bool SteamVRGamepad() { return g_steamvr.gamepad && NowMs() - g_steamvr.atMs < kSteamVRWordMs; }
+// (padmode.h's Grace). With bare hands, or no game, SteamVR's mode has no pad to keep, and our
+// lasers stay (padmode.h's SteamVRHolds).
 bool TheaterGame() { return g_steamvr.theater && NowMs() - g_steamvr.atMs < kSteamVRWordMs; }
+bool SteamVRSaysGamepad() { return g_steamvr.gamepad && NowMs() - g_steamvr.atMs < kSteamVRWordMs; }
+bool SteamVRGamepad() {
+    return SteamVRSaysGamepad() && padmode::SteamVRHolds(true, ControllersInUse(), PadOffered() || RemotePlays(), TheaterGame());
+}
 bool LasersByMode() {
     if (PadHoldsLasers() || (SteamVRGamepad() && !PadLaserGrace())) return false;
     return g_lasers == Lasers::Always || (g_lasers == Lasers::OutsideGames && !g_gameRunning && !TheaterGame());
@@ -1660,7 +1666,8 @@ void UpdateControls() {
     std::vector<Mat> lasers;
     for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
         Mat d;
-        if (vr::VRSystem()->GetTrackedDeviceClass(i) == vr::TrackedDeviceClass_Controller && LaserPose(i, &d))
+        if (vr::VRSystem()->GetTrackedDeviceClass(i) == vr::TrackedDeviceClass_Controller && LaserPose(i, &d) &&
+            !LaserOnPill(d))   // (on the gamepad pill, in front of the edges and bars under it)
             lasers.push_back(d);
     }
     g_laserCorner = g_laserCornerNext, g_laserCornerNext = {};   // (last tick's: UpdateCorner fills the next)
@@ -3627,6 +3634,12 @@ enum class NearMode { Off, Helper, Force } g_nearMode = NearMode::Helper;
 bool HandsAllowed(int side) {
     if (g_nearMode == NearMode::Force) return true;
     return NowMs() - g_handsWord.atMs < 3000 && g_handsWord.allowed && g_handsWord.hand[side];
+}
+
+// A controller has a side (the helper's handoff: touched, pressed or moved just now, not on the desk).
+// With no word from the helper (hand interaction off), nothing tells, so yes.
+bool ControllersInUse() {
+    return NowMs() - g_handsWord.atMs >= 3000 || g_handsWord.controller[0] || g_handsWord.controller[1];
 }
 
 // Near input: that, with near input on and Frametop's panels not paused away.

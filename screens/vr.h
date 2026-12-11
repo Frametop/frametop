@@ -124,6 +124,9 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data);
 // for the input relay's "pad" (a remote display's).
 void ft_vr_gamepad_target(int screen);
 int ft_vr_gamepad_screen(void);
+// Gamepad mode is on or starting (the VR keyboard stays closed: it would keep SteamVR's laser on), and its end.
+bool ft_vr_gamepad_on(void);
+void ft_vr_gamepad_leave(const char *why);
 // The panel the 3D mouse's laser is on, when its wheel can scroll there directly (the input
 // relay's "wheel", not SteamVR's joystick scrolling): it shows, nothing's paused, and nothing
 // drags it. -1 when not.

@@ -2079,14 +2079,24 @@ def tests():
     check("the other by its value: both", pad_reader.grips(sides), True)
     pad_reader.feed("/c/r", {"/input/grip/value": 0.5})
     check("half squeezed: not both", pad_reader.grips(sides), False)
-    held = gp.GripsHeld()
-    check("both grips, held: said once GRIPS_HOLD has passed, and once only",
-          [held.feed(True, 0.0), held.feed(True, gp.GRIPS_HOLD / 2), held.feed(True, gp.GRIPS_HOLD), held.feed(True, 5.0)],
-          [False, False, True, False])
-    check("let go and squeezed again: said again",
-          [held.feed(False, 6.0), held.feed(True, 6.1), held.feed(True, 6.2 + gp.GRIPS_HOLD)], [False, False, True])
-    check("a clench in passing: nothing", [held.feed(False, 7.0), held.feed(True, 7.1), held.feed(False, 7.2), held.feed(True, 9.0)],
+    check("...and one still down", pad_reader.grip_down(sides), True)
+    pad_reader.feed("/c/l", {"/input/grip/click": False})
+    pad_reader.feed("/c/r", {"/input/grip/value": 0.1})
+    check("let go: none down", pad_reader.grip_down(sides), False)
+    held, hold = gp.GripsHeld(), gp.GRIPS_HOLD
+    check("both grips, held past GRIPS_HOLD: said once they're let go, and once only",
+          [held.feed(True, True, 0.0), held.feed(True, True, hold), held.feed(True, True, hold + 0.5),
+           held.feed(False, True, hold + 0.6), held.feed(False, False, hold + 0.7), held.feed(False, False, hold + 0.8)],
+          [False, False, False, False, True, False])
+    check("squeezed again: said again",
+          [held.feed(True, True, 6.1), held.feed(True, True, 6.2 + hold), held.feed(False, False, 7.0)], [False, False, True])
+    check("a clench in passing: nothing",
+          [held.feed(True, True, 7.1), held.feed(False, False, 7.2), held.feed(True, True, 9.0), held.feed(False, False, 9.1)],
           [False, False, False, False])
+    late = 10.0 + hold + gp.GRIPS_LET_GO
+    check("never let go: said all the same after GRIPS_LET_GO, and not again until it is",
+          [held.feed(True, True, 10.0), held.feed(True, True, 10.0 + hold), held.feed(True, True, late), held.feed(True, True, late + 5)],
+          [False, False, True, False])
     stub["pause"].game = True
     to_relay("gamepad desktop")
     check("a VR game runs: ft-screens' word doesn't start it", (reader(), pad_log()), ([], ["gamepad mode: not on (a VR game runs)"]))

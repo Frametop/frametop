@@ -12,9 +12,10 @@ Chrome DevTools Protocol, again whenever the dashboard's page is new (SteamVR re
 It also tells ft-screens (@ft_screens, "steamvrmode <gamepad> <theater app> 0 ...") what only the
 dashboard's page knows: whether SteamVR's controllers are in Gamepad mode (Enter Gamepad Mode, so
 the pad goes to a game), which Steam game shows in a theater window (a flatscreen game, which
-isn't a scene app), and whether SteamVR's theater shows Steam's own page (steampage.py,
-which also hides SteamVR's controls under that page while ft-screens has Steam's window). ft-screens then keeps its panels from turning SteamVR's laser on
-while the pad is in a game (screens/vr.cpp, "controllers on the screens"). That's read only, five
+isn't a scene app), whether SteamVR's theater shows Steam's own page (steampage.py,
+which also hides SteamVR's controls under that page while ft-screens has Steam's window), and which
+controllers are in SteamVR's own per-hand gamepad mode (for the gamepad pill). ft-screens then
+keeps its panels from turning SteamVR's laser on while the pad is in a game (screens/vr.cpp, "controllers on the screens"). That's read only, five
 times a second, on one connection. What it does there is on ft-screens' word, on @ft_dashpatch
 (from this user): for Frametop's gamepad mode, "gamepad" closes the dashboard and "laser" has
 SteamVR bring its laser back (gamepadmode.py); steampage.py's and gametheater.py's asks.
@@ -177,7 +178,11 @@ STEAMVR_STATE = """(() => {
         const m = /^valve\\.steam\\.desktopgame\\.(\\d+)$/.exec(p.summonOverlayKey || '');
         if (m && +m[1] > 0) shown = +m[1];
       }
-  return (pad ? 1 : 0) + ' ' + app + ' 0 ' + shown + ' ' + key;
+  // Each hand's own gamepad mode and the laser (SteamVR's system behaviour flags: LaserMouse 1,
+  // GamepadMode_Left 512, GamepadMode_Right 2048), as 1 the left, 2 the right, 4 the laser.
+  const flags = (window.DashboardStore && window.DashboardStore.m_nSystemBehaviorFlags) || 0;
+  const hands = (flags & 512 ? 1 : 0) + (flags & 2048 ? 2 : 0) + (flags & 1 ? 4 : 0);
+  return (pad ? 1 : 0) + ' ' + app + ' 0 ' + shown + ' ' + hands + ' ' + key;
 })()"""
 DASHPATCH = "\0ft_dashpatch"
 STRIP = steampage.StripLease()  # ft-screens' "steamstrip" (listen), read by the watch
@@ -224,7 +229,7 @@ def watch_steamvr():
                     continue
                 ws = _WebSocket(url)
             rid += 1
-            # "<Steam's page in theater> <pad> <app> 0 <game in theater> <key>"
+            # "<Steam's page in theater> <pad> <app> 0 <game in theater> <hands> <key>"
             expression = f"{steampage.expression(STRIP.held(time.monotonic()))} + ' ' + {STEAMVR_STATE}"
             ws.send(json.dumps({"id": rid, "method": "Runtime.evaluate",
                                 "params": {"expression": expression, "returnByValue": True}}))
@@ -241,16 +246,16 @@ def watch_steamvr():
                     pass
             ws = None
             continue
-        if not isinstance(value, str) or not re.fullmatch(r"[01] [01] \d+ [01] \d+ \S+", value):
+        if not isinstance(value, str) or not re.fullmatch(r"[01] [01] \d+ [01] \d+ [0-7] \S+", value):
             continue
         value, key = value.rsplit(" ", 1)
-        theater, pad, app, unused, shown = value.split(" ")
-        # ft-screens: "steamvrmode <pad> <app> 0 <Steam's page in theater> <game in theater>"
-        value = f"{pad} {app} {unused} {theater} {shown}"
+        theater, pad, app, unused, shown, hands = value.split(" ")
+        # ft-screens: "steamvrmode <pad> <app> 0 <Steam's page in theater> <game in theater> <hands>"
+        value = f"{pad} {app} {unused} {theater} {shown} {hands}"
         focus.update(key, out)
         now = time.monotonic()
         if value != last or now - sent >= 1:
-            if value != last:
+            if last is None or value[:-1] != last[:-1]:  # (the hands' own come and go by the second: ft-screens says)
                 print(f"SteamVR: {'gamepad' if pad == '1' else 'laser'} mode, "
                       f"{'theater game ' + app if app != '0' else 'no theater game'}"
                       f"{', Steam page in theater' if theater == '1' else ''}"

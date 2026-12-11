@@ -379,7 +379,7 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
         return;
     }
     case vrcmd::SteamvrMode: {
-        SteamVRSays(pad, app);
+        SteamVRSays(pad, app, parsed.padHands);
         // (no lapse: with ft-dashpatch gone mid-theater Steam's windows just stay Steam's)
         SteamDashTheater(parsed.steamTheater != 0);
         GsTheaterWord(parsed.gameTheater);
@@ -450,14 +450,15 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   conceal <screen|all> | reveal <screen|all>   a screen hidden on its own, whatever the mode
 //   concealed     -> "ok [<screen> ...]"   the screens hidden on their own
 //   controllers always|outside_games|dashboard   when controllers' lasers work the screens
-//   steamvrmode <gamepad 0|1> <theater app id|0> 0 [<steam page in theater 0|1> [<game in theater app id|0>]]   ft-dashpatch:
+//   steamvrmode <gamepad 0|1> <theater app id|0> 0 [<steam page in theater 0|1> [<game in theater app id|0> [<hands>]]]   ft-dashpatch:
 //                             SteamVR's controllers in Gamepad mode, the Steam game in a theater window
 //                             (on change and every second; older than 5 s it lapses), a number nobody
 //                             reads any more (it said the Gamepad mode was the pill's, while that was
 //                             SteamVR's), and whether SteamVR shows Steam's own
 //                             page in its theater (Steam's windows then Steam's: vrsteamwin.cpp), and the
 //                             game whose frame SteamVR's theater shows (a lent app's comes back when it
-//                             leaves: gstheater.h)
+//                             leaves: gstheater.h); hands: 1 the left and 2 the right controller in
+//                             SteamVR's own gamepad mode, 4 SteamVR's laser on (the gamepad pill says)
 //   gamepadpill   -> "ok over <panel> shown <panel> pad <panel> ours 0|1 lasers 0|1 hover 0|1"   the
 //                    gamepad pill and gamepad mode (0: none; ours: the mode is on or starting)
 //   padmode off [<why>]  -> "ok off|not on"   gamepad mode for a panel ends (the input relay: both

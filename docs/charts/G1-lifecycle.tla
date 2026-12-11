@@ -10,7 +10,7 @@
 \*    input relay (input/input-relay.py, input/game_pause.py) and its restarts with the state file
 \*    /run/user/UID/frametop-pause.json, its worker's jobs, the gaze unit, hand tracking, the
 \*    desktop (desktops.sh, session/frametop-session.sh, ft-screens' "pause on|off"), the relay's
-\*    3D mouse and the helper's virtual controller, and gamepad mode;
+\*    3D mouse and the helper's virtual controller, and exclusive gamepad mode;
 \*  - presence (WornPart): the headset's activity level, the pointer helper's worn answer
 \*    (pointer/helper/ft-pointer.cpp, HEADSET_OFF_AFTER 1.5 s), ft-powerd's away (power/ft-powerd.cpp,
 \*    1 s), and the displays (DISPLAY_OFF_MIN, SteamVR's standby, powerd-brightness), with the
@@ -49,7 +49,7 @@ VARIABLES
     mouse,    \* state["pointer"]: the relay feeds the 3D mouse (None while paused)
     ractive,  \* the relay's Pointer.active
     ptr,      \* the helper's pointer awake: its virtual controller has the laser
-    pad,      \* gamepad mode on (vrpad.GamepadMode)
+    pad,      \* exclusive gamepad mode on (vrpad.GamepadMode)
     jobs,     \* the pause worker's queue: "pause" | "resume" | "enforce"
     stU,      \* Worker.stopped["units"]: what the resume starts again
     stD,      \* Worker.stopped["desktop"]: "none" | "hidden" | "closed"
@@ -173,7 +173,7 @@ YouMoveController ==
     /\ UNCHANGED <<svrVars, relay, rgame, stU, stD, desk, told, lost, paused, ends, due, spaused,
                    pad, mouse, ractive, jobs, file, wornVars>>
 
-\* Enter Gamepad Mode on a panel (ft-screens' "gamepad desktop"), refused while paused or in a game.
+\* Enter Exclusive Gamepad Mode on a panel (ft-screens' "gamepad desktop"), refused while paused or in a game.
 YouStartGamepad ==
     /\ PausePart /\ relay = "up" /\ desk = "up" /\ ~paused /\ ~rgame /\ ~pad /\ pad' = TRUE
     /\ UNCHANGED <<svrVars, relay, rgame, stU, stD, desk, told, lost, paused, ends, due, spaused,
@@ -225,7 +225,7 @@ HelperHello ==
                    pFresh, disp, saved, pdOff, near, stby, mark>>
 
 \* The helper's "vrgame 1|0" (on a change and every 5 s) reaches the relay: game_state(). Only a
-\* change does anything there. A game starting pauses (pause_auto) and ends gamepad mode; a game
+\* change does anything there. A game starting pauses (pause_auto) and ends exclusive gamepad mode; a game
 \* ending sets resume_at for a pause that ends with it.
 HelperSaysGame ==
     /\ PausePart /\ relay = "up" /\ helper = "up" /\ game # rgame
@@ -525,11 +525,11 @@ Quiet ==
     /\ desk # "starting" /\ (desk = "up" => told) /\ ~due /\ ~ScreensBehind
     /\ (helper = "up" => rgame = game) /\ (helper # "up" => ~rgame)
 
-\* Paused, the relay neither feeds the 3D mouse nor runs gamepad mode.
+\* Paused, the relay neither feeds the 3D mouse nor runs exclusive gamepad mode.
 MouseFreeWhilePaused == relay = "up" /\ paused => ~mouse /\ ~ractive /\ ~pad
 \* Paused, the helper's virtual controller doesn't hold the laser.
 PointerFreeWhilePaused == relay = "up" /\ paused => ~ptr
-\* Gamepad mode only outside a pause and a game.
+\* Exclusive gamepad mode only outside a pause and a game.
 GamepadOutsideGames == pad => relay = "up" /\ ~paused /\ ~rgame
 \* Paused and quiet: the gaze unit and hand tracking don't run.
 GazeOffWhilePaused == Quiet /\ paused => gaze # "up"

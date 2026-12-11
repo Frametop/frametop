@@ -15,7 +15,7 @@ Results at `78e93b1`:
 | --- | --- | --- |
 | MouseFreeWhilePaused | The 3D mouse is let go while paused | Holds in every config |
 | PointerFreeWhilePaused | The pointer helper holds no pointer while paused | Breaks in PauseHide, PauseClose, PauseCloseNoAuto (L1). Holds without crashes |
-| GamepadOutsideGames | Gamepad mode only during a game | Holds in every config |
+| GamepadOutsideGames | Exclusive gamepad mode only during a game | Holds in every config |
 | GazeOffWhilePaused | frametop-gaze is stopped while paused | Breaks with crashes (L4). Holds in PauseNoCrash, PauseLossy, Joint |
 | HandsOffWhilePaused | camd and hands are stopped while paused | Breaks in every pause config with HandsWithDesk (L2), crashes or not |
 | HandsFollowDesktop | camd and hands run only with SteamVR and the desktop | Breaks in every pause config with HandsWithDesk (L3) |

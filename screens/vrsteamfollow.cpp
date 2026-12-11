@@ -105,7 +105,7 @@ uint64_t Make(const gsforward::Window &w, uint32_t gamescopePid) {
     if (vr::VROverlay()->CreateOverlay(key, "Steam", &o) != vr::VROverlayError_None) return 0;
     vr::VROverlay()->SetOverlayInputMethod(o, vr::VROverlayInputMethod_Mouse);
     vr::VROverlay()->SetOverlayFlag(o, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);
-    vr::VROverlay()->SetOverlayFlag(o, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, true);
+    vr::VROverlay()->SetOverlayFlag(o, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, !PadHoldsLasers());
     vr::VROverlay()->SetOverlaySortOrder(o, kSortOrder);
     vr::VROverlay()->SetOverlayWidthInMeters(o, 1.0f);   // (its size in its transform, as Steam's own are)
     vr::VROverlay()->SetOverlayRenderingPid(o, gamescopePid);
@@ -127,6 +127,13 @@ void Step(const steamwin::Fleet &fleet, steamcdp::Pages &pages) {
     const int64_t now = NowMs();
     const bool place = now >= g_placeAt;
     if (place) g_placeAt = now + kPlaceMs;
+    static bool lasers = true;   // (none in gamepad mode: vrgamepad.cpp)
+    if (lasers == PadHoldsLasers()) {
+        lasers = !lasers;
+        for (const auto &[id, t] : fleet.Windows())
+            if (t.What().role == steamwin::Spec::Follow && t.Panel())
+                vr::VROverlay()->SetOverlayFlag(t.Panel(), vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, lasers);
+    }
     for (const auto &[id, t] : fleet.Windows()) {
         if (t.What().role != steamwin::Spec::Follow || !t.Panel()) continue;
         if (place) {

@@ -543,6 +543,7 @@ Mat RayMat(const double eye[3], const double dir[3]);   // that ray as a laser's
 // Where a laser meets the screen's surface: u along it (along the arc when curved), v up, metres from
 // its centre, and how far along the laser.
 bool RayOnSurface(const Screen &s, const Mat &p, const Mat &laser, double *u, double *v, double *dist = nullptr);
+bool RayOnPlane(const Mat &p, const Mat &d, double *x, double *y);   // where a laser meets a pose's plane: x right, y up, from it
 bool LevelledPose(const Mat &p, const Mat &pivotLocal, Mat *out);   // p with its roll undone about pivotLocal
 void CarrySet(Screen &s, const Mat &l);   // the carried panel put at l, the carry kept on from there
 void Push(Screen &s, double notches);     // the wheel: away from the head, or nearer
@@ -673,14 +674,21 @@ bool IndexTipIn(int side, const Mat &frame, double out[3]);   // that hand's ind
 bool PinchPointIn(int side, const Mat &frame, double out[3]);   // ...its pinch's contact, between thumb and index tips
 std::string DeviceLabel(vr::TrackedDeviceIndex_t dev);
 
+unsigned SteamVRHands();   // 1 the left, 2 the right controller in SteamVR's own gamepad mode, 4 SteamVR's laser is on (ft-dashpatch's word; 0 without it)
+bool SteamVRSaysGamepad();   // SteamVR is in its own Gamepad mode (the same word)
+bool SteamVRGamepad();       // ...and it holds our lasers off (padmode.h's SteamVRHolds)
+bool ControllersInUse();   // a side is a controller's by the pointer helper's word, or no word: can't tell (vr.cpp's)
+
 // ---------------------------------------------------------------- vrgamepad.cpp's
 
 // The panel gamepad mode is on or starting for, -1 none. It stays shown where the panels show only
 // with the Steam menu, which the mode closes.
 int PadPanel();
 bool PadHoldsLasers();   // gamepad mode is on or starting: no laser of ours on any panel
+bool PadOffered();       // the pill may show over the panel typing goes to: a game's, with the controllers in use
 bool PadLaserGrace();    // ...just over: our lasers are on whatever SteamVR's mode says
 void UpdatePill();       // each tick: the pill over its panel
+bool LaserOnPill(const Mat &laser);   // a laser is on it
 void PollPill(void (*handle)(const struct ft_event *, void *), void *data);
 void UpdatePad();        // each tick: the mode's ends, and its word to the input relay
 bool PadLeave(const char *why);          // "padmode off": false when it wasn't on

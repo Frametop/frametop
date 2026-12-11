@@ -1,5 +1,5 @@
 ---
-title: "G3 Input and pointer: the input relay, ft-screens' keys, the pointer helper's laser and trigger, keyboards, voice typing, gamepad mode (78e93b1)"
+title: "G3 Input and pointer: the input relay, ft-screens' keys, the pointer helper's laser and trigger, keyboards, voice typing, exclusive gamepad mode (78e93b1)"
 ---
 stateDiagram-v2
   state "Legend" as legend {
@@ -93,7 +93,7 @@ stateDiagram-v2
     v1: Listening: dictate toggles, dictate_hold while held, works while paused
     v2: Typing: type TEXT on @frametop_relay, one key at a time, waits while a modifier is held
   }
-  state "Gamepad mode (input/vrpad.py)" as gp {
+  state "Exclusive gamepad mode (input/vrpad.py)" as gp {
     g0: Off
     [*] --> g0
     g1: For a desktop panel: VirtualPad, an Xbox 360 pad on uinput (fd store)

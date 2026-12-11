@@ -13,7 +13,7 @@
 // from the camera frame the hand was seen in, at its real depth for each eye.
 //
 //   ft-handview [--status S] [--res PX] [--demo] [--seconds S]
-//   ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour]
+//   ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour] [--solids | --backed]
 //   ft-handview --thumb FILE.png [--res PX]
 //   ft-handview --models
 //
@@ -26,7 +26,10 @@
 //                of both hands offscreen, each eye's half, into a PNG (left hands over dark, right
 //                over light), then draws both hands 30 times a second for S seconds (default 5) and
 //                prints the CPU it took, per draw and of one core, and the wait for the GPU after
-//                (--colour: the camera hands from a made-up colour camera's picture, handcamerademo.h)
+//                (--colour: the camera hands from a made-up colour camera's picture, handcamerademo.h;
+//                --solids: a box through each one's right side, handsoliddemo.h;
+//                --backed: the box twice as far off instead, and the camera hands drawn only over it, as with
+//                Room View on, handbackinggpu.h)
 //   --thumb      no SteamVR: the model's right hand, open, its back to you, PX square over nothing
 //                (a PNG with alpha): the model's picture in Settings
 //   --models     the models there are, a line each: its name, a tab, bundled|own|built (own: from
@@ -75,6 +78,9 @@
 //                             the camera hands' look, live (handcamera::Params) -> "ok"
 //   backing <n> ...           ft-screens' word: the panels a camera hand is drawn over with Room View on
 //                             (handbacking.h); no reply
+//   solids ...                ft-space's word: the shared space's things round the hands, which a hand
+//                             is drawn over too, and which hide what of it is behind them (handsolids.h); no reply
+//   slack <mm>                how far into one of those a hand goes before it's hidden -> "ok"
 //   flash                     both drawn hands pulse cyan for half a second: a flag was taken
 //                             (`ft-handsctl flag`, hands/README.md) -> "ok <hands shown>"
 //   poses <S>                 the head's poses over the last S seconds (at most 20; kept 30 times a
@@ -93,6 +99,9 @@
 #include "handhold.h"
 #include "handmesh.h"
 #include "handskin.h"
+#include "handsoliddemo.h"
+#include "handsolidgpu.h"
+#include "handbackinggpu.h"
 #include "handstyle.h"
 #include "handglide.h"
 #include "handtiming.h"
@@ -399,13 +408,8 @@ void main() {
     gl_FragColor = vec4(mix(rgb, glow, rim), (cov / 10.0) * mix(op, 0.95, clamp(rim, 0.0, 1.0)));
 })";
 
-// The panels behind a camera hand (handbacking.h), into the output's alpha: the hand's picture is
-// then drawn times it (Gpu::Rim).
-const char *kBehindVs = R"(
-attribute vec3 pos;
-uniform mat4 mvp;
-void main() { gl_Position = mvp * vec4(pos, 1.0); })";
-const char *kBehindFs = R"(
+// Nothing but depth (Gpu::DrawCamera).
+const char *kDepthFs = R"(
 precision mediump float;
 void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); })";
 
@@ -457,6 +461,7 @@ struct Cut {
     float centre[3], axis[3], u[3], v[3];
     bool ok = false;
 };
+constexpr float kSlackM = 0.003f;   // a hand goes this far into one of the shared space's things before it's hidden
 constexpr float kModelFade[2] = {-0.035f, -0.004f};   // the model's fade: vback from its start to the cut
 constexpr float kCapOpacity = 0.9f;                     // the cap's middle, against the body's
 
@@ -500,8 +505,9 @@ public:
     // ...or the camera hand: `m` (handmesh::Build) coloured from the cameras `use` (one or two).
     // (`grow`: how far past the tracked hand it's drawn, m)
     // `behind`: the panels it's drawn over and nowhere else (handbacking::Triangles), or null: all of it.
+    // `seen`: where the square will be when it's seen (handglide.h): what's round the hand doesn't move with it.
     void DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[handcamera::kUses],
-                    const handcamera::Params &p, const std::vector<float> *behind = nullptr);
+                    const handcamera::Params &p, const handmesh::Quad &seen, const std::vector<float> *behind = nullptr);
     // A grey camera texture of w x h, and rows y0..y1 of a frame into it; and the same for one
     // of two-byte pixels (a colour camera's Cb,Cr pairs: handcamerashader.h).
     GLuint CamTexture(int w, int h) { return CamTextureOf(GL_LUMINANCE, w, h); }
@@ -511,6 +517,12 @@ public:
     // ...or the robot, posed by `bones`.
     void DrawRobot(Output &o, const handrobot::Bones &bones, const handmesh::Quad &q, const double eyes[2][3], const Style &st);
     bool Passed(Output &o);
+    // What of the shared space is round the hands drawn from now on (null: nothing), and how far into
+    // it, in metres, a hand goes before it's hidden.
+    void Among(const handsolids::List *things, float slack, int64_t nowNs, const std::string &dir = handsolids::Dir()) {
+        things_ = things, slack_ = slack;
+        if (things_) painter_.Keep(*things_, nowNs, dir);
+    }
     // The output's pixels, RGBA, its first row the top (--snapshot).
     void Read(Output &o, std::vector<uint8_t> &rgba);
     void Done();
@@ -523,15 +535,20 @@ private:
     void Cap(const handmesh::Quad &q, const double eyes[2][3], const Cut &cut);
     // Which second pass: the models' and capsules' (Plain), the robot's, a glove look's, the camera hands'.
     enum class RimOf { Plain, Robot, Glove, Camera };
-    // (`behind` and its `eyes`: only where those triangles are, DrawCamera's)
-    void Rim(Output &o, const handmesh::Quad &q, const Style &st, RimOf of = RimOf::Plain, const std::vector<float> *behind = nullptr,
-             const double (*eyes)[3] = nullptr);
+    void Rim(Output &o, const handmesh::Quad &q, const Style &st, RimOf of = RimOf::Plain);
+    // Takes out of the hand in the scratch buffer what's behind one of the shared space's things. Its
+    // depth there is of a surface `grow` m outside the tracked hand.
+    void Hide(const handmesh::Quad &q, const double eyes[2][3], float grow = 0);
     // A glove look's own uniforms (handgloves::kGloveFs), glove_ in use.
     void Glove(const Style &st, bool right, const float p[21][3]);
     int eye_ = 0;
     vroutput::Maker maker_;   // the device, the display and SteamVR's layouts
     EGLContext ctx_ = EGL_NO_CONTEXT;
-    GLuint body_ = 0, skin_ = 0, robot_ = 0, robotRim_ = 0, robotVbo_ = 0, robotIbo_ = 0, cap_ = 0, rim_ = 0, glove_ = 0, gloveRim_ = 0, camera_ = 0, cameraCore_ = 0, cameraRim_ = 0, behind_ = 0, scratchTex_ = 0, scratchDepth_ = 0, scratch_ = 0, coreTex_ = 0, core_ = 0, vbo_ = 0, ibo_ = 0, quad_ = 0;
+    handsolids::Painter painter_;
+    handbacking::Mask backing_;
+    const handsolids::List *things_ = nullptr;
+    float slack_ = 0;
+    GLuint body_ = 0, skin_ = 0, robot_ = 0, robotRim_ = 0, robotVbo_ = 0, robotIbo_ = 0, cap_ = 0, rim_ = 0, glove_ = 0, gloveRim_ = 0, camera_ = 0, cameraCore_ = 0, cameraDepth_ = 0, cameraRim_ = 0, scratchTex_ = 0, scratchDepth_ = 0, scratch_ = 0, coreTex_ = 0, core_ = 0, vbo_ = 0, ibo_ = 0, quad_ = 0;
     // A model's hands on the GPU, uploaded when first drawn and again when its data changes.
     struct ModelBuf {
         GLuint vbo[2] = {}, ibo[2] = {};
@@ -558,10 +575,11 @@ bool Gpu::Init(const std::vector<uint64_t> &modifiers, int eyePx) {
     gloveRim_ = Program(kRimVs, handgloves::kGloveRimFs, {"pos"});
     camera_ = Program(handcamera::kCameraVs, handcamera::kCameraFs, {"pos", "nrm", "back"});
     cameraCore_ = Program(handcamera::kCameraVs, handcamera::kCameraCoreFs, {"pos", "nrm", "back"});
+    cameraDepth_ = Program(handcamera::kCameraDepthVs, kDepthFs, {"pos", "nrm"});
     cameraRim_ = Program(kRimVs, handcamera::kCameraRimFs, {"pos"});
-    behind_ = Program(kBehindVs, kBehindFs, {"pos"});
-    if (!body_ || !skin_ || !cap_ || !rim_ || !robot_ || !robotRim_ || !glove_ || !gloveRim_ || !camera_ || !cameraCore_ || !cameraRim_ || !behind_)
+    if (!body_ || !skin_ || !cap_ || !rim_ || !robot_ || !robotRim_ || !glove_ || !gloveRim_ || !camera_ || !cameraCore_ || !cameraDepth_ || !cameraRim_ || !backing_.Init(eye_))
         return false;
+    painter_.Init();   // (without it nothing hides a hand)
     // the scratch buffer: both eyes side by side, with depth and stencil (the cap)
     glGenTextures(1, &scratchTex_);
     glBindTexture(GL_TEXTURE_2D, scratchTex_);
@@ -677,6 +695,7 @@ void Gpu::Draw(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, cons
     glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(handmesh::Vertex, back)));
     Eyes(q, eyes, body_, GLsizei(m.idx.size()));
     glDisableVertexAttribArray(1), glDisableVertexAttribArray(2);
+    Hide(q, eyes);
     Rim(o, q, st);
 }
 
@@ -746,6 +765,7 @@ void Gpu::DrawModel(Output &o, bool right, const handskin::Bones &bones, const h
     for (int k = 1; k < 4; ++k) glDisableVertexAttribArray(k);
     if (cut.ok && !glove) glEnable(GL_STENCIL_TEST), Cap(q, eyes, cut);
     glDisable(GL_STENCIL_TEST);
+    Hide(q, eyes);
     Rim(o, q, st, glove ? RimOf::Glove : RimOf::Plain);
 }
 
@@ -781,7 +801,7 @@ void Gpu::UploadOf(GLenum format, GLuint tex, int w, int y0, int y1, const uint8
 }
 
 void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q, const double eyes[2][3], const handcamera::Use use[handcamera::kUses],
-                     const handcamera::Params &p, const std::vector<float> *behind) {
+                     const handcamera::Params &p, const handmesh::Quad &seen, const std::vector<float> *behind) {
     const GLsizei stride = sizeof(handmesh::Vertex);
     auto mesh = [&] {
         glBindBuffer(GL_ARRAY_BUFFER, vbo_);
@@ -876,8 +896,20 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, 0);   // the core pass below draws into it
     glActiveTexture(GL_TEXTURE0);
+    if (things_) {
+        // the hand's depth again, true at the wrist too (kCameraVs puts what fades out there far back)
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glUseProgram(cameraDepth_);
+        glUniform1f(glGetUniformLocation(cameraDepth_, "grow"), p.grow);
+        Eyes(q, eyes, cameraDepth_, GLsizei(m.idx.size()));
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDisableVertexAttribArray(1), glDisableVertexAttribArray(2);   // (the things have only places)
+        Hide(seen, eyes, p.grow);
+        mesh();
+    }
     // the core, into its own buffer: where the picture is whole, for the rim pass to fade it out from
-    const float core = handcamera::Core(p), soft = float((p.grow - core) * eye_ / std::max(q.size, 1e-3));   // texels
+    const float core = handcamera::Core(p), soft = float((p.grow - core) * eye_ * q.nearer / std::max(q.size, 1e-3));   // texels
     if (soft >= 0.5f) {
         glBindFramebuffer(GL_FRAMEBUFFER, core_);
         glViewport(0, 0, 2 * eye_, eye_);
@@ -889,7 +921,12 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
         Eyes(q, eyes, cameraCore_, GLsizei(m.idx.size()));
     }
     glDisableVertexAttribArray(1), glDisableVertexAttribArray(2);
+    if (behind) backing_.Draw(seen, eyes, *behind, painter_, things_);
     glUseProgram(cameraRim_);
+    glUniform1f(glGetUniformLocation(cameraRim_, "backed"), behind ? 1.f : 0.f);
+    glUniform1i(glGetUniformLocation(cameraRim_, "backing"), 2);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, backing_.tex());
     const float asItIs[3] = {1, 1, 1};
     glUniform3fv(glGetUniformLocation(cameraRim_, "hue"), 1, colour ? asItIs : p.tint);
     glUniform1f(glGetUniformLocation(cameraRim_, "soft"), soft);
@@ -901,7 +938,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glBindTexture(GL_TEXTURE_2D, scratchTex_);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    Rim(o, q, handstyle::kStyles[0], RimOf::Camera, behind, eyes);
+    Rim(o, q, handstyle::kStyles[0], RimOf::Camera);
     glBindTexture(GL_TEXTURE_2D, scratchTex_);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -919,6 +956,7 @@ void Gpu::DrawRobot(Output &o, const handrobot::Bones &bones, const handmesh::Qu
     glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(handrobot::Vertex, seg)));
     Eyes(q, eyes, robot_, GLsizei(handrobot::Model().idx.size()));
     for (int k = 1; k < 3; ++k) glDisableVertexAttribArray(k);
+    Hide(q, eyes);
     Rim(o, q, st, RimOf::Robot);
 }
 
@@ -950,30 +988,23 @@ void Gpu::Cap(const handmesh::Quad &q, const double eyes[2][3], const Cut &cut) 
     }
 }
 
+void Gpu::Hide(const handmesh::Quad &q, const double eyes[2][3], float grow) {
+    if (!things_) return;
+    // only its alpha, by which the rim pass knows the hand: its colours stay, or they'd darken at the cut
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    painter_.Draw(*things_, {q, eyes, eye_, q.distance + 1.0}, handsolids::kSolid, grow - slack_, 0);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+}
+
 // The rim pass, from the scratch buffer into the output; fenced.
-void Gpu::Rim(Output &o, const handmesh::Quad &q, const Style &st, RimOf of, const std::vector<float> *behind, const double (*eyes)[3]) {
+void Gpu::Rim(Output &o, const handmesh::Quad &q, const Style &st, RimOf of) {
     const bool robot = of == RimOf::Robot;
     glDisable(GL_DEPTH_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, o.fbo);
     glViewport(0, 0, 2 * eye_, eye_);
     glClear(GL_COLOR_BUFFER_BIT);
-    if (behind) {
-        // the panels as each eye sees them through the hand's square, however far: alpha 1 there, and
-        // the pass below lands times it
-        glUseProgram(behind_);
-        glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(behind->size() * sizeof(float)), behind->data(), GL_STREAM_DRAW);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
-        for (int e = 0; e < 2 && !behind->empty(); ++e) {
-            float mvp[16];
-            handmesh::EyeMatrix(q, eyes[e], 0.05, 100.0, mvp);
-            glViewport(e * eye_, 0, eye_, eye_);
-            glUniformMatrix4fv(glGetUniformLocation(behind_, "mvp"), 1, GL_FALSE, mvp);
-            glDrawArrays(GL_TRIANGLES, 0, GLsizei(behind->size() / 3));
-        }
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_DST_ALPHA, GL_ZERO);
-    }
     const GLuint prog = robot ? robotRim_ : of == RimOf::Glove ? gloveRim_ : of == RimOf::Camera ? cameraRim_ : rim_;
     glUseProgram(prog);
     glActiveTexture(GL_TEXTURE0);
@@ -1006,7 +1037,6 @@ void Gpu::Rim(Output &o, const handmesh::Quad &q, const Style &st, RimOf of, con
         glUniform4f(glGetUniformLocation(prog, "box"), e * 0.5f + half, 0.5f / eye_, e * 0.5f + 0.5f - half, 1 - 0.5f / eye_);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
-    if (behind) glDisable(GL_BLEND);
     vroutput::Fence(maker_, o);
     o.quad = q;
 }
@@ -1020,6 +1050,8 @@ void Gpu::Read(Output &o, std::vector<uint8_t> &rgba) {
 bool Gpu::Passed(Output &o) { return vroutput::Passed(maker_, o); }
 
 void Gpu::Done() {
+    painter_.Done();
+    backing_.Done();
     gpuctx::Close(maker_.dpy, ctx_);
     if (maker_.gbm) rendernode::Release();
 }
@@ -1040,6 +1072,7 @@ struct Side {
     float flash = 0;                   // the flash's pulse it was last drawn with
     const char *why = "not tracked";   // why it's hidden
     handhold::Side hold;               // between frames, a lost hand held, jumps refused (handhold.h)
+    int stands = 0;                    // where the space's picture stood when it was drawn (handsolids.h)
     handglide::Glide glide;            // a camera hand's picture moved along between frames (handglide.h)
     double glided[3] = {};             // ...by this much, as the overlay was last placed
     // since the last status line
@@ -1290,20 +1323,24 @@ handcamera::Params ReadCameraLook() {
 
 // --snapshot's camera hand: the surface as the main loop draws it, its picture the made-up one.
 bool DrawDemoCamera(Gpu &gpu, Output &o, const handcamera::Demo &cam, const handcamera::Params &p, const handcut::Hand &h,
-                    const double head[3], const double eyes[2][3], handmesh::Mesh &mesh) {
+                    const double head[3], const double eyes[2][3], handmesh::Mesh &mesh, const std::vector<float> *behind = nullptr) {
     handmesh::Quad q;
     handmesh::Build(h, head, mesh, 0);
     handmesh::RoundHulls(mesh);
     if (!handmesh::Place(mesh, eyes, 0.04, q, p.grow)) return false;
-    gpu.DrawCamera(o, mesh, q, eyes, cam.use, p);
+    gpu.DrawCamera(o, mesh, q, eyes, cam.use, p, q, behind);
     return true;
 }
 
 // --snapshot: demo poses of both hands drawn offscreen into a PNG, then the cost of drawing.
-int Snapshot(const char *path, int res, double seconds, const Look &look, bool colour) {
+int Snapshot(const char *path, int res, double seconds, const Look &look, bool colour, bool solid, bool backed) {
     Gpu gpu;
     if (!gpu.Init({}, res)) return 1;
     const bool camera = look.model == kCamera;
+    handsolids::Demo box;
+    handsolids::List boxes;
+    const std::vector<float> none;   // (no panels)
+    if ((solid || backed) && !box.Make()) return std::fprintf(stderr, "snapshot: no room in /tmp\n"), 1;
     const handcamera::Params camLook = ReadCameraLook();
     handcamera::Demo cam;
     if (camera) cam.Make(gpu, colour);
@@ -1334,8 +1371,14 @@ int Snapshot(const char *path, int res, double seconds, const Look &look, bool c
             handcut::Hand h;
             handmesh::Quad q;
             if (!handskin::DemoPose(sh.pose, right, at, palm, up, 0, h)) continue;
+            if (solid || backed) {
+                double middle[3];
+                h.Palm(middle);
+                box.At(middle, &boxes, backed ? 2 : 1);
+                gpu.Among(&boxes, kSlackM, 0, box.dir);
+            }
             if (camera) {
-                if (!DrawDemoCamera(gpu, out, cam, camLook, h, head, eyes, mesh)) continue;
+                if (!DrawDemoCamera(gpu, out, cam, camLook, h, head, eyes, mesh, backed ? &none : nullptr)) continue;
             } else {
                 if (!Prepare(look, h, head, eyes, mesh, bones, robot, q)) continue;
                 Render(gpu, out, look, h, mesh, bones, robot, q, eyes);
@@ -1431,7 +1474,7 @@ int ListModels() {
 int main(int argc, char **argv) {
     double statusS = 0, seconds = 0;
     int res = 320;
-    bool demo = false, models = false, demoColour = false;
+    bool demo = false, models = false, demoColour = false, demoSolid = false, demoBacked = false;
     const char *snapshot = nullptr, *thumb = nullptr;
     for (int i = 1; i < argc; ++i) {
         const bool more = i + 1 < argc;
@@ -1442,9 +1485,11 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--snapshot") && more) snapshot = argv[++i];
         else if (!std::strcmp(argv[i], "--thumb") && more) thumb = argv[++i];
         else if (!std::strcmp(argv[i], "--colour")) demoColour = true;
+        else if (!std::strcmp(argv[i], "--solids")) demoSolid = true;
+        else if (!std::strcmp(argv[i], "--backed")) demoBacked = true;
         else if (!std::strcmp(argv[i], "--models")) models = true;
         else return std::fprintf(stderr, "usage: ft-handview [--status S] [--res PX] [--demo] [--seconds S]\n"
-                                         "       ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour]\n"
+                                         "       ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour] [--solids | --backed]\n"
                                          "       ft-handview --thumb FILE.png [--res PX]\n"
                                          "       ft-handview --models\n"), 2;
     }
@@ -1455,7 +1500,7 @@ int main(int argc, char **argv) {
     Look look = ReadLook(lookLog);
     if (!lookLog.empty()) std::fprintf(stderr, "%s\n", lookLog.c_str());
     if (models) return ListModels();
-    if (snapshot) return Snapshot(snapshot, res, seconds > 0 ? seconds : 5, look, demoColour);
+    if (snapshot) return Snapshot(snapshot, res, seconds > 0 ? seconds : 5, look, demoColour, demoSolid, demoBacked);
     if (thumb) return Thumbnail(thumb, res, look);
 
     const int sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -1506,6 +1551,8 @@ int main(int argc, char **argv) {
     handcamera::Feed camHands;
     camHands.params = ReadCameraLook();
     handbacking::Behind behind;   // ft-screens' panels: where a camera hand is drawn with Room View on
+    handsolids::List solids;      // ...and what of the shared space is round the hands
+    float slack = kSlackM;
     std::printf("ft-handview: %dx%d per eye per hand%s; %s, %s; Room View %s, %s with it on\n", res, res,
                 demo ? ", demo hands" : "", ModelName(look.model), look.style->name,
                 force == roomview::Force::Auto ? "detected" : roomview::Name(force), look.inRoom ? "drawn" : "not drawn");
@@ -1557,12 +1604,19 @@ int main(int argc, char **argv) {
     // a finished buffer goes up, with the square it was drawn for (shown unless the hand went)
     // a side's overlay where its shown buffer goes; a camera hand's moved along to where the hand is a
     // steady time before the photons at PHOTON_NS (handglide.h)
+    // a camera hand's square, moved along to these photons (`d`: by how much)
+    auto Glided = [&](handmesh::Quad q, const Side &s, int64_t captureNs, int64_t photonNs, double *d = nullptr) {
+        double by[3] = {};
+        if (captureNs > 0 && camHands.params.glide) s.glide.Shift(captureNs, photonNs, by);
+        for (int i = 0; i < 3; ++i) q.pose.m[i][3] += float(by[i] * q.nearer);
+        if (d) std::copy(by, by + 3, d);
+        return q;
+    };
     auto place = [&](Side &s, int64_t photonNs) {
         const Output &o = s.out[s.shown];
         double d[3] = {};
-        if (o.captureNs > 0 && camHands.params.glide) s.glide.Shift(o.captureNs, photonNs, d);
-        Mat pose = o.quad.pose;
-        for (int i = 0; i < 3; ++i) pose.m[i][3] += float(d[i]), s.glided[i] = d[i];
+        const Mat pose = Glided(o.quad, s, o.captureNs, photonNs, d).pose;
+        for (int i = 0; i < 3; ++i) s.glided[i] = d[i];
         vr::VROverlay()->SetOverlayTransformAbsolute(s.overlay, vr::TrackingUniverseStanding, &pose);
         if (o.captureNs > 0) s.glideMm += 1000 * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), ++s.glides;
     };
@@ -1594,12 +1648,17 @@ int main(int argc, char **argv) {
             room.Event(ev.eventType);
         }
         // commands
-        char buf[handbacking::kMaxBytes];
+        static char buf[std::max(handbacking::kMaxBytes, handsolids::kMaxBytes) + 1];
         sockaddr_un from{};
         socklen_t fromLen = sizeof from;
         ssize_t n;
         while ((n = recvfrom(sock, buf, sizeof buf - 1, 0, reinterpret_cast<sockaddr *>(&from), &fromLen)) > 0) {
             buf[n] = 0;
+            if (handsolids::Is(buf, size_t(n))) {
+                solids.Take(buf, size_t(n), now);
+                fromLen = sizeof from;
+                continue;
+            }
             while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == ' ')) buf[--n] = 0;
             char l[16], r[16], word[16], name[handmodels::kMaxName + 1];
             int allowed;
@@ -1627,6 +1686,8 @@ int main(int argc, char **argv) {
                 look.inRoom = word[0] == '1', reply = "ok";
             } else if (std::sscanf(buf, "girth %15s", word) == 1) {
                 reply = ParseGirth(word, look.girth) ? "ok" : "error girth 0.7-1.6";
+            } else if (double mm = 0; std::sscanf(buf, "slack %lf", &mm) == 1 && std::fabs(mm) <= 50) {
+                slack = float(mm / 1000), reply = "ok";
             } else if (!std::strcmp(buf, "state")) {
                 reply = "ok " + statusLine;
             } else if (!std::strcmp(buf, "flash")) {
@@ -1649,7 +1710,7 @@ int main(int argc, char **argv) {
                         for (int c = 0; c < 4; ++c) len += std::snprintf(line + len, sizeof line - len, " %.5f", p.m.m[r][c]);
                     reply += line;
                 }
-            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style " + handstyle::Names() + "|inroom 1|0|girth 0.7-1.6|camera ...|state|flash|poses <S>";
+            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style " + handstyle::Names() + "|inroom 1|0|girth 0.7-1.6|camera ...|slack <mm>|state|flash|poses <S>";
             if (reply == "ok")
                 for (Side &s : sides) s.lastFrame = ~uint64_t(0);   // a new look shows at once
             if (!reply.empty() && fromLen > offsetof(sockaddr_un, sun_path))
@@ -1702,6 +1763,8 @@ int main(int argc, char **argv) {
         if (hp.bPoseIsValid) handcut::EyePositions(head, eyes);
         const double headPos[3] = {head.m[0][3], head.m[1][3], head.m[2][3]};
         const bool heard = now - g_word.atNs < 3'000'000'000;
+        const bool among = solids.fresh(now) && !solids.things().empty();
+        gpu.Among(among ? &solids : nullptr, slack, now);
         // the colour cameras' frames, while the camera hands show (or just did)
         camHands.Ask(now, camera, sides[0].show || sides[1].show);
 
@@ -1748,7 +1811,7 @@ int main(int argc, char **argv) {
             const bool held = s.hold.frozen();
             const bool again = now - s.lastDraw >= 5'000'000;   // (not twice for one display frame)
             const bool want = (frame != s.lastFrame && !held) || (moved > 0.0005 && again) || (s.hold.blending(now) && again) ||
-                              !s.visible || flashing;
+                              !s.visible || flashing || s.stands != solids.stands();
             if (!want) continue;
             if (s.drawing >= 0) {   // the GPU is still on the last one
                 s.busy += s.visible;
@@ -1774,24 +1837,28 @@ int main(int argc, char **argv) {
                 handmesh::Build(*h, capPos, mesh, 0);
                 handmesh::RoundHulls(mesh);
                 if (!handmesh::Place(mesh, eyes, 0.04, q, camHands.params.grow)) continue;
+                handfront::Bring(q, eyes, solids.planes(now));
                 s.meshMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 int pick = 0;
                 while (pick == s.shown || pick == s.before) ++pick;
                 // with Room View on the room's picture has the real hand: only where a panel is behind it
                 const bool overPanels = roomOn && !demo && !camHands.params.room && behind.fresh(now / 1000000);
-                gpu.DrawCamera(s.out[pick], mesh, q, eyes, use, camHands.params, overPanels ? &behind.triangles() : nullptr);
+                s.tickNs = now, s.captureNs = hands.captureNs(), s.photonNs = now + int64_t(photonS * 1e9);
+                s.glide.Frame(palm, s.captureNs, s.photonNs);
+                // (it's seen for a display frame or two: the middle of them)
+                const handmesh::Quad seen = Glided(q, s, s.captureNs, s.photonNs + int64_t(0.5e9 / vsync.hz));
+                gpu.DrawCamera(s.out[pick], mesh, q, eyes, use, camHands.params, seen, overPanels ? &behind.triangles() : nullptr);
                 s.flash = 0;
                 s.drawing = pick, s.drawnAt = MonoNs();
-                s.tickNs = now, s.captureNs = hands.captureNs(), s.photonNs = now + int64_t(photonS * 1e9);
                 s.out[pick].captureNs = s.captureNs;
-                s.glide.Frame(palm, s.captureNs, s.photonNs);
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
-                s.lastFrame = frame, s.lastDraw = now;
+                s.lastFrame = frame, s.lastDraw = now, s.stands = solids.stands();
                 std::memcpy(s.lastPalm, palm, sizeof palm);
                 continue;
             }
             if (!Prepare(look, *h, headPos, eyes, mesh, bones, robot, q)) continue;
+            handfront::Bring(q, eyes, solids.planes(now));
             s.meshMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             int pick = 0;
             while (pick == s.shown || pick == s.before) ++pick;
@@ -1809,7 +1876,7 @@ int main(int argc, char **argv) {
             s.out[pick].captureNs = 0;
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             ++s.draws, s.cpuMs += ms, s.worstMs = std::max(s.worstMs, ms);
-            s.lastFrame = frame, s.lastDraw = now;
+            s.lastFrame = frame, s.lastDraw = now, s.stands = solids.stands();
             std::memcpy(s.lastPalm, palm, sizeof palm);
         }
 
@@ -1832,7 +1899,8 @@ int main(int argc, char **argv) {
                                    !camHands.params.colour ? "off" : camHands.HasColour() ? "the colour cameras run" : "no colour cameras", camHands.greyOut, camHands.greyLate,
                                    !roomOn ? "whole (Room View off)" : camHands.params.room ? "over the room too"
                                    : !behind.fresh(now / 1000000) ? "whole (no panels from ft-screens)"
-                                   : ("only over " + std::to_string(behind.panels()) + " panels").c_str());
+                                   : ("only over " + std::to_string(behind.panels()) + " panels" +
+                                      (among ? " and " + std::to_string(solids.things().size()) + " of the shared space's things" : "")).c_str());
             if (look.model == kCamera) {
                 const int n = sides[0].glides + sides[1].glides;
                 if (!camHands.params.glide) k += std::snprintf(line + k, sizeof line - k, ", not glided");

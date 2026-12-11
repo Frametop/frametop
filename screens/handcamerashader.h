@@ -31,6 +31,14 @@ void main() {
     gl_Position = mvp * vec4(p, 1.0);
     gl_Position.z += (gl_Position.w - gl_Position.z) * 0.5 * smoothstep(fade.x, fade.y, back);
 })";
+// The same surface's depth, true at the wrist too: what's of the shared space is in front of it or not
+// (Gpu::Hide).
+inline const char *kCameraDepthVs = R"(
+attribute vec3 pos;
+attribute vec3 nrm;
+uniform mat4 mvp;
+uniform float grow;
+void main() { gl_Position = mvp * vec4(pos + nrm * grow, 1.0); })";
 // Each fragment: the surface point (room) into each camera's image through its fisheye
 // (Kannala-Brandt) model; the first of the two cameras that sees it colours it. The key: pixels
 // about as bright as the IR-lit palm show. At the hand's edge a camera pixel mixes the hand with
@@ -230,14 +238,16 @@ uniform vec4 box;
 uniform vec2 texel;
 uniform vec3 hue;      // the picture times this
 uniform float soft;    // the edge's width in texels; under 0.5: none
+uniform sampler2D backing;   // where it's drawn (handbackinggpu.h), when `backed` is 1
+uniform float backed;
 varying vec2 uv;
 vec4 at(vec2 d) { return texture2D(tex, clamp(uv + d * texel, box.xy, box.zw)); }
 float in_core(vec2 d) { return texture2D(core, clamp(uv + d * texel, box.xy, box.zw)).r; }
 void main() {
     vec4 c = texture2D(tex, uv);
-    // clear, not discarded: over panels (Gpu::Rim) the output holds the panels' mask, opaque black,
-    // and only this pass's own pixels replace it
-    if (c.a < 0.25) { gl_FragColor = vec4(0.0); return; }
+    // clear, but coloured as it was: SteamVR mixes a pixel's colour with its neighbours', and black
+    // ones made a dark line along the edge of a thing in front of the hand
+    if (c.a < 0.25) { gl_FragColor = vec4(c.rgb * hue, 0.0); return; }
     float cov = 2.0;
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;
@@ -256,7 +266,7 @@ void main() {
         }
         whole = smoothstep(0.0, 0.45, 0.06 * in_core(vec2(0.0)) + 0.36 * inner / 8.0 + 0.58 * outer / 12.0);
     }
-    gl_FragColor = vec4(c.rgb * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole);
+    gl_FragColor = vec4(c.rgb * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole * mix(1.0, texture2D(backing, uv).a, backed));
 })";
 
 }  // namespace handcamera

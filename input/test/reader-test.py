@@ -217,11 +217,21 @@ check("the left controller's messages stop: asked for again at the next lookup, 
       (asks(server, L, 0.0), asks(server, R, 0.0), [m for m in logs if "said nothing" in m]),
       ([gp.LOOKUP_EVERY], [], [BACK % (gp.LOOKUP_EVERY - 2)]))
 
+# The grips leave a mode once they're let go (2026-12-10), so the squeezes below end too.
+def both_grips(s):
+    s.set(L, grip_click=True, grip_value=1.0)
+    s.set(R, grip_click=True, grip_value=1.0)
+
+
+def let_go(s):
+    s.set(L, grip_click=False, grip_value=0)
+    s.set(R, grip_click=False, grip_value=0)
+
+
 # The 2026-11-27 run: the left one is lost, then gamepad mode starts; d-pad and both grips after.
 events = [(2.0, lambda s: s.drop(L)),
           (6.0, lambda s: s.set(L, dpad_up_click=True)), (6.5, lambda s: s.set(L, dpad_up_click=False)),
-          (7.0, lambda s: s.set(L, grip_click=True, grip_value=1.0)),
-          (7.0, lambda s: s.set(R, grip_click=True, grip_value=1.0))]
+          (7.0, both_grips), (7.6, let_go)]
 server, logs, sent = run(events, 9.0, pad_at=5.0)
 check("gamepad mode starts with the left controller lost: it's asked for again as the mode starts, "
       "as every controller is, once", (asks(server, L, 0.0), asks(server, R, 0.0)), ([5.0], [5.0]))
@@ -276,45 +286,38 @@ check("...with both controllers asked for as it started", (asks(server, L, 4.9),
 # reader never sees it off, so the pad it was reading is still right and nothing is asked for.
 # It is a new mode all the same: its first state goes at once (the relay keeps from the game the
 # buttons down in it, here A), and a squeeze begun in the last mode counts from this one's start.
-def both_grips(s):
-    s.set(L, grip_click=True, grip_value=1.0)
-    s.set(R, grip_click=True, grip_value=1.0)
-
-
-server, logs, sent = run([(2.0, lambda s: s.set(R, a_click=True)), (2.9, both_grips)], 5.0, pad_at=1.0,
+squeezes = [(2.9, both_grips), (3.24, let_go), (3.6, both_grips), (4.2, let_go)]
+server, logs, sent = run([(2.0, lambda s: s.set(R, a_click=True)), *squeezes], 5.0, pad_at=1.0,
                          pad_then=[(3.0, False), (3.0, True)], wake=late)
 restart = [(t, int(m.split()[1], 16)) for t, m in sent if m.startswith("vrpad ") and t > 3.0][:1]
 check("off and on again in one turn: nothing asked for again, and the new mode's first state goes at once, the held button in it",
       (asks(server, L, 1.1), asks(server, R, 1.1), [(t <= 3.0 + 2 * STEP, hex(b)) for t, b in restart]),
       ([], [], [(True, "0x1000")]))
 squeezed = [t for t, m in sent if m == "vrgrips"]
-check("...and the grips squeezed just before it leave it GRIPS_HOLD after it started, not sooner",
-      (len(squeezed), [3.0 + gp.GRIPS_HOLD <= t <= 3.0 + gp.GRIPS_HOLD + 4 * STEP for t in squeezed]), (1, [True]))
+check("...and the grips squeezed just before it, let go sooner than GRIPS_HOLD after it started, don't leave it, where a whole squeeze does",
+      (len(squeezed), [4.2 <= t <= 4.2 + 4 * STEP for t in squeezed]), (1, [True]))
 
-# Left by the grips, then entered again (council, 2026-11-27): the grips are let go, and a stick
-# with them, after the mode is off, when nothing is read. The next mode starts from the
+# Left by the grips, then entered again (council, 2026-11-27): the grips, squeezed again at once, are
+# let go, and a stick with them, after the mode is off, when nothing is read. The next mode starts from the
 # controllers' state as it is then, not from the squeeze that ended the last one.
 def sticks(sent, after):
     return {int(m.split()[4]) for t, m in sent if m.startswith("vrpad ") and t > after}
 
 
 events = [(1.5, lambda s: s.set(L, thumbstick_x=1.0)),
-          (2.0, lambda s: s.set(L, grip_click=True, grip_value=1.0)),
-          (2.0, lambda s: s.set(R, grip_click=True, grip_value=1.0)),
-          (2.8, lambda s: s.set(L, grip_click=False, grip_value=0, thumbstick_x=0)),
-          (2.8, lambda s: s.set(R, grip_click=False, grip_value=0)),
+          (2.0, both_grips), (2.5, let_go), (2.6, both_grips),
+          (3.2, let_go), (3.2, lambda s: s.set(L, thumbstick_x=0)),
           (7.0, lambda s: s.set(L, dpad_up_click=True)),
-          (8.0, lambda s: s.set(L, grip_click=True, grip_value=1.0)),
-          (8.0, lambda s: s.set(R, grip_click=True, grip_value=1.0))]
-server, logs, sent = run(events, 9.0, pad_at=1.0, pad_then=[(2.4, False), (6.0, True)])
+          (8.0, both_grips), (8.5, let_go)]
+server, logs, sent = run(events, 9.0, pad_at=1.0, pad_then=[(2.8, False), (6.0, True)])
 left = [t for t, m in sent if m == "vrgrips"]
 check("the grips leave one mode, and are let go with it off: the next mode isn't left by them",
-      (len(left), [2.0 + gp.GRIPS_HOLD <= left[0] <= 2.4] if left else None, [m for t, m in sent if m == "vrgrips" and 6.0 <= t < 8.0]),
+      (len(left), [2.5 <= left[0] <= 2.6] if left else None, [m for t, m in sent if m == "vrgrips" and 6.0 <= t < 8.0]),
       (2, [True], []))
 check("...nor is the stick let go then still pushed", (32767 in sticks(sent, 1.6), sticks(sent, 6.0)), (True, {0}))
 check("...each controller was asked for as the second mode started, and its d-pad arrives",
       (asks(server, L, 5.9), asks(server, R, 5.9), 0x0001 in pads(sent, 7.0)), ([6.0], [6.0], True))
-check("...and a squeeze in it leaves it", [8.0 + gp.GRIPS_HOLD <= t <= 8.0 + gp.GRIPS_HOLD + 0.1 for t in left[1:]], [True])
+check("...and a squeeze in it leaves it", [8.5 <= t <= 8.6 for t in left[1:]], [True])
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

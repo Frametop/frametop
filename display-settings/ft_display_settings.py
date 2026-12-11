@@ -139,7 +139,7 @@ class Backend(QObject):
                 "height": num("HEIGHT", 1080, int), "physWidth": num("PHYS_WIDTH", 1.6),
                 "notifyForward": notify if notify in NOTIFY_FORWARD else "off",
                 "steamPinLock": conf.get("STEAM_PIN_LOCK", "0") != "0",
-                "autostart": conf.get("AUTOSTART", "0") == "1"}
+                "autostart": conf.get("AUTOSTART", "1") == "1"}
 
     def _check_running(self):
         """Reads the desktop's state on the worker; _polled gets it here (one read at a time)."""

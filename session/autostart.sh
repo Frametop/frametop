@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts the Frametop desktop when SteamVR starts, if AUTOSTART=1 in ~/.config/frametop.conf
-# (Start with SteamVR, on the Power tab of Frametop Settings). frametop-autostart.service
+# Starts the Frametop desktop when SteamVR starts, unless ~/.config/frametop.conf has AUTOSTART=0
+# (Start with SteamVR, on the Power tab of Frametop Settings; on by default since 2026-12-10). frametop-autostart.service
 # runs it each time SteamVR starts; the Frame starts SteamVR at boot, so that covers boot too.
 # FT_CONF names another settings file, and FT_AUTOSTART_DRY=1 stops before starting (tests).
 set -u
@@ -8,9 +8,9 @@ set -u
 here=$(dirname "$(readlink -f "$0")")
 conf=${FT_CONF:-$HOME/.config/frametop.conf}
 
-# The last AUTOSTART= line wins, as when the session sources the file.
-value=$(sed -n 's/^[[:space:]]*AUTOSTART=\([^[:space:]#]*\).*/\1/p' "$conf" 2>/dev/null | tail -n 1)
-if [ "${value:-0}" != 1 ]; then
+# The last AUTOSTART= line wins, as when the session sources the file; with none, it's on.
+value=$(sed -n 's/^[[:space:]]*AUTOSTART=\([^[:space:]#]*\).*/=\1/p' "$conf" 2>/dev/null | tail -n 1)
+if [ "${value:-=1}" != =1 ]; then
   echo "AUTOSTART is off: not starting the desktop"
   exit 0
 fi

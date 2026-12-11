@@ -1,6 +1,6 @@
 # Template: the installer replaces @REPO@ with the repo path on the Frame.
 [Unit]
-Description=Frametop autostart: starts the desktop with SteamVR when AUTOSTART=1 (Frametop Settings > Power)
+Description=Frametop autostart: starts the desktop with SteamVR unless AUTOSTART=0 (Frametop Settings > Power)
 Documentation=file://@REPO@/docs/reference.md
 # Wanted by SteamVR, which the Frame starts at boot, so this covers boot too. The desktop
 # quits when SteamVR does, and a SteamVR restart runs this again.

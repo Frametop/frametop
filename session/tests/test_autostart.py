@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for session/autostart.sh's reading of AUTOSTART: off when the key is missing,
-0 or anything but 1, on for 1 with or without a comment, and the last line wins, as when the
+"""Tests for session/autostart.sh's reading of AUTOSTART: on when the key is missing
+or 1, with or without a comment, off for 0 or anything else, and the last line wins, as when the
 session sources the file. FT_AUTOSTART_DRY stops it before it waits for SteamVR or starts
 anything, and FT_CONF points it at a temporary file, so the real settings aren't read.
 
@@ -38,14 +38,14 @@ class Autostart(unittest.TestCase):
         self.assertIn("is off", out)
 
     def test_no_file(self):
-        self.assertOff(None)
+        self.assertOn(None)
 
     def test_missing_key(self):
-        self.assertOff("BACKEND=screens\nREMOTE=1\n")
+        self.assertOn("BACKEND=screens\nREMOTE=1\n")
 
     def test_example_default(self):
         with open(os.path.join(HERE, "..", "frametop.conf.example")) as f:
-            self.assertOff(f.read())
+            self.assertOn(f.read())
 
     def test_on(self):
         self.assertOn("AUTOSTART=1\n")
@@ -59,7 +59,7 @@ class Autostart(unittest.TestCase):
                 self.assertOff(f"AUTOSTART={v}\n")
 
     def test_commented_out(self):
-        self.assertOff("#AUTOSTART=1\n")
+        self.assertOn("#AUTOSTART=0\n")
 
     def test_last_line_wins(self):
         self.assertOff("AUTOSTART=1\nAUTOSTART=0\n")

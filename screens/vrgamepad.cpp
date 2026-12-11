@@ -65,7 +65,7 @@ int64_t g_startedMs = -1;   // the mode came on then, until SteamVR's laser has 
 constexpr int kPillH = 64, kPillText = 30;
 constexpr const char *kPillKey = "frametop.gamepad.pill";
 constexpr const char *kEnterLabel = "Enter Gamepad Mode", *kLeaveLabel = "Gamepad mode: squeeze both grips to leave",
-                    *kSteamVRLabel = "SteamVR's gamepad mode: squeeze a grip to leave";
+                    *kSteamVRLabel = "Press one grip button to enter or leave gamepad mode";
 
 void HidePill() {
     if (g_pill.shown < 0) return;

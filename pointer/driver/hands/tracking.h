@@ -10,6 +10,12 @@
 // tracking starts counting once frames have come steadily (no gap of kGapS) for kUpS, and stops
 // only after kDownS with none.
 //
+// Tracking that stops takes no controller out of SteamVR (Wanted): it stays, out of range with
+// nothing pressed, as a hand out of view does, and is the hand again when tracking is back. Until
+// 2026-12-11 both went and came back, four role changes for every time the headset came off for a
+// minute. That used up the 150 the controllers allow themselves in under a day, and they were left
+// gone until SteamVR restarted: no hand worked SteamVR's panels.
+//
 // Header only and free of OpenVR, so pointer/tests/handtracking-test.cpp drives it.
 #pragma once
 
@@ -41,5 +47,12 @@ private:
     double lastAt_ = -1e9, runFrom_ = -1e9;
     bool running_ = false, changed_ = false;
 };
+
+// Whether a side's hand controller belongs in SteamVR: hand controllers are `on`, no real
+// controller is in that hand, and tracking runs or the controller is `connected` already. So
+// tracking has to run for one to come, and one that went for a real controller while tracking is
+// stopped stays gone until it runs: with no hand to see put down, it would come back each time the
+// controller lay still.
+inline bool Wanted(bool on, bool tracking, bool otherHeld, bool connected) { return on && !otherHeld && (tracking || connected); }
 
 }  // namespace fthand

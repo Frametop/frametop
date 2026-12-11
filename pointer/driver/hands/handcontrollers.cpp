@@ -71,7 +71,7 @@ void HandControllers::RunFrame() {
     tracking_ = tracker_.Running(now);
     if (tracker_.changed())
         VRDriverLog()->Log(tracking_ ? "ft_pointer: hand tracking runs: the hands can be controllers"
-                                     : "ft_pointer: no hand tracking for a minute: the hand controllers go");
+                                     : "ft_pointer: no hand tracking for a minute: the hand controllers stay, out of range");
     for (Side &s : side_) {
         if (now - s.seenAt > kHandStale) {
             // Lost: the pose holds, out of range, and the chord lets go after its own wait.
@@ -115,7 +115,7 @@ void HandControllers::Aim(Side &s, double now) {
 
 // Whether a side's controller is in SteamVR (see the top), changing at most once in kMinFlipS.
 void HandControllers::Connect(Side &s, double now) {
-    const bool want = gate_ && tracking_ && !s.otherHeld;
+    const bool want = Wanted(gate_, tracking_, s.otherHeld, s.state.connected);
     if (want == s.state.connected || now - s.flippedAt < kMinFlipS || frozen_) return;
     const int flips = side_[0].device.Flips() + side_[1].device.Flips() + 1;
     if (flips > kFlipsStop) {

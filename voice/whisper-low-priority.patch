@@ -1,0 +1,38 @@
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 1720657..669347d 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -3828,6 +3828,7 @@ vk_device ggml_vk_get_device(size_t idx) {
+         bool coopmat2_support = false;
+         bool coopmat2_decode_vector_support = false;
+         bool pipeline_executable_properties_support = false;
++        bool low_priority = false;
+         bool internally_sync_support = false;
+         device->coopmat_support = false;
+         device->integer_dot_product = false;
+@@ -3894,6 +3895,8 @@ vk_device ggml_vk_get_device(size_t idx) {
+             } else if (strcmp("VK_EXT_memory_priority", properties.extensionName) == 0 &&
+                        getenv("GGML_VK_ENABLE_MEMORY_PRIORITY")) {
+                 device->memory_priority = true;
++            } else if (strcmp("VK_KHR_global_priority", properties.extensionName) == 0) {
++                low_priority = true;   // Frametop: see below
+             } else if (strcmp("VK_EXT_external_memory_host", properties.extensionName) == 0) {
+                 device->external_memory_host = true;
+ #if defined(VK_EXT_shader_64bit_indexing)
+@@ -4287,6 +4290,16 @@ vk_device ggml_vk_get_device(size_t idx) {
+             device_queue_create_infos.push_back({queue_flags, compute_queue_family_index, 1, priorities});
+         }
+ 
++        // Frametop: the GPU also draws the headset's picture, the hands and the screens, so those go first.
++        // Without this a long recording's jobs, at the priority theirs have, made all of it stutter.
++        vk::DeviceQueueGlobalPriorityCreateInfoKHR low_priority_info(vk::QueueGlobalPriorityKHR::eLow);
++        if (low_priority) {
++            device_extensions.push_back("VK_KHR_global_priority");
++            for (auto & info : device_queue_create_infos) {
++                info.setPNext(&low_priority_info);
++            }
++        }
++
+         device->pipeline_executable_properties_support = pipeline_executable_properties_support;
+ 
+         device->fp16 = device->fp16 && vk12_features.shaderFloat16;

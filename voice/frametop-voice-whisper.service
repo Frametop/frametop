@@ -8,11 +8,13 @@ PartOf=frametop-voice.service
 
 [Service]
 ExecStartPre=-/usr/bin/pkill -x whisper-server
-# In the container, outside this unit's cgroup, so Nice= wouldn't reach it: nice does. The
+# In the container, outside this unit's cgroup, so Nice= wouldn't reach it: nice does. At the
+# lowest, with two threads: at 5 it had hand tracking's own priority (ft-hands --nice), and the
+# large model took the CPU from it while it recognized (user report, 2026-12-11). The GPU does the work. The
 # Gamescope WSI layer asserts on compute-only Vulkan devices, and whisper needs no swapchain.
 # voice/whisper-run picks the model the settings choose.
-ExecStart=@REPO@/scripts/in-box env DISABLE_GAMESCOPE_WSI=1 nice -n 5 @REPO@/voice/whisper-run \
-  --host 127.0.0.1 --port 8178 -t 3 -fa
+ExecStart=@REPO@/scripts/in-box env DISABLE_GAMESCOPE_WSI=1 nice -n 19 @REPO@/voice/whisper-run \
+  --host 127.0.0.1 --port 8178 -t 2 -fa
 ExecStopPost=-/usr/bin/pkill -x whisper-server
 Restart=on-failure
 RestartSec=3

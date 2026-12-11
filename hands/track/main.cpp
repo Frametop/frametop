@@ -408,7 +408,11 @@ int main(int argc, char **argv) {
     if (sides_mode != "auto" && sides_mode != "0" && sides_mode != "1")
         return std::fprintf(stderr, "--sides (HANDS_SWAP_SIDES) auto, 0 or 1, not %s\n", sides_mode.c_str()), 1;
     std::setvbuf(stdout, nullptr, _IOLBF, 0);   // whole lines to the journal as they come
-    if (nice(niceness) < 0) std::perror("nice");   // the VR stack wins contested CPUs
+    // The VR stack wins contested CPUs. Set, not added to what it has as nice() would: this starts itself
+    // again after ft-camd restarts (the execv at the end), and each time took 5 more, until anything else
+    // on the headset, the speech model's threads among them, had the CPU first (user report, 2026-12-11:
+    // 19 after three). It can't go back down, so one started lower stays there.
+    if (getpriority(PRIO_PROCESS, 0) < niceness && setpriority(PRIO_PROCESS, 0, niceness) < 0) std::perror("nice");
     std::signal(SIGINT, [](int) { g_stop = 1; });
     std::signal(SIGTERM, [](int) { g_stop = 1; });
     std::signal(SIGUSR1, [](int) { g_record = 1; });

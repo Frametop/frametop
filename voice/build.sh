@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build Frametop Voice on the Frame, in the dev container:
 #   build/bin/whisper-server   whisper.cpp's server on the GPU (Vulkan), for wake word commands,
-#                              from whisper.cpp at a fixed commit, linked statically. It needs
+#                              from whisper.cpp at a fixed commit with whisper-low-priority.patch
+#                              (the headset's picture goes first on the GPU), linked statically. It needs
 #                              glslc and the SPIR-V headers (setup/dev-container.sh, pack/Containerfile).
 #   build/venv                 Python with sherpa-onnx, sentencepiece and numpy (requirements.txt)
 #                              for ft-voiced, remade when requirements.txt changes. In the image
@@ -20,6 +21,12 @@ if [ "$(git -C $src rev-parse HEAD 2>/dev/null)" != $commit ]; then
   git init -q $src
   git -C $src fetch -q --depth 1 https://github.com/ggml-org/whisper.cpp.git $commit
   git -C $src checkout -q FETCH_HEAD
+fi
+# Its GPU work at low priority, after the headset picture (once: applied again it would rebuild)
+patch=$PWD/whisper-low-priority.patch
+if ! git -C $src apply --check --reverse "$patch" 2>/dev/null; then
+  git -C $src checkout -q -f HEAD
+  git -C $src apply "$patch"
 fi
 # For the Frame: Armv9.2 with SVE2, i8mm, dot product and fp16 (Cortex-X925 and A720).
 cmake -S $src -B $src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \

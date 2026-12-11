@@ -1,14 +1,14 @@
 # SteamVR dashboard
 
 A press of a controller's system button opens SteamVR's dashboard (the Steam library) in front of
-the Frametop panels, with Frametop's "Enter Gamepad Mode" pill above it. Another press closes
+the Frametop panels, with Frametop's "Enter Exclusive Gamepad Mode" pill above it. Another press closes
 it.
 
 ## Sub-features
 
 - `dash-open` opens the dashboard from a controller's system button.
 - `dash-close` closes it with a second press.
-- `dash-gamepad-pill` shows Frametop's Gamepad Mode pill while the dashboard is open.
+- `dash-gamepad-pill` shows Frametop's Exclusive Gamepad Mode pill while the dashboard is open.
 - `dash-laser-click` aims the controller's laser at the dashboard and clicks with the trigger.
 
 ## How to get to it (user POV)
@@ -29,7 +29,7 @@ Preconditions:
 - **Open.** Press and release system. Run `T controller right button system on`, wait 0.2 s,
   `T controller right button system off`, wait 2 s, `V snapshot 2-open --capture`. The visible
   overlays gain `valve.steam.gamepadui.main`, `valve.steam.gamepadui.bar` and
-  `valve.steam.gamepadui.frame.menu.N`; the capture shows the Steam library and "Enter Gamepad
+  `valve.steam.gamepadui.frame.menu.N`; the capture shows the Steam library and "Enter Exclusive Gamepad
   Mode".
 - **Laser click.** With the dashboard open from this controller, move it a little
   (`T controller right set --position 0.2 1.03 -0.4`, then back to `1.02`), wait 1 s and

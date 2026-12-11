@@ -1,4 +1,5 @@
-// Gamepad mode for a panel (user, 2026-10-24: "there will be an 'Enter Gamepad Mode' above the Frametop window.
+// Exclusive gamepad mode (Frametop's own; plain "gamepad mode" is SteamVR's, the user's names since
+// 2026-12-10) for a panel (user, 2026-10-24: "there will be an 'Enter Gamepad Mode' above the Frametop window.
 // When you click on it, interactions with that display should then be done through the gamepad"): its pill, and
 // what the mode does here. When it's on and what ends it is padmode.h's.
 //
@@ -64,7 +65,7 @@ padmode::Pill g_says;
 int64_t g_startedMs = -1;   // the mode came on then, until SteamVR's laser has been looked at (-1)
 constexpr int kPillH = 64, kPillText = 30;
 constexpr const char *kPillKey = "frametop.gamepad.pill";
-constexpr const char *kEnterLabel = "Enter Gamepad Mode", *kLeaveLabel = "Gamepad mode: squeeze both grips to leave",
+constexpr const char *kEnterLabel = "Enter Exclusive Gamepad Mode", *kLeaveLabel = "Exclusive gamepad mode: squeeze both grips to leave",
                     *kSteamVRLabel = "Press one grip button to enter or leave gamepad mode";
 
 void HidePill() {
@@ -133,7 +134,7 @@ void UpdatePill() {
     Mat p, head;
     if (!ScreenPose(s, &p)) return HidePill();
     if (g_pill.overlay == vr::k_ulOverlayHandleInvalid) {
-        if (vr::VROverlay()->CreateOverlay(kPillKey, "Frametop: Enter Gamepad Mode", &g_pill.overlay) != vr::VROverlayError_None)
+        if (vr::VROverlay()->CreateOverlay(kPillKey, "Frametop: Enter Exclusive Gamepad Mode", &g_pill.overlay) != vr::VROverlayError_None)
             return;
         vr::VROverlay()->SetOverlayInputMethod(g_pill.overlay, vr::VROverlayInputMethod_Mouse);
         vr::VROverlay()->SetOverlaySortOrder(g_pill.overlay, 10);

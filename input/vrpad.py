@@ -1,8 +1,8 @@
-"""Gamepad mode for Frametop panels: the Frame controllers as one Xbox pad for a panel (the input
-relay runs it; input-relay.py's "Gamepad mode").
+"""Exclusive gamepad mode for Frametop panels: the Frame controllers as one Xbox pad for a panel (the input
+relay runs it; input-relay.py's "Exclusive gamepad mode").
 
 The mode is Frametop's own, and ft-screens decides when it's on (screens/padmode.h): its "Enter
-Gamepad Mode" pill shows above a game's panel, and above the panel typing goes to while the Steam
+Exclusive Gamepad Mode" pill shows above a game's panel, and above the panel typing goes to while the Steam
 menu is open. Its click takes ft-screens' lasers off every panel, so SteamVR leaves the controllers
 alone, and ft-screens tells the relay "gamepad desktop|game|remote" each second (the panel's kind),
 "gamepad off" as it ends. SteamVR gives an overlay no controller input without a laser (2026-10-25:

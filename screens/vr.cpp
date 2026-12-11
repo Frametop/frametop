@@ -117,7 +117,7 @@
 //     pointer stays put, so the window doesn't move on its output. The corner tab resizes the
 //     window (in pixels, at the same density) instead of scaling the panel, and two more
 //     buttons close it and put it back on the desktop (both through ft-floatd).
-//   - the gamepad pill: "Enter Gamepad Mode" over a gamescope app's panel, and over the panel
+//   - the gamepad pill: "Enter Exclusive Gamepad Mode" over a gamescope app's panel, and over the panel
 //     typing goes to while the Steam menu is open, like SteamVR's own over a game; its click makes
 //     the controllers a pad for that panel (vrgamepad.cpp, input/vrpad.py).
 // OpenVR has no overlay-relative transforms here (openvr v2.15.6), so the bar, button,

@@ -1,4 +1,4 @@
-// Gamepad mode for a Frametop panel (vrgamepad.cpp): when it's on, for which panel, and what ends it.
+// Exclusive gamepad mode for a Frametop panel (vrgamepad.cpp): when it's on, for which panel, and what ends it.
 // Pure, tested by screens/tests/padmode-test.cpp.
 //
 // It is Frametop's own (user, 2026-11-27: "Pressing both grip buttons does not take us out of gamepad

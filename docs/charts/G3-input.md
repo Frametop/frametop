@@ -3,7 +3,7 @@
 The group's notes, from [the charts' README](README.md): what the chart and the model cover, their configs, and what's held by tests instead.
 
 
-Covers the input relay (device roles, grabs, bindings, the typing target, the fd store), ft-screens' keys, the pointer helper's laser and its one trigger, the driver, Full Keyboard and ft-textinput, voice typing, and gamepad mode.
+Covers the input relay (device roles, grabs, bindings, the typing target, the fd store), ft-screens' keys, the pointer helper's laser and its one trigger, the driver, Full Keyboard and ft-textinput, voice typing, and exclusive gamepad mode.
 
 Models:
 
@@ -31,7 +31,7 @@ The Laser model's `Waits` config (let-go paths wait for a touch) was the other w
 
 The chart (`G3-input.mmd`, `.svg`) still draws K1 to K7 red. It is due a redraw.
 
-Gamepad mode has moved on since the chart, and the models don't draw it (2026-11-27; [docs/reference.md](../reference.md), "Gamepad mode works for Frametop panels too"):
+Exclusive gamepad mode (Frametop's own) has moved on since the chart, and the models don't draw it (2026-11-27; [docs/reference.md](../reference.md), "Exclusive gamepad mode is Frametop's own"):
 
 - It is Frametop's own, not SteamVR's. The pill sits above a gamescope app's panel whenever typing goes to it, with no Steam menu needed, but only while the VR controllers are in use (2026-12-10). ft-screens takes its lasers off every panel while the mode lasts.
 - There is a third target beside the chart's g1 and g2: a gamescope app's panel (`gamepad game [app id]`), with a pad of its own under the ids of Steam's virtual gamepad. A Steam game that ships a Steam Input action list gets a pad that Steam takes instead (`input/steamactions.py`, `ACTIONS` in `input/vrpad.py`). Physical gamepads are not in the chart: Steam owns them, and Frametop only tells it which game has them (`screens/steampad.h`, `input/steampad.py`).

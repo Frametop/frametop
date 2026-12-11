@@ -998,10 +998,10 @@ def game_pad_verdict(envs):
     if not envs:
         return "skip", "no Steam game runs: run this again with one open to check the pad a game on a panel reads"
     if all(e.get("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD") == "1" for e in envs):
-        return "ok", "Steam starts games with its virtual gamepad (28de:11ff) allowed: gamepad mode's pad for a game goes by those ids"
-    return "warn", ("Steam started a game without SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1: gamepad mode's pad for "
+        return "ok", "Steam starts games with its virtual gamepad (28de:11ff) allowed: exclusive gamepad mode's pad for a game goes by those ids"
+    return "warn", ("Steam started a game without SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1: exclusive gamepad mode's pad for "
                     "a game on a Frametop panel (28de:11ff, STEAM in input/vrpad.py) may be on its ignore list now. Retest "
-                    "the Enter Gamepad Mode pill on a Steam game's panel")
+                    "the Enter Exclusive Gamepad Mode pill on a Steam game's panel")
 
 
 def check_native_focus():
@@ -1360,7 +1360,7 @@ def check_dashpatch():
     if missing:
         report("FAIL", label, f"SteamVR's dashboard lacks {', '.join(sorted(missing))}, so ft-dashpatch can't tell "
                "ft-screens about Gamepad mode or a theater game (pointing at a screen may take the pad from a game), "
-               "close the Steam menu for a panel's gamepad mode (the gamepad pill), or hand Steam's page to SteamVR's "
+               "close the Steam menu for a panel's exclusive gamepad mode (the gamepad pill), or hand Steam's page to SteamVR's "
                "theater; STEAMVR_STATE in pointer/dashpatch/ft-dashpatch.py, pointer/dashpatch/gamepadmode.py or "
                "pointer/dashpatch/steampage.py need updating")
         return
@@ -1414,7 +1414,7 @@ def main():
         check_vr_socket()
         check_native_focus()
         state, detail = game_pad_verdict(steam_game_envs())
-        report(state, "gamepad mode's pad for a game", detail)
+        report(state, "exclusive gamepad mode's pad for a game", detail)
         check_eye_tracker()
         check_eye_rate()
         check_hands_rate()

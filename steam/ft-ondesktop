@@ -19,7 +19,7 @@
 # run as X11 clients either way. It also turns gamescope's Vulkan layer off (a game outside
 # gamescope fails to present through it), takes the desktop's cursor theme (Steam's is 256 px), and
 # leaves Frametop's gamepad (input/vrpad.py, 045e:028e) out of SDL's ignore list, so a game Steam
-# started can read it in Frametop's gamepad mode (only while it's the one 045e:028e device: a real
+# started can read it in Frametop's exclusive gamepad mode (only while it's the one 045e:028e device: a real
 # Xbox 360 pad has the same ids, and Steam Input gives the game its own copy of that one).
 # Everything else stays as Steam set it: the user's
 # runtime folder and D-Bus, audio, Proton and the Steam Linux Runtime, the overlay.

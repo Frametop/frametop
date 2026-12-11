@@ -14,7 +14,7 @@ Join the [Frametop Discord](https://discord.gg/W3X9f7z3Bc) for questions, setup 
 - **Floating windows, dashboard tiling & Desktopless mode**: Pop any app window into its own VR panel (`Meta+Shift+F`, title bar button, or *Launch as Standalone*), tile windows cleanly alongside the SteamVR dashboard, or run in [Desktopless mode](docs/desktopless.md) where every app opens as its own panel.
 - **Remote displays**: Stream monitors or virtual displays from Windows, Linux ([Frametop/frametop-vibepollo](https://github.com/Frametop/frametop-vibepollo)), macOS (built-in Screen Sharing or Sunshine), or stock Sunshine/Moonlight hosts with hardware decoding, shared clipboard, PC display control, and separate dongle/network stream profiles.
 - **One settings app**: **Frametop Settings** brings displays, layouts, profiles, remote displays, input, gaze, hands, voice, Together, power, and custom commands into one searchable window.
-- **Universal 3D mouse & gamepad mode**: Any Bluetooth or USB mouse drives a room-anchored pointer across screens, the SteamVR dashboard, and Steam overlays, seamlessly handing off to controllers when you pick them up.
+- **Universal 3D mouse & exclusive gamepad mode**: Any Bluetooth or USB mouse drives a room-anchored pointer across screens, the SteamVR dashboard, and Steam overlays, seamlessly handing off to controllers when you pick them up.
 - **Hand tracking with NPU offload (experimental)**: Track bare hands from the headset's cameras with optional NPU offload (`ft-npud`), 3D hand models or your real hands from the cameras, near-touch pokes and pinches, far rays, and a customizable palm Quick Access menu.
 - **Eye tracking / Gaze mode (experimental)**: Aim with your eyes and refine/click with keyboard, mouse, or hand pinches—powered by SteamVR or Frametop's custom eye tracker, with slip compensation, calibration, and one-eyed mode.
 - **Local voice dictation & Full Keyboard**: On-device speech-to-text using Parakeet (25 languages) and whisper fallback, optional wake words, plus TaiKeid's [Full Keyboard](keyboard/FRAMETOP.md) hosted for desktop screens, remote displays, and Steam menus.
@@ -128,7 +128,7 @@ Key features: separate **Dongle / direct** and **Network** stream settings (auto
   ```bash
   /home/steamos/.local/bin/ft-ondesktop %command%
   ```
-  While Frametop is running, the game opens as a desktop window you can put on a portrait screen or float and rotate. Click the window and press **Enter Gamepad Mode** above it to send the VR controllers' buttons/sticks to the game; squeeze both grips to exit. It shows while the controllers are in use. A Bluetooth or USB gamepad needs no mode: click the game and play.
+  While Frametop is running, the game opens as a desktop window you can put on a portrait screen or float and rotate. Click the window and press **Enter Exclusive Gamepad Mode** above it to send the VR controllers' buttons/sticks to the game; squeeze both grips and let go to exit. It shows while the controllers are in use. A Bluetooth or USB gamepad doesn't need it: click the game and play.
 
 ### Pause for VR games
 

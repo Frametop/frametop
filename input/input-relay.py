@@ -134,8 +134,8 @@ nothing changes: Ctrl+C and Alt+Tab are the computer's. A laser's click or a whe
 here, so ft-screens sends the modifiers it noted ahead of one (screens/waiting-keys.h): Super+drag
 on the computer's screen stays its own.
 
-Gamepad mode (input/vrpad.py) makes the Frame controllers one Xbox pad for a Frametop panel. It is
-Frametop's own: ft-screens' "Enter Gamepad Mode" pill (above a game's panel, and above the panel
+Exclusive gamepad mode (input/vrpad.py) makes the Frame controllers one Xbox pad for a Frametop panel. It is
+Frametop's own: ft-screens' "Enter Exclusive Gamepad Mode" pill (above a game's panel, and above the panel
 typing goes to while the Steam menu is open) takes its lasers off every panel, and ft-screens says
 "gamepad desktop|game|remote" here every second while the mode is on, "gamepad off" as it ends. The
 controller reader (game_pause.py, vrserver's web socket) then reads every controller button, both

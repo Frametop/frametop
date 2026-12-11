@@ -90,6 +90,7 @@ def items(root, env=os.environ):
         single("screens/tests/handshape-test.cpp", CXX2),
         single("screens/tests/handscroll-test.cpp", CXX2),
         single("screens/tests/handbacking-test.cpp", CXX2),
+        single("screens/tests/handsolids-test.cpp", CXX2),
         Generate(HANDASSET, ("python3", "-I", "screens/tools/hand-asset.py", "--cpp", "{out}"),
                  watch=("screens/tools/hand-asset.py", "screens/assets/hands")),
         P("handview-test", "screens/tests/handview_test.cpp", "screens/handmesh.cpp", "screens/handskin.cpp",

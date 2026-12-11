@@ -31,6 +31,14 @@ void main() {
     gl_Position = mvp * vec4(p, 1.0);
     gl_Position.z += (gl_Position.w - gl_Position.z) * 0.5 * smoothstep(fade.x, fade.y, back);
 })";
+// The same surface's depth, true at the wrist too: what's of the shared space is in front of it or not
+// (Gpu::Hide).
+inline const char *kCameraDepthVs = R"(
+attribute vec3 pos;
+attribute vec3 nrm;
+uniform mat4 mvp;
+uniform float grow;
+void main() { gl_Position = mvp * vec4(pos + nrm * grow, 1.0); })";
 // Each fragment: the surface point (room) into each camera's image through its fisheye
 // (Kannala-Brandt) model; the first of the two cameras that sees it colours it. The key: pixels
 // about as bright as the IR-lit palm show. At the hand's edge a camera pixel mixes the hand with

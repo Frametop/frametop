@@ -88,6 +88,14 @@ struct ButtonMap {
     }
 };
 
+// Whether a chord's pinch is the mouse's right button outside a VR game with the view: let go, a right
+// click; held and moved, a scroll. The middle pinch and middle + ring, while they press what they do by
+// default: on a panel SteamVR's laser makes A its Home and the bumper a second left click, and the hands
+// had no right click at all (user report, 2026-12-11). Mapped to anything else, they press that everywhere.
+inline bool RightPinch(int chord, Btn b) {
+    return (chord == kMiddle && (b == Btn::A || b == Btn::DpadDown)) || (chord == (kMiddle | kRing) && b == Btn::Bumper);
+}
+
 // For logs: "index+middle", "fist", "none".
 inline std::string ChordName(int chord) {
     if (chord == kFist) return "fist";

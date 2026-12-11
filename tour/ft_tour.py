@@ -350,7 +350,7 @@ def pages(f, keys):
                         "With gaze mode off"]
     far["rows"] += [["Raise a hand in front, pointing, and bring thumb and index together", "Its laser shows"],
                     ["Pinch", "A click where the laser points"],
-                    ["Pinch your middle finger to your thumb", "A right click. Held and moved, it scrolls"],
+                    ["Pinch your middle finger to your thumb (the ring finger can join)", "A right click. Held and moved, it scrolls"],
                     "Anywhere",
                     ["Turn a palm up toward your face, look at it, pinch the ring", "Opens the Steam menu"],
                     ["Meta+H", "Turns hand tracking off, or back on, until the desktop or SteamVR starts again"]]

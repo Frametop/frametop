@@ -36,6 +36,20 @@ void Defaults() {
     CHECK(m.For(true, kIndex | kRing) == Btn::None, "an unmapped chord presses nothing");
 }
 
+void RightPinches() {
+    const ButtonMap m = ParseButtonMap("");
+    for (bool right : {false, true}) {
+        CHECK(RightPinch(kMiddle, m.For(right, kMiddle)), "the middle pinch right-clicks on the desktop");
+        CHECK(RightPinch(kMiddle | kRing, m.For(right, kMiddle | kRing)), "middle + ring too");
+        for (int chord : {int(kIndex), int(kRing), int(kLittle), int(kFist), kIndex | kMiddle})
+            CHECK(!RightPinch(chord, m.For(right, chord)), "%s doesn't", ChordName(chord).c_str());
+    }
+    const ButtonMap own = ParseButtonMap("middle = trigger\nmiddle+ring = stick\nring = primary\n");
+    CHECK(!RightPinch(kMiddle, own.For(true, kMiddle)) && !RightPinch(kMiddle | kRing, own.For(true, kMiddle | kRing)) &&
+              !RightPinch(kRing, own.For(true, kRing)),
+          "a chord you mapped presses what you picked");
+}
+
 void OverridesAndSides() {
     std::vector<std::string> errors;
     const ButtonMap m = ParseButtonMap(
@@ -79,6 +93,7 @@ void BadLines() {
 
 int main() {
     Defaults();
+    RightPinches();
     OverridesAndSides();
     SideOnlyNames();
     OneStickPerHand();

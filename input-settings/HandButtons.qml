@@ -52,7 +52,9 @@ ColumnLayout {
         }
         Ft.Hint {
             text: "Thumbstick: hold the chord and move your hand to push the stick; tap it quickly to click. "
-                + "A and B are on the right hand, X and Y on the left."
+                + "A and B are on the right hand, X and Y on the left. Outside VR games the thumbstick's chord "
+                + "scrolls, and a middle, or middle + ring, pinch left at A and Bumper is a right click "
+                + "(hold it and move to scroll)."
         }
         Controls.Label {
             visible: box.view.oneHanded

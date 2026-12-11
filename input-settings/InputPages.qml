@@ -2168,7 +2168,7 @@ Item {
                     }
                     Ft.Hint {
                         text: "Raise your hand to point a ray at distant screens — index pinch to click, middle pinch to "
-                            + "right-click or scroll."
+                            + "right-click (hold and move to scroll)."
                     }
                     Controls.Switch {
                         Kirigami.FormData.label: "Pinch scroll:"

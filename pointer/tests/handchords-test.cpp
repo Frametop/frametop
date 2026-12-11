@@ -162,6 +162,26 @@ void ScrollFollowsTheHandsHeight() {
     CHECK(!s.Click(), "a tap doesn't click either");
 }
 
+void RightPinchClicksOrScrolls() {
+    StickTracker s;
+    const Vec3 ahead{0, 0, -1};
+    s.Update(true, {0, 1, -0.3}, ahead, 0, true, 1, true);
+    s.Update(true, {0, 1.006, -0.3}, ahead, 0.4, true, 1, true);
+    s.Update(false, {0, 1.006, -0.3}, ahead, 0.45, true, 1, false);
+    CHECK(s.Click() && !s.Scrolling(), "held still and let go: a right click");
+    s.Update(false, {0, 1, -0.3}, ahead, 0.5, true);
+    CHECK(!s.Click(), "for one update");
+    s.Update(true, {0, 1, -0.3}, ahead, 1, true, 1, true);
+    s.Update(true, {0, 1.05, -0.3}, ahead, 1.1, true, 1, true);
+    CHECK(s.Scrolling() && s.Y() > 0.99, "moved: it scrolls (%.2f)", s.Y());
+    s.Update(true, {0, 1, -0.3}, ahead, 1.2, true, 1, true);
+    s.Update(false, {0, 1, -0.3}, ahead, 1.3, true);
+    CHECK(!s.Click(), "a scroll is no click, though the hand came back");
+    s.Update(true, {0, 1, -0.3}, ahead, 2, true, 1, true);
+    s.Update(false, {0, 1, -0.3}, ahead, 3, true);
+    CHECK(!s.Click(), "nor is a long hold");
+}
+
 void LooseChordJoinsEasily() {
     ChordTracker c;
     c.SetMapped(kMapped);
@@ -277,6 +297,7 @@ int main() {
     HysteresisKeepsAHeldContact();
     LostHandLetsGo();
     StickDragsAndTaps();
+    RightPinchClicksOrScrolls();
     ScrollFollowsTheHandsHeight();
     LooseChordJoinsEasily();
     QuietStartsNothing();

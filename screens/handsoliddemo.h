@@ -36,13 +36,14 @@ struct Demo {
         if (!dir.empty()) unlink((dir + "/" + MeshName(1, 1)).c_str()), rmdir(dir.c_str());
     }
 
-    // What's told with a hand whose palm is at `palm`, for eyes at the room's middle looking along -z.
-    void At(const double palm[3], List *list) const {
-        constexpr float w = 0.3f, deep = 0.1f;
+    // What's told with a hand whose palm is at `palm`, for eyes at the room's middle looking along -z:
+    // the box, `times` as far off as the hand and as much bigger.
+    void At(const double palm[3], List *list, float times = 1) const {
+        const float w = 0.3f * times, deep = 0.1f;
         Thing t;
         t.mesh = 1, t.count = 36, t.flags = kSolid;
         t.world[0] = t.world[5] = w, t.world[10] = deep;
-        t.world[3] = float(palm[0]) + w / 2, t.world[7] = float(palm[1]), t.world[11] = float(palm[2]) - deep / 2;
+        t.world[3] = float(palm[0]) * times + w / 2, t.world[7] = float(palm[1]) * times, t.world[11] = float(palm[2]) * times - deep / 2;
         for (int k = 0; k < 3; ++k) t.mid[k] = t.world[k * 4 + 3];
         t.radius = w;
         const std::string msg = Encode(1, {t});

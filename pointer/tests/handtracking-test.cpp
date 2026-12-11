@@ -4,6 +4,7 @@
 #include "pointer/driver/hands/tracking.h"
 
 #include <cstdio>
+#include <initializer_list>
 
 static int failures = 0;
 #define CHECK(cond, what)                                                  \
@@ -15,6 +16,7 @@ static int failures = 0;
     } while (0)
 
 using fthand::TrackerWatch;
+using fthand::Wanted;
 
 // Frames every `step` s from t to t + span (none when step is 0), asking every 0.05 s; how many
 // times the answer changed, and the last answer in `running`.
@@ -68,6 +70,30 @@ int main() {
         changes += Run(w, t, 10, 0.05, running);
         CHECK(changes == 3 && running, "on again: three changes in all");
     }
+    {
+        // the hand controllers through a day of the headset coming off and on: they come once, and
+        // no hand role moves after that
+        TrackerWatch w;
+        double t = 0;
+        bool connected = false;
+        int moves = 0;
+        for (int day = 0; day < 40; ++day) {
+            for (double span : {10.0, 70.0}) {
+                for (double end = t + span; t < end - 1e-9; t += 0.05) {
+                    if (span < 60) w.Frame(t);
+                    const bool want = Wanted(true, w.Running(t), false, connected);
+                    moves += want != connected, connected = want;
+                }
+            }
+        }
+        CHECK(moves == 1 && connected, "tracking stopping and starting 40 times: connected once, and kept");
+    }
+    CHECK(!Wanted(true, false, false, false), "no tracking yet: no controller comes");
+    CHECK(!Wanted(false, true, false, true), "hand controllers turned off: it goes");
+    CHECK(!Wanted(true, true, true, true), "a real controller in the hand: it goes");
+    CHECK(!Wanted(true, false, true, true) && !Wanted(true, false, false, false),
+          "...and with tracking stopped it stays gone when the controller is put down");
+    CHECK(Wanted(true, true, false, false), "...and is back once tracking runs");
     if (failures) return std::printf("%d failure(s)\n", failures), 1;
     std::printf("handtracking-test: ok\n");
     return 0;

@@ -75,6 +75,8 @@
 //                             the camera hands' look, live (handcamera::Params) -> "ok"
 //   backing <n> ...           ft-screens' word: the panels a camera hand is drawn over with Room View on
 //                             (handbacking.h); no reply
+//   content <n> ...           ft-space's word: what of the shared space is round the hands, where one is
+//                             drawn too (handcontent.h); no reply
 //   flash                     both drawn hands pulse cyan for half a second: a flag was taken
 //                             (`ft-handsctl flag`, hands/README.md) -> "ok <hands shown>"
 //   poses <S>                 the head's poses over the last S seconds (at most 20; kept 30 times a
@@ -88,6 +90,7 @@
 #include "handcamerafeed.h"
 #include "handcamerashader.h"
 #include "handbacking.h"
+#include "handcontent.h"
 #include "handcut.h"
 #include "handgloves.h"
 #include "handhold.h"
@@ -1506,6 +1509,8 @@ int main(int argc, char **argv) {
     handcamera::Feed camHands;
     camHands.params = ReadCameraLook();
     handbacking::Behind behind;   // ft-screens' panels: where a camera hand is drawn with Room View on
+    handcontent::Content content; // ...and what the shared space has there
+    std::vector<float> backing;   // both, for a draw
     std::printf("ft-handview: %dx%d per eye per hand%s; %s, %s; Room View %s, %s with it on\n", res, res,
                 demo ? ", demo hands" : "", ModelName(look.model), look.style->name,
                 force == roomview::Force::Auto ? "detected" : roomview::Name(force), look.inRoom ? "drawn" : "not drawn");
@@ -1594,7 +1599,7 @@ int main(int argc, char **argv) {
             room.Event(ev.eventType);
         }
         // commands
-        char buf[handbacking::kMaxBytes];
+        static char buf[std::max(handbacking::kMaxBytes, handcontent::kMaxBytes)];
         sockaddr_un from{};
         socklen_t fromLen = sizeof from;
         ssize_t n;
@@ -1608,6 +1613,8 @@ int main(int argc, char **argv) {
                 g_word.side[0] = WordSide(l), g_word.side[1] = WordSide(r), g_word.atNs = now;
             } else if (!std::strncmp(buf, "backing ", 8)) {
                 behind.Take(buf, now / 1000000);
+            } else if (!std::strncmp(buf, "content ", 8)) {
+                content.Take(buf, now / 1000000);
             } else if (std::sscanf(buf, "roomview %15s", word) == 1) {
                 roomview::Force f;
                 if (!roomview::ParseForce(word, &f)) reply = "error roomview auto|on|off";
@@ -1779,7 +1786,8 @@ int main(int argc, char **argv) {
                 while (pick == s.shown || pick == s.before) ++pick;
                 // with Room View on the room's picture has the real hand: only where a panel is behind it
                 const bool overPanels = roomOn && !demo && !camHands.params.room && behind.fresh(now / 1000000);
-                gpu.DrawCamera(s.out[pick], mesh, q, eyes, use, camHands.params, overPanels ? &behind.triangles() : nullptr);
+                if (overPanels) backing = behind.triangles(), content.Add(now / 1000000, &backing);
+                gpu.DrawCamera(s.out[pick], mesh, q, eyes, use, camHands.params, overPanels ? &backing : nullptr);
                 s.flash = 0;
                 s.drawing = pick, s.drawnAt = MonoNs();
                 s.tickNs = now, s.captureNs = hands.captureNs(), s.photonNs = now + int64_t(photonS * 1e9);
@@ -1832,7 +1840,8 @@ int main(int argc, char **argv) {
                                    !camHands.params.colour ? "off" : camHands.HasColour() ? "the colour cameras run" : "no colour cameras", camHands.greyOut, camHands.greyLate,
                                    !roomOn ? "whole (Room View off)" : camHands.params.room ? "over the room too"
                                    : !behind.fresh(now / 1000000) ? "whole (no panels from ft-screens)"
-                                   : ("only over " + std::to_string(behind.panels()) + " panels").c_str());
+                                   : ("only over " + std::to_string(behind.panels()) + " panels" +
+                                      (content.fresh(now / 1000000) ? " and " + std::to_string(content.count()) + " outlines of the shared space's" : "")).c_str());
             if (look.model == kCamera) {
                 const int n = sides[0].glides + sides[1].glides;
                 if (!camHands.params.glide) k += std::snprintf(line + k, sizeof line - k, ", not glided");

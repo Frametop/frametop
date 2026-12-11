@@ -3,6 +3,7 @@
 //
 // Build and run: the justfile's test-c.
 #include "../handbacking.h"
+#include "../handcontent.h"
 
 #include <cmath>
 #include <cstdio>
@@ -115,9 +116,40 @@ void TestPaceAndKeep() {
     CHECK(behind.Take("backing 0", 6000) && behind.fresh(6000) && behind.triangles().empty());
 }
 
+// The shared space's outlines (handcontent.h).
+void TestContent() {
+    using handcontent::Outline;
+    const Outline square{0, 0, -1, 1, 0, -1, 1, 1, -1, 0, 1, -1}, tri{2, 0, -2, 3, 0, -2, 2.5f, 1, -2};
+    std::vector<float> t;
+    const std::string msg = handcontent::Encode({square, tri});
+    CHECK(!std::strncmp(msg.c_str(), "content 2 4 ", 12));
+    CHECK(handcontent::Decode(msg.c_str(), &t) && t.size() == (2 + 1) * 9);   // a fan each
+    NEAR(t[3], 1, 1e-4), NEAR(t[6], 1, 1e-4), NEAR(t[7], 1, 1e-4), NEAR(t[18], 2, 1e-4);
+    CHECK(!handcontent::Decode("content 1 2 0 0 0 1 1 1", &t));      // two points are no shape
+    CHECK(!handcontent::Decode("content 1 3 0 0 0 1 1 1 2 2", &t));  // short
+    CHECK(!handcontent::Decode("content 1 3 0 0 0 1 1 1 2 2 nan", &t));
+    CHECK(!handcontent::Decode("content 1 3 0 0 0 1 1 1 2 2 2 2", &t));  // long
+    CHECK(!handcontent::Decode("content -1", &t) && !handcontent::Decode("contents 0", &t) && !handcontent::Decode("content 9999999", &t));
+    CHECK(t.size() == 27);
+    // More than a list holds: the first of them, and they fit the buffer at their longest.
+    const Outline ring(std::size_t(60) * 3, -999.9999f);
+    const std::string big = handcontent::Encode(std::vector<Outline>(40, ring));
+    CHECK(big.size() < handcontent::kMaxBytes && handcontent::Decode(big.c_str(), &t) && t.size() == 20 * 58 * 9);
+
+    handcontent::Content content;
+    std::vector<float> out{1, 2, 3};
+    CHECK(!content.Add(0, &out));
+    CHECK(content.Take(msg.c_str(), 5000) && !content.Take("content x", 5500));
+    CHECK(content.count() == 2 && content.fresh(5000 + handcontent::kFreshMs) && !content.fresh(5001 + handcontent::kFreshMs));
+    CHECK(content.Add(5000 + handcontent::kFreshMs, &out) && out.size() == 30);
+    CHECK(!content.Add(5001 + handcontent::kFreshMs, &out) && out.size() == 30);   // ft-space has gone
+    CHECK(content.Take("content 0", 6000) && !content.Add(6000, &out));
+}
+
 }  // namespace
 
 int main() {
+    TestContent();
     TestWords();
     TestTriangles();
     TestPaceAndKeep();

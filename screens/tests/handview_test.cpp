@@ -7,9 +7,12 @@
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
+#include "../handcameraarm.h"
 #include "../handcamerafeed.h"
+#include "../handfitsample.h"
 #include "../handgloves.h"
 #include "../handmesh.h"
+#include "../handroom.h"
 #include "../../avatar/modelfile.h"
 #include "../handmodels.h"
 #include "../handhold.h"
@@ -121,6 +124,54 @@ handcut::Hand OpenHand(double x, double y, double z) {
 
 void Apply(const float m[16], const float p[3], double out[4]) {
     for (int r = 0; r < 4; ++r) out[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];   // column-major
+}
+
+void TestRoomProjection() {
+    handcamera::Params params;
+    CHECK(params.matchRoom && handcamera::Command("match off", params) && !params.matchRoom);
+    CHECK(handcamera::Command("match on", params) && params.matchRoom);
+    // Look along -X from a translated head. Each lens is below and ahead
+    // of its eye, with a baseline different from the user's IPD.
+    const handcut::Mat head = {{{0, 0, 1, 1}, {0, 1, 0, 1.5}, {-1, 0, 0, -2}}};
+    const double eyes[2][3] = {{1, 1.5, -1.97}, {1, 1.5, -2.03}};
+    std::vector<handcamera::Cam> cams(2);
+    handmesh::Reprojection view;
+    CHECK(!handcamera::RoomProjection(cams, head, eyes, view));
+    for (int e = 0; e < 2; ++e) {
+        cams[e].name = e ? "passthrough_right" : "passthrough_left";
+        cams[e].colour = true;
+        cams[e].ring = e;
+        cams[e].cal.origin = V3{e ? .032 : -.032, -.005, -.057};
+    }
+    CHECK(handcamera::RoomProjection(cams, head, eyes, view));
+    handmesh::Mesh m;
+    handmesh::AddCapsule({{.69f, 1.4f, -2.15f}, {.45f, 1.3f, -2.2f}, .012f, .008f}, m);
+    handmesh::Quad q;
+    CHECK(handmesh::Place(m, eyes, .04, q, 0, &view));
+    for (int e = 0; e < 2; ++e) {
+        // Compare the actual MVP against explicit ray intersections on
+        // the room plane. A panel's MVP has no hand correction.
+        float hand[16], panel[16];
+        handmesh::EyeMatrix(q, eyes[e], .05, 3, hand, &view.map[e]);
+        handmesh::EyeMatrix(q, eyes[e], .05, 3, panel);
+        const double camera[3] = {.943, 1.495, e ? -2.032 : -1.968};
+        bool inside = true, aligned = true;
+        for (const auto &v : m.v) {
+            float hit[3];
+            double a[4], b[4];
+            const double t = (-1 - camera[0]) / (v.p[0] - camera[0]);
+            for (int j = 0; j < 3; ++j) hit[j] = float(camera[j] + t * (v.p[j] - camera[j]));
+            Apply(hand, v.p, a);
+            Apply(panel, hit, b);
+            for (int j = 0; j < 2; ++j) {
+                inside &= a[3] > 0 && std::abs(a[j] / a[3]) < 1;
+                aligned &= std::abs(a[j] / a[3] - b[j] / b[3]) < 1e-5;
+            }
+        }
+        CHECK(inside && aligned);
+    }
+    cams[0].ring = -1;
+    CHECK(!handcamera::RoomProjection(cams, head, eyes, view));
 }
 
 void TestMesh() {
@@ -950,6 +1001,29 @@ void TestGlide() {
         CHECK(std::fabs(d[1]) < 1e-9 && std::fabs(d[2]) < 1e-9);
     }
     CHECK(worst < 0.0005);   // within half a millimetre of an even path, against up to 9 mm unmoved
+    // Steady 0.6 m/s motion with 59.73 Hz camera frames on a 90 Hz
+    // display. Occasionally miss one display slot or redraw an exposure.
+    handglide::Glide sweep;
+    double previous = 0, peak = 0;
+    auto captured = [](int n) { return 960'000'000LL + int64_t(n * 1e9 / 59.73); };
+    for (int tick = 0, n = 0; tick < 900; ++tick) {
+        const int64_t photon = 1'000'000'000LL + int64_t(tick) * 1'000'000'000 / 90;
+        auto draw = [&](int64_t cap) {
+            const double p[3] = {cap * .6e-9, 0, -.4};
+            sweep.Frame(p, cap, photon);
+        };
+        while (captured(n) + 35'000'000 + (n % 37 == 4 ? vsyncNs : 0) <= photon) draw(captured(n++));
+        if (tick % 61 == 19) draw(sweep.captureNs);
+        double delta[3];
+        sweep.Shift(sweep.captureNs, photon, delta);
+        double at = sweep.captureNs * .6e-9 + delta[0];
+        if (tick >= 90) peak = std::max(peak, std::abs(at - previous - .6 / 90));
+        previous = at;
+    }
+    CHECK(peak < .0005);
+    const double stop[3] = {sweep.palm[0], 0, -.4};
+    sweep.Frame(stop, sweep.captureNs + frameNs, sweep.captureNs + frameNs + latencyNs);
+    CHECK(sweep.leadLimitS == handglide::kMaxLeadS);
     // still: no move
     handglide::Glide s;
     const double a[3] = {0.1, 1, -0.4}, b[3] = {0.1002, 1, -0.4};
@@ -1121,6 +1195,187 @@ handcut::Mat NoTurn() {
     return m;
 }
 
+void TestCameraFit() {
+    using namespace handcamera;
+    const auto head = NoTurn();
+    Cam cam = AheadCamera();
+    char dir[] = "/tmp/ft-fit-XXXXXX";
+    CHECK(mkdtemp(dir));
+    std::string file = std::string(dir) + "/fit";
+    Calibration fit(file);
+    std::vector<handcut::Hand> hands(2);
+    auto pose = [&](double z) {
+        const double palm[] = {0., 0., z}, up[] = {0., 1., 0.};
+        for (int side : {0, 1}) {
+            const double at[] = {side ? .115 : -.115, -.124, -.42};
+            CHECK(handskin::DemoPose("spread", side, at, palm, up, 0, hands[side]));
+        }
+    };
+    pose(1);
+    int64_t now = 1000000000;
+    auto tick = [&] {
+        now += 50000000;
+        fit.Tick(now, true, true, now, head, hands);
+    };
+    fit.Tick(now, false, true, now, head, hands);
+    CHECK(!fit.active());
+    tick();
+    CHECK(fit.stage == Calibration::Backs && !fit.accept[0] && !fit.accept[1]);  // palms cannot start
+    pose(-1);
+    tick();
+    CHECK(fit.accept[0] == now && fit.accept[1] == now);
+    hands[1].stereo = false;
+    tick();
+    CHECK(fit.accept[0] == now && !fit.accept[1]);
+    hands[1].stereo = true;
+    const int w = cam.cal.width, y0 = 100;
+    auto hold = [&](bool backs) {
+        const auto stage = fit.stage;
+        for (int i = 0; i < 42 && fit.stage == stage; ++i) {
+            // Each side's progress survives losing the other hand. Brief
+            // interruptions on this side pause the hold instead of resetting it.
+            hands[1].stereo = !backs || (i >= 10 && i % 4 != 0);
+            tick();
+            if (i == 14 && backs) CHECK(fit.current(0).done && !fit.current(1).done);
+            for (int side : {0, 1}) {
+                if (!fit.accept[side]) continue;
+                const auto &h = hands[side];
+                // Synthetic separated bright fingers with deliberately
+                // different widths. No visible outline on the thumb.
+                std::vector<uint8_t> rows(w * 300, 15);
+                // No clear edges on the backs. Only two clean fingers
+                // on the palms and only in the second camera.
+                if (!backs) for (int j : {6, 10}) {
+                    const auto a = See(cam, head, h.p[j]), b = See(cam, head, h.p[j+1]);
+                    const double mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+                    const double r = (side ? 1.12 : .85) * (handcut::JointRadius(j) + handcut::JointRadius(j+1)) * .54 * a.perM;
+                    for (int y = int(my) - 10; y <= int(my) + 10; ++y)
+                        for (int x = int(mx) - 10; x <= int(mx) + 10; ++x)
+                            if (std::hypot(x + .5 - mx, y + .5 - my) <= r) rows.at((y-y0)*w+x) = 190;
+                }
+                auto &s = fit.current(side);
+                s.Add(cam, head, h, {}, y0, .75, now);
+                size_t count = s.lengths.size();
+                s.Add(cam, head, h, rows, y0, .75, now);
+                s.Add(cam, head, h, rows, y0, .75, now);
+                CHECK(s.lengths.size() == count && s.widths[2].size() <= count);
+            }
+        }
+    };
+    hold(true);
+    CHECK(fit.stage == Calibration::Palms && access(file.c_str(), F_OK) != 0);
+    tick();
+    CHECK(!fit.accept[0] && !fit.accept[1]);   // still backs
+    pose(1);
+    hold(false);
+    CHECK(fit.stage == Calibration::Saved);
+    const Pair saved = ReadFit(file);
+    CHECK(saved[0].size.sane() && saved[1].size.sane());
+    CHECK(saved[0].width[2] < .97 && saved[1].width[2] > 1.03);
+    CHECK(saved[0].width[0] == 1);
+    struct stat info{};
+    CHECK(stat(file.c_str(), &info) == 0 && (info.st_mode & 0777) == 0600);
+    // A light wall has the same luminance as the finger. Only its chroma
+    // separates the two edges. With uniform chroma too, no width is valid.
+    Cam colour = cam;
+    colour.colour = true;
+    std::vector<uint8_t> nv12(w * 300 * 3 / 2, 128);
+    const auto &hand = hands[1];
+    CHECK(!FingerWidth(colour, head, hand, 2, nv12, y0, .5));
+    auto a = See(cam, head, hand.p[10]), b = See(cam, head, hand.p[11]);
+    for (int y = 0; y < 150; ++y)
+        for (int x = 0; x < w; x += 2)
+            if (std::abs(x + 1 - (a.x + b.x) * .5) < 6) nv12[(300+y)*w+x+1] = 142;
+    float ratio = FingerWidth(colour, head, hand, 2, nv12, y0, .5);
+    CHECK(ratio > .72f && ratio < 1.3f);
+    fit.Tick(now, false, false, now, head, hands);
+    for (int i = 0; i < 30; ++i) tick();
+    CHECK(!fit.active());
+    for (auto &h : hands)
+        for (auto &p : h.p)
+            for (int j = 0; j < 3; ++j) p[j] *= .78f;
+    tick();
+    CHECK(!fit.active());
+    for (int i = 0; i < 25; ++i) tick();
+    CHECK(fit.mismatch && fit.stage == Calibration::Backs);
+    now += 20000000000LL;
+    tick();
+    CHECK(!fit.active() && ReadFit(file)[0].width == saved[0].width);
+    std::ofstream(file) << "camera-fit-1 0.08 0.06 0.9 0.9 9 1 1";
+    CHECK(!ReadFit(file)[0].size.sane());
+    unlink(file.c_str());
+    rmdir(dir);
+}
+
+void TestCameraArm() {
+    const auto head = NoTurn();
+    const auto cam = AheadCamera();
+    const double eye[3] = {};
+    handcamera::Params look;
+    auto h = OpenHand(0, 0, 0.45);
+    std::fill_n(h.elbow, 3, 0.f);   // Quest, at the origin with no confidence
+    auto surface = handcamera::WithArm(h, head, look);
+    CHECK(surface.hasElbow && surface.elbow[1] < -0.06 && surface.elbow[2] < -0.29);
+    CHECK(handcamera::Command("arm off", look) && !handcamera::WithArm(h, head, look).hasElbow);
+    CHECK(handcamera::Command("arm on", look));
+    CHECK(!handcamera::WithArm(OpenHand(0, 0, 0.14), head, look).hasElbow);
+    // A bent wrist. Follow the reliable elbow rather than clipping the
+    // forearm to a plane across the palm. No fade on the fingers.
+    h.elbowConf = 1;
+    h.elbow[0] = 0.17f, h.elbow[1] = -0.16f, h.elbow[2] = -0.4f;
+    surface = handcamera::WithArm(h, head, look);
+    CHECK(surface.elbow[0] > 0.06);
+    handmesh::Mesh mesh;
+    handcamera::Fit fit;
+    handmesh::Build(surface, eye, mesh, look.wrist[1], &fit.width);
+    handmesh::RoundHulls(mesh);
+    int lo, hi;
+    CHECK(handcamera::Score(cam, surface, head, look.grow, 0.03, &lo, &hi, 15, surface.elbow) > 0);
+    float far = 0;
+    for (size_t i = 0; i < mesh.v.size(); ++i) {
+        const auto &v = mesh.v[i];
+        if (i < mesh.hulls) CHECK(v.back == 0);
+        far = std::max(far, v.back);
+        float p[3];
+        for (int k = 0; k < 3; ++k) p[k] = v.p[k] + look.grow * v.n[k];
+        const auto spot = handcamera::See(cam, head, p);
+        if (handcamera::Usable(cam, spot)) CHECK(spot.y >= lo && spot.y < hi);
+    }
+    NEAR(far, look.wrist[1], 1e-5);
+
+    // A horizontal arm over black. The wrist is 56 mm high and the
+    // forearm widens to 86 mm while drifting down 12 mm. The surface
+    // should include both edges regardless of how the palm is rolled.
+    auto horizontal = OpenHand(0, 0, .45);
+    horizontal.p[9][1] = .0815f;
+    horizontal.elbow[0] = .16f;
+    horizontal.elbow[1] = 0;
+    horizontal.elbow[2] = -.45f;
+    std::vector<uint8_t> image(640 * 480, 8);
+    for (int x = 318; x < 430; ++x) {
+        const double t = (x - 318) / 96.;
+        for (int y = 200; y < 290; ++y)
+            if (std::abs(y - 242 - 7*t) <= 17 + 9*t) image[y*640 + x] = 158;
+    }
+    auto shape = handcamera::ArmHull(horizontal, head, {cam, image, 0, 480});
+    CHECK(shape.v.size() == 16);
+    if (shape.v.size() == 16) {
+        const auto &a = shape.v[8], &b = shape.v[12];
+        NEAR(std::abs(a[1] - b[1]), .086, .008);
+        NEAR((a[1] + b[1]) * .5, -.012, .005);
+        handmesh::Build(horizontal, eye, mesh, .16f, &fit.width, &shape);
+        float top = 0, bottom = 0;
+        for (const auto &v : mesh.v) if (v.back > .15f)
+            top = std::max(top, v.p[1]), bottom = std::min(bottom, v.p[1]);
+        CHECK(top > .024 && bottom < -.046);
+    }
+    // A cropped edge must not become a measurement.
+    auto cropped = handcamera::ArmHull(horizontal, head, {cam, image, 0, 250});
+    CHECK(cropped.v.size() == 16);
+    if (cropped.v.size() == 16) NEAR(cropped.v[8][1] + cropped.v[12][1], 0, 1e-5);
+    CHECK(handcamera::ArmHull(horizontal, head, {cam, {}, 0, 480}).v.empty());
+}
+
 void TestCameraRows() {
     // the rows taken of a camera's frame hold everything drawn of the hand: its surface, as fat as
     // it's drawn, to where the wrist ends. Near the lens, far, and off to the side.
@@ -1228,6 +1483,132 @@ struct FakeGpu {
     void Upload2(unsigned tex, int w, int y0, int y1, const uint8_t *rows) { ups.push_back({tex, w, y0, y1, rows[0], true}); }
 };
 
+// A high-contrast pattern shifts between exposures. The colour sensor sees
+// the reverse contrast, and its buffer starts at a different row.
+void TestRegistration() {
+    using namespace handcamera;
+    const Cam lens = AheadCamera();
+    const Mat head = NoTurn();
+    const auto hand = OpenHand(0, -.12, .4);
+    const int w = lens.cal.width;
+    std::vector<uint8_t> grey(w * 300), rgb(w * 260);
+    const LumaPlane ir{lens, grey, 80, 380}, colour{lens, rgb, 100, 360};
+    CHECK(RegisterColour(colour, ir, head, hand).strength == 0);
+    auto pattern = [](int x, int y) {
+        return (x / 11 + y / 17 + (x + y) / 13) % 2 ? 165 : 60;
+    };
+    for (int y = 80; y < 380; ++y)
+        for (int x = 0; x < w; ++x) grey[(y - 80) * w + x] = pattern(x, y);
+    for (int shift : {-4, -1, 0, 1, 4}) {
+        for (int y = 100; y < 360; ++y)
+            for (int x = 0; x < w; ++x) rgb[(y - 100) * w + x] = 255 - pattern(x - shift, y + shift / 2);
+        const auto match = RegisterColour(colour, ir, head, hand);
+        CHECK(match.strength > .9);
+        const V2 d = match.offset;
+        NEAR(d[0], shift, .55);
+        NEAR(d[1], -shift / 2, .55);
+    }
+    // A steady hand at 30 Hz. Alternate two pixels around a constant bias.
+    ColourAlignmentHistory filter;
+    Use frame;
+    frame.camera = 2;
+    int64_t stamp = 1'000'000'000, tick = 33'333'333;
+    double worst = 0;
+    for (int i = 0; i < 30; ++i) {
+        const V2 v = filter.Update({{i % 2 ? 4. : 0., 1}, 1}, frame, 0, head, hand, stamp += tick, lens, 0);
+        if (i >= 10) worst = std::max(worst, std::abs(v[0] - 2));
+    }
+    CHECK(worst < .55);
+    // Lost evidence holds the offset even during a sweep. A strong zero
+    // pulls it back, and a long absence of evidence lets it expire.
+    const auto held = filter.shift;
+    auto moving = hand;
+    for (auto &p : moving.p) p[0] += .018f;
+    NEAR(filter.Update({}, frame, 0, head, moving, stamp += tick, lens, 0)[0], held[0], .001);
+    NEAR(filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0)[0], held[0], .001);
+    CHECK(filter.Update({{}, 1}, frame, 0, head, hand, stamp += tick, lens, 0)[0] < held[0] - .1);
+    for (int i = 0; i < 40; ++i) filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0);
+    CHECK(norm(filter.shift) < .05);
+    frame.camera = 3;
+    NEAR(filter.Update({{4, 0}, 1}, frame, 0, head, hand, stamp += tick, lens, 0)[0], 4, .001);
+    NEAR(filter.Update({{-3, 0}, 1}, frame, 1, head, hand, stamp += tick, lens, 0)[0], -3, .001);
+    NEAR(filter.Update({}, frame, 1, head, hand, stamp += 200'000'000, lens, 0)[0], 0, .001);
+
+    // A head translation moves the lookup even with a stationary hand.
+    // The configured delivery delay must not count as additional motion.
+    auto turned = head;
+    turned.m[0][3] += .012f;
+    frame.dequeueDeltaNs = 12'000'000;
+    const auto predicted = filter.Update({}, frame, 1, turned, hand, stamp += tick, lens, 4);
+    CHECK(predicted[0] < -1 && predicted[0] > -2.25);
+    frame.dequeueDeltaNs = 4'000'000;
+    NEAR(filter.Update({}, frame, 1, head, hand, stamp += tick, lens, 4)[0], 0, .001);
+
+    // A 1 Hz sweep at 30 cm/s peak. Independently sample the actual
+    // position at the 59.73 Hz tracking and nearest 60 Hz colour exposure.
+    // The clocks drift through several half-frame boundaries. Lose matches
+    // on the boundaries too, where a colour exposure is skipped.
+    filter = {};
+    auto sensor = lens;
+    sensor.cal.fx = sensor.cal.fy = 500;
+    auto x = [](double t) { return .3 * std::sin(2 * M_PI * t) / (2 * M_PI); };
+    double squared = 0, maxStep = 0, prior = 0;
+    int gaps = 0;
+    for (int i = 0; i < 600; ++i) {
+        const double t = i / 59.73;
+        const int n = int(std::round(t * 60));
+        const double tColour = n / 60.;
+        const bool skipped = i && n > int(std::round((i - 1) * 60 / 59.73)) + 1;
+        gaps += skipped;
+        frame.dequeuedNs = 1'000'000'000 + std::llround(tColour * 1e9);
+        frame.dequeueDeltaNs = std::llround((tColour - t) * 1e9);
+        auto pose = hand;
+        for (auto &p : pose.p) p[0] += float(x(t));
+        const double truth = 3 + sensor.cal.fx * (x(tColour) - x(t)) / .4;
+        const bool missing = skipped || (i > 0 && i * 7 % 20 < 3);
+        const ColourMatch m{{truth + std::sin(i * 1.73), 1}, missing ? 0. : 1.};
+        const V2 v = filter.Update(m, frame, 0, head, pose, 1'000'000'000 + std::llround(t * 1e9), sensor, 0);
+        const double error = v[0] - truth;
+        squared += error * error;
+        maxStep = std::max(maxStep, std::abs(error - prior));
+        prior = error;
+    }
+    std::printf("colour sweep: %d skips, %.3f px RMS, %.3f px worst error step\n", gaps, std::sqrt(squared / 600), maxStep);
+    CHECK(gaps >= 2 && std::sqrt(squared / 600) < .5 && maxStep < 1);
+
+    // Hold the hand still and turn the headset at 20 degrees/s.
+    // Sample pairs of bright tracking frames at 90 Hz and an independent
+    // 60 Hz colour stream. Compare against the pose at colour exposure.
+    auto yaw = [&](double t) {
+        auto pose = head;
+        const double angle = t * 20 * M_PI / 180;
+        pose.m[0][0] = pose.m[2][2] = std::cos(angle);
+        pose.m[0][2] = std::sin(angle);
+        pose.m[2][0] = -pose.m[0][2];
+        return pose;
+    };
+    filter = {};
+    double uncorrected = 0, corrected = 0;
+    for (int i = 0; i < 60; ++i) {
+        const double t = (3 * (i / 2) + i % 2) / 90.;
+        const double rgbTime = std::round((t - .005) * 60) / 60 + .005;
+        frame.dequeuedNs = 1'000'000'000 + std::llround(rgbTime * 1e9);
+        frame.dequeueDeltaNs = std::llround((rgbTime - t) * 1e9);
+        const auto shift = filter.Update({}, frame, 0, yaw(t), hand, 1'000'000'000 + std::llround(t * 1e9), sensor, 0);
+        if (i < 6) continue;
+        const double dx = See(sensor, yaw(rgbTime), hand.p[9]).x - See(sensor, yaw(t), hand.p[9]).x;
+        uncorrected = std::max(uncorrected, std::abs(dx));
+        corrected = std::max(corrected, std::abs(dx - shift[0]));
+    }
+    std::printf("head turn: %.3f px original, %.3f px corrected peak error\n", uncorrected, corrected);
+    CHECK(uncorrected > 1 && corrected < .1);
+
+    // A crop edge and a torn upload are not evidence of movement.
+    CHECK(RegisterColour({lens, rgb, 100, 104}, ir, head, hand).strength == 0);
+    rgb.pop_back();
+    CHECK(RegisterColour(colour, ir, head, hand).strength == 0);
+}
+
 // The camera hands in colour: the colour module's pair in the ring, a colour frame read by when it
 // was dequeued, and a hand drawn from the colour cameras when they have it, else from the tracking ones.
 void TestCameraColour() {
@@ -1290,6 +1671,41 @@ void TestCameraColour() {
           !ring.ReadColour(1, D, 478, 482, rows, &at) && !ring.ReadColour(1, D, 104, 104, rows, &at) && !ring.ReadColour(0, D, 100, 104, rows, &at));
     CHECK(ring.ReadColour(1, D, 478, 480, rows, &at) && rows[640 * 2] == 100 + (239 + 2) % 100);
 
+    // In 90 Hz mode two bright frames arrive 11.1 ms apart. Both can
+    // be inside the 12 ms window by the time the first pose is drawn.
+    const int64_t next = 11'111'111;
+    r.Frame(0, 2, T + rawOff + next, D + next);
+    r.Write();
+    CHECK(ring.Read(0, T, rawOff, 10, 12, &rows, &at, &dq) && at == T && dq == D && rows[0] == 11);
+    CHECK(ring.Read(0, T + 2'000'000, rawOff, 0, 0, nullptr, &at, &dq) && at == T && dq == D);
+    CHECK(ring.Read(0, T + 9'000'000, rawOff, 10, 12, &rows, &at) && at == T + next && rows[0] == 12);
+
+    // The broker may see colour before the module's calibration is readable.
+    // Simulate a late EEPROM at boot without accessing the headset.
+    {
+        const char *root = std::getenv("FRAME_JOB_DEVICE_ROOT");
+        const std::string saved = root ? root : "";
+        const bool hadRoot = root != nullptr;
+        setenv("FRAME_JOB_DEVICE_ROOT", dir.c_str(), 1);
+        handcamera::Feed boot;
+        FakeGpu fake;
+        boot.loaded = boot.params.colour = true;
+        CHECK(boot.Ready(fake, T, dir) && !boot.HasColour());
+        const auto sensor = dir + "/sys/devices/platform/soc@0/ac15000.cci/i2c-0/0-0050";
+        std::filesystem::create_directories(sensor);
+        std::filesystem::create_directories(dir + "/persist");
+        std::ofstream(dir + "/persist/device_config.json") << "{}";
+        std::ofstream(sensor + "/eeprom")
+            << R"({"alignment_method":"test","cameras":[{"sourceCamera":"passthrough_left","width":640,"height":480},)"
+               R"({"sourceCamera":"passthrough_right","width":640,"height":480}]})";
+        CHECK(boot.Ready(fake, T + 2'000'000'000, dir) && boot.HasColour());
+        CHECK(boot.cams.size() == 2);
+        if (hadRoot) setenv("FRAME_JOB_DEVICE_ROOT", saved.c_str(), 1);
+        else unsetenv("FRAME_JOB_DEVICE_ROOT");
+        std::filesystem::remove_all(dir + "/sys");
+        std::filesystem::remove_all(dir + "/persist");
+    }
+
     // a hand ahead, which every camera sees: from the colour pair, its Y rows and the Cb,Cr rows that go with them
     handcamera::Feed feed;
     FakeGpu gpu;
@@ -1308,6 +1724,8 @@ void TestCameraColour() {
     handcamera::Use use[handcamera::kUses];
     CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 1 && feed.missed == 0);
     CHECK(use[0].ok && use[1].ok && use[0].colour && use[1].colour && use[0].tex2 && use[0].tex2 != use[0].tex && use[0].gain == 1);
+    CHECK(use[0].dequeueDeltaNs == 9'000'000 && use[1].dequeueDeltaNs == 9'000'000);
+    CHECK(feed.cams[use[0].camera].colour && use[2].camera == 0);
     // keyed by the tracking camera's frame from then
     CHECK(use[2].ok && !use[2].colour && use[2].tex == feed.tex[0] && !use[3].ok && use[0].vivid == 1 && use[1].vivid == 1);
     CHECK(gpu.ups.size() == 5 && gpu.ups[4].tex == feed.tex[0] && !gpu.ups[0].pairs && gpu.ups[1].pairs && gpu.ups[0].tex == use[0].tex && gpu.ups[1].tex == use[0].tex2);
@@ -1315,6 +1733,22 @@ void TestCameraColour() {
     CHECK(y0 % 2 == 0 && y1 % 2 == 0 && y1 > y0 && y1 <= 480 && use[0].rows[0] == y0 && use[0].rows[1] == y1);
     CHECK(gpu.ups[0].w == 640 && gpu.ups[0].first == (y0 + 2) % 251);
     CHECK(gpu.ups[1].w == 320 && gpu.ups[1].y0 == y0 / 2 && gpu.ups[1].y1 == y1 / 2 && gpu.ups[1].first == 100 + (y0 / 2 + 2) % 100);
+    // This flat horizontal pattern gives no horizontal edge information.
+    // A second tracking pose uses the same colour exposure while the palm
+    // moves 6 mm to the right. Check that the lookup stays on that palm.
+    {
+        auto moved = h;
+        for (auto &point : moved.p) point[0] += .006f;
+        const auto &lens = feed.cams[use[0].camera];
+        const auto before = handcamera::See(lens, head, h.p[9]).x + use[0].f[2];
+        CHECK(feed.Take(gpu, 0, moved, head, T + next, rawOff, use));
+        CHECK(use[0].dequeueDeltaNs == 9'000'000 - next);
+        CHECK(feed.repeats == 1 && feed.lensChanges == 0);
+        NEAR(handcamera::See(lens, head, moved.p[9]).x + use[0].f[2], before, .3);
+        r.Frame(0, 2, T + rawOff + next, D + next, false);
+        r.Write();
+        CHECK(ring.Read(0, T + next, rawOff, 10, 12, &rows, &at) && at == T && rows[0] == 11);
+    }
     // told to stay grey, or with no colour frame from then: from the tracking camera, as before
     for (int pass = 0; pass < 2; ++pass) {
         gpu.ups.clear();
@@ -1360,6 +1794,44 @@ void TestCameraColour() {
         r.Write();
         CHECK(feed.ring.Check(r.path));
     }
+    // Replace the ring between draws, as when Camera Control switches to
+    // night vision and back. A handoff must not change the user's choice.
+    std::ofstream(dir + "/sides.json") << R"({"cameras":{"cameras":{"slam_left":{"ring":"cam0"}}}})";
+    feed.colourW = 640, feed.colourH = 480;
+    TestRing night(dir, {RingCam("cam0", "og01a1b 4-0060", 2, false, 640, 480)});
+    night.Frame(0, 1, T + rawOff, D);
+    int64_t tick = T;
+    auto replace = [&](TestRing &source, bool colour) {
+        unlink(source.path.c_str());
+        source.Write();
+        tick += 16'000'000;
+        CHECK(feed.Ready(gpu, tick, dir) && feed.HasColour() == colour);
+        CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && use[0].colour == colour);
+    };
+    replace(night, false);
+    CHECK(feed.params.colour);
+    replace(r, true);
+    CHECK(feed.SetLook("colour off"));
+    CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && !use[0].colour);
+    replace(night, false);
+    replace(r, false);
+    CHECK(!feed.params.colour && feed.SetLook("colour on"));
+    CHECK(feed.Ready(gpu, tick, dir) && feed.Take(gpu, 0, h, head, T, rawOff, use) && use[0].colour);
+    unlink((dir + "/sides.json").c_str());
+    // Both hands keep their tracking and colour planes even when the
+    // camera ring and scratch buffer have moved on before the second draw.
+    handcamera::SampleUploads staged[2];
+    for (int side : {0, 1}) {
+        CHECK(feed.Take(staged[side], side, h, head, T, rawOff, use));
+        CHECK(use[0].colour && use[2].ok);
+    }
+    std::fill(feed.rows.begin(), feed.rows.end(), 0);
+    for (const auto &pair : staged) {
+        gpu.ups.clear();
+        pair.Send(gpu);
+        CHECK(gpu.ups.size() == 5 && gpu.ups[1].pairs && gpu.ups[1].first == 100 + (y0 / 2 + 2) % 100);
+        CHECK(gpu.ups[4].first == (gpu.ups[4].y0 + 1) % 251);
+    }
     // no tracking frame from then: nothing to place a colour one by, and nothing to draw
     CHECK(!feed.Take(gpu, 0, h, head, T + 40'000'000, rawOff, use) && feed.missed == 1);
     // a colour frame half written is passed over for the one before, if that's near enough
@@ -1372,7 +1844,7 @@ void TestCameraColour() {
     feed.askFile = dir + "/color-fps.view";
     const int64_t s = 1'000'000'000;
     feed.Ask(100 * s, true, true);
-    CHECK(handcamera::ReadFile(feed.askFile) == "30\n");
+    CHECK(handcamera::ReadFile(feed.askFile) == "60\n");
     unlink(feed.askFile.c_str());
     feed.Ask(100 * s + s / 2, true, false);   // (once a second)
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
@@ -1381,12 +1853,41 @@ void TestCameraColour() {
     feed.Ask(161 * s, true, false);
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
     feed.Ask(162 * s, true, true);
-    feed.Ask(163 * s, false, true);   // another model
+    feed.Ask(165 * s, true, false);
+    CHECK(handcamera::ReadFile(feed.askFile) == "30\n");
+    feed.Ask(165 * s + s / 4, true, true);   // resume without waiting a second
+    CHECK(handcamera::ReadFile(feed.askFile) == "60\n");
+    feed.Ask(166 * s, false, true);   // another model
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
-    feed.Ask(164 * s, true, true);
+    feed.Ask(167 * s, true, true);
     feed.params.colour = false;       // told to stay grey
-    feed.Ask(165 * s, true, true);
+    feed.Ask(168 * s, true, true);
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
+    // Room View settles the colour module after the hands have started.
+    // A partial update must keep the last good pair, including the stereo baseline.
+    feed.cams[0].name = "slam_right";
+    feed.params.colour = true;
+    feed.alignment.serial = "test";
+    feed.alignment.path = dir + "/history";
+    auto write = [&](double x, const char *stereo) {
+        std::ofstream(feed.alignment.path)
+            << R"({"devices":[{"serialNumber":"test","recentHistoryFrontCams":[{"frontCam0FromPassthroughCam0Extrinsics":[)"
+            << x << R"(,0,0,0,0,0,1]}],"recentHistoryStereo":[)" << stereo << "]}]}";
+        feed.Colour(gpu);
+    };
+    const char *pair = R"({"passthroughCam0FromPassthroughCam1Extrinsics":[-0.064,0,0,0,0,0,1]})";
+    write(.031, pair);
+    NEAR(feed.cams[1].cal.origin[0], .031, 1e-8);
+    NEAR(feed.cams[2].cal.origin[0], -.033, 1e-8);
+    feed.alignment.applied -= std::chrono::seconds(1);   // even on a coarse filesystem clock
+    write(.034, "0");
+    NEAR(feed.cams[1].cal.origin[0], .031, 1e-8);
+    NEAR(feed.cams[2].cal.origin[0], -.033, 1e-8);
+    write(.034, pair);
+    NEAR(feed.cams[1].cal.origin[0], .034, 1e-8);
+    NEAR(feed.cams[2].cal.origin[0], -.030, 1e-8);
+    CHECK(feed.cams[0].cal.origin[0] == 0 && feed.cams[2].cal.fx == 270);
+    unlink(feed.alignment.path.c_str());
     unlink(r.path.c_str());
     rmdir(dir.c_str());
 }
@@ -1396,6 +1897,22 @@ void TestCameraEdge() {
     // defaults, 5 and 6 mm, start the fade 1 mm inside the tracked surface: the look Daenon picked)
     handcamera::Params p;
     CHECK(p.soft > 0 && p.grow > 0);
+    CHECK(handcamera::Reach(p) > p.grow);
+    CHECK(handcamera::Command("trace off", p) && handcamera::Reach(p) == p.grow);
+    CHECK(handcamera::Command("trace on", p) && handcamera::Trace(p));
+    CHECK(!handcamera::Command("trace maybe", p));
+    CHECK(p.tight && handcamera::Command("tight off", p));
+    CHECK(!handcamera::Trace(p) && handcamera::Resolve(p));
+    NEAR(handcamera::Core(p), .0015, 1e-7);
+    CHECK(handcamera::Command("margin 12", p));
+    NEAR(handcamera::Reach(p), .005 + p.soft, 1e-7);
+    CHECK(!handcamera::Command("margin nan", p) && !handcamera::Command("tight maybe", p));
+    CHECK(handcamera::Command("tight on", p));
+    NEAR(handcamera::Grow(p), .005, 1e-7);
+    CHECK(handcamera::Trace(p));
+    p.key = false;
+    CHECK(!handcamera::Trace(p) && handcamera::Reach(p) == p.grow);
+    p.key = true;
     NEAR(handcamera::Core(p), p.grow - p.soft, 1e-7);
     CHECK(handcamera::Command("grow 16", p) && handcamera::Command("soft 0", p));   // no fade: the surface's own edge
     NEAR(handcamera::Core(p), 0.016, 1e-7);
@@ -1544,7 +2061,10 @@ int main() {
     TestStyles();
     TestGloves();
     TestCamera();
+    TestCameraFit();
+    TestCameraArm();
     TestCameraRows();
+    TestRegistration();
     TestCameraColour();
     TestCameraEdge();
     TestRoomView();
@@ -1556,6 +2076,7 @@ int main() {
     TestGlide();
     TestRobot();
     TestMesh();
+    TestRoomProjection();
     TestModels();
     for (int model = 0; model < handasset::kModels; ++model) {
         const int before = g_fail;

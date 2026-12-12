@@ -99,7 +99,9 @@ PACKAGES = {
                            "windows are gamescope's and Steam's own panels (screens/pcstream.h); "
                            "your hands show over a shared space app's table, though they reach past the plane of "
                            "ft-space's overlay (the compositor shows the nearer overlay, pixel by pixel: "
-                           "screens/handfront.h)",
+                           "screens/handfront.h). With colour Room View, move an open hand across a panel at "
+                           "30 and 55 cm. Check size and alignment in both eyes (screens/handroom.h assumes "
+                           "SteamVR projects the colour pair onto a surface about 2 m away)",
     "kwin": "clicks near the far edge of a screen whose scale isn't 1, and that screen still has "
             "its scale a minute after the desktop starts (KWin's support information shows it; "
             "kscreen-doctor shows 1 from 6.6); every screen comes back "

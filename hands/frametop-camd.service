@@ -19,7 +19,8 @@ StartLimitBurst=12
 # frametop.conf leaves them out; Room View in colour doesn't need ft-camd. Colour
 # cameras that start after it does, or the colour setting switched on, make it exit and come back
 # with them (camd/colorlate.h).
-ExecStart=@REPO@/hands/build/ft-camd --with-color --status 60
+# Keep up with 60 Hz tracking when the hand renderer requests the full colour rate.
+ExecStart=@REPO@/hands/build/ft-camd --with-color --color-fps 60 --status 60
 # Off the two small cores, and onto the ones SteamOS keeps its own programs off (it starts them on
 # 0-4): beside every app there it waited for a CPU 2.4 s in 15, and an app starting up held it up
 # for over a second, which hand tracking took for its end. On 2-7 it waited 0.1 s (2026-12-09).

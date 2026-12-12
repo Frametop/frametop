@@ -297,6 +297,19 @@ def items(root, env=os.environ):
     else:
         out.append(Skip("hands/tests/{sides,pinch,flagbuf,questgeom,questfilter,questhands}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
                         "(hands/build.sh)"))
+    # Offscreen readback through ft-handview's renderer, with the headers screens/build.sh fetches.
+    if not os.access("/dev/dri/renderD128", os.R_OK | os.W_OK):
+        out.append(Skip("screens/tests/handcamera_gpu.cpp: SKIPPED: no render node"))
+    elif not (has("screens/build/include/openvr.h") and has("screens/build/include/stb_image_write.h")
+              and os.path.exists(f"{openvr}/libopenvr_api.so")):
+        out.append(Skip("screens/tests/handcamera_gpu.cpp: SKIPPED: needs screens/build.sh headers and libopenvr_api.so"))
+    else:
+        out.append(P("handcamera-gpu", "screens/tests/handcamera_gpu.cpp", "screens/label.cpp", "screens/overlaytex.cpp", "screens/handsolidgpu.cpp",
+                     "screens/handbackinggpu.cpp", "screens/vroutput.cpp", "screens/handmesh.cpp", "screens/handskin.cpp",
+                     "screens/handmodels.cpp", "avatar/modelfile.cpp", HANDASSET, "screens/handrobot.cpp", "screens/handcut.cpp",
+                     "screens/handrender.cpp", "screens/rendernode.cpp", "hands/track/calib.cpp",
+                     flags="-std=c++17 -O2 -Wall -Wno-missing-field-initializers", cflags="-Iscreens -Iscreens/build/include",
+                     pkgs="jsoncpp egl glesv2 gbm libdrm", libs=f"-L{shlex.quote(openvr)} -lopenvr_api -Wl,-rpath,{shlex.quote(openvr)}"))
     # ft-gaze's eye-server.mmap layout detection: the pinned OpenVR header gaze/build.sh fetches (no download
     # in a test), and an OpenVR API library to link (OPENVR_LIB in the image)
     if not has("gaze/build/include/openvr.h"):

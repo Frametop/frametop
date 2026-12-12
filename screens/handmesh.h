@@ -36,7 +36,9 @@ constexpr float kStub = 0.11f;
 
 // The hand's surface, true size (the matte with no margin), the forearm's stub ending `stub` m
 // behind the wrist. 0: no stub, the surface ends with the palm at the wrist.
-void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub = kStub);
+// Camera hands supply finger widths and an arm already cut to length (WithArm).
+void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub = kStub, const std::array<float, 5> *width = nullptr,
+           const handcut::Hull *arm = nullptr);
 // A convex hull's triangles, flat shaded (BuildMatte's convex pieces). Adds to out.
 void AddHull(const std::vector<std::array<float, 3>> &pts, Mesh &out);
 // The convex pieces' corners given one normal each, the mean of the faces' that meet there, for a
@@ -54,15 +56,22 @@ struct Quad {
     double nearer = 1;   // drawn this much nearer than the hand is, and smaller (handfront.h)
 };
 
+// Optional per-eye mapping from the physical surface to its apparent
+// position in Room View. Only the hand uses it. The panel stays put.
+struct Reprojection {
+    handcut::Mat map[2];
+    double camera[2][3];
+};
+
 // The square through the hand's centre, facing the middle of the eyes, just big enough for
 // what either eye sees of the mesh on it (plus `margin` of the size each side), the mesh drawn
 // `grow` m fatter (each point moved out along its normal). False when the hand is too close to the
 // eyes to draw (within 8 cm) or nothing's left.
-bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, double grow = 0);
+bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, double grow = 0, const Reprojection *view = nullptr);
 
 // The eye's projection for drawing onto the square: room -> clip space, the square filling
 // the viewport, its top at the top of the buffer (the first row). GL order (column-major).
 // Depth runs from `nearM` to `farM` metres along the eye's view of the square.
-void EyeMatrix(const Quad &q, const double eye[3], double nearM, double farM, float out[16]);
+void EyeMatrix(const Quad &q, const double eye[3], double nearM, double farM, float out[16], const handcut::Mat *map = nullptr);
 
 }  // namespace handmesh

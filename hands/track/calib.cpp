@@ -140,7 +140,7 @@ bool load_calibration(std::map<std::string, Camera> &out, std::string &err) {
 
 bool load_color_calibration(std::map<std::string, Camera> &out, const std::string &left_node,
                             const std::string &right_node, bool crop_subtract, int width, int height, std::string &err,
-                            std::string *how) {
+                            std::string *how, ColorAlignment *alignment) {
     // The module's EEPROM: some binary, then the calibration as JSON (world-readable)
     const std::string path = device_path("/sys/devices/platform/soc@0/ac15000.cci/i2c-0/0-0050/eeprom");
     std::ifstream f(path, std::ios::binary);
@@ -194,15 +194,32 @@ bool load_color_calibration(std::map<std::string, Camera> &out, const std::strin
     // are on a nominal one
     if (how) *how = "the module's own placing (no alignment from XRService)";
     const char *home = std::getenv("HOME");
-    Json::Value history;
+    ColorAlignment local;
+    ColorAlignment &state = alignment ? *alignment : local;
+    state = {};
+    if (!home) return true;
+    state.path = std::string(home) + coloralign::kHistory;
+    state.serial = rig["metadata"]["device_serial"].asString();
     std::map<std::string, Camera> ir;
     std::string e2;
+    if (load_calibration(ir, e2) && ir.count("slam_right"))
+        state.refresh(ir.at("slam_right"), out.at(left_node), out.at(right_node), how);
+    return true;
+}
+
+bool ColorAlignment::refresh(const Camera &sr, Camera &left, Camera &right, std::string *how) {
+    if (serial.empty() || path.empty()) return false;
+    std::error_code ec;
+    const auto stamp = std::filesystem::last_write_time(path, ec);
+    if (ec || stamp == applied) return false;
+
+    // A write in progress must never send either camera back to the nominal
+    // mount. Retry on the next check, even if the timestamp stays the same.
+    Json::Value history;
+    std::string err;
     double front[4][4], stereo[4][4];
-    if (!home || !read_json((std::string(home) + coloralign::kHistory).c_str(), history, e2) ||
-        !coloralign::Parse(history, rig["metadata"]["device_serial"].asString(), front, stereo) || !load_calibration(ir, e2) ||
-        !ir.count("slam_right"))
-        return true;
-    const Camera &sr = ir["slam_right"];
+    if (!read_json(path.c_str(), history, err) || !coloralign::Parse(history, serial, front, stereo))
+        return false;
     double head_from_slam[4][4] = {}, head_from[2][4][4];
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) head_from_slam[i][j] = sr.R[i][j];
@@ -213,13 +230,14 @@ bool load_color_calibration(std::map<std::string, Camera> &out, const std::strin
     mul(head_from[0], stereo, head_from[1]);        // passthrough_left
     double turned = 0;
     for (int k = 0; k < 2; ++k) {
-        Camera &cam = out[k == 0 ? right_node : left_node];
+        Camera &cam = k == 0 ? right : left;
         double tr = 0;
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j) tr += cam.R[i][j] * head_from[k][i][j], cam.R[i][j] = head_from[k][i][j];
         for (int i = 0; i < 3; ++i) cam.origin[i] = head_from[k][i][3];
         turned = std::max(turned, std::acos(std::clamp((tr - 1) / 2, -1.0, 1.0)) * 180 / M_PI);
     }
+    applied = stamp;
     if (how) {
         char buf[96];
         std::snprintf(buf, sizeof buf, "XRService's alignment (%.1f degrees from the module's own)", turned);

@@ -5,6 +5,7 @@
 
 #include "geom.h"
 
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -27,6 +28,16 @@ struct Camera {
 // name: slam_left, slam_right, upper_left, upper_right.
 bool load_calibration(std::map<std::string, Camera> &out, std::string &err);
 
+// XRService refines both camera poses during Room View. Keep the module
+// identity and the last file we applied, without rereading its EEPROM.
+struct ColorAlignment {
+    std::string serial, path;
+    std::filesystem::file_time_type applied = std::filesystem::file_time_type::min();
+
+    // True only when a new, complete pair replaced the previous poses.
+    bool refresh(const Camera &slam_right, Camera &left, Camera &right, std::string *how = nullptr);
+};
+
 // The Arcturus color cameras (tools/calib.py load_color has the conventions), for
 // ft-camd --with-color's images: luma at 1/scale size, recorded as color_video<N>. They're
 // keyed by those recorded names: left_node is passthrough_left, right_node
@@ -40,7 +51,7 @@ bool load_calibration(std::map<std::string, Camera> &out, std::string &err);
 // says; `how` says which.
 bool load_color_calibration(std::map<std::string, Camera> &out, const std::string &left_node,
                             const std::string &right_node, bool crop_subtract, int width, int height, std::string &err,
-                            std::string *how = nullptr);
+                            std::string *how = nullptr, ColorAlignment *alignment = nullptr);
 
 // The point closest to several rays (weighted), and its rms distance to them.
 V3 triangulate(const V3 *origins, const V3 *dirs, const double *weights, int n, double *rms);

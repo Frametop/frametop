@@ -17,7 +17,9 @@
 
 namespace handbacking {
 
-constexpr float kPast = 0.024f;   // m past an edge, at the hand: drawn whole for half of it, gone by all
+// Keep a short guard for motion. A 24 mm overlap could put an entire
+// second finger on top of Room View at a panel boundary.
+constexpr float kPast = 0.008f;   // m past an edge, at the hand: drawn whole for half of it, gone by all
 
 class Mask {
 public:

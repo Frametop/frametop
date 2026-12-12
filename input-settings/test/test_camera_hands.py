@@ -46,9 +46,9 @@ class Settings(unittest.TestCase):
         self.assertNotIn("HANDS_CUTOUTS", ch.switch({"HANDS_CUTOUTS": "0"}, True)[0])
 
     def test_look_defaults_range_and_junk(self):
-        self.assertEqual(ch.look({}), {"grow": 5.0, "soft": 6.0, "bright": 0.44})
+        self.assertEqual(ch.look({}), {"margin": 1.5, "grow": 5.0, "soft": 6.0, "bright": 0.44})
         got = ch.look({"HANDS_VIEW_CAMERA_GROW": "40", "HANDS_VIEW_CAMERA_SOFT": "thin", "HANDS_VIEW_CAMERA_BRIGHT": "0.1"})
-        self.assertEqual(got, {"grow": 12.0, "soft": 6.0, "bright": 0.3})
+        self.assertEqual(got, {"margin": 1.5, "grow": 12.0, "soft": 6.0, "bright": 0.3})
 
 
 class Object(unittest.TestCase):
@@ -74,6 +74,33 @@ class Object(unittest.TestCase):
         self.assertEqual((self.conf["HANDS_CUTOUTS"], self.screens), ("0", ["cutouts off"]))
         self.assertFalse(self.hands.cutoutsOn)
 
+    def test_camera_fit_is_separate_from_tracking(self):
+        self.hands.setGuide(False)
+        self.hands.fit()
+        self.hands.skipFit()
+        self.assertFalse(self.hands.guide)
+        self.assertEqual(self.view, ["camera guide off", "camera fit start", "camera fit skip"])
+        self.assertNotIn("HANDS_PROFILE", self.conf)
+
+    def test_profile_preserves_separate_edges(self):
+        self.assertTrue(self.hands.tight)
+        self.hands.setLook("grow", 4.5)
+        self.hands.setTight(False)
+        self.assertFalse(self.hands.tight)
+        self.hands.setLook("margin", 9)
+        self.assertEqual(self.view[-2:], ["camera tight off", "camera margin 5"])
+        self.hands.setTight(True)
+        self.assertEqual(self.view[-1], "camera tight on")
+        self.assertEqual(self.hands.look["grow"], 4.5)
+        self.assertEqual(self.hands.look["margin"], 5)
+        self.assertNotIn("HANDS_PROFILE", self.conf)
+
+    def test_forearm_switch(self):
+        self.assertTrue(self.hands.arm)
+        self.hands.setArm(False)
+        self.assertFalse(self.hands.arm)
+        self.assertEqual(self.view[-1], "camera arm off")
+
     def test_colour_switch_writes_and_tells_ft_handview(self):
         self.assertTrue(self.hands.colour)   # colour where there's a module, unless switched off
         self.hands.setColour(True)
@@ -83,21 +110,33 @@ class Object(unittest.TestCase):
         self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("0", "camera colour off"))
         self.assertFalse(self.hands.colour)
 
-    def test_says_why_the_hands_are_grey_while_camera_control_has_the_colour_cameras(self):
-        ring = {"alive": True, "colour": []}
-        self.assertIn("Camera Control", ch.colour_note({}, ring, True))
-        self.assertEqual(ch.colour_note({}, ring, False), "")                          # no module's app: no note
-        self.assertEqual(ch.colour_note({}, {"alive": True, "colour": ["c"]}, True), "")   # in colour already
-        self.assertEqual(ch.colour_note({}, {"alive": False, "colour": []}, True), "")
-        self.assertEqual(ch.colour_note({}, None, True), "")
-        self.assertEqual(ch.colour_note({"HANDS_VIEW_COLOR": "0"}, ring, True), "")
-        self.assertEqual(ch.colour_note({"HANDS_VIEW_MODEL": "robot"}, ring, True), "")
+    def test_night_vision_changes_availability_only(self):
+        ring = {"alive": True, "colour": ["left", "right"]}
         hands = ch.CameraHands(lambda: dict(self.conf), self.conf.__setitem__, self.view.append, self.screens.append,
-                               read_ring=lambda: ring, camera_control=lambda: True)
+                               read_ring=lambda: ring)
         hands.refresh()
-        self.assertIn("Camera Control", hands.colourNote)
+        self.assertIn("Colour cameras available", hands.colourNote)
+        ring["alive"] = False
+        hands.refresh()
+        self.assertIn("Waiting", hands.colourNote)
+        ring.update(alive=True, colour=[])
+        hands.refresh()
+        self.assertTrue(hands.colour)
+        self.assertIn("automatically", hands.colourNote)
+        self.assertEqual((self.view, self.screens, self.conf), ([], [], {"OTHER": "1"}))
+        ring["colour"] = ["left"]
+        hands.refresh()
+        self.assertIn("Colour cameras available", hands.colourNote)
         hands.setColour(False)
-        self.assertEqual(hands.colourNote, "")
+        for cameras in ([], ["left", "right"]):
+            ring["colour"] = cameras
+            hands.refresh()
+            self.assertIn("stay black and white", hands.colourNote)
+            self.assertFalse(hands.colour)
+        self.assertEqual(self.view, ["camera colour off"])
+        hands.setColour(True)
+        self.assertIn("Colour cameras available", hands.colourNote)
+        self.assertEqual((self.view[-1], self.screens), ("camera colour on", []))
 
     def test_sliders_write_and_send_in_range(self):
         self.hands.setLook("grow", 3.5)
@@ -106,12 +145,12 @@ class Object(unittest.TestCase):
         self.assertEqual(self.view[-1], "camera soft 10")
         self.hands.setLook("bright", 0.8)
         self.assertEqual(self.conf["HANDS_VIEW_CAMERA_BRIGHT"], "0.8")
-        self.assertEqual(self.hands.look, {"grow": 3.5, "soft": 10.0, "bright": 0.8})
+        self.assertEqual(self.hands.look, {"margin": 1.5, "grow": 3.5, "soft": 10.0, "bright": 0.8})
         n = len(self.view)
         self.hands.setLook("tint", 1)   # not a slider: nothing written or sent
         self.assertEqual(len(self.view), n)
         self.hands.resetLook()
-        self.assertEqual(self.hands.look, {"grow": 5.0, "soft": 6.0, "bright": 0.44})
+        self.assertEqual(self.hands.look, {"margin": 1.5, "grow": 5.0, "soft": 6.0, "bright": 0.44})
         self.assertEqual(self.hands.ranges["grow"], {"min": 0.0, "max": 12.0, "step": 0.5, "default": 5.0})
 
 

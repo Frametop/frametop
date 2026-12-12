@@ -53,11 +53,12 @@ inline bool Transform(const Json::Value &e, double T[4][4]) {
 inline bool Parse(const Json::Value &history, const std::string &serial, double front[4][4], double stereo[4][4]) {
     if (serial.empty() || !history.isObject() || !history["devices"].isArray()) return false;
     for (const Json::Value &d : history["devices"]) {
-        if (!d.isObject() || d["serialNumber"].asString() != serial) continue;
+        if (!d.isObject() || !d["serialNumber"].isString() || d["serialNumber"].asString() != serial) continue;
         const Json::Value &f = d["recentHistoryFrontCams"], &s = d["recentHistoryStereo"];
         if (!f.isArray() || !s.isArray() || f.empty() || s.empty()) return false;
-        return Transform(f[f.size() - 1]["frontCam0FromPassthroughCam0Extrinsics"], front) &&
-               Transform(s[s.size() - 1]["passthroughCam0FromPassthroughCam1Extrinsics"], stereo);
+        const auto &a = f[f.size() - 1], &b = s[s.size() - 1];
+        return a.isObject() && b.isObject() && Transform(a["frontCam0FromPassthroughCam0Extrinsics"], front) &&
+               Transform(b["passthroughCam0FromPassthroughCam1Extrinsics"], stereo);
     }
     return false;
 }

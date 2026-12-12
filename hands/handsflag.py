@@ -169,6 +169,9 @@ def background(path, ctl, grab=True, sock_name=VIEW_SOCKET, seconds=14.0, wait_s
 
 
 def main(argv, run_dir=RUN_DIR, sock_name=VIEW_SOCKET, detach=True):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
     note = " ".join(argv).strip()
     conf = handsmode.read_conf()
     base = os.path.expanduser(setting("HANDS_FLAG_DIR", DEFAULT_DIR, conf))

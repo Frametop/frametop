@@ -131,12 +131,14 @@ void RoundHulls(Mesh &m) {
     }
 }
 
-void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub) {
+void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub, const std::array<float, 5> *width,
+           const handcut::Hull *arm) {
     out.clear();
     handcut::MatteParams p;
     p.shape = handcut::MatteShape::Mesh;
     p.marginDeg = p.motionMaxDeg = p.minMarginM = 0;
     p.forearm = stub > 0;
+    if (width) p.width = *width;
     handcut::Matte matte;
     handcut::BuildMatte({h}, {}, headPos, p, matte);
     // the palm's pieces fill the gaps between the fingers' first bones and the knuckles: a
@@ -148,7 +150,18 @@ void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stu
     }
     for (const handcut::Capsule &c : matte.caps) AddCapsule(c, out);
     out.hulls = out.v.size();
-    for (const handcut::Hull &hull : matte.hulls) AddHull(hull.v, out);
+    for (size_t i = 0; i < matte.hulls.size(); ++i) {
+        const size_t first = out.v.size();
+        AddHull(i == 2 && arm && !arm->v.empty() ? arm->v : matte.hulls[i].v, out);
+        if (width && p.forearm && i == 2) {
+            // Only fade the arm. A flexed wrist can put fingertips farther
+            // along the forearm axis than the far ring.
+            const V w(h.p[0]), axis = (V(h.elbow) - w).unit();
+            for (size_t j = first; j < out.v.size(); ++j)
+                out.v[j].back = float((V(out.v[j].p) - w).dot(axis));
+            return;
+        }
+    }
     // how far behind the wrist each point is, along the hand; the forearm's stub ends just past
     // where it has faded out (the matte's goes on to 18 cm), so its square isn't bigger than that.
     // With no stub the palm's own pieces go a centimetre or so behind the wrist: left as they are
@@ -162,7 +175,7 @@ void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stu
     }
 }
 
-bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, double grow) {
+bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, double grow, const Reprojection *view) {
     if (m.v.empty()) return false;
     const V e0(eyes[0][0], eyes[0][1], eyes[0][2]), e1(eyes[1][0], eyes[1][1], eyes[1][2]);
     const V head = (e0 + e1) * 0.5;
@@ -172,7 +185,13 @@ bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, dou
         lo = V(std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z));
         hi = V(std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z));
     }
-    const V c = (lo + hi) * 0.5;
+    auto apparent = [&](const V &p, int eye) {
+        if (!view) return p;
+        const auto &a = view->map[eye].m;
+        return V(V(a[0]).dot(p) + a[0][3], V(a[1]).dot(p) + a[1][3], V(a[2]).dot(p) + a[2][3]);
+    };
+    const V mid = (lo + hi) * 0.5;
+    const V c = (apparent(mid, 0) + apparent(mid, 1)) * 0.5;
     const double dist = (head - c).norm();
     if (dist < 0.08) return false;
     const V z = (head - c) * (1 / dist);
@@ -182,11 +201,12 @@ bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, dou
     const V x = y.cross(z);
     // what each eye sees of the mesh, on the square's plane
     double half = 0;
-    for (const V &e : {e0, e1}) {
+    for (int eye = 0; eye < 2; ++eye) {
+        const V &e = eye ? e1 : e0;
         const double ez = (e - c).dot(z);
         if (ez < 0.08) return false;
         for (const Vertex &v : m.v) {
-            const V d = V(v.p) + V(v.n) * grow - e;
+            const V d = apparent(V(v.p) + V(v.n) * grow, eye) - e;
             const double dz = d.dot(z);        // negative: away from the eye, toward the square
             if (dz > -0.04) continue;          // at or behind the eye: clipped when drawn
             const V q = e + d * (-ez / dz) - c;
@@ -207,7 +227,7 @@ bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, dou
     return true;
 }
 
-void EyeMatrix(const Quad &q, const double eye[3], double nearM, double farM, float out[16]) {
+void EyeMatrix(const Quad &q, const double eye[3], double nearM, double farM, float out[16], const handcut::Mat *map) {
     const handcut::Mat &P = q.pose;
     // room -> the square's frame: R^T (p - t)
     double R[3][4];
@@ -229,6 +249,15 @@ void EyeMatrix(const Quad &q, const double eye[3], double nearM, double farM, fl
     for (int r = 0; r < 3; ++r) {
         for (int i = 0; i < 3; ++i) L[r][i] = R[r][i];
         L[r][3] = R[r][3] - E[r];
+    }
+    if (map) {
+        // Compose the same mapping used to bound the surface in Place.
+        for (int r = 0; r < 3; ++r)
+            for (int col = 0; col < 4; ++col) {
+                double s = col == 3 ? L[r][3] : 0;
+                for (int k = 0; k < 3; ++k) s += R[r][k] * map->m[k][col];
+                L[r][col] = s;
+            }
     }
     L[3][3] = 1;
     for (int r = 0; r < 4; ++r)

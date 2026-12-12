@@ -6,27 +6,26 @@
 // handcamerafeed.h takes the frames a hand is drawn from.
 //
 // How the picture is made: the hand's surface (handmesh::Build, from the tracked skeleton, a little
-// fatter: Params::grow) is drawn for each eye, and each point of it takes its colour from the camera
-// frame that skeleton came from: the point goes into the head's frame as it was at capture time,
+// fatter: Reach) is drawn for each eye. To sample the picture, step back by that extra
+// thickness along the eye ray. The point goes into the head's frame as it was at capture time,
 // then through the camera's fisheye (Kannala-Brandt) calibration into its image. So the picture is
 // the camera's own, reprojected at the hand's real depth for each eye. Its edge is two things. The
 // IR light makes the hand much brighter than a room a metre behind it, so pixels much darker than the
 // palm are cut away (Params::key), and the hand's own outline shows. That can't work with something
-// as near as the hand behind it (a desk, a keyboard, your lap: lit as brightly), so the picture also
-// fades out a few millimetres past the tracked hand whatever it shows (Params::grow, Params::soft):
-// there, a soft edge at the fingers instead of a band of desk round them (user, 2026-12-08: "the
-// glovey look"; the tracking is "good enough" to draw the edge from). It ends at
-// the wrist, with the palm (Params::wrist fades it out there): the forearm's stub the drawn hands
-// have points at a guessed elbow, and its picture broke up as the hand moved (user, 2026-12-08).
+// as near as the hand behind it. Trace compares the two sides of each edge
+// in this image, keeping the soft tracked outline (Params::grow, Params::soft)
+// where the samples are ambiguous. The forearm fades along its own axis.
 //
 // In colour: with the Arcturus colour module's cameras in ft-camd's ring (its two passthrough
 // cameras, while they run), a hand one of them sees is drawn from their pictures instead
 // (Params::colour; ColourPair, Ring::ReadColour). Those are Y and Cb,Cr planes (FH_FMT_NV12), made
 // RGB in the shader (Params::matrix, Params::tv). The colour cameras aren't lit by the headset's IR,
-// so nothing is cut away by brightness there: the tracked hand's soft edge alone ends the picture.
+// so the key starts with the tracking frames. Where the colours of the hand and its surroundings
+// separate, the Cb,Cr samples from this exposure refine the outline (handcamerachroma.h).
+// Without a tracking frame only the soft edge applies.
 // They aren't exposed together with the tracking cameras either, and their capture times are on
 // another clock, so a hand's colour frame is the one dequeued nearest its tracking frame
-// (Params::lagMs moves that): up to half a colour frame (17 ms at 30 a second) off the hand's
+// (Params::lagMs moves that): typically half a frame or less (8 ms at 60 Hz) off the hand's
 // place, which shows as the picture sliding on a fast hand. A hand the colour cameras don't see
 // (they look ahead, 145 degrees), or have no frame for, is drawn from the tracking cameras as before;
 // one across their picture's edge turns grey there, gradually (handcamerashader.h).
@@ -61,14 +60,21 @@ namespace handcamera {
 
 using handcut::Mat;
 
+// Live camera hands and fit samples share a pixel grid. At 43 cm across,
+// including the forearm, a 16 mm finger spans about 19 texels.
+constexpr int kCameraEyePx = 512;
+
 // How the camera hands look; the live commands (handview.cpp's `camera ...`) change them.
 struct Params {
+    bool tight = true;      // follow camera edges, otherwise protect a fixed margin around tracked fingers
+    float margin = 0.0015f; // m beyond the tracked surface before the forgiving profile fades
     float grow = 0.005f;    // m past the tracked hand the picture reaches
     float soft = 0.006f;    // ...fading out over the last this much (handcamerashader.h); 0: the surface's own hard edge
+    bool arm = true;       // add the tapered forearm when there is room in front of the lens
     float wrist[2] = {0.005f, 0.03f};   // the wrist's end: fading out from [0] to [1] m behind the wrist joint
     bool key = true;        // cut away what's much darker than the palm
     float keyLo = 0.5f, keyHi = 0.72f;   // ... the key ramps from lo to hi times the palm's brightness
-    float keySpread = 3;    // a colour picture's key: the brightest tracking-camera pixel this many px round
+    float keySpread = 3;    // radius (px) to check for hand around a dark spot in the colour picture's IR key
     float solid = 0.004f;   // m inside the tracked hand's surface where the key never cuts (< 0: off, keyed all over)
     float gain = 0;         // brightness: 0 auto (the palm lifted to `bright`), else this
     float bright = 0.44f;
@@ -82,6 +88,8 @@ struct Params {
     // With Room View on the room's picture shows the real hands, so a hand is drawn only where a panel is
     // behind it (handbacking.h); true: over the room too, on top of the real one.
     bool room = false;
+    bool trace = true;      // follow local camera edges around the tracked surface
+    bool matchRoom = true;  // use Room View's projection over panels with a calibrated colour pair
     // Move the picture along with the hand every display frame between camera frames (handglide.h;
     // HANDS_VIEW_CAMERA_GLIDE, on unless 0).
     bool glide = true;
@@ -95,10 +103,20 @@ inline void YuvToRgb(const Params &p, float range[3], float k[4]) {
     k[0] = 2 * (1 - kr), k[1] = -2 * (1 - kb) * kb / kg, k[2] = -2 * (1 - kr) * kr / kg, k[3] = 2 * (1 - kb);
 }
 
+// The tight profile keeps the original outer reach. A forgiving margin
+// sets the inner edge of the fade, independent of the tight setting.
+inline float Grow(const Params &p) { return p.tight ? p.grow : p.margin + p.soft; }
+
 // Where the picture is still whole: this far past the tracked hand (m), the fade taking the rest out to
-// p.grow. Under the tracked surface when the fade is longer than the reach (4 mm at most: the thinnest
+// Grow(p). Under the tracked surface when the fade is longer than the reach (4 mm at most: the thinnest
 // finger keeps a body).
-inline float Core(const Params &p) { return std::max(p.grow - p.soft, -0.004f); }
+inline float Core(const Params &p) { return std::max(Grow(p) - p.soft, -0.004f); }
+
+// Extra image for sampling both sides of a boundary. Keep the original
+// fade as a fallback wherever the exposure shows no clear edge.
+inline bool Resolve(const Params &p) { return p.trace && p.key && p.soft > 0 && Grow(p) > 0; }
+inline bool Trace(const Params &p) { return p.tight && Resolve(p); }
+inline float Reach(const Params &p) { return Trace(p) ? std::max(p.grow, .010f) : Grow(p); }
 
 inline std::string RunDir() { return "/run/user/" + std::to_string(getuid()) + "/frametop-hands"; }
 
@@ -110,7 +128,8 @@ public:
     Ring &operator=(const Ring &) = delete;
     ~Ring() { Close(); }
     // (Re)maps the ring when it's new or ft-camd made a new one. `path`: the ring's file.
-    bool Check(const std::string &path = RunDir() + "/cam-ring") {
+    bool Check(const std::string &path = RunDir() + "/cam-ring", bool *remapped = nullptr) {
+        if (remapped) *remapped = false;
         struct stat st;
         if (stat(path.c_str(), &st) != 0) return Close(), false;
         if (base_ && st.st_ino == ino_ && size_t(st.st_size) == size_) return true;
@@ -123,6 +142,7 @@ public:
         base_ = static_cast<const uint8_t *>(p), size_ = size_t(st.st_size), ino_ = st.st_ino;
         if (size_ < sizeof(fh_ring_hdr_t) || std::memcmp(hdr()->magic, FH_RING_MAGIC, 8) != 0 || hdr()->version != FH_RING_VERSION)
             return Close(), false;
+        if (remapped) *remapped = true;
         return true;
     }
     void Close() {
@@ -143,29 +163,21 @@ public:
     bool Read(int i, int64_t monoNs, int64_t rawOff, int y0, int y1, std::vector<uint8_t> *out, int64_t *at,
               int64_t *dequeued = nullptr) const {
         const fh_ring_cam_t &c = hdr()->cams[i];
-        const uint64_t latest = c.latest;
-        if (!latest || !Holds(c, c.height)) return false;
-        for (uint64_t n = latest; n + c.nslots > latest && n > 0; --n) {
-            const fh_ring_slot_t *s = Slot(c, n);
-            const uint64_t seq = s->seq;
-            if (seq != 2 * n + 2) continue;
-            const int64_t t = int64_t(s->capture_ns) - rawOff, dq = int64_t(s->dqbuf_ns);
-            if (std::llabs(t - monoNs) > 12'000'000) {
-                if (t < monoNs) return false;   // older ones only get further away
-                continue;
-            }
-            if (out) {
-                const uint8_t *px = reinterpret_cast<const uint8_t *>(s) + sizeof(fh_ring_slot_t);
-                out->resize(size_t(y1 - y0) * c.stride);
-                std::memcpy(out->data(), px + size_t(y0) * c.stride, out->size());
-            }
-            __atomic_thread_fence(__ATOMIC_ACQUIRE);
-            if (s->seq != seq) return false;   // torn: written over while it was copied
-            *at = t;
-            if (dequeued) *dequeued = dq;
-            return true;
+        if (!Holds(c, c.height)) return false;
+        const uint64_t best = Nearest(c, monoNs + rawOff, 12'000'000, &fh_ring_slot_t::capture_ns);
+        if (!best) return false;
+        const fh_ring_slot_t *s = Slot(c, best);
+        const int64_t t = int64_t(s->capture_ns) - rawOff, dq = int64_t(s->dqbuf_ns);
+        if (out) {
+            const uint8_t *px = reinterpret_cast<const uint8_t *>(s) + sizeof(fh_ring_slot_t);
+            out->resize(size_t(y1 - y0) * c.stride);
+            std::memcpy(out->data(), px + size_t(y0) * c.stride, out->size());
         }
-        return false;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (s->seq != 2 * best + 2) return false;   // torn: written over while it was copied
+        *at = t;
+        if (dequeued) *dequeued = dq;
+        return true;
     }
     // Colour camera i's frame (FH_FMT_NV12) dequeued nearest dequeuedNs (CLOCK_MONOTONIC), within
     // `within` ns: its Y rows y0..y1 (both even) copied into out, then the Cb,Cr rows y0/2..y1/2 that go
@@ -173,17 +185,9 @@ public:
     bool ReadColour(int i, int64_t dequeuedNs, int y0, int y1, std::vector<uint8_t> &out, int64_t *at,
                     int64_t within = 25'000'000) const {
         const fh_ring_cam_t &c = hdr()->cams[i];
-        const uint64_t latest = c.latest;
-        if (!latest || c.format != FH_FMT_NV12 || !Holds(c, c.height + c.height / 2) || y0 < 0 || y1 > int(c.height) || y0 >= y1 || (y0 | y1) & 1)
+        if (c.format != FH_FMT_NV12 || !Holds(c, c.height + c.height / 2) || y0 < 0 || y1 > int(c.height) || y0 >= y1 || (y0 | y1) & 1)
             return false;
-        uint64_t best = 0;
-        int64_t off = within + 1;
-        for (uint64_t n = latest; n + c.nslots > latest && n > 0; --n) {
-            const fh_ring_slot_t *s = Slot(c, n);
-            if (s->seq != 2 * n + 2) continue;
-            const int64_t d = std::llabs(int64_t(s->dqbuf_ns) - dequeuedNs);
-            if (d < off) off = d, best = n;
-        }
+        const uint64_t best = Nearest(c, dequeuedNs, within, &fh_ring_slot_t::dqbuf_ns);
         if (!best) return false;
         const fh_ring_slot_t *s = Slot(c, best);
         const int64_t dq = int64_t(s->dqbuf_ns);
@@ -199,6 +203,23 @@ public:
     }
 
 private:
+    // Successive bright tracking frames can be only 11.1 ms apart.
+    // Check all completed candidates in the window before copying one.
+    // Colour has a separate capture clock, so compare its dequeue times.
+    uint64_t Nearest(const fh_ring_cam_t &c, int64_t target, int64_t within, uint64_t fh_ring_slot_t::*stamp) const {
+        const uint64_t latest = c.latest;
+        uint64_t best = 0;
+        for (uint64_t n = latest; n && latest - n < c.nslots; --n) {
+            const fh_ring_slot_t *s = Slot(c, n);
+            if (__atomic_load_n(&s->seq, __ATOMIC_ACQUIRE) != 2 * n + 2) continue;
+            const int64_t delta = std::llabs(int64_t(s->*stamp) - target);
+            if (delta > within) continue;
+            best = n;
+            if (!delta) break;
+            within = delta - 1;   // on a tie keep the newer frame
+        }
+        return best;
+    }
     const fh_ring_slot_t *Slot(const fh_ring_cam_t &c, uint64_t n) const {
         return reinterpret_cast<const fh_ring_slot_t *>(base_ + c.slot_offset + (n % c.nslots) * c.slot_bytes);
     }
@@ -327,7 +348,7 @@ inline bool Usable(const Cam &c, const Spot &s) { return s.ok && std::hypot(s.x 
 // and `back` m more behind the wrist. Only those rows are this frame's, so what's drawn must stay
 // inside them: a fixed margin of rows didn't cover a hand near the lens, and its edge showed an
 // older frame's pixels while it moved.
-inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float reach, float back, int *y0, int *y1, int least = 15) {
+inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float reach, float back, int *y0, int *y1, int least = 15, const float *end = nullptr) {
     int inside = 0;
     double lo = 1e9, hi = -1e9, palmOff = 90;
     for (int j = 0; j < 21; ++j) {
@@ -342,6 +363,20 @@ inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float
         if (j == 9) palmOff = c.cal.off_axis({s.x, s.y});
     }
     if (inside < least) return -1;
+    // The arm can enter the lens circle with either end outside it.
+    // Include it without changing which cameras win for the fingers.
+    if (end) {
+        const double armScale = std::clamp(norm(RoomToHead(head, h.p[9]) - RoomToHead(head, h.p[0])) / .0815, .7, 1.4);
+        for (float t : {0.f, 0.5f, 1.f}) {
+            float p[3];
+            for (int i = 0; i < 3; ++i) p[i] = h.p[0][i] + t * (end[i] - h.p[0][i]);
+            const Spot s = See(c, head, p);
+            if (!s.ok) continue;
+            // Include the measured forearm, its lateral drift and the edge probes.
+            const double pad = 1.5 * (0.068 * armScale + reach) * s.perM + 3;
+            lo = std::min(lo, s.y - pad), hi = std::max(hi, s.y + pad);
+        }
+    }
     *y0 = std::clamp(int(std::floor(lo)), 0, c.cal.height), *y1 = std::clamp(int(std::ceil(hi)) + 1, 0, c.cal.height);
     if (*y1 <= *y0) return -1;
     return std::max(0.0, inside - palmOff / 10);
@@ -372,10 +407,14 @@ inline float Gain(const Params &p, float palm) { return p.gain > 0 ? p.gain : st
 inline bool Command(const char *s, Params &p) {
     float a = 0, b = 0, c = 0;
     char word[16];
+    if (!std::strcmp(s, "tight on") || !std::strcmp(s, "tight off")) return p.tight = !std::strcmp(s, "tight on"), true;
+    if (std::sscanf(s, "margin %f", &a) == 1 && std::isfinite(a)) return p.margin = std::clamp(a, 0.f, 5.f) / 1000, true;
     if (std::sscanf(s, "grow %f", &a) == 1) return p.grow = std::clamp(a, 0.f, 30.f) / 1000, true;
     if (std::sscanf(s, "soft %f", &a) == 1) return p.soft = std::clamp(a, 0.f, 30.f) / 1000, true;
+    if (!std::strcmp(s, "arm on")) return p.arm = true, true;
+    if (!std::strcmp(s, "arm off")) return p.arm = false, true;
     if (std::sscanf(s, "wrist %f %f", &a, &b) == 2)
-        return p.wrist[0] = std::clamp(a, -50.f, 100.f) / 1000, p.wrist[1] = std::clamp(b / 1000, p.wrist[0] + 0.002f, 0.11f), true;
+        return p.arm = false, p.wrist[0] = std::clamp(a, -50.f, 100.f) / 1000, p.wrist[1] = std::clamp(b / 1000, p.wrist[0] + 0.002f, 0.11f), true;
     if (!std::strcmp(s, "key off")) return p.key = false, true;
     if (!std::strcmp(s, "solid off")) return p.solid = -1, true;
     if (std::sscanf(s, "solid %f", &a) == 1) return p.solid = std::clamp(a, 0.f, 15.f) / 1000, true;
@@ -393,10 +432,18 @@ inline bool Command(const char *s, Params &p) {
         return p.matrix = m, p.tv = word[0] == 't', true;
     if (std::sscanf(s, "cgain %f", &a) == 1) return p.colourGain = std::clamp(a, 0.1f, 8.f), true;
     if (std::sscanf(s, "lag %f", &a) == 1) return p.lagMs = std::clamp(a, -50.f, 50.f), true;
+    if (!std::strcmp(s, "trace on") || !std::strcmp(s, "trace off")) return p.trace = !std::strcmp(s, "trace on"), true;
+    if (!std::strcmp(s, "match on") || !std::strcmp(s, "match off")) return p.matchRoom = !std::strcmp(s, "match on"), true;
     if (!std::strcmp(s, "room on") || !std::strcmp(s, "room off")) return p.room = s[6] == 'n', true;
     if (!std::strcmp(s, "glide on") || !std::strcmp(s, "glide off")) return p.glide = s[7] == 'n', true;
     return false;
 }
+
+struct ChromaKey {
+    std::array<float, 4> line{};   // Cb, Cr weights, bias, confidence (0: IR alone)
+    float luma = 0;                // darker of the two sample medians
+    float arm = 0;                 // fraction of forearm samples resembling the hand
+};
 
 // What the GPU part takes for one camera a hand is drawn from (handview.cpp, Gpu::DrawCamera).
 struct Use {
@@ -408,6 +455,11 @@ struct Use {
     float f[4] = {}, k[4] = {}, s[4] = {};
     float rows[2] = {};  // the rows of it that are this frame's: [0] up to [1]
     float gain = 1, palm = 0.5f;
+    float armLight = 0;  // measured IR level on the forearm, zero without reliable edges
+    ChromaKey edge;
+    int camera = -1;    // source index in Feed::cams, for fit recordings
+    int64_t dequeuedNs = 0;   // identifies repeated pictures from this camera
+    int64_t dequeueDeltaNs = 0;   // colour minus tracking dequeue, not exposure time
     float vivid = 1;     // a colour picture's colour: 0 grey up to 1 all of it (Feed::Vivid)
 };
 // A hand's Uses: [0] and [1] the cameras its picture comes from; with a colour picture, [2] and [3]

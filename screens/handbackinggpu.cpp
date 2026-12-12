@@ -21,7 +21,9 @@ attribute vec2 pos;
 uniform vec4 box;   // this eye's half, in texture coordinates: x0 y0 x1 y1
 varying vec2 uv;
 void main() {
-    uv = mix(box.xy, box.zw, pos);
+    // Rasterization already lands on pixel centres. The inset box is
+    // for clamping neighbouring samples, not scaling the whole image.
+    uv = vec2(0.5 * (step(0.5, box.x) + pos.x), pos.y);
     gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
 })";
 // Each pixel as much as the nearest of what's drawn within `past`: whole as far as half of that,
@@ -35,8 +37,10 @@ varying vec2 uv;
 float at(vec2 d) { return texture2D(tex, clamp(uv + d * past, box.xy, box.zw)).a; }
 void main() {
     float m = at(vec2(0.0));
-    for (int r = 1; r <= 10; ++r) {
-        float far = float(r) / 10.0, w = clamp(2.0 - 2.0 * far, 0.0, 1.0);
+    // The spread is a maximum. A fully covered pixel already has it.
+    if (m >= 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    for (int r = 1; r <= 6; ++r) {
+        float far = float(r) / 6.0, w = 1.0 - smoothstep(0.5, 1.0, far);
         for (int i = 0; i < 12; ++i) {
             float a = (float(i) + 0.5 * mod(float(r), 2.0)) * 0.5235988;
             m = max(m, w * at(vec2(cos(a), sin(a)) * far));

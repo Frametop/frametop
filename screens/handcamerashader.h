@@ -20,13 +20,17 @@ attribute vec3 pos;
 attribute vec3 nrm;
 attribute float back;
 uniform mat4 mvp;
+uniform vec3 eye;
 uniform float grow;
 uniform vec2 fade;
 varying vec3 wp;
 varying float vback;
 void main() {
     vec3 p = pos + nrm * grow;
-    wp = p;
+    // The extra shell gives the edge room to fade. Sample back along this eye's
+    // ray at hand depth, or the baseline between camera and eye shifts the picture
+    // sideways as grow increases. Keep the projected outline and depth test intact.
+    wp = p + normalize(p - eye) * grow;
     vback = back;
     gl_Position = mvp * vec4(p, 1.0);
     gl_Position.z += (gl_Position.w - gl_Position.z) * 0.5 * smoothstep(fade.x, fade.y, back);
@@ -60,11 +64,10 @@ void main() { gl_Position = mvp * vec4(pos + nrm * grow, 1.0); })";
 // comes from the tracking cameras' frames the hand's pose was found in (irA, irB: handcamera::kUses),
 // the same surface point through them; where neither sees it, no key. Unkeyed, the room showed
 // round the fingers wherever the drawn hand was fatter than the real one (user, 2026-12-08: the
-// black and white hands "are more accurate"). That key takes the brightest tracking-camera pixel
-// within `spreadI` px (camera key spread): the two cameras see the hand from a few cm apart and
-// at different moments, and a pixel-sharp key punched holes in the colour picture wherever the IR
-// one was dark (a knuckle's shadow, noise), the panel behind showing through as dots that came and
-// went (user, 2026-12-08: "little white dots on the back of my hand", "flashing").
+// black and white hands "are more accurate"). A pixel-sharp key punched holes in the colour
+// picture where the IR one was dark (a knuckle's shadow, noise). The panel behind showed through
+// as dots that came and went. Keep a dark pixel surrounded by hand, but don't grow the whole
+// silhouette by `spreadI` pixels just because one neighbour is bright.
 // Past the colour picture's edge (the tracking cameras see wider) the same tracking frames are the
 // hand's picture too, grey, the two mixed over `kEdge` px inside it: a hand crossing the edge used to
 // be all colour or all grey, and flashed from one to the other.
@@ -90,7 +93,7 @@ uniform vec4 kB;
 uniform vec4 sA;       // width, height, usable radius (px), 1 if there's a frame
 uniform vec4 sB;
 uniform vec4 rows;     // the rows that are this frame's: A's first and one past its last, B's
-uniform vec3 look;     // gain A, gain B, key on (1/0)
+uniform vec3 look;     // gain A, gain B, key 0 off, 1 tight, 2 forgiving
 uniform vec4 keyp;     // key lo, key hi, palm brightness A, B (0..1)
 uniform vec2 fade;     // the wrist's end: fading from fade.x to fade.y behind the wrist (m)
 uniform sampler2D irA; // a colour picture's key: the tracking cameras, as camA's uniforms say
@@ -104,12 +107,15 @@ uniform vec4 kIB;
 uniform vec4 sIA;
 uniform vec4 sIB;
 uniform vec4 rowsI;
+uniform float armLight;  // primary IR only, when both arm edges were visible
 uniform vec2 palmI;    // the palm's brightness in each
 uniform vec2 gainI;    // ...and its gain
 uniform vec3 tintI;    // what their grey is tinted with, where it stands in for the colour
-uniform float spreadI; // ...and the brightest pixel this far round (px) is the key's
+uniform vec4 edgeA, edgeB; // Cb,Cr hand/background discriminant and confidence per lens
+uniform vec4 edgeSupport;  // forearm agreement A/B, lower reference luma A/B
+uniform float spreadI; // radius (px) to check around a dark pixel in the IR picture
 uniform sampler2D solid; // .g: 1 where the hand's solid middle is (the tracked surface, Params::solid inside it)
-uniform vec3 solidp;     // 1 / its width, 1 / its height, on (1/0)
+uniform vec3 solidp;     // 1 / its width, 1 / its height, 0 off, 1 tight, 2 forgiving
 vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
     vec3 c = (M * vec4(p, 1.0)).xyz;
     float r = length(c.xy);
@@ -128,18 +134,32 @@ float within(vec2 uv, vec4 s) {   // 0 at the picture's edge, 1 from kEdge px in
     vec2 d = min(uv, 1.0 - uv) * s.xy;
     return smoothstep(3.0, kEdge, min(d.x, d.y));
 }
-float irmax(sampler2D t, vec2 uv, vec4 s, vec2 rw) {
-    float m = texture2D(t, uv).r;
-    if (spreadI < 0.5) return m;
+float irkey(sampler2D t, vec2 uv, vec4 s, vec2 rw, float palm) {
+    vec2 thresholds = keyp.xy * max(palm, 0.02);
+    float value = texture2D(t, uv).r;
+    float limit = 0.21 * palm;
+    if (spreadI < 0.5 || value >= thresholds.y + 0.75 * limit)
+        return smoothstep(thresholds.x, thresholds.y, value);
+    float low = value, high = value;
     vec2 d = spreadI / s.xy;
+    float support = 0.0;
     float lo = (rw.x + 0.5) / s.y, hi = (rw.y - 0.5) / s.y;   // this frame's rows only
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;
         vec2 q = uv + vec2(cos(a), sin(a)) * d;
         q.y = clamp(q.y, lo, hi);
-        m = max(m, texture2D(t, q).r);
+        float sampleY = texture2D(t, q).r;
+        low = min(low, sampleY);
+        high = max(high, sampleY);
+        support += smoothstep(thresholds.x, thresholds.y, sampleY);
     }
-    return m;
+    // On a high-contrast edge the normal key can flip within a fraction
+    // of a texel. Use the ring's range to widen it there. Keep the 62.5%
+    // point fixed, close to half opacity after squaring the key below.
+    float extra = clamp(0.38 * (high - low) - 0.5 * (thresholds.y - thresholds.x), 0.0, limit);
+    float centre = smoothstep(thresholds.x - 1.25 * extra, thresholds.y + 0.75 * extra, value);
+    // A straight edge covers at most half the ring on its dark side.
+    return max(centre, smoothstep(4.0, 6.0, support));
 }
 void main() {
     if (!gl_FrontFacing || vback > fade.y) discard;
@@ -175,24 +195,38 @@ void main() {
     }
     float alpha = 1.0 - smoothstep(fade.x, fade.y, vback);
     float keyA = 1.0;
-    bool inside = solidp.z > 0.5 && texture2D(solid, gl_FragCoord.xy * solidp.xy).g > 0.5;
-    if (look.z > 0.5 && !inside) {
-        float kl = l, kref = ref;
-        if (yuv.x > 0.5) {
-            kref = -1.0;
-            if (ia.z > 0.5) {
-                kl = irmax(irA, ia.xy, sIA, rowsI.xy);
-                kref = palmI.x;
-            } else if (ib.z > 0.5) {
-                kl = irmax(irB, ib.xy, sIB, rowsI.zw);
-                kref = palmI.y;
-            }
+    // A forgiving margin reaches the visible rim. Keep its fractional
+    // coverage so the protected edge moves smoothly over a dark desk.
+    float coverage = solidp.z > 0.5 ? texture2D(solid, gl_FragCoord.xy * solidp.xy).g : 0.0;
+    if (solidp.z < 1.5) coverage = coverage > 0.5 ? 1.0 : 0.0;
+    // Let the image trim the estimated arm even inside the tube. Keep the
+    // wrist joint solid so a shadow there cannot detach it from the hand.
+    float armKey = smoothstep(0.018, 0.045, vback);
+    if (look.z > 0.5 && (coverage < 1.0 || armKey > 0.0)) {
+        // The sides of a curved arm can receive less IR than the palm.
+        // Adjust only the arm and only on the lens that measured it.
+        float level = colour ? palmI.x : ref;
+        if (armLight > 0.0 && (colour || a.z > 0.5))
+            level = mix(level, clamp(armLight, level * 0.55, level), armKey);
+        if (!colour) keyA = smoothstep(keyp.x, keyp.y, l / max(level, 0.02));
+        else if (ia.z > 0.5) keyA = irkey(irA, ia.xy, sIA, rowsI.xy, level);
+        else if (ib.z > 0.5) keyA = irkey(irB, ib.xy, sIB, rowsI.zw, palmI.y);
+        keyA *= keyA;
+        // A bright table can pass the IR key. Follow the edge in the
+        // actual colour frame when both regions have distinct colours.
+        // Protect the solid centre and wrist, and leave the wide reference alone.
+        if (colour && seen && ir) {
+            vec4 edge = a.z > 0.5 ? edgeA : edgeB;
+            float arm = a.z > 0.5 ? edgeSupport.x : edgeSupport.y;
+            float low = max(0.02, a.z > 0.5 ? edgeSupport.z : edgeSupport.w);
+            float weight = edge.w * much * mix(1.0, arm, armKey);
+            // A watch or a deep shadow can be much darker than either sample.
+            weight *= smoothstep(0.65, 0.88, l / low);
+            float matte = smoothstep(0.23, 0.67, dot(edge.xy, cc) + edge.z);
+            keyA = mix(keyA, matte, weight * (matte > keyA ? 0.45 : 1.0));
         }
-        if (kref >= 0.0) {
-            keyA = smoothstep(keyp.x, keyp.y, kl / max(kref, 0.02));
-            keyA *= keyA;
-            alpha *= keyA;
-        }
+        keyA = mix(keyA, 1.0, coverage * (1.0 - armKey));
+        alpha *= keyA;
     }
     if (alpha < 0.03) discard;
     float le = yuv.x > 0.5 ? l : mix(max(l, ref * 0.9), l, keyA);
@@ -224,12 +258,10 @@ void main() {
 
 // The camera hands' second pass: the picture tinted, its opacity, the outline's antialiasing (how
 // much of the pixel's neighbourhood is hand), as kRimFs does it, and the soft edge. The edge: how
-// much of a disc `soft` texels wide round the pixel the core covers (two rings of taps, weighted by
-// the area each stands for; the core's buffer is sampled smoothly). Half of it at
-// the core's own outline, none a disc's radius out, so the picture is whole to the core's outline
-// and gone `soft` past it, with no line anywhere: unlike the surface's own edge, which showed as a
-// bubble round the fingers over anything bright. A fingertip's round end covers a little less than
-// a straight side does, so "whole" is 0.45 of the disc, not half.
+// much of the nearby core is visible, sampled on two rings. Weight the nearer ring most so
+// two fingers across a gap don't add up to a solid patch of hand. A small hollow between curled
+// fingers can still fill in when the core surrounds it on almost all sides. A fingertip's round
+// end covers a little less than a straight side, so "whole" is 0.45 of the weighted samples.
 inline const char *kCameraRimFs = R"(
 precision highp float;
 uniform sampler2D tex;
@@ -237,36 +269,211 @@ uniform sampler2D core;
 uniform vec4 box;
 uniform vec2 texel;
 uniform vec3 hue;      // the picture times this
+uniform float colourEdge;
+uniform float probe;   // radius for sampling foreground and background in texels
 uniform float soft;    // the edge's width in texels; under 0.5: none
 uniform sampler2D backing;   // where it's drawn (handbackinggpu.h), when `backed` is 1
 uniform float backed;
 varying vec2 uv;
 vec4 at(vec2 d) { return texture2D(tex, clamp(uv + d * texel, box.xy, box.zw)); }
 float in_core(vec2 d) { return texture2D(core, clamp(uv + d * texel, box.xy, box.zw)).r; }
+// Follow the observed boundary, even when the room is brighter than a
+// finger. The mesh supplies an inward direction and a depth. Learn the
+// two colours independently at each pixel, along this part of the edge.
+vec3 feature(vec3 rgb) {
+    float y = dot(rgb, vec3(0.299, 0.587, 0.114));
+    return vec3(y, (rgb.r - y) * 1.6, (rgb.b - y) * 1.6);
+}
+float traceEdge(vec4 pixel, vec2 d, float prior, float inside) {
+    vec2 side = vec2(-d.y, d.x) * 0.30;
+    // The proportion of the outer ring inside the seed estimates how
+    // far this pixel is from its edge. Centre the probes on that edge.
+    vec2 centre = d * (0.5 - inside) * 1.65;
+    vec3 fg = vec3(0.0), bg = vec3(0.0);
+    float nf = 0.0, nb = 0.0, energy = 0.0, clear = 0.0;
+    for (int i = -1; i <= 1; ++i) {
+        vec2 offset = centre + float(i) * side;
+        // Between fingers the far probe can land on the next finger.
+        // Look closer for the gap, still requiring an outside sample.
+        vec2 outAt = offset - d;
+        float other = in_core(outAt);
+        if (colourEdge > 0.5 && other > 0.5) {
+            outAt = offset - 0.36 * d;
+            other = in_core(outAt);
+        }
+        vec4 a = at(d + offset), b = at(outAt);
+        float f = smoothstep(0.78, 0.96, a.a) * in_core(d + offset);
+        float g = smoothstep(0.51, 0.69, b.a) * (1.0 - other);
+        vec3 af = feature(a.rgb), bf = feature(b.rgb);
+        fg += af * f;
+        bg += bf * g;
+        nf += f;
+        nb += g;
+        clear += 1.0 - smoothstep(0.1, 0.52, b.a);
+        energy += dot(af, af) * f + dot(bf, bf) * g;
+    }
+    if (nf < 1.3) return prior;
+    // The infrared key discards dark background before this pass. In
+    // that case follow the visible run from the seed, without treating
+    // a missing sample as a measured colour.
+    vec4 nextIn = at(d * 0.36);
+    if (nb < 1.3) {
+        vec3 delta = feature(pixel.rgb) - fg / nf;
+        float agree = 1.0 - smoothstep(0.001, 0.012, dot(delta, delta));
+        float connected = smoothstep(0.72, 0.97, min(pixel.a, nextIn.a));
+        return max(prior, agree * connected * smoothstep(1.8, 2.9, clear) *
+                          smoothstep(1.3, 2.7, nf) * smoothstep(0.16, 0.39, inside));
+    }
+    fg /= nf;
+    bg /= nb;
+    float variance = max(0.0, (energy - nf * dot(fg, fg) - nb * dot(bg, bg)) / (nf + nb));
+    vec3 axis = fg - bg, v = feature(pixel.rgb) - bg;
+    float gap = dot(axis, axis);
+    float fraction = clamp(dot(v, axis) / max(gap, 0.0001), 0.0, 1.0);
+    vec3 error = v - fraction * axis;
+    float noise = 0.0016 + variance + dot(error, error);
+    float confidence = smoothstep(1.0, 5.0, gap / noise) * smoothstep(1.3, 2.7, min(nf, nb));
+    // Anchor the transition to the interior. Only a continuous run of
+    // pixels resembling the interior may extend a finger, and vice versa.
+    float along = dot(feature(nextIn.rgb) - bg, axis) / max(gap, 0.0001);
+    float away = dot(feature(at(-d * 0.36).rgb) - bg, axis) / max(gap, 0.0001);
+    float matte = smoothstep(0.18, 0.87, fraction);
+    float add = smoothstep(0.48, 0.85, along) * smoothstep(0.14, 0.38, inside);
+    float cut = (1.0 - smoothstep(0.18, 0.60, away)) * (1.0 - smoothstep(0.51, 0.73, inside));
+    return mix(prior, matte, confidence * (matte > prior ? add : cut));
+}
 void main() {
     vec4 c = texture2D(tex, uv);
     // clear, but coloured as it was: SteamVR mixes a pixel's colour with its neighbours', and black
     // ones made a dark line along the edge of a thing in front of the hand
     if (c.a < 0.25) { gl_FragColor = vec4(c.rgb * hue, 0.0); return; }
-    float cov = 2.0;
+    // Count visible neighbours, not merely fragments that survived the
+    // depth pass. Isolated background specks otherwise act like solid hand.
+    float cov = 2.0, support = 0.0;
+    vec4 local = vec4(0.0);
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;
-        cov += step(0.25, at(vec2(cos(a), sin(a)) * 0.7).a);
+        vec4 sampleAt = at(vec2(cos(a), sin(a)) * (soft >= 0.5 ? 1.35 : 0.7));
+        float neighbour = sampleAt.a;
+        local += vec4(sampleAt.rgb, 1.0) * smoothstep(0.49, 0.8, neighbour);
+        cov += step(0.25, neighbour);
+        support += smoothstep(0.53, 0.77, neighbour);
     }
     float whole = 1.0;
     if (soft >= 0.5) {
         float inner = 0.0, outer = 0.0;
+        vec2 inward = vec2(0.0), nearIn = vec2(0.0);
         for (int i = 0; i < 8; ++i) {
             float a = (float(i) + 0.5) * 0.7853982;
-            inner += in_core(vec2(cos(a), sin(a)) * soft * 0.42);
+            vec2 dir = vec2(cos(a), sin(a));
+            float seed = in_core(dir * soft * 0.28);
+            inner += seed;
+            nearIn += dir * seed;
         }
         for (int i = 0; i < 12; ++i) {
             float a = float(i) * 0.5235988;
-            outer += in_core(vec2(cos(a), sin(a)) * soft * 0.85);
+            vec2 dir = vec2(cos(a), sin(a));
+            float seed = in_core(dir * soft * 0.80);
+            outer += seed;
+            inward += dir * seed;
         }
-        whole = smoothstep(0.0, 0.45, 0.06 * in_core(vec2(0.0)) + 0.36 * inner / 8.0 + 0.58 * outer / 12.0);
+        whole = smoothstep(0.0, 0.45, 0.10 * in_core(vec2(0.0)) + 0.74 * inner / 8.0 + 0.16 * outer / 12.0);
+        whole = max(whole, smoothstep(0.72, 0.92, outer / 12.0));
+        // A neighbour across a narrow gap can cancel or reverse the
+        // outer ring's normal. Prefer the near ring at that boundary.
+        float inside = outer / 12.0;
+        if (colourEdge > 0.5 && dot(nearIn, nearIn) > 1.0 && dot(inward, inward) < 6.25) {
+            inward = nearIn;
+            inside = mix(0.5, inner / 8.0, 0.35);
+        }
+        if (probe > 0.5 && dot(inward, inward) > 0.5) {
+            vec2 d = normalize(inward) * probe;
+            vec3 shade = (local.rgb + 6.0 * c.rgb) / (local.w + 6.0);
+            whole = traceEdge(vec4(shade, c.a), d, whole, inside);
+        }
+        // Keep a continuous rim at a well-supported edge. Increasing the
+        // sampling radius alone shaves a strip off both sides of a finger.
+        cov = max(cov, min(10.0, 2.0 + 1.45 * support));
+        whole *= smoothstep(1.0, 3.0, support);
     }
-    gl_FragColor = vec4(c.rgb * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole * mix(1.0, texture2D(backing, uv).a, backed));
+    // The backing is half resolution. Keep its linear taps in this eye.
+    vec2 panel = clamp(uv, box.xy + texel, box.zw - texel);
+    gl_FragColor = vec4(c.rgb * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole * mix(1.0, texture2D(backing, panel).a, backed));
+})";
+
+// Resolve the silhouette in the same frame. Suppress single-pixel islands
+// and pinholes, leaving an edge with support on either side alone. When
+// the key discarded a pixel entirely, restore colour as well as opacity
+// only inside the tracked shape and surrounded by a continuous ring.
+inline const char *kResolveFs = R"(
+precision highp float;
+uniform sampler2D mask;
+uniform sampler2D source;
+uniform sampler2D interior;
+uniform float repair;
+uniform float colourEdge;
+uniform sampler2D backing;
+uniform float backed;
+varying vec2 uv;
+uniform vec4 box;
+uniform vec2 texel;
+void main() {
+    vec2 p = gl_FragCoord.xy * texel;
+    vec2 panel = clamp(uv, box.xy + texel, box.zw - texel);
+    vec4 c = texture2D(mask, p);
+    bool missing = texture2D(source, p).a < 0.51;
+    if (missing) {
+        if (repair > 0.5 && texture2D(interior, p).r > 0.9 && c.a < 0.5) {
+            vec4 ring = vec4(0.0);
+            float weakest = 1.0;
+            for (int i = 0; i < 12; ++i) {
+                float a = float(i) * 0.5235988;
+                vec2 at = p + 2.75 * vec2(cos(a), sin(a)) * texel;
+                vec4 tap = texture2D(mask, clamp(at, box.xy, box.zw));
+                weakest = min(weakest, tap.a);
+                ring += tap;
+            }
+            float allowed = mix(1.0, texture2D(backing, panel).a, backed);
+            c = mix(c, ring / 12.0, smoothstep(0.52, 0.88, weakest) * allowed);
+        }
+        if (colourEdge < 0.5 || c.a > 0.5) { gl_FragColor = c; return; }
+    }
+    float support = 0.0;
+    vec2 inward = vec2(0.0);
+    for (int i = 0; i < 8; ++i) {
+        float a = float(i) * 0.7853982;
+        vec2 dir = vec2(cos(a), sin(a));
+        vec2 at = p + 1.45 * dir * texel;
+        vec4 tap = texture2D(mask, clamp(at, box.xy, box.zw));
+        support += tap.a;
+        inward += dir * tap.a;
+    }
+    if (!missing) {
+        // A small opening in a panel is still an opening.
+        float allowed = mix(1.0, texture2D(backing, panel).a, backed);
+        // At a straight boundary the ring is half covered. Use its
+        // fractional coverage for a smooth, roughly one-pixel transition.
+        // Opposing edges in a gap cancel, as do the taps around a hole.
+        float edge = smoothstep(1.0, 3.0, dot(inward, inward));
+        c.a = mix(c.a, smoothstep(2.5, 5.5, support), 0.75 * edge * smoothstep(0.9, 1.0, allowed));
+        c.a = clamp(c.a, allowed * smoothstep(4.5, 7.3, support), smoothstep(1.35, 4.0, support));
+    }
+    // SteamVR filters straight RGB across the silhouette, including
+    // transparent texels. Borrow colour from the opaque side. Where the
+    // two sides differ clearly, fade pixels that match the background.
+    if (colourEdge > 0.5 && c.a < 0.99 && dot(inward, inward) > 0.15) {
+        vec2 d = normalize(inward) * texel;
+        vec4 hand = texture2D(mask, clamp(p + d * 3.5, box.xy, box.zw));
+        vec4 room = texture2D(mask, clamp(p - d * 2.0, box.xy, box.zw));
+        float edge = smoothstep(0.75, 0.98, hand.a) * (1.0 - smoothstep(0.78, 0.99, c.a));
+        vec3 axis = hand.rgb - room.rgb;
+        float gap = dot(axis, axis);
+        float confidence = smoothstep(0.008, 0.05, gap) * (1.0 - smoothstep(0.15, 0.55, room.a));
+        float fraction = dot(c.rgb - room.rgb, axis) / max(gap, 0.0001);
+        c.a *= mix(1.0, smoothstep(0.10, 0.68, fraction), edge * confidence);
+        c.rgb = mix(c.rgb, hand.rgb, edge);
+    }
+    gl_FragColor = c;
 })";
 
 }  // namespace handcamera

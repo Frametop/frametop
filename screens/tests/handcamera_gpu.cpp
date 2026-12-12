@@ -5,7 +5,7 @@
 #undef main
 
 int main() {
-    constexpr int res = kCameraEyePx;
+    constexpr int res = handcamera::kCameraEyePx;
     const double eyes[2][3] = {{-0.032, 0, 0}, {0.032, 0, 0}};
     Gpu gpu;
     Output out;
@@ -297,13 +297,61 @@ int main() {
                 check(std::abs(red(x) - 130) < 25, "room colour in filtered edge", e);
         }
     }
-    // A diagonal finger inside a typical hand-and-forearm square.
-    // Sum coverage along each row to locate its boundary to a fraction
-    // of a pixel. A staircase has large changes in this position error.
     q.size = .43;
     q.distance = .40;
     q.pose.m[2][3] = -.40f;
     const double mm = 1000 * q.size / res;
+    // A hard edge a quarter of the way down the quad. The last
+    // covered texel must sample its own colour and opacity, even far
+    // from the centre. No key, trace or feather to alter the result.
+    {
+        handmesh::Mesh block;
+        for (float y : {float(q.size / 4), .15f})
+            for (float x : {-.04f, .04f})
+                block.v.push_back({{x, y, -.40f}, {0, 0, 1}, 0});
+        block.idx = patch.idx;
+        std::fill(frame.begin(), frame.end(), 158);
+        gpu.Upload(cam.tex, w, 0, h, frame.data());
+        handcamera::Params hard;
+        hard.key = false;
+        hard.grow = hard.soft = 0;
+        gpu.DrawCamera(out, block, q, centre, colour.use, hard, q);
+        gpu.Read(out, pixels);
+        for (int e : {0, 1}) {
+            const int last = 4 * (((res / 4 - 1) * 2 + e) * res + res / 2);
+            check(pixels[last + 3] > 245 && pixels[last + 8 * res + 3] < 10, "off-centre alpha blurred", e);
+            check(std::abs(pixels[last] - 158) < 3, "off-centre colour blurred", e);
+        }
+    }
+
+    // A 4 mm gap between two 14 mm fingers above the centre of
+    // the forearm square must stay open against a bright or dark desk.
+    {
+        handmesh::Mesh pair;
+        for (float x : {-.009f, .009f})
+            handmesh::AddCapsule({{x, .07f, -.40f}, {x, .13f, -.40f}, .007f, .007f}, pair);
+        for (int background : {235, 20}) {
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const int dx = std::abs(x - w / 2);
+                    frame[y*w + x] = dx >= 3 && dx < 24 ? 158 : background;
+                }
+            gpu.Upload(cam.tex, w, 0, h, frame.data());
+            gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+            gpu.DrawCamera(out, pair, q, eyes, colour.use, {}, q);
+            gpu.Read(out, pixels);
+            for (int e : {0, 1}) {
+                const int row = (res / 2 - int(100 / mm)) * 2 + e;
+                auto opacity = [&](int x) { return pixels[4 * (row * res + res / 2 + x) + 3]; };
+                check(opacity(-1) < 45 && opacity(0) < 45, "off-centre finger gap filled", e);
+                check(opacity(-11) > 245 && opacity(10) > 245, "off-centre finger cut away", e);
+            }
+        }
+    }
+
+    // A diagonal finger inside a typical hand-and-forearm square.
+    // Sum coverage along each row to locate its boundary to a fraction
+    // of a pixel. A staircase has large changes in this position error.
     for (float slope : {.14f, .37f, .72f}) {
         handmesh::Mesh slant;
         for (float y : {-.06f, .06f})

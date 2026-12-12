@@ -60,6 +60,10 @@ namespace handcamera {
 
 using handcut::Mat;
 
+// Live camera hands and fit samples share a pixel grid. At 43 cm across,
+// including the forearm, a 16 mm finger spans about 19 texels.
+constexpr int kCameraEyePx = 512;
+
 // How the camera hands look; the live commands (handview.cpp's `camera ...`) change them.
 struct Params {
     float grow = 0.005f;    // m past the tracked hand the picture reaches

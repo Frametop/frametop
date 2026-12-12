@@ -330,7 +330,9 @@ attribute vec2 pos;
 uniform vec4 box;   // this eye's half, in texture coordinates: x0 y0 x1 y1
 varying vec2 uv;
 void main() {
-    uv = mix(box.xy, box.zw, pos);
+    // Rasterization already lands on pixel centres. The inset box is
+    // for clamping neighbouring samples, not scaling the whole image.
+    uv = vec2(0.5 * (step(0.5, box.x) + pos.x), pos.y);
     gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
 })";
 const char *kRimFs = R"(
@@ -1197,10 +1199,6 @@ handcut::Hand DemoHand(const Mat &head, bool right, double t) {
 // The settings that pick how a hand is drawn (HANDS_VIEW_*), and the live commands' changes.
 constexpr int kCapsules = -1, kRobot = -2, kCamera = -3;   // Look::model's that aren't handmodels'
 
-// The camera square includes the forearm. At 43 cm across, a 16 mm
-// finger spans about 19 texels here versus 12 in the model buffer.
-constexpr int kCameraEyePx = 512;
-
 struct Look {
     int model = 0;              // the 3D model (handmodels'), or kCapsules, kRobot, kCamera
     const Style *style = &handstyle::kStyles[0];
@@ -1566,6 +1564,9 @@ int main(int argc, char **argv) {
     if (recordFit) {
         if (argc != 2) return 2;
         umask(0077);
+        // Keep both eyes of both hands within the 250 ms recording tick.
+        // Use PNG Sub instead of trying all five lossless filters per row.
+        stbi_write_force_png_filter = 1;
         stbi_write_png_compression_level = 2;
         return handcamera::RecordFit<Gpu, Output>(ReadCameraLook(), MonoNs, stbi_write_png, g_stop);
     }
@@ -1573,7 +1574,7 @@ int main(int argc, char **argv) {
     Look look = ReadLook(lookLog);
     if (!lookLog.empty()) std::fprintf(stderr, "%s\n", lookLog.c_str());
     if (models) return ListModels();
-    if (!res) res = look.model == kCamera && !snapshot && !thumb && !demo ? kCameraEyePx : 320;
+    if (!res) res = look.model == kCamera && !snapshot && !thumb && !demo ? handcamera::kCameraEyePx : 320;
     if (snapshot) return Snapshot(snapshot, res, seconds > 0 ? seconds : 5, look, demoColour, demoSolid, demoBacked);
     if (thumb) return Thumbnail(thumb, res, look);
 

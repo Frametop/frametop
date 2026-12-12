@@ -382,7 +382,9 @@ void main() {
         cov = max(cov, min(10.0, 2.0 + 1.45 * support));
         whole *= smoothstep(1.0, 3.0, support);
     }
-    gl_FragColor = vec4(c.rgb * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole * mix(1.0, texture2D(backing, uv).a, backed));
+    // The backing is half resolution. Keep its linear taps in this eye.
+    vec2 panel = clamp(uv, box.xy + texel, box.zw - texel);
+    gl_FragColor = vec4(c.rgb * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole * mix(1.0, texture2D(backing, panel).a, backed));
 })";
 
 // Resolve the silhouette in the same frame. Suppress single-pixel islands
@@ -403,6 +405,7 @@ uniform vec4 box;
 uniform vec2 texel;
 void main() {
     vec2 p = gl_FragCoord.xy * texel;
+    vec2 panel = clamp(uv, box.xy + texel, box.zw - texel);
     vec4 c = texture2D(mask, p);
     bool missing = texture2D(source, p).a < 0.51;
     if (missing) {
@@ -416,7 +419,7 @@ void main() {
                 weakest = min(weakest, tap.a);
                 ring += tap;
             }
-            float allowed = mix(1.0, texture2D(backing, uv).a, backed);
+            float allowed = mix(1.0, texture2D(backing, panel).a, backed);
             c = mix(c, ring / 12.0, smoothstep(0.52, 0.88, weakest) * allowed);
         }
         if (colourEdge < 0.5 || c.a > 0.5) { gl_FragColor = c; return; }
@@ -433,7 +436,7 @@ void main() {
     }
     if (!missing) {
         // A small opening in a panel is still an opening.
-        float allowed = mix(1.0, texture2D(backing, uv).a, backed);
+        float allowed = mix(1.0, texture2D(backing, panel).a, backed);
         // At a straight boundary the ring is half covered. Use its
         // fractional coverage for a smooth, roughly one-pixel transition.
         // Opposing edges in a gap cancel, as do the taps around a hole.

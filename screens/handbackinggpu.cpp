@@ -21,7 +21,9 @@ attribute vec2 pos;
 uniform vec4 box;   // this eye's half, in texture coordinates: x0 y0 x1 y1
 varying vec2 uv;
 void main() {
-    uv = mix(box.xy, box.zw, pos);
+    // Rasterization already lands on pixel centres. The inset box is
+    // for clamping neighbouring samples, not scaling the whole image.
+    uv = vec2(0.5 * (step(0.5, box.x) + pos.x), pos.y);
     gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
 })";
 // Each pixel as much as the nearest of what's drawn within `past`: whole as far as half of that,

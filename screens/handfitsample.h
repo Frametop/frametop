@@ -15,7 +15,6 @@
 namespace handcamera {
 
 constexpr float kReference = .018f;
-constexpr int kSampleRes = 320;
 
 template<class Gpu, class Output>
 int SampleRows(Gpu &gpu, Output &out, const handmesh::Mesh &mesh, const handmesh::Quad &q, const double eyes[2][3],
@@ -81,7 +80,7 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
     std::ofstream index(dir + "/index.jsonl");
     Gpu gpu;
     Output out;
-    if (!index || !gpu.Init({}, kSampleRes) || !gpu.MakeOutput(out, false)) return 1;
+    if (!index || !gpu.Init({}, kCameraEyePx) || !gpu.MakeOutput(out, false)) return 1;
     const auto fit = ReadFit(FitPath());
     Feed feed;
     feed.params = settings;
@@ -137,7 +136,7 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
             int rows = SampleRows(gpu, out, mesh, q, eyes, use, look, sheet);
             if (stop || !ft_pin_allowed()) break;
             std::string name = std::to_string(last) + (h.right ? "-R.png" : "-L.png");
-            if (!png((dir + "/" + name).c_str(), kSampleRes * 2, kSampleRes * rows, 4, sheet.data(), kSampleRes * 8))
+            if (!png((dir + "/" + name).c_str(), kCameraEyePx * 2, kCameraEyePx * rows, 4, sheet.data(), kCameraEyePx * 8))
                 return 1;
             Json::Value info;
             info["file"] = name;

@@ -255,6 +255,7 @@ uniform sampler2D core;
 uniform vec4 box;
 uniform vec2 texel;
 uniform vec3 hue;      // the picture times this
+uniform float colourEdge;
 uniform float probe;   // radius for sampling foreground and background in texels
 uniform float soft;    // the edge's width in texels; under 0.5: none
 uniform sampler2D backing;   // where it's drawn (handbackinggpu.h), when `backed` is 1
@@ -278,9 +279,17 @@ float traceEdge(vec4 pixel, vec2 d, float prior, float inside) {
     float nf = 0.0, nb = 0.0, energy = 0.0, clear = 0.0;
     for (int i = -1; i <= 1; ++i) {
         vec2 offset = centre + float(i) * side;
-        vec4 a = at(d + offset), b = at(offset - d);
+        // Between fingers the far probe can land on the next finger.
+        // Look closer for the gap, still requiring an outside sample.
+        vec2 outAt = offset - d;
+        float other = in_core(outAt);
+        if (colourEdge > 0.5 && other > 0.5) {
+            outAt = offset - 0.36 * d;
+            other = in_core(outAt);
+        }
+        vec4 a = at(d + offset), b = at(outAt);
         float f = smoothstep(0.78, 0.96, a.a) * in_core(d + offset);
-        float g = smoothstep(0.51, 0.69, b.a) * (1.0 - in_core(offset - d));
+        float g = smoothstep(0.51, 0.69, b.a) * (1.0 - other);
         vec3 af = feature(a.rgb), bf = feature(b.rgb);
         fg += af * f;
         bg += bf * g;
@@ -339,10 +348,13 @@ void main() {
     float whole = 1.0;
     if (soft >= 0.5) {
         float inner = 0.0, outer = 0.0;
-        vec2 inward = vec2(0.0);
+        vec2 inward = vec2(0.0), nearIn = vec2(0.0);
         for (int i = 0; i < 8; ++i) {
             float a = (float(i) + 0.5) * 0.7853982;
-            inner += in_core(vec2(cos(a), sin(a)) * soft * 0.28);
+            vec2 dir = vec2(cos(a), sin(a));
+            float seed = in_core(dir * soft * 0.28);
+            inner += seed;
+            nearIn += dir * seed;
         }
         for (int i = 0; i < 12; ++i) {
             float a = float(i) * 0.5235988;
@@ -353,10 +365,17 @@ void main() {
         }
         whole = smoothstep(0.0, 0.45, 0.10 * in_core(vec2(0.0)) + 0.74 * inner / 8.0 + 0.16 * outer / 12.0);
         whole = max(whole, smoothstep(0.72, 0.92, outer / 12.0));
+        // A neighbour across a narrow gap can cancel or reverse the
+        // outer ring's normal. Prefer the near ring at that boundary.
+        float inside = outer / 12.0;
+        if (colourEdge > 0.5 && dot(nearIn, nearIn) > 1.0 && dot(inward, inward) < 6.25) {
+            inward = nearIn;
+            inside = mix(0.5, inner / 8.0, 0.35);
+        }
         if (probe > 0.5 && dot(inward, inward) > 0.5) {
             vec2 d = normalize(inward) * probe;
             vec3 shade = (local.rgb + 6.0 * c.rgb) / (local.w + 6.0);
-            whole = traceEdge(vec4(shade, c.a), d, whole, outer / 12.0);
+            whole = traceEdge(vec4(shade, c.a), d, whole, inside);
         }
         // Keep a continuous rim at a well-supported edge. Increasing the
         // sampling radius alone shaves a strip off both sides of a finger.
@@ -376,6 +395,7 @@ uniform sampler2D mask;
 uniform sampler2D source;
 uniform sampler2D interior;
 uniform float repair;
+uniform float colourEdge;
 uniform sampler2D backing;
 uniform float backed;
 varying vec2 uv;
@@ -384,7 +404,8 @@ uniform vec2 texel;
 void main() {
     vec2 p = gl_FragCoord.xy * texel;
     vec4 c = texture2D(mask, p);
-    if (texture2D(source, p).a < 0.51) {
+    bool missing = texture2D(source, p).a < 0.51;
+    if (missing) {
         if (repair > 0.5 && texture2D(interior, p).r > 0.9 && c.a < 0.5) {
             vec4 ring = vec4(0.0);
             float weakest = 1.0;
@@ -398,19 +419,38 @@ void main() {
             float allowed = mix(1.0, texture2D(backing, uv).a, backed);
             c = mix(c, ring / 12.0, smoothstep(0.52, 0.88, weakest) * allowed);
         }
-        gl_FragColor = c;
-        return;
+        if (colourEdge < 0.5 || c.a > 0.5) { gl_FragColor = c; return; }
     }
     float support = 0.0;
+    vec2 inward = vec2(0.0);
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;
-        vec2 at = p + 1.45 * vec2(cos(a), sin(a)) * texel;
-        support += texture2D(mask, clamp(at, box.xy, box.zw)).a;
+        vec2 dir = vec2(cos(a), sin(a));
+        vec2 at = p + 1.45 * dir * texel;
+        vec4 tap = texture2D(mask, clamp(at, box.xy, box.zw));
+        support += tap.a;
+        inward += dir * tap.a;
     }
-    // A small opening in a panel is still an opening. Bound the repair
-    // by the same backing texture used in the previous pass.
-    float allowed = mix(1.0, texture2D(backing, uv).a, backed);
-    c.a = clamp(c.a, allowed * smoothstep(4.5, 7.3, support), smoothstep(1.35, 4.0, support));
+    if (!missing) {
+        // A small opening in a panel is still an opening.
+        float allowed = mix(1.0, texture2D(backing, uv).a, backed);
+        c.a = clamp(c.a, allowed * smoothstep(4.5, 7.3, support), smoothstep(1.35, 4.0, support));
+    }
+    // SteamVR filters straight RGB across the silhouette, including
+    // transparent texels. Borrow colour from the opaque side. Where the
+    // two sides differ clearly, fade pixels that match the background.
+    if (colourEdge > 0.5 && c.a < 0.99 && dot(inward, inward) > 0.15) {
+        vec2 d = normalize(inward) * texel;
+        vec4 hand = texture2D(mask, clamp(p + d * 3.5, box.xy, box.zw));
+        vec4 room = texture2D(mask, clamp(p - d * 2.0, box.xy, box.zw));
+        float edge = smoothstep(0.75, 0.98, hand.a) * (1.0 - smoothstep(0.78, 0.99, c.a));
+        vec3 axis = hand.rgb - room.rgb;
+        float gap = dot(axis, axis);
+        float confidence = smoothstep(0.008, 0.05, gap) * (1.0 - smoothstep(0.15, 0.55, room.a));
+        float fraction = dot(c.rgb - room.rgb, axis) / max(gap, 0.0001);
+        c.a *= mix(1.0, smoothstep(0.10, 0.68, fraction), edge * confidence);
+        c.rgb = mix(c.rgb, hand.rgb, edge);
+    }
     gl_FragColor = c;
 })";
 

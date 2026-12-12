@@ -265,6 +265,38 @@ int main() {
             }
         }
     }
+    // Three fingers close together. Only the middle one has moved in
+    // the picture. The wider probes land on the neighbouring fingers.
+    handmesh::Mesh fingers;
+    for (float centreX : {-.019f, 0.f, .019f}) {
+        const int first = int(fingers.v.size());
+        for (float y : {-.04f, .04f})
+            for (float x : {-.008f, .008f})
+                fingers.v.push_back({{centreX + x, y, -.30f}, {x < 0 ? -1.f : 1.f, 0, 0}, 0});
+        for (int i : patch.idx) fingers.idx.push_back(uint16_t(first + i));
+    }
+    std::fill(frame.begin(), frame.end(), 158);
+    gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+    for (int background : {235, 25}) {
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int dx = x - w / 2;
+                const bool hand = std::abs(dx - 3) < 16 || std::abs(std::abs(dx) - 38) < 16;
+                frame[y*w + x] = hand ? 130 : background;
+            }
+        gpu.Upload(cam.tex, w, 0, h, frame.data());
+        gpu.DrawCamera(out, fingers, q, centre, colour.use, {}, q);
+        gpu.Read(out, pixels);
+        for (int e : {0, 1}) {
+            auto red = [&](int x) { return pixels[4 * ((res / 2 * 2 + e) * res + res / 2 + x)]; };
+            check(alpha(e, -15) < 105 && alpha(e, 16) > 150, "middle finger moved inside gap", e);
+            check(alpha(e, -18) < 45 && alpha(e, 20) < 45 && alpha(e, 21) < 45, "adjacent finger bleed", e);
+            check(alpha(e, -37) > 245 && alpha(e, 23) > 200 && alpha(e, 37) > 245, "other fingers moved", e);
+            // Filtering samples both sides of the edge, even the clear texel.
+            for (int x : {-14, -13, 21, 22})
+                check(std::abs(red(x) - 130) < 25, "room colour in filtered edge", e);
+        }
+    }
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

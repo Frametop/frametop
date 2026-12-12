@@ -101,15 +101,65 @@ inline V2 RegisterColour(const LumaPlane &rgb, const LumaPlane &ir, const Mat &h
             const double s = score(x, y);
             if (s > best) best = s, bx = x, by = y;
         }
+    // The coarse grid is several pixels apart for a nearby hand. Refine
+    // the winning cell before weighting its score, including the central
+    // cell so a small offset needn't jump straight from zero to one step.
+    for (int stride = (step + 1) / 2; step > 1 && stride; stride /= 2) {
+        const int cx = bx, cy = by;
+        for (int y = cy - stride; y <= cy + stride; y += stride)
+            for (int x = cx - stride; x <= cx + stride; x += stride) {
+                if ((x == cx && y == cy) || std::abs(x) > reach || std::abs(y) > reach) continue;
+                const double s = score(x, y);
+                if (s > best) best = s, bx = x, by = y;
+            }
+    }
     if (best < .60 || best <= base) return {};
     // Subpixel peak. Weak evidence pulls the correction back to zero.
     auto refine = [&](int x, int y) {
         if (std::abs(bx * x + by * y) == reach) return 0.;
-        const double lo = score(bx - x * step, by - y * step), hi = score(bx + x * step, by + y * step);
-        return .5 * step * (hi - lo) / std::max(.001, 2 * best - lo - hi);
+        const double lo = score(bx - x, by - y), hi = score(bx + x, by + y);
+        // A winner on the last search cell's edge may still be on a
+        // slope. A parabola there can extrapolate far beyond the crop.
+        if (lo > best || hi > best) return 0.;
+        return .5 * (hi - lo) / std::max(.001, 2 * best - lo - hi);
     };
     const double strength = std::clamp((best - base - .02) / .11, 0., 1.) * std::clamp((best - .60) / .10, 0., 1.);
     return V2{bx + refine(1, 0), by + refine(0, 1)} * strength;
 }
+
+// Only damp the residual sensor offset. The hand pose, glide and source
+// exposures are still current. Measure speed relative to the headset so
+// a head turn also releases the filter.
+struct ColourAlignmentHistory {
+    V2 shift{};
+    V3 palm{};
+    int rgb = -1, ir = -1;
+    int64_t time = 0;
+    double motion = 0;
+
+    V2 Update(V2 measured, int colourLens, int trackingLens, const Mat &head,
+              const handcut::Hand &h, int64_t captureNs) {
+        V3 here{};
+        for (int j : {0, 5, 9, 17}) here = here + RoomToHead(head, h.p[j]) * .25;
+        const double dt = (captureNs - time) * 1e-9;
+        double moving = 0;
+        if (time && rgb == colourLens && ir == trackingLens && dt >= 0 && dt < .12) {
+            if (dt == 0) return shift;
+            const double speed = norm(here - palm) / dt;
+            moving = std::clamp((speed - .055) / .20, 0., 1.);
+            // Release on the first frame of motion and the first frame
+            // after it stops. A moving exposure's offset can be much larger.
+            const double keep = std::exp(-dt / .085) * (1 - std::max(motion, moving));
+            measured = measured + (shift - measured) * keep;
+        }
+        shift = measured;
+        palm = here;
+        motion = moving;
+        time = captureNs;
+        rgb = colourLens;
+        ir = trackingLens;
+        return shift;
+    }
+};
 
 }  // namespace handcamera

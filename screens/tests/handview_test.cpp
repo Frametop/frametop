@@ -1476,13 +1476,36 @@ void TestRegistration() {
     };
     for (int y = 80; y < 380; ++y)
         for (int x = 0; x < w; ++x) grey[(y - 80) * w + x] = pattern(x, y);
-    for (int shift : {-4, 0, 4}) {
+    for (int shift : {-4, -1, 0, 1, 4}) {
         for (int y = 100; y < 360; ++y)
             for (int x = 0; x < w; ++x) rgb[(y - 100) * w + x] = 255 - pattern(x - shift, y + shift / 2);
         const V2 d = RegisterColour(colour, ir, head, hand);
         NEAR(d[0], shift, .55);
         NEAR(d[1], -shift / 2, .55);
     }
+    // The same hand at 30 Hz, with the estimated correction alternating
+    // by two sensor pixels around a constant bias. Filter the correction
+    // without making a sweep or reversal trail the hand.
+    ColourAlignmentHistory filter;
+    int64_t stamp = 1'000'000'000, tick = 33'333'333;
+    double worst = 0;
+    for (int i = 0; i < 30; ++i) {
+        const V2 v = filter.Update({i % 2 ? 4. : 0., 1}, 2, 0, head, hand, stamp += tick);
+        if (i >= 10) worst = std::max(worst, std::abs(v[0] - 2));
+    }
+    CHECK(worst < .55);
+    auto moving = hand;
+    for (auto &p : moving.p) p[0] += .018f;
+    NEAR(filter.Update({-8, 0}, 2, 0, head, moving, stamp += tick)[0], -8, .001);
+    NEAR(filter.Update({7, 0}, 2, 0, head, hand, stamp += tick)[0], 7, .001);
+    NEAR(filter.Update({}, 2, 0, head, hand, stamp += tick)[0], 0, .001);
+    NEAR(filter.Update({4, 0}, 3, 0, head, hand, stamp += tick)[0], 4, .001);
+    NEAR(filter.Update({-3, 0}, 3, 1, head, hand, stamp += tick)[0], -3, .001);
+    NEAR(filter.Update({}, 3, 1, head, hand, stamp += 200'000'000)[0], 0, .001);
+    auto turned = head;
+    turned.m[0][3] += .015f;
+    NEAR(filter.Update({6, 0}, 3, 1, turned, hand, stamp + tick)[0], 6, .001);
+
     // A crop edge and a torn upload are not evidence of movement.
     CHECK(norm(RegisterColour({lens, rgb, 100, 104}, ir, head, hand)) == 0);
     rgb.pop_back();

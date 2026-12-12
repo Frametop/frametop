@@ -950,6 +950,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     if (behind) backing_.Draw(seen, eyes, *behind, painter_, things_);
     if (trace) {
         glUseProgram(resolve_);
+        glUniform1f(glGetUniformLocation(resolve_, "colourEdge"), colour ? 1.f : 0.f);
         glUniform1f(glGetUniformLocation(resolve_, "backed"), behind ? 1.f : 0.f);
         glUniform1i(glGetUniformLocation(resolve_, "backing"), 2);
         // A missing fragment can be intentional in a shared space.
@@ -959,6 +960,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
         glBindTexture(GL_TEXTURE_2D, coreTex_);
     }
     glUseProgram(cameraRim_);
+    glUniform1f(glGetUniformLocation(cameraRim_, "colourEdge"), colour ? 1.f : 0.f);
     glUniform1f(glGetUniformLocation(cameraRim_, "backed"), behind ? 1.f : 0.f);
     glUniform1i(glGetUniformLocation(cameraRim_, "backing"), 2);
     glActiveTexture(GL_TEXTURE2);

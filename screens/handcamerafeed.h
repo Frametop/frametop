@@ -39,6 +39,7 @@ struct Feed {
     int64_t namesAt = INT64_MIN / 2;
     // Retain the two primary uploads for matching without copying them.
     std::vector<uint8_t> rows, colourRows, spare;
+    ColourAlignmentHistory history[2];
     const char *why = "no camera ring (ft-camd)";
     // the colour pair: the size its calibration was read for, and the ask
     int colourW = 0, colourH = 0;
@@ -127,8 +128,10 @@ struct Feed {
             (isLeft ? cl : cr) = &c.cal;
         }
         // On the existing two-second discovery tick, before sampling either hand.
-        if (fits && params.colour && sr && cl && cr && alignment.refresh(*sr, *cl, *cr))
+        if (fits && params.colour && sr && cl && cr && alignment.refresh(*sr, *cl, *cr)) {
+            for (auto &h : history) h = {};
             std::printf("handview: refreshed both colour camera poses from XRService\n");
+        }
     }
 
     // The colour cameras are in the ring, and wanted.
@@ -170,17 +173,19 @@ struct Feed {
                 const Use &ir = use[2];
                 const Cam &lens = cams[a.camera];
                 const int first = int(a.rows[0]), last = int(a.rows[1]);
-                const V2 shift = RegisterColour({lens, colourRows, first, last},
-                                               {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, head, h);
+                const V2 measured = RegisterColour({lens, colourRows, first, last},
+                                                   {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, head, h);
+                const V2 shift = history[side].Update(measured, a.camera, ir.camera, head, h, captureNs);
                 // Both eyes use the same exposure. Move its lookup only,
                 // never the tracked hand or the underlying calibration.
                 a.f[2] += float(shift[0]);
                 a.f[3] += float(shift[1]);
                 if (params.key) a.edge = ColourEdge(lens, head, h, colourRows, first, last, shift);
-            }
+            } else history[side] = {};
             use[0].vivid = use[1].vivid = Vivid(side, true, captureNs);
             return ++inColour, true;
         }
+        history[side] = {};
         Vivid(side, false, captureNs);
         if (HasColour()) ++(outOfColour ? greyOut : greyLate);
         if (From(gpu, false, side, h, head, captureNs, rawOff, use)) return true;
@@ -267,8 +272,10 @@ private:
             auto &pixels = !first ? spare : (colour ? colourRows : rows);
             if (colour) {
                 if (first) {
-                    // The registered lookup can land beyond the original crop.
-                    const int pad = kSearchSteps * SearchStep(See(c, head, h.p[9]).perM);
+                    // Include the previous offset too. The search radius can
+                    // shrink between frames while the correction settles.
+                    const int reachPx = kSearchSteps * SearchStep(See(c, head, h.p[9]).perM);
+                    const int pad = std::max(reachPx, int(std::ceil(std::abs(history[side].shift[1]))));
                     y0 = std::max(0, y0 - pad);
                     y1 = std::min(c.cal.height, y1 + pad);
                 }

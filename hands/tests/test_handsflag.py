@@ -5,6 +5,8 @@ to the real ft-hands or ft-handview, or opens /dev/video99.
 
   python3 hands/tests/test_handsflag.py
 """
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -81,6 +83,13 @@ class FlagTest(unittest.TestCase):
             else:
                 os.environ[k] = v
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_help_never_requests_a_capture(self):
+        for option in ("-h", "--help"):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(hf.main([option], self.run_dir, self.view_name, detach=False), 0)
+            self.assertIn("ft-handsctl flag", output.getvalue())
+            self.assertEqual(os.listdir(self.tmp), [])
 
     def test_flag_taken(self):
         view, hands = FakeView(self.view_name), FakeHands(self.run_dir)

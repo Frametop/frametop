@@ -32,7 +32,12 @@ inline int SearchStep(double scale) {
     return int(std::clamp(.0018 * scale + .5, 1., 6.));
 }
 
-inline V2 RegisterColour(const LumaPlane &rgb, const LumaPlane &ir, const Mat &head, const handcut::Hand &h) {
+struct ColourMatch {
+    V2 offset{};
+    double strength = 0;
+};
+
+inline ColourMatch RegisterColour(const LumaPlane &rgb, const LumaPlane &ir, const Mat &head, const handcut::Hand &h) {
     if (!ir.valid() || !rgb.valid()) return {};
     const double scale = See(rgb.camera, head, h.p[9]).perM;
     if (!(scale > 0)) return {};
@@ -113,8 +118,12 @@ inline V2 RegisterColour(const LumaPlane &rgb, const LumaPlane &ir, const Mat &h
                 if (s > best) best = s, bx = x, by = y;
             }
     }
-    if (best < .60 || best <= base) return {};
-    // Subpixel peak. Weak evidence pulls the correction back to zero.
+    if (best < .60) return {};
+    const double quality = std::clamp((best - .60) / .10, 0., 1.);
+    // A good match at the original projection is evidence for zero.
+    // A flat or unrelated picture gives no measurement at all.
+    if (!bx && !by) return {{}, quality};
+    // Subpixel peak.
     auto refine = [&](int x, int y) {
         if (std::abs(bx * x + by * y) == reach) return 0.;
         const double lo = score(bx - x, by - y), hi = score(bx + x, by + y);
@@ -123,53 +132,68 @@ inline V2 RegisterColour(const LumaPlane &rgb, const LumaPlane &ir, const Mat &h
         if (lo > best || hi > best) return 0.;
         return .5 * (hi - lo) / std::max(.001, 2 * best - lo - hi);
     };
-    const double strength = std::clamp((best - base - .02) / .11, 0., 1.) * std::clamp((best - .60) / .10, 0., 1.);
-    return V2{bx + refine(1, 0), by + refine(0, 1)} * strength;
+    const double improvement = std::clamp((best - base - .02) / .11, 0., 1.);
+    return {{bx + refine(1, 0), by + refine(0, 1)}, quality * improvement};
 }
 
-// Only damp the residual sensor offset. The hand pose, glide and source
-// exposures are still current. Measure speed relative to the headset so
-// a head turn also releases the filter.
+// Keep the slowly changing lens offset separate from the motion between
+// exposures. Only the offset is filtered. The hand pose and glide are live.
 struct ColourAlignmentHistory {
-    V2 shift{};
-    V3 palm{};
+    V2 shift{}, bias{};
+    V3 palm{}, velocity{};
     int rgb = -1, ir = -1;
-    int64_t time = 0, exposure = 0;
-    double motion = 0;
+    int64_t time = 0, exposure = 0, lastGood = 0;
 
-    V2 Update(V2 measured, int colourLens, int trackingLens, const Mat &head,
-              const handcut::Hand &h, int64_t captureNs, const Cam &lens, int64_t colourNs) {
+    V2 Update(ColourMatch match, const Use &colour, int trackingLens, const Mat &head,
+              const handcut::Hand &h, int64_t captureNs, const Cam &lens, double lagMs) {
         V3 here{};
         for (int j : {0, 5, 9, 17}) here = here + RoomToHead(head, h.p[j]) * .25;
         const double dt = (captureNs - time) * 1e-9;
-        double moving = 0;
-        if (time && rgb == colourLens && ir == trackingLens && dt >= 0 && dt < .12) {
-            if (dt == 0) return shift;
-            const double speed = norm(here - palm) / dt;
-            moving = std::clamp((speed - .055) / .20, 0., 1.);
-            // Release on the first frame of motion and the first frame
-            // after it stops. A moving exposure's offset can be much larger.
-            const double keep = std::exp(-dt / .085) * (1 - std::max(motion, moving));
-            measured = measured + (shift - measured) * keep;
-            // Two tracking frames can share one colour picture. The palm
-            // then occupies exactly the same sensor pixels it did last
-            // time. Carry that lookup along the measured palm displacement
-            // even when the IR and colour edges give a weak match.
-            if (colourNs && exposure == colourNs && moving > 0 && dt < .04) {
-                double z0, z1;
-                const V2 before = lens.cal.project(palm, &z0), now = lens.cal.project(here, &z1);
-                const V2 locked = shift + (before - now);
-                const int reach = kSearchSteps * SearchStep(See(lens, head, h.p[9]).perM);
-                if (z0 > .04 && z1 > .04 && std::abs(locked[0]) <= reach && std::abs(locked[1]) <= reach)
-                    measured = measured + (locked - measured) * moving;
+        const bool same = time && rgb == colour.camera && ir == trackingLens && dt >= 0 && dt < .12;
+        if (same && dt == 0) return shift;
+        const int reach = kSearchSteps * SearchStep(See(lens, head, h.p[9]).perM);
+        if (!same) {
+            velocity = {};
+            bias = shift = match.offset * match.strength;
+            lastGood = captureNs;
+        } else {
+            // Head-relative velocity also accounts for turning the headset.
+            // Dequeue times include scheduling noise. Bound the extrapolation
+            // and do not integrate it into the lens offset across frames.
+            const V3 observed = (here - palm) * (1 / dt);
+            const double speed = norm(observed);
+            const double keep = std::exp(-dt / .016);
+            velocity = speed < 4 ? observed + (velocity - observed) * keep : V3{};
+            // A stationary palm still moves a little in the joint estimates.
+            const double moving = std::clamp((norm(velocity) - .03) / .05, 0., 1.);
+            const double skew = std::clamp(colour.dequeueDeltaNs * 1e-9 - lagMs * .001, -.025, .025);
+            double z0, z1;
+            const V2 now = lens.cal.project(here, &z0);
+            const V2 then = lens.cal.project(here + velocity * skew, &z1);
+            V2 motion{};
+            if (z0 > .04 && z1 > .04) motion = (then - now) * moving;
+            // With exactly the same exposure the old lookup is known.
+            // Avoid predicting it from timing or training on it twice.
+            const bool repeat = exposure && exposure == colour.dequeuedNs && dt < .04;
+            if (repeat) {
+                const V2 before = lens.cal.project(palm, &z1);
+                if (z0 > .04 && z1 > .04 && speed < 4)
+                    motion = (shift - bias) + (before - now) * std::clamp((speed - .03) / .05, 0., 1.);
+            } else if (match.strength > 0) {
+                const V2 error = match.offset - (bias + motion);
+                const double gain = (1 - std::exp(-dt / .15)) * match.strength;
+                // Limit the effect of a false peak on a neighbouring finger.
+                bias = bias + error * std::min(gain, .8 / std::max(.001, norm(error)));
+                if (match.strength >= .2) lastGood = captureNs;
             }
+            if (captureNs - lastGood > 500'000'000) bias = bias * std::exp(-dt / .2);
+            shift = bias + motion;
+            for (double &v : shift) v = std::clamp(v, -double(reach), double(reach));
         }
-        shift = measured;
         palm = here;
-        motion = moving;
         time = captureNs;
-        exposure = colourNs;
-        rgb = colourLens;
+        exposure = colour.dequeuedNs;
+        rgb = colour.camera;
         ir = trackingLens;
         return shift;
     }

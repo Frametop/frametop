@@ -186,9 +186,9 @@ struct Feed {
                 const Use &ir = use[2];
                 const Cam &lens = cams[a.camera];
                 const int first = int(a.rows[0]), last = int(a.rows[1]);
-                const V2 measured = RegisterColour({lens, colourRows, first, last},
-                                                   {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, head, h);
-                const V2 shift = previous.Update(measured, a.camera, ir.camera, head, h, captureNs, lens, a.dequeuedNs);
+                const auto measured = RegisterColour({lens, colourRows, first, last},
+                                                     {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, head, h);
+                const V2 shift = previous.Update(measured, a, ir.camera, head, h, captureNs, lens, params.lagMs);
                 // Both eyes use the same exposure. Move its lookup only,
                 // never the tracked hand or the underlying calibration.
                 a.f[2] += float(shift[0]);

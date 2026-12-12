@@ -1470,7 +1470,7 @@ void TestRegistration() {
     const int w = lens.cal.width;
     std::vector<uint8_t> grey(w * 300), rgb(w * 260);
     const LumaPlane ir{lens, grey, 80, 380}, colour{lens, rgb, 100, 360};
-    CHECK(norm(RegisterColour(colour, ir, head, hand)) == 0);
+    CHECK(RegisterColour(colour, ir, head, hand).strength == 0);
     auto pattern = [](int x, int y) {
         return (x / 11 + y / 17 + (x + y) / 13) % 2 ? 165 : 60;
     };
@@ -1479,37 +1479,84 @@ void TestRegistration() {
     for (int shift : {-4, -1, 0, 1, 4}) {
         for (int y = 100; y < 360; ++y)
             for (int x = 0; x < w; ++x) rgb[(y - 100) * w + x] = 255 - pattern(x - shift, y + shift / 2);
-        const V2 d = RegisterColour(colour, ir, head, hand);
+        const auto match = RegisterColour(colour, ir, head, hand);
+        CHECK(match.strength > .9);
+        const V2 d = match.offset;
         NEAR(d[0], shift, .55);
         NEAR(d[1], -shift / 2, .55);
     }
-    // The same hand at 30 Hz, with the estimated correction alternating
-    // by two sensor pixels around a constant bias. Filter the correction
-    // without making a sweep or reversal trail the hand.
+    // A steady hand at 30 Hz. Alternate two pixels around a constant bias.
     ColourAlignmentHistory filter;
+    Use frame;
+    frame.camera = 2;
     int64_t stamp = 1'000'000'000, tick = 33'333'333;
     double worst = 0;
     for (int i = 0; i < 30; ++i) {
-        const V2 v = filter.Update({i % 2 ? 4. : 0., 1}, 2, 0, head, hand, stamp += tick, lens, 0);
+        const V2 v = filter.Update({{i % 2 ? 4. : 0., 1}, 1}, frame, 0, head, hand, stamp += tick, lens, 0);
         if (i >= 10) worst = std::max(worst, std::abs(v[0] - 2));
     }
     CHECK(worst < .55);
+    // Lost evidence holds the offset even during a sweep. A strong zero
+    // pulls it back, and a long absence of evidence lets it expire.
+    const auto held = filter.shift;
     auto moving = hand;
     for (auto &p : moving.p) p[0] += .018f;
-    NEAR(filter.Update({-8, 0}, 2, 0, head, moving, stamp += tick, lens, 0)[0], -8, .001);
-    NEAR(filter.Update({7, 0}, 2, 0, head, hand, stamp += tick, lens, 0)[0], 7, .001);
-    NEAR(filter.Update({}, 2, 0, head, hand, stamp += tick, lens, 0)[0], 0, .001);
-    NEAR(filter.Update({4, 0}, 3, 0, head, hand, stamp += tick, lens, 0)[0], 4, .001);
-    NEAR(filter.Update({-3, 0}, 3, 1, head, hand, stamp += tick, lens, 0)[0], -3, .001);
-    NEAR(filter.Update({}, 3, 1, head, hand, stamp += 200'000'000, lens, 0)[0], 0, .001);
+    NEAR(filter.Update({}, frame, 0, head, moving, stamp += tick, lens, 0)[0], held[0], .001);
+    NEAR(filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0)[0], held[0], .001);
+    CHECK(filter.Update({{}, 1}, frame, 0, head, hand, stamp += tick, lens, 0)[0] < held[0] - .1);
+    for (int i = 0; i < 40; ++i) filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0);
+    CHECK(norm(filter.shift) < .05);
+    frame.camera = 3;
+    NEAR(filter.Update({{4, 0}, 1}, frame, 0, head, hand, stamp += tick, lens, 0)[0], 4, .001);
+    NEAR(filter.Update({{-3, 0}, 1}, frame, 1, head, hand, stamp += tick, lens, 0)[0], -3, .001);
+    NEAR(filter.Update({}, frame, 1, head, hand, stamp += 200'000'000, lens, 0)[0], 0, .001);
+
+    // A head translation moves the lookup even with a stationary hand.
+    // The configured delivery delay must not count as additional motion.
     auto turned = head;
-    turned.m[0][3] += .015f;
-    NEAR(filter.Update({6, 0}, 3, 1, turned, hand, stamp + tick, lens, 0)[0], 6, .001);
+    turned.m[0][3] += .012f;
+    frame.dequeueDeltaNs = 12'000'000;
+    const auto predicted = filter.Update({}, frame, 1, turned, hand, stamp += tick, lens, 4);
+    CHECK(predicted[0] < -1 && predicted[0] > -2.25);
+    frame.dequeueDeltaNs = 4'000'000;
+    NEAR(filter.Update({}, frame, 1, head, hand, stamp += tick, lens, 4)[0], 0, .001);
+
+    // A 1 Hz sweep at 30 cm/s peak. Independently sample the actual
+    // position at the 59.73 Hz tracking and nearest 60 Hz colour exposure.
+    // The clocks drift through several half-frame boundaries. Lose matches
+    // on the boundaries too, where a colour exposure is skipped.
+    filter = {};
+    auto sensor = lens;
+    sensor.cal.fx = sensor.cal.fy = 500;
+    auto x = [](double t) { return .3 * std::sin(2 * M_PI * t) / (2 * M_PI); };
+    double squared = 0, maxStep = 0, prior = 0;
+    int gaps = 0;
+    for (int i = 0; i < 600; ++i) {
+        const double t = i / 59.73;
+        const int n = int(std::round(t * 60));
+        const double tColour = n / 60.;
+        const bool skipped = i && n > int(std::round((i - 1) * 60 / 59.73)) + 1;
+        gaps += skipped;
+        frame.dequeuedNs = 1'000'000'000 + std::llround(tColour * 1e9);
+        frame.dequeueDeltaNs = std::llround((tColour - t) * 1e9);
+        auto pose = hand;
+        for (auto &p : pose.p) p[0] += float(x(t));
+        const double truth = 3 + sensor.cal.fx * (x(tColour) - x(t)) / .4;
+        const bool missing = skipped || (i > 0 && i * 7 % 20 < 3);
+        const ColourMatch m{{truth + std::sin(i * 1.73), 1}, missing ? 0. : 1.};
+        const V2 v = filter.Update(m, frame, 0, head, pose, 1'000'000'000 + std::llround(t * 1e9), sensor, 0);
+        const double error = v[0] - truth;
+        squared += error * error;
+        maxStep = std::max(maxStep, std::abs(error - prior));
+        prior = error;
+    }
+    std::printf("colour sweep: %d skips, %.3f px RMS, %.3f px worst error step\n", gaps, std::sqrt(squared / 600), maxStep);
+    CHECK(gaps >= 2 && std::sqrt(squared / 600) < .5 && maxStep < 1);
 
     // A crop edge and a torn upload are not evidence of movement.
-    CHECK(norm(RegisterColour({lens, rgb, 100, 104}, ir, head, hand)) == 0);
+    CHECK(RegisterColour({lens, rgb, 100, 104}, ir, head, hand).strength == 0);
     rgb.pop_back();
-    CHECK(norm(RegisterColour(colour, ir, head, hand)) == 0);
+    CHECK(RegisterColour(colour, ir, head, hand).strength == 0);
 }
 
 // The camera hands in colour: the colour module's pair in the ring, a colour frame read by when it

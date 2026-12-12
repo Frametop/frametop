@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline test of the input relay's device roles (node_role): the defaults, a saved role
 taking every node of a device, and "combo" (Keyboard + 3D pointer) splitting a keyboard with a
-touchpad by node. It loads input-relay.py without running it: no devices, sockets, or grabs.
+touchpad by node. And a keyboard's Alt and Meta swapped in its keymap ("swap_alt_meta"), through a
+fake keymap. It loads input-relay.py without running it: no devices, sockets, or grabs.
 
   input/test/roles-test.py [RELAY]   (default: input/input-relay.py next to this folder)
 """
@@ -65,6 +66,88 @@ check("one node named a keyboard's mouse, no rule: the pointer (nothing to split
 both = [node("One Node Combo", "dd:ee:ff:00:11:22", True, True)]
 check("combo on one node with keys and motion: the pointer (keys go through its button map)",
       roles({"role": "combo"}, both), ["pointer"])
+
+
+# Alt and Meta swapped in a keyboard's keymap (ALT_META_SWAP, "swap_alt_meta" in its rule): a
+# TK-KB006 sends Alt for its Cmd key and Meta for its Alt key, so no Meta shortcut worked on it.
+class Keymap:
+    """a device's keymap through EVIOCGKEYCODE_V2 / EVIOCSKEYCODE_V2, by index"""
+
+    def __init__(self, codes):
+        self.codes = list(codes)
+
+    def ioctl(self, fd, request, arg, *rest):
+        flags, length, index, code, scancode = relay.KEYMAP_ENTRY.unpack(bytes(arg))
+        if index >= len(self.codes):
+            raise OSError(22, "past the last entry")
+        if request == relay.EVIOCGKEYCODE_V2:
+            arg[:] = relay.KEYMAP_ENTRY.pack(flags, 4, index, self.codes[index], index.to_bytes(4, "little"))
+        elif request == relay.EVIOCSKEYCODE_V2:
+            self.codes[index] = code
+        return 0
+
+
+real_fcntl = relay.fcntl
+try:
+    A, M, RA, RM, SPACE = relay.KEY_LEFTALT, relay.KEY_LEFTMETA, relay.KEY_RIGHTALT, relay.KEY_RIGHTMETA, 57
+    keymap = Keymap([SPACE, A, M, RA, RM, relay.KEY_MUTE])
+    relay.fcntl = keymap
+    relay.remap_keymap(-1, relay.ALT_META_SWAP)
+    check("swap: Alt and Meta trade places, both sides, the rest stays", keymap.codes,
+          [SPACE, M, A, RM, RA, relay.KEY_MUTE])
+    relay.remap_keymap(-1, relay.ALT_META_SWAP)
+    check("swap again: back as the keyboard sends them", keymap.codes, [SPACE, A, M, RA, RM, relay.KEY_MUTE])
+    check("volume keys still counted through it", relay.remap_volume(-1), 1)
+    check("...and moved to their stand-in", keymap.codes[5], relay.VOLUME_STANDIN[relay.KEY_MUTE])
+    relay.fcntl = Keymap([])
+    check("no keymap: None", relay.remap_keymap(-1, relay.ALT_META_SWAP), None)
+finally:
+    relay.fcntl = real_fcntl
+
+
+class Fake:
+    """the Relay's state that apply_roles and the swap read, its methods borrowed"""
+    swap_alt_meta = relay.Relay.swap_alt_meta
+    apply_roles = relay.Relay.apply_roles
+
+    def __init__(self, nodes, devices, down=False):
+        self.nodes = {i: n for i, n in enumerate(nodes)}
+        self.rules = {"devices": devices}
+        self.can_grab, self.desktop_until, self.typing_applied, self.down = True, 0.0, False, down
+        self.swaps = []
+
+    def role_of(self, node):
+        return "ignore"  # nothing to grab: only the swap is looked at
+
+    def keys_down(self, node):
+        return self.down
+
+    def apply_swap(self, node, want):
+        self.swaps.append((node.name, want))
+        node.swapped = want
+
+
+relay.log = lambda *a: None
+tk = node("TK-KB006 Keyboard", "d2:00:ff:30:06:13", False, True)
+swap = {tk.id: {"role": "passthrough", "swap_alt_meta": True}}
+f = Fake([tk], swap)
+check("swap_alt_meta in its rule: swapped", (f.apply_roles(), f.swaps), (False, [("TK-KB006 Keyboard", True)]))
+check("applied once", (f.apply_roles(), f.swaps), (False, [("TK-KB006 Keyboard", True)]))
+f.rules["devices"] = {tk.id: {"role": "passthrough"}}
+f.apply_roles()
+check("taken out of its rule: swapped back", f.swaps[-1], ("TK-KB006 Keyboard", False))
+held = node("Held Keyboard", "d2:00:ff:30:06:14", False, True)
+f = Fake([held], {held.id: {"swap_alt_meta": True}}, down=True)
+check("a key held: it waits (a modifier would come up as the other)", (f.apply_roles(), f.swaps), (True, []))
+f.down = False
+check("...and swaps once it's up", (f.apply_roles(), f.swaps), (False, [("Held Keyboard", True)]))
+m = node("Some Mouse", "77:88:99:aa:bb:cd", True, False)
+check("not on a mouse node", Fake([m], {m.id: {"swap_alt_meta": True}}).swap_alt_meta(m), False)
+check("not as a string", Fake([tk], {tk.id: {"swap_alt_meta": "yes"}}).swap_alt_meta(tk), False)
+check("not a rule that isn't a table", Fake([tk], {tk.id: "passthrough"}).swap_alt_meta(tk), False)
+f = Fake([tk], swap)
+f.can_grab = False
+check("not under --no-grab", f.swap_alt_meta(tk), False)
 
 print("FAILED: " + ", ".join(failures) if failures else "all passed", flush=True)
 sys.exit(1 if failures else 0)

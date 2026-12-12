@@ -254,9 +254,25 @@ VR_KEYBOARD_MODES = {
     "never": "Never",
 }
 # "combo" splits a device by node (the relay's node_role): a keyboard's touchpad is the pointer, its
-# keys pass through. The Devices page offers it only for devices with a mouse and a keyboard node.
-ROLE_LABELS = {"pointer": "3D pointer", "passthrough": "Pass through", "combo": "Keyboard + 3D pointer",
-               "ignore": "Ignore"}
+# keys a keyboard's. The Devices page offers it only for devices with a mouse and a keyboard node, and
+# 3D pointer only for devices with a mouse node. "passthrough" is the relay's (and the saved file's)
+# name for the Keyboard role: it once was "Pass through" here, which said nothing about shortcuts.
+# "passthrough_swap" is the Settings' alone: Keyboard, with "swap_alt_meta" in the device's rule, so
+# the relay swaps its Alt and Meta keys in the keyboard's keymap (input-relay.py, ALT_META_SWAP).
+ROLE_LABELS = {"pointer": "3D pointer", "passthrough": "Keyboard", "passthrough_swap": "Keyboard alt/meta swap",
+               "combo": "Keyboard + 3D pointer", "ignore": "Ignore"}
+ROLE_HINTS = {
+    "pointer": "A mouse that steers Frametop's VR pointer. Its buttons click, and the Buttons page can map them.",
+    "passthrough": "A keyboard: it types wherever the typing goes (the Frametop desktop, Steam or a game), and "
+                   "Frametop's shortcuts work on it (Meta+Space opens frunner; the Keyboard page lists them).",
+    "passthrough_swap": "Keyboard, with its Alt and Meta keys swapped back. Some Bluetooth keyboards swap them "
+                        "when connected: select this if Super/Meta shortcuts (Meta+Space for frunner) don't work on "
+                        "the Meta key.",
+    "combo": "A keyboard with a built-in touchpad: its keys work as Keyboard does, and the touchpad steers the "
+             "VR pointer.",
+    "ignore": "Frametop leaves it alone: no shortcuts, no VR pointer. Steam and games still read it directly, "
+              "but it doesn't type on the Frametop desktop.",
+}
 # Frame controller buttons the pointer helper can read (pointer/helper/vrbuttons.h). The
 # system button stays SteamVR's.
 CONTROLLER_BUTTONS = {
@@ -801,23 +817,36 @@ class Backend(QObject):
         for d in grouped.values():
             d["explicit"] = d["id"] in rules and "role" in rules[d["id"]]
             d["roleLabel"] = ROLE_LABELS.get(d["role"], d["role"])
+            rule = rules.get(d["id"])
+            if d["role"] == "passthrough" and isinstance(rule, dict) and rule.get("swap_alt_meta") is True:
+                d["role"] = "passthrough_swap"
         return sorted(grouped.values(), key=lambda d: (not d["connected"], d["role"] != "pointer", d["name"].lower()))
 
     @Property("QVariantList", constant=True)
     def roles(self):
-        return [{"value": k, "text": v} for k, v in ROLE_LABELS.items()]
+        return [{"value": k, "text": v, "hint": ROLE_HINTS[k]} for k, v in ROLE_LABELS.items()]
 
     @Slot(str, str, str)
     def setRole(self, device_id, role, name):
         def change(rules):
-            rules.setdefault("devices", {})[device_id] = {"role": role, "name": name}
+            rule = rules.setdefault("devices", {}).get(device_id)
+            rule = {**(rule if isinstance(rule, dict) else {}), "role": role, "name": name}
+            rule.pop("swap_alt_meta", None)
+            if role == "passthrough_swap":
+                rule.update(role="passthrough", swap_alt_meta=True)
+            rules["devices"][device_id] = rule
         if self._edit_rules(change) is NOT_SAVED:
             return
         self.message.emit(f"{name}: {ROLE_LABELS.get(role, role)}", False)
 
     @Slot(str)
     def resetRole(self, device_id):
-        self._edit_rules(lambda rules: rules.get("devices", {}).get(device_id, {}).pop("role", None))
+        def change(rules):
+            rule = rules.get("devices", {}).get(device_id, {})
+            if isinstance(rule, dict):
+                rule.pop("role", None)
+                rule.pop("swap_alt_meta", None)  # (Keyboard alt/meta swap is a role here)
+        self._edit_rules(change)
 
     @Slot(str)
     def forgetDevice(self, device_id):

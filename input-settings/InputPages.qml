@@ -407,16 +407,35 @@ Item {
                         }
 
                         Controls.ComboBox {
+                            id: roleBox
+                            objectName: "role:" + row.modelData.id
                             // Keyboard + 3D pointer only where it splits something: a mouse node and a keyboard
-                            // node. A device that isn't connected has no nodes to tell, so it's offered there too.
-                            model: backend.roles.filter(r => r.value !== "combo" || row.modelData.role === "combo"
-                                                        || !row.modelData.connected
-                                                        || (row.modelData.kinds.indexOf("mouse") >= 0
-                                                            && row.modelData.kinds.indexOf("keyboard") >= 0))
+                            // node; 3D pointer only with a mouse node (a keyboard alone steers nothing, and as a
+                            // pointer its shortcuts don't work). A device that isn't connected has no nodes to
+                            // tell, so both are offered there, and a role already saved stays in the list.
+                            property bool mouse: row.modelData.kinds.indexOf("mouse") >= 0
+                            property bool keys: row.modelData.kinds.indexOf("keyboard") >= 0
+                            model: backend.roles.filter(r => r.value === row.modelData.role || !row.modelData.connected
+                                                        || (r.value === "combo" ? roleBox.mouse && roleBox.keys
+                                                            : r.value === "pointer" ? roleBox.mouse
+                                                            : r.value === "passthrough_swap" ? roleBox.keys : true))
                             textRole: "text"
                             valueRole: "value"
                             Component.onCompleted: currentIndex = indexOfValue(row.modelData.role)
                             onActivated: backend.setRole(row.modelData.id, currentValue, row.modelData.name)
+                            Controls.ToolTip.text: currentIndex >= 0 ? model[currentIndex].hint : ""
+                            Controls.ToolTip.visible: hovered && !popup.visible
+                            Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+                            delegate: Controls.ItemDelegate {
+                                required property var modelData
+                                required property int index
+                                width: roleBox.width
+                                text: modelData.text
+                                highlighted: roleBox.highlightedIndex === index
+                                Controls.ToolTip.text: modelData.hint
+                                Controls.ToolTip.visible: hovered
+                                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+                            }
                         }
                         Controls.Button {
                             visible: !row.modelData.connected
@@ -438,10 +457,12 @@ Item {
             }
 
             footer: Ft.HelpFooter {
-                text: "Move a mouse or press a key to flash its row's indicator light. "
-                      + "3D pointer: controls the VR cursor. Pass through: types normally while supporting Frametop shortcuts. "
-                      + "Keyboard + 3D pointer: best for keyboards with a built-in touchpad (keys type, touchpad steers the pointer). "
-                      + "Ignore: Frametop leaves the device completely untouched."
+                text: "Move a mouse or press a key to flash its row's indicator light. Hover a role for what it does. "
+                      + "3D pointer: a mouse that steers the VR pointer. "
+                      + "Keyboard: types wherever the typing goes, and Frametop's shortcuts (Meta+Space for frunner) work on it. "
+                      + "Keyboard + 3D pointer: a keyboard with a built-in touchpad (keys as Keyboard, the touchpad steers the pointer). "
+                      + "Keyboard alt/meta swap: Keyboard, for a Bluetooth keyboard that swaps its Alt and Meta keys. "
+                      + "Ignore: Frametop leaves the device alone (no shortcuts, no typing on the Frametop desktop)."
             }
         }
     }
@@ -766,7 +787,7 @@ Item {
             title: "Keyboard & shortcuts"
             // Pass-through keyboards connected now: with "no_keyboard", someone typing on one gets no keyboard.
             // A program's uinput keyboard (a remote desktop's, say) doesn't count.
-            property var keyboards: backend.devices.filter(d => d.connected && (d.role === "passthrough" || d.role === "combo")
+            property var keyboards: backend.devices.filter(d => d.connected && (d.role === "passthrough" || d.role === "passthrough_swap" || d.role === "combo")
                                                                 && d.kinds.indexOf("keyboard") >= 0 && !d.uinput)
             // 3D pointer devices with keys as well as a mouse: a keyboard with a touchpad among them
             // types nothing and isn't counted above until its role is Keyboard + 3D pointer (issue 68).

@@ -27,6 +27,9 @@ moves the pointer, so the relay turns surface drags into REL_WHEEL / REL_HWHEEL 
                the rest: the Z3's keyboard node has to stay with its mouse, and nothing else on the
                nodes tells the two apart
   ignore       not grabbed, only observed for identification in the settings app
+A device's rule may also say "swap_alt_meta": true (Frametop Settings' "Keyboard alt/meta swap"):
+its keyboard nodes get Left and Right Alt and Meta swapped in their keymap (ALT_META_SWAP), for a
+Bluetooth keyboard that sends Alt for its Cmd key and Meta for its Alt, and back when the relay exits.
 Buttons and keys of pointer devices go through a per-device map to actions
 (left, right, middle, back, scroll_up, scroll_down, dashboard, recenter,
 pointer_toggle, follow_toggle = head follow on or off, gaze_toggle = gaze mode on or off
@@ -474,6 +477,12 @@ VOICE_UNIT = os.path.expanduser("~/.config/systemd/user/frametop-voice.service")
 KEY_F24 = 194  # sent to the desktop with a Meta combination (see the top)
 KEY_LEFTSHIFT = 42
 KEY_RIGHTALT = 100  # AltGr: the third level of most layouts
+KEY_LEFTALT = 56
+# A keyboard whose Alt and Cmd (Meta) keys send each other's codes (a TK-KB006, 2026-12-12: none of
+# Frametop's Meta shortcuts worked on it) swaps them in its keymap when its rule says "swap_alt_meta":
+# then every reader, gamescope and SteamVR too, gets the keys as they are labelled.
+ALT_META_SWAP = {KEY_LEFTALT: KEY_LEFTMETA, KEY_LEFTMETA: KEY_LEFTALT,
+                 KEY_RIGHTALT: KEY_RIGHTMETA, KEY_RIGHTMETA: KEY_RIGHTALT}
 
 
 class Keys(dict):
@@ -817,7 +826,7 @@ def default_key_bindings():
 
 
 def read_rules(path=RULES_PATH):
-    """{"devices": {id: {"role", "name"}}, "buttons": {id: {"<code>": action}},
+    """{"devices": {id: {"role", "name", "swap_alt_meta"}}, "buttons": {id: {"<code>": action}},
     "controller_buttons": {"<hand>/<button>": action}, "controller_in_games": bool,
     "key_bindings": {"<code>+<code>...": action}, "meta_tap": bool,
     "remote_key_bindings": {"<pressed combination>": "<sent combination>"} (ft_remote_keys),
@@ -847,7 +856,14 @@ def remap_volume(fd, restore=False):
     first failure is raised. The entries that did swap stay swapped, for the caller
     to handle their stand-ins and restore them.
     """
-    swap = VOLUME_ORIGINAL if restore else VOLUME_STANDIN
+    return remap_keymap(fd, VOLUME_ORIGINAL if restore else VOLUME_STANDIN, VOLUME_CODES)
+
+
+def remap_keymap(fd, swap, counted=()):
+    """Point each keymap entry whose code is in SWAP at its SWAP code, each entry read once (so
+    a mapping that swaps two codes swaps them). -> how many entries had a code in COUNTED, or None
+    when the device has no keymap. A failed entry doesn't stop the others; the first failure is
+    raised after them."""
     found = 0
     failed = None  # the first swap that failed
     for index in range(8192):
@@ -859,7 +875,7 @@ def remap_volume(fd, restore=False):
                 return None
             break  # past the last entry
         _, length, _, code, scancode = KEYMAP_ENTRY.unpack(entry)
-        if code in VOLUME_CODES:
+        if code in counted:
             found += 1
         if code in swap:
             try:
@@ -1301,6 +1317,7 @@ class Node:
         self.role = None if candidate else "volume"
         self.grabbed = False
         self.remapped = False  # volume keys remapped to their stand-ins
+        self.swapped = False  # Alt and Meta swapped in its keymap (ALT_META_SWAP)
         self.held = set()  # keys and buttons currently down, released if the device vanishes
         self.actions = {}  # pointer-mode buttons down: code -> the action they pressed (drop)
         self.last_watch = 0.0
@@ -2397,13 +2414,33 @@ class Relay:
         return default
 
     def restore_keymaps(self):
-        """Give remapped devices their volume keys back, so they work without the relay."""
+        """Give remapped devices their volume keys back, and swapped ones their Alt and Meta, so
+        they work without the relay as they did before it."""
         for node in self.nodes.values():
-            if node.remapped:
-                try:
+            try:
+                if node.remapped:
                     remap_volume(node.fd, restore=True)
-                except OSError:
-                    pass  # device already gone
+                if node.swapped:
+                    remap_keymap(node.fd, ALT_META_SWAP)
+            except OSError:
+                pass  # device already gone
+
+    def swap_alt_meta(self, node):
+        """Whether NODE's Alt and Meta should be swapped (its rule's "swap_alt_meta"): a keyboard
+        node of a real device, with the relay able to change keymaps (as for the volume keys)."""
+        rule = self.rules["devices"].get(node.id, {})
+        return (self.can_grab and node.is_keyboard and not node.network and not node.uinput
+                and isinstance(rule, dict) and rule.get("swap_alt_meta") is True)
+
+    def apply_swap(self, node, want):
+        """Swap NODE's Alt and Meta in its keymap, or back"""
+        try:
+            remap_keymap(node.fd, ALT_META_SWAP)
+        except OSError as e:
+            log(f"{node.name} ({node.path}): swapping Alt and Meta failed: {e}")
+            return
+        node.swapped = want
+        log(f"{node.name} ({node.path}): Alt and Meta {'swapped' if want else 'as the keyboard sends them'}")
 
     def take_volume(self, node):
         """Keep the node's volume keys from gamescope and SteamVR, which read every device.
@@ -2553,6 +2590,12 @@ class Relay:
             if role != node.role:
                 log(f"{node.name} ({node.path}, {node.id}): {role}{', grabbed' if node.grabbed else ''}")
                 node.role = role
+            want_swap = self.swap_alt_meta(node)
+            if want_swap != node.swapped:
+                if self.keys_down(node):
+                    waiting = True  # a modifier held through the swap would come up as the other
+                else:
+                    self.apply_swap(node, want_swap)
         if not waiting and desktop != self.typing_applied:
             self.typing_applied = desktop
             log(f"typing goes to {'the desktop (keyboards grabbed)' if desktop else 'Steam'}")

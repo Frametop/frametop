@@ -100,6 +100,12 @@ class Page(unittest.TestCase):
         self.assertIsNone(hint)
         self.assertEqual(counted, "Desk Keyboard")
 
+    def test_a_keyboard_with_alt_and_meta_swapped_counts(self):
+        _, counted, warnings = self.open_page([node("bt:1", "TK-KB006 Keyboard", ["keyboard"], "passthrough")],
+                                              rules='{"devices": {"bt:1": {"role": "passthrough", "swap_alt_meta": true}}}')
+        self.assertEqual(warnings, [])
+        self.assertEqual(counted, "TK-KB006 Keyboard")
+
     def test_once_its_role_is_keyboard_and_3d_pointer_it_counts(self):
         hint, counted, _ = self.open_page(
             [node("bt:1", "Pad Keys Mouse", ["mouse"], "pointer"),

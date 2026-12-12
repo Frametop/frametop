@@ -74,6 +74,12 @@ class Object(unittest.TestCase):
         self.assertEqual((self.conf["HANDS_CUTOUTS"], self.screens), ("0", ["cutouts off"]))
         self.assertFalse(self.hands.cutoutsOn)
 
+    def test_forearm_switch(self):
+        self.assertTrue(self.hands.arm)
+        self.hands.setArm(False)
+        self.assertFalse(self.hands.arm)
+        self.assertEqual(self.view[-1], "camera arm off")
+
     def test_colour_switch_writes_and_tells_ft_handview(self):
         self.assertTrue(self.hands.colour)   # colour where there's a module, unless switched off
         self.hands.setColour(True)

@@ -182,11 +182,15 @@ void main() {
     float alpha = 1.0 - smoothstep(fade.x, fade.y, vback);
     float keyA = 1.0;
     bool inside = solidp.z > 0.5 && texture2D(solid, gl_FragCoord.xy * solidp.xy).g > 0.5;
-    if (look.z > 0.5 && !inside) {
+    // Let the image trim the estimated arm even inside the tube. Keep the
+    // wrist joint solid so a shadow there cannot detach it from the hand.
+    float armKey = smoothstep(0.018, 0.045, vback);
+    if (look.z > 0.5 && (!inside || armKey > 0.0)) {
         if (!colour) keyA = smoothstep(keyp.x, keyp.y, l / max(ref, 0.02));
         else if (ia.z > 0.5) keyA = irkey(irA, ia.xy, sIA, rowsI.xy, palmI.x);
         else if (ib.z > 0.5) keyA = irkey(irB, ib.xy, sIB, rowsI.zw, palmI.y);
         keyA *= keyA;
+        if (inside) keyA = mix(1.0, keyA, armKey);
         alpha *= keyA;
     }
     if (alpha < 0.03) discard;

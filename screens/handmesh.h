@@ -36,7 +36,7 @@ constexpr float kStub = 0.11f;
 
 // The hand's surface, true size (the matte with no margin), the forearm's stub ending `stub` m
 // behind the wrist. 0: no stub, the surface ends with the palm at the wrist.
-void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub = kStub);
+void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub = kStub, bool camera = false);
 // A convex hull's triangles, flat shaded (BuildMatte's convex pieces). Adds to out.
 void AddHull(const std::vector<std::array<float, 3>> &pts, Mesh &out);
 // The convex pieces' corners given one normal each, the mean of the faces' that meet there, for a

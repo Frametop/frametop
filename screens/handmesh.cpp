@@ -131,7 +131,7 @@ void RoundHulls(Mesh &m) {
     }
 }
 
-void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub) {
+void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub, bool camera) {
     out.clear();
     handcut::MatteParams p;
     p.shape = handcut::MatteShape::Mesh;
@@ -148,7 +148,18 @@ void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stu
     }
     for (const handcut::Capsule &c : matte.caps) AddCapsule(c, out);
     out.hulls = out.v.size();
-    for (const handcut::Hull &hull : matte.hulls) AddHull(hull.v, out);
+    for (size_t i = 0; i < matte.hulls.size(); ++i) {
+        const size_t first = out.v.size();
+        AddHull(matte.hulls[i].v, out);
+        if (camera && p.forearm && i == 2) {
+            // Only fade the arm. A flexed wrist can put fingertips farther
+            // along the forearm axis than the far ring.
+            const V w(h.p[0]), axis = (V(h.elbow) - w).unit();
+            for (size_t j = first; j < out.v.size(); ++j)
+                out.v[j].back = float((V(out.v[j].p) - w).dot(axis));
+            return;
+        }
+    }
     // how far behind the wrist each point is, along the hand; the forearm's stub ends just past
     // where it has faded out (the matte's goes on to 18 cm), so its square isn't bigger than that.
     // With no stub the palm's own pieces go a centimetre or so behind the wrist: left as they are

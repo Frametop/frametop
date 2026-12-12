@@ -73,7 +73,7 @@
 //                             avatars folder again first, so a model just imported is there
 //   models                    reads the folder again -> "ok <every model's name, | between>"
 //   state                     -> "ok <the status line>"
-//   camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|
+//   camera grow <mm>|soft <mm>|arm on|off|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|
 //          bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off
 //                             the camera hands' look, live (handcamera::Params) -> "ok"
 //   backing <n> ...           ft-screens' word: the panels a camera hand is drawn over with Room View on
@@ -90,6 +90,7 @@
 #include "../conf/ft_pinlock.h"
 #include "../conf/vrdevices.h"
 #include "gpuctx.h"
+#include "handcameraarm.h"
 #include "handcamerademo.h"
 #include "handcamerafeed.h"
 #include "handcamerashader.h"
@@ -1308,6 +1309,7 @@ void Render(Gpu &gpu, Output &o, const Look &look, const handcut::Hand &h, const
 // HANDS_VIEW_COLOR (0: never from the colour cameras; else from them while they run).
 handcamera::Params ReadCameraLook() {
     handcamera::Params p;
+    p.arm = handcut::Setting("HANDS_VIEW_CAMERA_ARM", "1") != "0";
     p.colour = handcut::Setting("HANDS_VIEW_COLOR", "1") != "0";
     p.room = handcut::Setting("HANDS_VIEW_CAMERA_ROOM", "0") == "1";
     p.glide = handcut::Setting("HANDS_VIEW_CAMERA_GLIDE", "1") != "0";
@@ -1325,10 +1327,14 @@ handcamera::Params ReadCameraLook() {
 bool DrawDemoCamera(Gpu &gpu, Output &o, const handcamera::Demo &cam, const handcamera::Params &p, const handcut::Hand &h,
                     const double head[3], const double eyes[2][3], handmesh::Mesh &mesh, const std::vector<float> *behind = nullptr) {
     handmesh::Quad q;
-    handmesh::Build(h, head, mesh, 0);
+    Mat pose{};
+    for (int i = 0; i < 3; ++i) pose.m[i][i] = 1, pose.m[i][3] = float(head[i]);
+    handcamera::Params look = p;
+    const auto surface = handcamera::WithArm(h, pose, look);
+    handmesh::Build(surface, head, mesh, surface.hasElbow ? look.wrist[1] : 0, true);
     handmesh::RoundHulls(mesh);
     if (!handmesh::Place(mesh, eyes, 0.04, q, p.grow)) return false;
-    gpu.DrawCamera(o, mesh, q, eyes, cam.use, p, q, behind);
+    gpu.DrawCamera(o, mesh, q, eyes, cam.use, look, q, behind);
     return true;
 }
 
@@ -1696,7 +1702,7 @@ int main(int argc, char **argv) {
             } else if (!std::strncmp(buf, "camera ", 7)) {
                 reply = handcamera::Command(buf + 7, camHands.params)
                             ? "ok"
-                            : "error camera grow <mm>|soft <mm>|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|"
+                            : "error camera grow <mm>|soft <mm>|arm on|off|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|"
                               "bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off";
             } else if (double secs = 0; std::sscanf(buf, "poses %lf", &secs) == 1) {
                 reply = "ok";
@@ -1827,14 +1833,15 @@ int main(int argc, char **argv) {
                 timespec raw;
                 clock_gettime(CLOCK_MONOTONIC_RAW, &raw);
                 const int64_t rawOff = int64_t(raw.tv_sec) * 1'000'000'000 + raw.tv_nsec - MonoNs();
-                if (!camHands.Ready(gpu, now) || !camHands.Take(gpu, si, *h, capHead, hands.captureNs(), rawOff, use)) {
+                auto picture = camHands.params;
+                const auto surface = handcamera::WithArm(*h, capHead, picture);
+                if (!camHands.Ready(gpu, now) || !camHands.Take(gpu, si, surface, capHead, hands.captureNs(), rawOff, use)) {
                     s.why = camHands.why;
                     if (s.visible) vr::VROverlay()->HideOverlay(s.overlay), s.visible = false;
                     s.lastFrame = frame;
                     continue;
                 }
-                // the surface ends with the palm at the wrist, and its square holds it as fat as it's drawn
-                handmesh::Build(*h, capPos, mesh, 0);
+                handmesh::Build(surface, capPos, mesh, surface.hasElbow ? picture.wrist[1] : 0, true);
                 handmesh::RoundHulls(mesh);
                 if (!handmesh::Place(mesh, eyes, 0.04, q, camHands.params.grow)) continue;
                 handfront::Bring(q, eyes, solids.planes(now));
@@ -1847,7 +1854,7 @@ int main(int argc, char **argv) {
                 s.glide.Frame(palm, s.captureNs, s.photonNs);
                 // (it's seen for a display frame or two: the middle of them)
                 const handmesh::Quad seen = Glided(q, s, s.captureNs, s.photonNs + int64_t(0.5e9 / vsync.hz));
-                gpu.DrawCamera(s.out[pick], mesh, q, eyes, use, camHands.params, seen, overPanels ? &behind.triangles() : nullptr);
+                gpu.DrawCamera(s.out[pick], mesh, q, eyes, use, picture, seen, overPanels ? &behind.triangles() : nullptr);
                 s.flash = 0;
                 s.drawing = pick, s.drawnAt = MonoNs();
                 s.out[pick].captureNs = s.captureNs;

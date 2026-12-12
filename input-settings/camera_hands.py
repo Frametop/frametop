@@ -147,6 +147,16 @@ class CameraHands(QObject):
             self._note = note
             self.changed.emit()
 
+    @Property(bool, notify=changed)
+    def arm(self):
+        return self._read().get("HANDS_VIEW_CAMERA_ARM", "1") != "0"
+
+    @Slot(bool)
+    def setArm(self, on):
+        self._write("HANDS_VIEW_CAMERA_ARM", "1" if on else "0")
+        self._view(f"camera arm {'on' if on else 'off'}")
+        self.changed.emit()
+
     @Slot(bool)
     def setColour(self, on):
         self._write(COLOUR_KEY, "1" if on else "0")

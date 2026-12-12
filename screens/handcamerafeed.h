@@ -214,7 +214,8 @@ private:
         double score[2] = {-1, -1};
         for (int ci = 0; ci < int(cams.size()) && ci < FH_RING_MAX_CAMS; ++ci) {
             if (cams[ci].ring < 0 || cams[ci].colour != colour) continue;
-            double sc = Score(cams[ci], h, head, reach, params.wrist[1], &span[ci][0], &span[ci][1], colour ? kColourPoints : 15);
+            double sc = Score(cams[ci], h, head, reach, params.wrist[1], &span[ci][0], &span[ci][1], colour ? kColourPoints : 15,
+                              params.arm && h.hasElbow ? h.elbow : nullptr);
             if (sc < 0) continue;
             if (ci == primary[colour][side]) sc += 2;   // stay with the camera it had unless another is clearly better
             if (sc > score[0]) best[1] = best[0], score[1] = score[0], best[0] = ci, score[0] = sc;

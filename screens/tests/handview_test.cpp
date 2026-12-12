@@ -7,6 +7,7 @@
 // OpenVR, GPU or headset.
 //
 // Build and run: the justfile's test-c.
+#include "../handcameraarm.h"
 #include "../handcamerafeed.h"
 #include "../handgloves.h"
 #include "../handmesh.h"
@@ -1121,6 +1122,42 @@ handcut::Mat NoTurn() {
     return m;
 }
 
+void TestCameraArm() {
+    const auto head = NoTurn();
+    const auto cam = AheadCamera();
+    const double eye[3] = {};
+    handcamera::Params look;
+    auto h = OpenHand(0, 0, 0.45);
+    std::fill_n(h.elbow, 3, 0.f);   // Quest, at the origin with no confidence
+    auto surface = handcamera::WithArm(h, head, look);
+    CHECK(surface.hasElbow && surface.elbow[1] < -0.06 && surface.elbow[2] < -0.29);
+    CHECK(handcamera::Command("arm off", look) && !handcamera::WithArm(h, head, look).hasElbow);
+    CHECK(handcamera::Command("arm on", look));
+    CHECK(!handcamera::WithArm(OpenHand(0, 0, 0.14), head, look).hasElbow);
+    // A bent wrist. Follow the reliable elbow rather than clipping the
+    // forearm to a plane across the palm. No fade on the fingers.
+    h.elbowConf = 1;
+    h.elbow[0] = 0.17f, h.elbow[1] = -0.16f, h.elbow[2] = -0.4f;
+    surface = handcamera::WithArm(h, head, look);
+    CHECK(surface.elbow[0] > 0.06);
+    handmesh::Mesh mesh;
+    handmesh::Build(surface, eye, mesh, look.wrist[1], true);
+    handmesh::RoundHulls(mesh);
+    int lo, hi;
+    CHECK(handcamera::Score(cam, surface, head, look.grow, 0.03, &lo, &hi, 15, surface.elbow) > 0);
+    float far = 0;
+    for (size_t i = 0; i < mesh.v.size(); ++i) {
+        const auto &v = mesh.v[i];
+        if (i < mesh.hulls) CHECK(v.back == 0);
+        far = std::max(far, v.back);
+        float p[3];
+        for (int k = 0; k < 3; ++k) p[k] = v.p[k] + look.grow * v.n[k];
+        const auto spot = handcamera::See(cam, head, p);
+        if (handcamera::Usable(cam, spot)) CHECK(spot.y >= lo && spot.y < hi);
+    }
+    NEAR(far, look.wrist[1], 1e-5);
+}
+
 void TestCameraRows() {
     // the rows taken of a camera's frame hold everything drawn of the hand: its surface, as fat as
     // it's drawn, to where the wrist ends. Near the lens, far, and off to the side.
@@ -1544,6 +1581,7 @@ int main() {
     TestStyles();
     TestGloves();
     TestCamera();
+    TestCameraArm();
     TestCameraRows();
     TestCameraColour();
     TestCameraEdge();

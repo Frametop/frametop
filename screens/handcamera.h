@@ -15,9 +15,7 @@
 // as near as the hand behind it (a desk, a keyboard, your lap: lit as brightly), so the picture also
 // fades out a few millimetres past the tracked hand whatever it shows (Params::grow, Params::soft):
 // there, a soft edge at the fingers instead of a band of desk round them (user, 2026-12-08: "the
-// glovey look"; the tracking is "good enough" to draw the edge from). It ends at
-// the wrist, with the palm (Params::wrist fades it out there): the forearm's stub the drawn hands
-// have points at a guessed elbow, and its picture broke up as the hand moved (user, 2026-12-08).
+// glovey look"; the tracking is "good enough" to draw the edge from). The forearm (handcameraarm.h) fades along its own axis.
 //
 // In colour: with the Arcturus colour module's cameras in ft-camd's ring (its two passthrough
 // cameras, while they run), a hand one of them sees is drawn from their pictures instead
@@ -66,6 +64,7 @@ using handcut::Mat;
 struct Params {
     float grow = 0.005f;    // m past the tracked hand the picture reaches
     float soft = 0.006f;    // ...fading out over the last this much (handcamerashader.h); 0: the surface's own hard edge
+    bool arm = true;       // add the tapered forearm when there is room in front of the lens
     float wrist[2] = {0.005f, 0.03f};   // the wrist's end: fading out from [0] to [1] m behind the wrist joint
     bool key = true;        // cut away what's much darker than the palm
     float keyLo = 0.5f, keyHi = 0.72f;   // ... the key ramps from lo to hi times the palm's brightness
@@ -328,7 +327,7 @@ inline bool Usable(const Cam &c, const Spot &s) { return s.ok && std::hypot(s.x 
 // and `back` m more behind the wrist. Only those rows are this frame's, so what's drawn must stay
 // inside them: a fixed margin of rows didn't cover a hand near the lens, and its edge showed an
 // older frame's pixels while it moved.
-inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float reach, float back, int *y0, int *y1, int least = 15) {
+inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float reach, float back, int *y0, int *y1, int least = 15, const float *end = nullptr) {
     int inside = 0;
     double lo = 1e9, hi = -1e9, palmOff = 90;
     for (int j = 0; j < 21; ++j) {
@@ -343,6 +342,18 @@ inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float
         if (j == 9) palmOff = c.cal.off_axis({s.x, s.y});
     }
     if (inside < least) return -1;
+    // The arm can enter the lens circle with either end outside it.
+    // Include it without changing which cameras win for the fingers.
+    if (end) {
+        for (float t : {0.f, 0.5f, 1.f}) {
+            float p[3];
+            for (int i = 0; i < 3; ++i) p[i] = h.p[0][i] + t * (end[i] - h.p[0][i]);
+            const Spot s = See(c, head, p);
+            if (!s.ok) continue;
+            const double pad = 1.5 * (0.045 + reach) * s.perM + 3;
+            lo = std::min(lo, s.y - pad), hi = std::max(hi, s.y + pad);
+        }
+    }
     *y0 = std::clamp(int(std::floor(lo)), 0, c.cal.height), *y1 = std::clamp(int(std::ceil(hi)) + 1, 0, c.cal.height);
     if (*y1 <= *y0) return -1;
     return std::max(0.0, inside - palmOff / 10);
@@ -375,8 +386,10 @@ inline bool Command(const char *s, Params &p) {
     char word[16];
     if (std::sscanf(s, "grow %f", &a) == 1) return p.grow = std::clamp(a, 0.f, 30.f) / 1000, true;
     if (std::sscanf(s, "soft %f", &a) == 1) return p.soft = std::clamp(a, 0.f, 30.f) / 1000, true;
+    if (!std::strcmp(s, "arm on")) return p.arm = true, true;
+    if (!std::strcmp(s, "arm off")) return p.arm = false, true;
     if (std::sscanf(s, "wrist %f %f", &a, &b) == 2)
-        return p.wrist[0] = std::clamp(a, -50.f, 100.f) / 1000, p.wrist[1] = std::clamp(b / 1000, p.wrist[0] + 0.002f, 0.11f), true;
+        return p.arm = false, p.wrist[0] = std::clamp(a, -50.f, 100.f) / 1000, p.wrist[1] = std::clamp(b / 1000, p.wrist[0] + 0.002f, 0.11f), true;
     if (!std::strcmp(s, "key off")) return p.key = false, true;
     if (!std::strcmp(s, "solid off")) return p.solid = -1, true;
     if (std::sscanf(s, "solid %f", &a) == 1) return p.solid = std::clamp(a, 0.f, 15.f) / 1000, true;

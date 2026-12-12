@@ -16,7 +16,7 @@ int main() {
     colour.use[2] = grey.use[0];
     const int w = int(grey.use[0].s[0]), h = int(grey.use[0].s[1]);
     std::vector<uint8_t> frame(w * h, 158), pixels;
-    handmesh::Quad q;
+    handmesh::Quad q{};
     q.size = 0.16;   // half a millimetre per output pixel
     q.pose.m[0][0] = q.pose.m[1][1] = q.pose.m[2][2] = 1;
     auto alpha = [&](int eye, int x) {

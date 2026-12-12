@@ -43,6 +43,13 @@ ColumnLayout {
     Ft.Hint {
         text: "With the Arcturus camera module in colour mode; without it your hands are black and white. Colour hands line up and track a little worse than black and white: the colour cameras run slower and aren't the ones your hand is tracked with. Off keeps your hands black and white."
     }
+    Controls.Switch {
+        objectName: "cameraHandsArmSwitch"
+        text: "Show forearms"
+        checked: box.hands.arm
+        enabled: box.hands.on
+        onToggled: box.hands.setArm(checked)
+    }
     GridLayout {
         columns: 2
         columnSpacing: Kirigami.Units.largeSpacing

@@ -12,6 +12,7 @@ KWin without the blur effect is.
 import importlib.util
 import json
 import os
+import pathlib
 import tempfile
 import time
 import types
@@ -381,6 +382,15 @@ class Npu(unittest.TestCase):
         self.assertIn("uses the CPU", detail)
         self.assertNotIn("firmware", detail)
         self.assertEqual(self.m.npu_verdict(True, "failed", None)[0], "FAIL")
+
+    def test_its_priority_stays_under_steamvrs(self):
+        self.assertEqual(self.m.npu_priority_verdict([20, 25, 30])[0], "ok")
+        state, detail = self.m.npu_priority_verdict([10, 30])
+        self.assertEqual(state, "warn")
+        self.assertIn("set NPUD_RT_PRIORITY under 10", detail)
+        self.assertEqual(self.m.npu_priority_verdict([])[0], "warn")
+        realtime = (pathlib.Path(__file__).resolve().parents[2] / "npu/app/npud/realtime.py").read_text()
+        self.assertIn(f"RT_PRIORITY = {self.m.NPU_RT_PRIORITY}\n", realtime)
 
     def test_the_firmware_hash(self):
         with tempfile.NamedTemporaryFile() as f:

@@ -36,6 +36,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 HMX = HERE.parent / 'spikes/hmx'
 sys.path[:0] = [str(HERE), str(HMX)]
+import dspgate                           # noqa: E402
 import heads_file                        # noqa: E402
 import reboot                            # noqa: E402
 import transport as T                    # noqa: E402
@@ -49,6 +50,8 @@ CHUNK = 3                                # the kernel's replay limit (framenpu _
 CHUNKS = (3, 4)                          # what a link record may name instead (RS_MAX_CROPS of its kernel)
 # the self-test's bounds for crop 0 against the host FP32 graph (FP16 on the device: 0.17 px max on real crops)
 SELFTEST = {'out0_px': 1.0, 'prob': 0.01, 'world': 0.01}
+
+
 def pack(model_dir, out):
     """the graph file: the two ncnn files as u8 arrays (v30a_io.is_graph knows it by 'v30a.param')"""
     d = Path(model_dir)
@@ -157,6 +160,7 @@ class Service:
         self.shm_np = np.frombuffer(self.shm, np.uint8)
         self.stats = {'frames': 0, 'errors': 0}
         self.idle = self.stopping = False
+        self.refusals = dspgate.Refusals()
         # NPUD_PHASES=1: wall ms summed over a client's requests (stage: stem columns into the window; submit:
         # the DSP jobs as framenpu runs them; read: the final maps to outputs), logged when it leaves
         self.phases = {} if os.environ.get('NPUD_PHASES') else None
@@ -195,17 +199,26 @@ class Service:
         once the hold is done (main's teardown releases it)"""
         self.idle = False
         try:
-            self.hold_ms = self.hold_power(runner)
+            with dspgate.claim_budget(runner.dev, dspgate.ADMIT_CLAIM_S):
+                self.hold_ms = self.hold_power(runner)
             self.joined, held = self.stats['frames'], True
+            self.refusals.served()      # the gate came free
         except Exception as e:
             if runner.dev._transport.poisoned:
                 raise
             self.log('client turned away, HMX power not held: %s' % e)
+            self._refused(e)
             held = False
         finally:
             self.idle = True
         self.check_stop()
         return held
+
+    def _refused(self, e):
+        """a request or a client refused: past dspgate.GIVE_UP_S of only that, E ends the daemon"""
+        if self.refusals.refused():
+            self.log('refused everything for %g s: giving up' % dspgate.GIVE_UP_S)
+            raise e
 
     def release_power(self, runner):
         """-> whether HMX is off. A release that fails in the power sequence poisons the session and abandons the
@@ -331,15 +344,18 @@ class Service:
             def done(outs, wrap):
                 self.shm_np[T.OUTS:T.OUTS + outs.nbytes] = outs.view(np.uint8).ravel()
                 stats['frames'] += 1
+                self.refusals.served()
                 self._header(b[0], wrap, (time.perf_counter() - t0) * 1e3)
                 answer['sent'] = server.reply(T.OK)
             try:
-                self.crops(runner, crops, done)
+                with dspgate.claim_budget(runner.dev, dspgate.REQUEST_CLAIM_S):
+                    self.crops(runner, crops, done)
             except self.refusable as e:    # this request's failure, not the session's: BAD, and the next request
                 if runner.dev._transport.poisoned:
                     raise
                 stats['errors'] += 1
                 self.log('request refused: %s' % e)
+                self._refused(e)
                 if 'sent' not in answer and not server.reply(T.BAD):
                     self._left(runner, stats['frames'] - self.joined)
                 continue
@@ -399,12 +415,19 @@ def main(a, log):
     a.dir = Path(os.path.realpath(a.dir))
     marker = a.dir / reboot.NEEDS_REBOOT
 
+    def sealed_left(mem):
+        return struct.unpack_from('<I', mem, HL.SEAL_AT)[0] == HL.SEAL
+
     def unsound():
         try:
             with PowerSnapshot() as power:
-                settled_health(power, power.read())
+                regs = power.read()
+                dspgate.settle(lambda: settled_health(power, regs), RecoveryRequired)
+            with Device() as observer:
+                left = sealed_left(observer._transport.memory)
         except RecoveryRequired as e:
             return str(e)
+        return reboot.hmx_busy(regs) or (left and 'an earlier run left its image sealed') or None
     rechecking = reboot.recheck(marker, unsound, log)
     if a.det is not None:
         log('v30a: --det not served (the detector runs on the INT8 image); the client keeps its CPU palm search')
@@ -454,11 +477,13 @@ def main(a, log):
 
         with PowerSnapshot() as power:
             baseline = power.read()
-            settled_health(power, baseline)
+            dspgate.settle(lambda: settled_health(power, baseline), RecoveryRequired)
             with Device() as observer:
                 mem = observer._transport.memory
                 if bytes(mem[CONTROL:CONTROL + 8]) == RECORD:
                     raise SystemExit('resident refusal record present')
+                if sealed_left(mem):     # its retiring found the gate busy: sealing over it would lose it
+                    raise RecoveryRequired('an earlier run left its image sealed')
                 before = bytes(mem[ARENA_START:ARENA_END])
             window = before[C.WIN_LO - ARENA_START:C.WIN_HI_WIDE - ARENA_START]
             reservation = before[HL.CODE - ARENA_START:HL.CODE + HL.CODE_BYTES - ARENA_START]
@@ -471,6 +496,7 @@ def main(a, log):
                     runner.mem[C.WIN_LO:C.WIN_HI_WIDE] = bytes(C.WIN_HI_WIDE - C.WIN_LO)
                     runner.install(s.mp)      # the table and the resident images; a fresh residency tag
                     try:
+                        real_time(log)            # the self-test's jobs have the same 40 ms as a request's
                         runner.seal()
                         svc.hold_power(runner)
                         log('image sealed, power held: self-test')
@@ -487,7 +513,6 @@ def main(a, log):
                         # collection between a job's completion and its acknowledge has only a request's garbage
                         gc.collect()
                         gc.freeze()
-                        real_time(log)
                         svc.serve(runner)
                     except RecoveryRequired:
                         unsafe = True
@@ -495,22 +520,27 @@ def main(a, log):
                     except Stop:
                         log('stopping')
                     finally:
+                        # the image retired first, with the power still held (a retire that powered HMX itself
+                        # would find it on), then the power released; each waits out a busy gate a while
                         retired = not runner.sealed    # until admin(8) retires it, whatever fails on the way
-                        if runner.held_power is not None:
-                            held, runner.held_power = runner.held_power, None
-                            if unsafe or dev._transport.poisoned:
-                                held.abandon()
-                            else:
-                                try:
-                                    dev._release_power(held)
-                                except Exception as e:
-                                    if dev._transport.poisoned:
-                                        unsafe = True
-                                        raise
-                                    log('HMX power left on at exit: %s' % e)   # a busy gate: retiring the image claims it again
-                        if runner.sealed and not unsafe and not dev._transport.poisoned:
-                            runner.admin(8)
-                            retired = not runner.sealed
+                        try:
+                            if runner.sealed and not unsafe and not dev._transport.poisoned:
+                                dspgate.retry_busy(lambda: runner.admin(8), DeviceBusy, log, 'retiring the image')
+                                retired = not runner.sealed
+                        finally:
+                            if runner.held_power is not None:
+                                held, runner.held_power = runner.held_power, None
+                                if unsafe or dev._transport.poisoned:
+                                    held.abandon()
+                                else:
+                                    try:
+                                        dspgate.retry_busy(lambda: dev._release_power(held), DeviceBusy, log,
+                                                           'releasing HMX power')
+                                    except Exception as e:
+                                        if dev._transport.poisoned:
+                                            unsafe = True
+                                            raise
+                                        log('HMX power left on at exit: %s' % e)
             except RecoveryRequired:
                 unsafe = True
                 raise
@@ -525,7 +555,7 @@ def main(a, log):
                 log('arena restored: %s' % (after == before))
             if after != before:
                 raise SystemExit('arena differs after restoration')
-            settled_health(power, baseline)
+            dspgate.settle(lambda: settled_health(power, baseline), RecoveryRequired)
     except RecoveryRequired as e:     # in the session, or a DSP found unsound as it starts
         reboot.write(marker, e, log)
         raise

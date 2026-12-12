@@ -2,7 +2,7 @@
 
 Research only. With `npu/install.sh install --quest`, ft-npud serves the image backbone of Meta's Quest 3 hand pose model instead of hand tracking's landmark model, for ft-hands' `HANDS_ENGINE=quest` ([hands/quest/README.md](../../hands/quest/README.md)). Nothing of Meta's is in this repo or in a release: the backbone is made on the headset from the wearer's own Quest's model files by [hands/quest/convert.py](../../hands/quest/convert.py), and this folder holds only the code that runs it.
 
-Its math is int8 ([int8/README.md](int8/README.md)): the DSP takes 0.84 ms for four views. The FP16 server that came first (9.1 ms for the same four) is gone since 2026-12-12, so a backbone that `int8/tuning.json` doesn't know, from another firmware than the one Frametop's installer reads, isn't served: `tree.sh` refuses it, ft-npud keeps serving what it did, and the Quest model's backbone runs on the CPU.
+Its math is int8 ([int8/README.md](int8/README.md)): the DSP takes 0.84 ms for four views. The FP16 server that came first (9.1 ms for the same four) is gone since 2026-12-12, so a backbone that `int8/tuning.json` doesn't know, from another firmware than the one Frametop's installer reads, isn't served: `tree.sh` refuses it, and the Quest model's backbone runs on the CPU (Frametop's installer then installs ft-npud with Frametop's model).
 
 ```
 scripts/in-box /opt/frametop/venv/bin/python hands/quest/convert.py ~/.local/share/frametop-research/quest3

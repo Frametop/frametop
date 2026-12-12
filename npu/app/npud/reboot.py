@@ -5,10 +5,32 @@ and ft-npud says so in its run dir, where ft-hands (hands/track/npuserver.cpp) a
 
 Each start with the marker there checks the DSP read-only first and exits at once while it still needs the
 reboot, so the unit's restarts stay cheap. One that finds the DSP sound goes on, but the marker stays until its
-self-test has passed: a DSP that looks sound and still can't run a job keeps saying it needs the reboot."""
+self-test has passed: a DSP that looks sound and still can't run a job keeps saying it needs the reboot. Looking
+sound takes the DSP's health check and HMX's power registers as framenpu's HmxPower.start needs them (hmx_busy),
+and no image an earlier run left sealed."""
 import os, time
 
 NEEDS_REBOOT = 'needs-reboot'    # the marker's name in the run dir; its one line: when, and why
+
+
+# HMX's registers as framenpu's HmxPower.start requires them before it powers HMX on (framenpu/power.py), in
+# hardware_hmx.PowerSnapshot.read()'s form: {address: {offset: value}}, both as hex strings
+_PLL, _CLOCKS, _RSC = '32341000', '32348000', '323c0000'
+_PLL_IDLE = {'000': 0x100, '004': 0, '010': 0, '014': 0, '018': 1}
+_CLOCKS_IDLE = {'180': 0x80000000, '184': 0, '1a0': 0x80000000, '200': 0x80000000}
+_RSC_ZERO = ('404', '410', '460', '464', '4bc', '4c0', *('%03x' % o for o in range(0x550, 0x680, 4)))
+
+
+def hmx_busy(regs):
+    """-> why HMX can't be powered on (left on by a run that couldn't release it, or another user's), or None"""
+    rsc = regs.get(_RSC, {})
+    if any(rsc.get(o, 1) for o in _RSC_ZERO):
+        return 'HMX RSC is in use or has an existing program'
+    if {o: regs.get(_PLL, {}).get(o) for o in _PLL_IDLE} != _PLL_IDLE:
+        return 'HMX PLL is not in the verified inactive state'
+    if {o: regs.get(_CLOCKS, {}).get(o) for o in _CLOCKS_IDLE} != _CLOCKS_IDLE:
+        return 'HMX clocks are already in use'
+    return None
 
 
 def write(marker, why, log):

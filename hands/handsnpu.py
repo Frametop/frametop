@@ -34,7 +34,7 @@ KEY = "HANDS_NPU"
 CONF_PATH = handsmode.CONF_PATH
 DEFAULT_DIR = "/run/ft-npud"   # kNpuDefaultDir in hands/track/npuserver.h
 HEADS = "ft-npud.heads"
-NEEDS_REBOOT = "needs-reboot"   # ft-npud's marker: the DSP needs a reboot (npu/app/npud/v30a_serve.py)
+NEEDS_REBOOT = "needs-reboot"   # ft-npud's marker: the DSP needs a reboot (npu/app/npud/reboot.py)
 UNIT = "/etc/systemd/system/ft-npud.service"   # npu/root.sh installs it
 ROOTS = ("", "/run/host")      # the host's / from the host, and from the container
 
@@ -80,12 +80,13 @@ def state(conf=None, conf_path=CONF_PATH, roots=None):
     runs}. Reads only."""
     conf = ft_conf.read(conf_path) if conf is None else conf
     where = folder(conf.get(KEY, ""))
-    available = service_there(where or DEFAULT_DIR, roots)
     note = ""
-    reboot = needs_reboot(where or DEFAULT_DIR, roots) if where and not available else ""
+    # the marker comes first: a start trying the DSP again writes its heads file before its self-test passes
+    reboot = needs_reboot(where or DEFAULT_DIR, roots) if where else ""
+    available = not reboot and service_there(where or DEFAULT_DIR, roots)
     if reboot:
-        note = ("The NPU stopped answering in time and needs the headset restarted, so hand tracking uses the "
-                "CPU until then. (ft-npud: %s)" % reboot)
+        note = ("The NPU needs the headset restarted, so hand tracking uses the CPU until then. (ft-npud: %s)"
+                % reboot)
     elif where and not available:
         if where == DEFAULT_DIR and not service_installed(roots):
             note = ("NPU hand tracking isn't installed, so hand tracking uses the CPU. It's recommended: "

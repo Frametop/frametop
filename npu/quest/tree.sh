@@ -22,7 +22,7 @@ rm -rf "$dst.new"
 cp -a "$src" "$dst.new"
 if ! "$src/python/bin/python3" -I -B "$here/int8/extract.py" "$model" "$dst.new/int8.npz" >&2; then
     rm -rf "$dst.new"
-    fail "no int8 backbone from $model (above): ft-npud keeps serving what it did, and the Quest model's backbone runs on the CPU"
+    fail "no int8 backbone from $model (above): the Quest model's backbone can't run on the NPU, so it runs on the CPU"
 fi
 install -m 0600 "$dst.new/int8.npz" "$dst.new/graphs/quest_backbone.npz"
 rm -f "$dst.new/int8.npz"

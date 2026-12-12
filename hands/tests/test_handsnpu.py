@@ -104,9 +104,13 @@ class HandsNpu(unittest.TestCase):
         self.assertFalse(st["available"])
         self.assertIn("needs the headset restarted", st["note"])
         self.assertIn("stock completion window expired", st["note"])
-        # a daemon that serves again (it found the DSP sound) is what counts, whatever is left behind
+        # a start trying the DSP again writes its heads file before its self-test: the marker still counts
         open(self.root + hn.DEFAULT_DIR + "/" + hn.HEADS, "w").close()
-        self.assertEqual(self.state()["note"], "")
+        self.assertFalse(self.state()["available"])
+        self.assertIn("needs the headset restarted", self.state()["note"])
+        # its self-test passed: it clears the marker, and serves
+        os.unlink(self.root + hn.DEFAULT_DIR + "/" + hn.NEEDS_REBOOT)
+        self.assertEqual(self.state(), {"npu": True, "available": True, "note": ""})
         # the CPU chosen: no note about the NPU at all
         self.write("HANDS_NPU=0\n")
         os.remove(self.root + hn.DEFAULT_DIR + "/" + hn.HEADS)

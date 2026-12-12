@@ -3,7 +3,9 @@ self-test's hold is released before the first client, each client's session hold
 server's admit hook), and the session's end releases it, whether the client left, a reply dropped it, or it was
 gone before its HELLO. A hold that finds the gate busy turns the client away; a release that couldn't claim the
 gate keeps the hold for the next try; one that poisoned the session raises and leaves nothing for the teardown to
-release again. A request that fails without harming the session is answered BAD and the daemon serves on."""
+release again. A request that fails without harming the session is answered BAD and the daemon serves on. A
+request and a hold wait for the gate only within the client's own wait (dspgate's budgets), and after
+dspgate.GIVE_UP_S of nothing but refusals the daemon gives up."""
 import pathlib
 import sys
 import types
@@ -14,6 +16,7 @@ import numpy as np
 NPUD = pathlib.Path(__file__).resolve().parents[1] / "app/npud"
 sys.path.insert(0, str(NPUD))
 import completion        # noqa: E402
+import dspgate           # noqa: E402
 import transport as T    # noqa: E402
 import v30a_serve as V   # noqa: E402
 
@@ -29,8 +32,10 @@ class Dev:
     def __init__(self, calls, fail_release=None, fail_hold=None):
         self.calls, self.fail_release, self.fail_hold, self.n = calls, fail_release, fail_hold, 0
         self._transport = types.SimpleNamespace(poisoned=False)
+        self.claim_timeout, self.budgets = 0.5, []
 
     def _hold_power(self):
+        self.budgets.append(("hold", self.claim_timeout))
         if self.fail_hold == "busy" and self.n:     # main's hold for the self-test always works
             self.calls.append(("hold busy",))
             raise Busy("operation gate busy")
@@ -80,7 +85,18 @@ class Server:
         return self.replies.pop(0)
 
 
-def serve(events, replies=(), fail_release=None, fail_hold=None, crops=None, refusable=(ValueError,)):
+class Clock:
+    """a monotonic clock that moves STEP seconds each read"""
+
+    def __init__(self, step):
+        self.t, self.step = 0.0, step
+
+    def __call__(self):
+        self.t += self.step
+        return self.t
+
+
+def serve(events, replies=(), fail_release=None, fail_hold=None, crops=None, refusable=(ValueError,), clock=None):
     calls, logs = [], []
     runner = types.SimpleNamespace(dev=Dev(calls, fail_release, fail_hold), held_power=None)
     runner.held_power = runner.dev._hold_power()        # main's, for the self-test
@@ -89,6 +105,8 @@ def serve(events, replies=(), fail_release=None, fail_hold=None, crops=None, ref
     svc = V.Service(Server(events, calls, replies), memory, served, logs.append, refusable)
     if crops is not None:
         svc.crops = crops
+    if clock is not None:
+        svc.refusals = dspgate.Refusals(clock)
     try:
         svc.serve(runner)
     except V.Stop:
@@ -187,6 +205,46 @@ class IdlePower(unittest.TestCase):
         self.assertEqual(svc.stats["errors"], 1)
         self.assertEqual(runner.held_power, 2)
         self.assertIn("request refused: CDSP operation gate is busy", svc.logs)
+
+    def test_a_request_waits_for_the_gate_only_within_the_clients_wait(self):
+        seen = []
+
+        def crops(runner, crops, done=None):
+            seen.append(runner.dev.claim_timeout)
+            raise Busy("CDSP operation gate is busy")
+        calls, runner, svc = serve([("joined", None), ("request", b"\x01")], replies=[True], crops=crops,
+                                   refusable=(ValueError, Busy))
+        self.assertEqual(seen, [dspgate.REQUEST_CLAIM_S])
+        self.assertEqual(runner.dev.budgets, [("hold", 0.5), ("hold", dspgate.ADMIT_CLAIM_S)])
+        self.assertEqual(runner.dev.claim_timeout, 0.5)     # put back after each
+        self.assertLess(dspgate.REQUEST_CLAIM_S, 0.050)     # ft-hands' NpuSession::kTimeoutMs
+        self.assertLess(dspgate.ADMIT_CLAIM_S, 0.200)       # ft-hands' NpuClient::kHelloMs
+
+    def test_refused_requests_past_the_give_up_time_end_the_daemon(self):
+        def crops(runner, crops, done=None):
+            raise Busy("CDSP operation gate is busy")
+        events = [("joined", None)] + [("request", b"\x01")] * 5
+        with self.assertRaises(Busy):
+            serve(events, replies=[True] * 5, crops=crops, refusable=(ValueError, Busy),
+                  clock=Clock(dspgate.GIVE_UP_S / 3))
+
+    def test_clients_turned_away_past_the_give_up_time_end_the_daemon(self):
+        with self.assertRaises(Busy):
+            serve([("joined", None)] * 5, fail_hold="busy", clock=Clock(dspgate.GIVE_UP_S / 3))
+
+    def test_a_served_frame_starts_the_give_up_time_again(self):
+        n = []
+
+        def crops(runner, crops, done=None):
+            n.append(1)
+            if len(n) % 3 == 0:
+                return done(np.zeros(4, np.float32), 0)
+            raise Busy("CDSP operation gate is busy")
+        events = [("joined", None)] + [("request", b"\x01")] * 9
+        calls, runner, svc = serve(events, replies=[True] * 9, crops=crops, refusable=(ValueError, Busy),
+                                   clock=Clock(dspgate.GIVE_UP_S / 3))
+        self.assertEqual(svc.stats["frames"], 3)
+        self.assertEqual(svc.stats["errors"], 6)
 
     def test_a_signal_during_a_refused_hold_stops(self):
         calls = []

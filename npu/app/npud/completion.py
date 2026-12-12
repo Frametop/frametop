@@ -28,6 +28,6 @@ def install_checks(log):
         except Exception:
             for row in result.workers:     # 2 status (2: a fault), 3 its SSR (cause in the low byte), 4 pc, 5 address
                 log('worker ' + ' '.join('%x' % w for w in row))
-            log('output ' + ' '.join('%x' % w for w in struct.unpack_from('<16I', result.output)))
+            log('output ' + ' '.join('%x' % w for w in struct.unpack('<16I', bytes(result.output[:64]).ljust(64, b'\0'))))
             raise
     R._segment_metadata, HL.linked_completion = checked, completion

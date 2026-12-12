@@ -2,14 +2,17 @@
 the stock gate's 40 ms, or the DSP needs a reboot. An ordinary process on a hot, busy headset can wait longer than
 that for a core (2026-12-11, after 2 h 20 min), and a page read back from disk mid-job can too.
 
-prepare_process runs first, as root, before anything touches the DSP; real_time once the self-test has passed, so
-startup and the self-test run at the unit's ordinary priority."""
+prepare_process runs first, as root, before anything touches the DSP; real_time just before the image is sealed,
+so the planning and checks before it run at the unit's ordinary priority and the self-test's jobs, like every
+request's, at real-time priority."""
 import ctypes, os, sys
 
-# The serving loop's real-time priority: under SteamVR's tracking threads (round robin 20 to 30), above everything
-# else. It sleeps between its checks and works about a millisecond a request. This kernel doesn't throttle
-# real-time tasks (sched_rt_runtime_us -1), so its waits sleep; the one that doesn't, framenpu's HMX power sequence
-# poll, spins at most 50 ms a step, and only as a client connects or leaves. NPUD_RT_PRIORITY=0 leaves it ordinary.
+# The DSP loop's real-time priority (the self-test, then serving): under SteamVR's tracking threads (round robin
+# 20 to 30), above everything else. It sleeps between its checks and works about a millisecond a request (the
+# self-test's host reference, once, longer). This kernel doesn't throttle real-time tasks (sched_rt_runtime_us -1),
+# so its waits sleep; the one that doesn't, framenpu's HMX power sequence poll, spins at most 50 ms a step, and
+# only as a client connects or leaves. NPUD_RT_PRIORITY=0 leaves it ordinary. scripts/update-check.py checks
+# SteamVR's threads still sit above it.
 RT_PRIORITY = 10
 
 

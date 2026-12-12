@@ -23,7 +23,7 @@ std::string npu_server_dir(const std::string &dir);
 
 // Why the DSP needs a reboot, when ft-npud has said so: the first line of DIR/needs-reboot (or /run/host + DIR's,
 // inside the container), "" when there's none. ft-npud writes it when a session leaves the DSP needing recovery
-// (npu/app/npud/v30a_serve.py, NEEDS_REBOOT); it stays until the reboot, or until ft-npud finds the DSP sound.
+// (npu/app/npud/reboot.py, NEEDS_REBOOT); it stays until the reboot, or until a start's self-test passes.
 std::string npu_needs_reboot(const std::string &dir);
 
 // The kernel's overflow uid (/proc/sys/kernel/overflowuid), 65534 when it can't be read.

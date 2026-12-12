@@ -86,6 +86,46 @@ int main() {
     check(rows == 4 && sheet.size() == 4 * stride, "missing sample rows", 0);
     for (int i : {0, 2})
         check(sheet.at(i * stride + at) > 230 && sheet.at((i+1) * stride + at) == 0, "reference and mask", 0);
+    // The hand and desk are equally bright in IR. Give the hand either
+    // colour, then neither. A dark watch beside it must survive the key.
+    handcamera::Cam lens;
+    lens.colour = true;
+    lens.usable = w / 2;
+    Camera &cal = lens.cal;
+    cal.width = w, cal.height = h;
+    cal.fx = cal.fy = 600, cal.cx = w / 2, cal.cy = h / 2;
+    cal.R[0][0] = 1, cal.R[1][1] = cal.R[2][2] = -1;
+    handcut::Mat head{};
+    for (int i = 0; i < 3; ++i) head.m[i][i] = 1;
+    handcut::Hand hand{};
+    hand.p[0][1] = -.05f, hand.p[0][2] = -.25f;
+    for (int j = 1; j <= 20; ++j) {
+        hand.p[j][0] = ((j - 1) / 4 - 2) * .003f;
+        hand.p[j][1] = ((j - 1) % 4 - 1) * .009f;
+        hand.p[j][2] = -.25f;
+    }
+    std::fill(frame.begin(), frame.end(), 158);
+    gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+    auto &cam = colour.use[0];
+    const int y0 = h / 4, y1 = 3 * h / 4, lines = y1 - y0;
+    for (int shift : {-24, 24, 0}) {
+        std::vector<uint8_t> nv(w * lines * 3 / 2, 128);
+        for (int y = 0; y < lines; ++y)
+            std::fill_n(nv.data() + y * w + w / 2 - 48, 16, 24);
+        for (int y = lines / 2 - 42; y < lines / 2 + 66; y += 2)
+            for (int x = w / 2 - 24; x < w / 2 + 24; x += 2)
+                nv[(lines + y / 2) * w + x] += shift;
+        cam.edge = handcamera::ColourEdge(lens, head, hand, nv, y0, y1);
+        gpu.Upload(cam.tex, w, y0, y1, nv.data());
+        gpu.Upload2(cam.tex2, w / 2, y0 / 2, y1 / 2, nv.data() + w * lines);
+        gpu.DrawCamera(out, patch, q, eyes, colour.use, p, q);
+        gpu.Read(out, pixels);
+        for (int e : {0, 1}) {
+            check(alpha(e, 0) > 245, "foreground lost", e);
+            check(alpha(e, -34) > 245, "dark watch lost", e);
+            check(shift ? alpha(e, 34) < 20 : alpha(e, 34) > 245, "desk or ambiguous colour", e);
+        }
+    }
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

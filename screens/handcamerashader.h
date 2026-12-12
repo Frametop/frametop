@@ -110,6 +110,8 @@ uniform vec4 rowsI;
 uniform vec2 palmI;    // the palm's brightness in each
 uniform vec2 gainI;    // ...and its gain
 uniform vec3 tintI;    // what their grey is tinted with, where it stands in for the colour
+uniform vec4 edgeA, edgeB; // Cb,Cr hand/background discriminant and confidence per lens
+uniform vec4 edgeSupport;  // forearm agreement A/B, lower reference luma A/B
 uniform float spreadI; // radius (px) to check around a dark pixel in the IR picture
 uniform sampler2D solid; // .g: 1 where the hand's solid middle is (the tracked surface, Params::solid inside it)
 uniform vec3 solidp;     // 1 / its width, 1 / its height, on (1/0)
@@ -190,6 +192,19 @@ void main() {
         else if (ia.z > 0.5) keyA = irkey(irA, ia.xy, sIA, rowsI.xy, palmI.x);
         else if (ib.z > 0.5) keyA = irkey(irB, ib.xy, sIB, rowsI.zw, palmI.y);
         keyA *= keyA;
+        // A bright table can pass the IR key. Follow the edge in the
+        // actual colour frame when both regions have distinct colours.
+        // Protect the solid centre and wrist, and leave the wide reference alone.
+        if (colour && seen && ir) {
+            vec4 edge = a.z > 0.5 ? edgeA : edgeB;
+            float arm = a.z > 0.5 ? edgeSupport.x : edgeSupport.y;
+            float low = max(0.02, a.z > 0.5 ? edgeSupport.z : edgeSupport.w);
+            float weight = edge.w * much * mix(1.0, arm, armKey);
+            // A watch or a deep shadow can be much darker than either sample.
+            weight *= smoothstep(0.65, 0.88, l / low);
+            float matte = smoothstep(0.23, 0.67, dot(edge.xy, cc) + edge.z);
+            keyA = mix(keyA, matte, weight * (matte > keyA ? 0.45 : 1.0));
+        }
         if (inside) keyA = mix(1.0, keyA, armKey);
         alpha *= keyA;
     }

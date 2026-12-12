@@ -12,6 +12,7 @@
 #pragma once
 
 #include "handcamerafit.h"
+#include "handcamerachroma.h"
 
 namespace handcamera {
 
@@ -254,7 +255,10 @@ private:
             Use &u = use[k];
             u.ok = true, u.tex = tex[best[k]], u.tex2 = tex2[best[k]], u.colour = colour;
             u.camera = best[k];
-            if (colour) u.dequeueDeltaNs = at - dequeued;
+            if (colour) {
+                u.dequeueDeltaNs = at - dequeued;
+                if (params.key) u.edge = ColourEdge(c, head, h, rows, y0, y1);
+            }
             RoomToCamera(c.cal, head, u.to);
             u.f[0] = float(c.cal.fx), u.f[1] = float(c.cal.fy), u.f[2] = float(c.cal.cx), u.f[3] = float(c.cal.cy);
             for (int i = 0; i < 4; ++i) u.k[i] = float(c.cal.k[i]);

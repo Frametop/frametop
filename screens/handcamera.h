@@ -21,8 +21,9 @@
 // cameras, while they run), a hand one of them sees is drawn from their pictures instead
 // (Params::colour; ColourPair, Ring::ReadColour). Those are Y and Cb,Cr planes (FH_FMT_NV12), made
 // RGB in the shader (Params::matrix, Params::tv). The colour cameras aren't lit by the headset's IR,
-// so the key uses the tracking frames when available. A dark speck surrounded by bright pixels
-// can still show the colour picture. Without a tracking frame only the soft edge applies.
+// so the key starts with the tracking frames. Where the colours of the hand and its surroundings
+// separate, the Cb,Cr samples from this exposure refine the outline (handcamerachroma.h).
+// Without a tracking frame only the soft edge applies.
 // They aren't exposed together with the tracking cameras either, and their capture times are on
 // another clock, so a hand's colour frame is the one dequeued nearest its tracking frame
 // (Params::lagMs moves that): up to half a colour frame (17 ms at 30 a second) off the hand's
@@ -412,6 +413,12 @@ inline bool Command(const char *s, Params &p) {
     return false;
 }
 
+struct ChromaKey {
+    std::array<float, 4> line{};   // Cb, Cr weights, bias, confidence (0: IR alone)
+    float luma = 0;                // darker of the two sample medians
+    float arm = 0;                 // fraction of forearm samples resembling the hand
+};
+
 // What the GPU part takes for one camera a hand is drawn from (handview.cpp, Gpu::DrawCamera).
 struct Use {
     bool ok = false;
@@ -422,6 +429,7 @@ struct Use {
     float f[4] = {}, k[4] = {}, s[4] = {};
     float rows[2] = {};  // the rows of it that are this frame's: [0] up to [1]
     float gain = 1, palm = 0.5f;
+    ChromaKey edge;
     int camera = -1;    // source index in Feed::cams, for fit recordings
     int64_t dequeueDeltaNs = 0;   // colour minus tracking dequeue, not exposure time
     float vivid = 1;     // a colour picture's colour: 0 grey up to 1 all of it (Feed::Vivid)

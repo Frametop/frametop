@@ -868,6 +868,9 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glUniform2f(U("gainI"), ia.gain, ib.gain);
     glUniform3fv(U("tintI"), 1, p.tint);
     glUniform1f(U("spreadI"), p.keySpread);
+    glUniform4fv(U("edgeA"), 1, a.edge.line.data());
+    glUniform4fv(U("edgeB"), 1, b.edge.line.data());
+    glUniform4f(U("edgeSupport"), a.edge.arm, b.edge.arm, a.edge.luma, b.edge.luma);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, colour ? b.tex2 : b.tex);
     glActiveTexture(GL_TEXTURE2);

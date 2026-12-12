@@ -1138,25 +1138,33 @@ Item {
                             }
                         }
                     }
-                    Controls.ComboBox {
-                        id: pinModeBox
-                        Kirigami.FormData.label: "Head pins:"
-                        // SCREEN_PIN_LEVEL: 0, 1, 2 (the row is the value)
-                        model: [
-                            "Locked to view (HUD)",
-                            "Follow walking & turning, stay level",
-                            "Follow walking only (look around freely)"
-                        ]
-                        currentIndex: backend.pinMode
-                        onActivated: {
-                            backend.setPinMode(currentIndex)
-                            currentIndex = Qt.binding(() => backend.pinMode)
+                    // SCREEN_PIN_LEVEL as two switches (user, 2026-12-11: "a display set to follow your head
+                    // spins around with your view but doesn't go up and down"): Stay level is 1, and Walking
+                    // only under it is 2; both off is 0, locked to the view like a HUD.
+                    Controls.Switch {
+                        objectName: "pinLevelSwitch"
+                        Kirigami.FormData.label: "Screens on your head:"
+                        text: "Turn with you, but stay level"
+                        checked: backend.pinMode > 0
+                        onToggled: {
+                            backend.setPinMode(checked ? 1 : 0)
+                            checked = Qt.binding(() => backend.pinMode > 0)
+                        }
+                    }
+                    Controls.Switch {
+                        objectName: "pinWalkSwitch"
+                        text: "Follow walking only, not turning"
+                        enabled: backend.pinMode > 0
+                        checked: backend.pinMode === 2
+                        onToggled: {
+                            backend.setPinMode(checked ? 2 : 1)
+                            checked = Qt.binding(() => backend.pinMode === 2)
                         }
                     }
                     Controls.Label {
-                        text: ["Moves directly with your headset every time you look or tilt your head, like a heads-up display.",
-                               "Turns and walks with you while staying level — looking up/down, tilting, or crouching keeps it steady.",
-                               "Follows you as you walk around the room, but stays facing the same direction so you can turn your head to look at side screens."][Math.max(0, Math.min(2, backend.pinMode))]
+                        text: ["Off: a screen on your head moves with every turn, look and tilt, like a heads-up display.",
+                               "It spins around with you as you turn and walk, but looking up or down, tilting your head or crouching leaves it at its height.",
+                               "It moves with you as you walk and keeps its height, but stays facing the same way in the room: turn your head to look at it."][Math.max(0, Math.min(2, backend.pinMode))]
                         wrapMode: Text.Wrap
                         opacity: 0.7
                         Layout.maximumWidth: Kirigami.Units.gridUnit * 26
@@ -1443,8 +1451,8 @@ Item {
                           + "controller's ring until the bar turns blue. Position the screen where you want it and release — "
                           + "it will stay attached to that wrist and appear whenever you turn it toward you. Sweep across "
                           + "the ring again to unpin.\n\n"
-                          + "Pin to your head: Choose On your head above to keep a screen moving with you (use Head pins "
-                          + "above to choose whether it locks to your view or stays level). Position the screen first, then "
+                          + "Pin to your head: Choose On your head above to keep a screen moving with you (turn on "
+                          + "Turn with you, but stay level above to keep it from moving up and down). Position the screen first, then "
                           + "pin it. Saved profiles remember your pins.\n\n"
                           + "Anchor to the dashboard: Choose On the dashboard above or click the anchor button underneath any "
                           + "screen, floating app, or remote display. Anchored panels arrange themselves into an arc around "

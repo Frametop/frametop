@@ -73,6 +73,28 @@ class RulesFile(unittest.TestCase):
         self.assertEqual(self.sent, ["reload"])
         self.assertEqual(sorted(os.listdir(self.tmp)), [".frametop-input.json.lock", "frametop-input.json"])
 
+    def test_keyboard_alt_meta_swap_is_keyboard_with_the_swap(self):
+        self.path.write_text(json.dumps({"devices": {"kb": {"role": "passthrough", "name": "TK"}}}))
+        self.b.setRole("kb", "passthrough_swap", "TK")
+        self.assertEqual(json.loads(self.path.read_text())["devices"],
+                         {"kb": {"role": "passthrough", "name": "TK", "swap_alt_meta": True}})
+        self.b._nodes = [{"id": "kb", "name": "TK", "bus": "bluetooth", "kinds": ["keyboard"],
+                          "path": "/dev/input/event7", "role": "passthrough", "grabbed": False}]
+        self.assertEqual(self.b.devices[0]["role"], "passthrough_swap")    # what the box shows
+        self.b.setRole("kb", "passthrough", "TK")
+        self.assertEqual(json.loads(self.path.read_text())["devices"], {"kb": {"role": "passthrough", "name": "TK"}})
+        self.assertEqual(self.b.devices[0]["role"], "passthrough")
+        self.b.setRole("kb", "passthrough_swap", "TK")
+        self.b.resetRole("kb")
+        self.assertEqual(json.loads(self.path.read_text())["devices"], {"kb": {"name": "TK"}})
+        self.b._nodes = []
+
+    def test_a_role_change_keeps_the_rest_of_the_devices_rule(self):
+        self.path.write_text(json.dumps({"devices": {"kb": {"role": "ignore", "name": "TK", "other": 1}}}))
+        self.b.setRole("kb", "pointer", "TK")
+        self.assertEqual(json.loads(self.path.read_text())["devices"],
+                         {"kb": {"role": "pointer", "name": "TK", "other": 1}})
+
     def test_no_file_yet(self):
         self.b._set_rule("pause_auto", False, "Pause: off")
         self.assertEqual(json.loads(self.path.read_text()), {"pause_auto": False})

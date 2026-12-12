@@ -1459,6 +1459,8 @@ void TestCameraColour() {
     handcamera::Use use[handcamera::kUses];
     CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 1 && feed.missed == 0);
     CHECK(use[0].ok && use[1].ok && use[0].colour && use[1].colour && use[0].tex2 && use[0].tex2 != use[0].tex && use[0].gain == 1);
+    CHECK(use[0].dequeueDeltaNs == 9'000'000 && use[1].dequeueDeltaNs == 9'000'000);
+    CHECK(feed.cams[use[0].camera].colour && use[2].camera == 0);
     // keyed by the tracking camera's frame from then
     CHECK(use[2].ok && !use[2].colour && use[2].tex == feed.tex[0] && !use[3].ok && use[0].vivid == 1 && use[1].vivid == 1);
     CHECK(gpu.ups.size() == 5 && gpu.ups[4].tex == feed.tex[0] && !gpu.ups[0].pairs && gpu.ups[1].pairs && gpu.ups[0].tex == use[0].tex && gpu.ups[1].tex == use[0].tex2);
@@ -1552,6 +1554,32 @@ void TestCameraColour() {
     feed.params.colour = false;       // told to stay grey
     feed.Ask(165 * s, true, true);
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
+    // Room View settles the colour module after the hands have started.
+    // A partial update must keep the last good pair, including the stereo baseline.
+    feed.cams[0].name = "slam_right";
+    feed.colourW = 640, feed.colourH = 480;
+    feed.params.colour = true;
+    feed.alignment.serial = "test";
+    feed.alignment.path = dir + "/history";
+    auto write = [&](double x, const char *stereo) {
+        std::ofstream(feed.alignment.path)
+            << R"({"devices":[{"serialNumber":"test","recentHistoryFrontCams":[{"frontCam0FromPassthroughCam0Extrinsics":[)"
+            << x << R"(,0,0,0,0,0,1]}],"recentHistoryStereo":[)" << stereo << "]}]}";
+        feed.Colour(gpu);
+    };
+    const char *pair = R"({"passthroughCam0FromPassthroughCam1Extrinsics":[-0.064,0,0,0,0,0,1]})";
+    write(.031, pair);
+    NEAR(feed.cams[1].cal.origin[0], .031, 1e-8);
+    NEAR(feed.cams[2].cal.origin[0], -.033, 1e-8);
+    feed.alignment.applied -= std::chrono::seconds(1);   // even on a coarse filesystem clock
+    write(.034, "0");
+    NEAR(feed.cams[1].cal.origin[0], .031, 1e-8);
+    NEAR(feed.cams[2].cal.origin[0], -.033, 1e-8);
+    write(.034, pair);
+    NEAR(feed.cams[1].cal.origin[0], .034, 1e-8);
+    NEAR(feed.cams[2].cal.origin[0], -.030, 1e-8);
+    CHECK(feed.cams[0].cal.origin[0] == 0 && feed.cams[2].cal.fx == 270);
+    unlink(feed.alignment.path.c_str());
     unlink(r.path.c_str());
     rmdir(dir.c_str());
 }

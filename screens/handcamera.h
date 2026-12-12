@@ -422,6 +422,8 @@ struct Use {
     float f[4] = {}, k[4] = {}, s[4] = {};
     float rows[2] = {};  // the rows of it that are this frame's: [0] up to [1]
     float gain = 1, palm = 0.5f;
+    int camera = -1;    // source index in Feed::cams, for fit recordings
+    int64_t dequeueDeltaNs = 0;   // colour minus tracking dequeue, not exposure time
     float vivid = 1;     // a colour picture's colour: 0 grey up to 1 all of it (Feed::Vivid)
 };
 // A hand's Uses: [0] and [1] the cameras its picture comes from; with a colour picture, [2] and [3]

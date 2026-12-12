@@ -142,6 +142,13 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
             info["seconds"] = (t - start) / 1e9;
             info["colour"] = use[0].colour;
             info["ir"] = !use[0].colour || use[2].ok;
+            for (const Use &u : use) {
+                if (!u.ok) continue;
+                Json::Value source;
+                source["name"] = feed.cams[u.camera].name;
+                if (u.colour) source["dequeue_delta_ms"] = u.dequeueDeltaNs / 1e6;
+                info["sources"].append(source);
+            }
             info["size_m"] = q.size;
             info["grow_m"] = settings.grow;
             info["soft_m"] = settings.soft;

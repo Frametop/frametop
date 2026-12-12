@@ -39,6 +39,7 @@ struct Feed {
     const char *why = "no camera ring (ft-camd)";
     // the colour pair: the size its calibration was read for, and the ask
     int colourW = 0, colourH = 0;
+    ColorAlignment alignment;
     bool colourFailed = false, asking = false;
     int64_t askedAt = INT64_MIN / 2, drawnAt = INT64_MIN / 2;
     std::string askFile = RunDir() + "/color-fps.view";
@@ -95,7 +96,7 @@ struct Feed {
         if (pair && !colourW && !colourFailed) {
             std::map<std::string, Camera> cal;
             std::string err, how;
-            if (!load_color_calibration(cal, "passthrough_left", "passthrough_right", false, w, h, err, &how)) {
+            if (!load_color_calibration(cal, "passthrough_left", "passthrough_right", false, w, h, err, &how, &alignment)) {
                 std::fprintf(stderr, "handview: camera hands: no colour (%s)\n", err.c_str());
                 colourFailed = true;
             } else {
@@ -114,8 +115,17 @@ struct Feed {
         }
         // (another size than they were calibrated for: ft-camd restarted with another --color-scale)
         const bool fits = pair && w == colourW && h == colourH;
-        for (Cam &c : cams)
-            if (c.colour) c.ring = !fits ? -1 : c.name == "passthrough_left" ? left : right;
+        Camera *sr = nullptr, *cl = nullptr, *cr = nullptr;
+        for (Cam &c : cams) {
+            if (c.name == "slam_right") sr = &c.cal;
+            if (!c.colour) continue;
+            const bool isLeft = c.name == "passthrough_left";
+            c.ring = !fits ? -1 : isLeft ? left : right;
+            (isLeft ? cl : cr) = &c.cal;
+        }
+        // On the existing two-second discovery tick, before sampling either hand.
+        if (fits && params.colour && sr && cl && cr && alignment.refresh(*sr, *cl, *cr))
+            std::printf("handview: refreshed both colour camera poses from XRService\n");
     }
 
     // The colour cameras are in the ring, and wanted.
@@ -243,6 +253,8 @@ private:
             }
             Use &u = use[k];
             u.ok = true, u.tex = tex[best[k]], u.tex2 = tex2[best[k]], u.colour = colour;
+            u.camera = best[k];
+            if (colour) u.dequeueDeltaNs = at - dequeued;
             RoomToCamera(c.cal, head, u.to);
             u.f[0] = float(c.cal.fx), u.f[1] = float(c.cal.fy), u.f[2] = float(c.cal.cx), u.f[3] = float(c.cal.cy);
             for (int i = 0; i < 4; ++i) u.k[i] = float(c.cal.k[i]);

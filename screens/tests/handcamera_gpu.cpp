@@ -1,0 +1,84 @@
+// Exercise both camera paths through ft-handview's offscreen renderer, with a known
+// silhouette and no SteamVR or camera access. The ordinary colour snapshot has no IR key.
+#define main ft_handview_main
+#include "../handview.cpp"
+#undef main
+
+int main() {
+    constexpr int res = 320;
+    const double eyes[2][3] = {{-0.032, 0, 0}, {0.032, 0, 0}};
+    Gpu gpu;
+    Output out;
+    if (!gpu.Init({}, res) || !gpu.MakeOutput(out, false)) return 1;
+    handcamera::Demo grey, colour;
+    grey.Make(gpu);
+    colour.Make(gpu, true);
+    colour.use[2] = grey.use[0];
+    const int w = int(grey.use[0].s[0]), h = int(grey.use[0].s[1]);
+    std::vector<uint8_t> frame(w * h, 158), pixels;
+    handmesh::Quad q;
+    q.size = 0.16;   // half a millimetre per output pixel
+    q.pose.m[0][0] = q.pose.m[1][1] = q.pose.m[2][2] = 1;
+    auto alpha = [&](int eye, int x) {
+        return pixels[4 * ((res / 2 * 2 + eye) * res + res / 2 + x) + 3];
+    };
+    int failed = 0;
+    auto check = [&](bool ok, const char *what, int eye) {
+        if (!ok) std::fprintf(stderr, "eye %d at %.2f m: %s\n", eye, q.distance, what), ++failed;
+    };
+    for (float distance : {0.25f, 0.45f, 0.65f}) {
+        q.distance = distance;
+        q.pose.m[2][3] = -distance;
+        handmesh::Mesh mesh;
+        // Two fingers, 16 mm across with a 4 mm gap. Even with the desk as bright
+        // as the hand, most of that gap must show the panel in both eyes.
+        for (float x : {-0.010f, 0.010f})
+            handmesh::AddCapsule({{x, -0.04f, -distance}, {x, 0.04f, -distance}, 0.008f, 0.008f}, mesh);
+        gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+        for (const auto *cam : {&grey, &colour}) {
+            gpu.DrawCamera(out, mesh, q, eyes, cam->use, {}, q);
+            gpu.Read(out, pixels);
+            for (int e : {0, 1}) {
+                check(alpha(e, -1) < 64 && alpha(e, 0) < 64, "gap filled", e);
+                for (int x : {-20, 20}) check(alpha(e, x) > 245, "missing finger", e);
+            }
+        }
+    }
+
+    // A wide flat patch. A straight IR edge down the middle must stay there when
+    // the key repairs a single dark texel on the bright side. Disable the solid
+    // middle and soft edge to see the key alone. Test with the shell grown too:
+    // mapping the image onto that nearer surface shifts the edge in opposite
+    // directions for the two eyes.
+    q.distance = 0.25;
+    q.pose.m[2][3] = -0.25f;
+    handmesh::Mesh patch;
+    for (float y : {-0.03f, 0.03f})
+        for (float x : {-0.03f, 0.03f}) patch.v.push_back({{x, y, -0.25f}, {0, 0, 1}, 0});
+    patch.idx = {0, 1, 2, 2, 1, 3};
+    for (int y = 0; y < h; ++y) std::fill_n(frame.data() + y * w, w / 2, 20);
+    frame[(h / 2 + 1) * w + w / 2 + 15] = 20;
+    gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+    handcamera::Params p;
+    p.solid = -1;
+    p.soft = 0;
+    for (float grow : {0.f, 0.010f}) {
+        p.grow = grow;
+        for (const auto *cam : {&grey, &colour}) {
+            gpu.DrawCamera(out, patch, q, eyes, cam->use, p, q);
+            gpu.Read(out, pixels);
+            for (int e : {0, 1}) {
+                check(alpha(e, -2) < 32 && alpha(e, 1) > 220, "IR edge shifted", e);
+                if (cam == &colour) check(alpha(e, 12) > 240, "IR speck cut through colour", e);
+            }
+        }
+    }
+    // Negative control: with the repair disabled the speck really does cut a hole.
+    p.grow = p.keySpread = 0;
+    gpu.DrawCamera(out, patch, q, eyes, colour.use, p, q);
+    gpu.Read(out, pixels);
+    for (int e : {0, 1}) check(alpha(e, 12) < 64, "missed the test speck", e);
+    gpu.FreeOutput(out);
+    gpu.Done();
+    return failed != 0;
+}

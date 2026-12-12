@@ -20,13 +20,17 @@ attribute vec3 pos;
 attribute vec3 nrm;
 attribute float back;
 uniform mat4 mvp;
+uniform vec3 eye;
 uniform float grow;
 uniform vec2 fade;
 varying vec3 wp;
 varying float vback;
 void main() {
     vec3 p = pos + nrm * grow;
-    wp = p;
+    // The extra shell gives the edge room to fade. Sample back along this eye's
+    // ray at hand depth, or the baseline between camera and eye shifts the picture
+    // sideways as grow increases. Keep the projected outline and depth test intact.
+    wp = p + normalize(p - eye) * grow;
     vback = back;
     gl_Position = mvp * vec4(p, 1.0);
     gl_Position.z += (gl_Position.w - gl_Position.z) * 0.5 * smoothstep(fade.x, fade.y, back);
@@ -60,11 +64,10 @@ void main() { gl_Position = mvp * vec4(pos + nrm * grow, 1.0); })";
 // comes from the tracking cameras' frames the hand's pose was found in (irA, irB: handcamera::kUses),
 // the same surface point through them; where neither sees it, no key. Unkeyed, the room showed
 // round the fingers wherever the drawn hand was fatter than the real one (user, 2026-12-08: the
-// black and white hands "are more accurate"). That key takes the brightest tracking-camera pixel
-// within `spreadI` px (camera key spread): the two cameras see the hand from a few cm apart and
-// at different moments, and a pixel-sharp key punched holes in the colour picture wherever the IR
-// one was dark (a knuckle's shadow, noise), the panel behind showing through as dots that came and
-// went (user, 2026-12-08: "little white dots on the back of my hand", "flashing").
+// black and white hands "are more accurate"). A pixel-sharp key punched holes in the colour
+// picture where the IR one was dark (a knuckle's shadow, noise). The panel behind showed through
+// as dots that came and went. Keep a dark pixel surrounded by hand, but don't grow the whole
+// silhouette by `spreadI` pixels just because one neighbour is bright.
 // Past the colour picture's edge (the tracking cameras see wider) the same tracking frames are the
 // hand's picture too, grey, the two mixed over `kEdge` px inside it: a hand crossing the edge used to
 // be all colour or all grey, and flashed from one to the other.
@@ -107,7 +110,7 @@ uniform vec4 rowsI;
 uniform vec2 palmI;    // the palm's brightness in each
 uniform vec2 gainI;    // ...and its gain
 uniform vec3 tintI;    // what their grey is tinted with, where it stands in for the colour
-uniform float spreadI; // ...and the brightest pixel this far round (px) is the key's
+uniform float spreadI; // radius (px) to check around a dark pixel in the IR picture
 uniform sampler2D solid; // .g: 1 where the hand's solid middle is (the tracked surface, Params::solid inside it)
 uniform vec3 solidp;     // 1 / its width, 1 / its height, on (1/0)
 vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
@@ -128,18 +131,21 @@ float within(vec2 uv, vec4 s) {   // 0 at the picture's edge, 1 from kEdge px in
     vec2 d = min(uv, 1.0 - uv) * s.xy;
     return smoothstep(3.0, kEdge, min(d.x, d.y));
 }
-float irmax(sampler2D t, vec2 uv, vec4 s, vec2 rw) {
-    float m = texture2D(t, uv).r;
-    if (spreadI < 0.5) return m;
+float irkey(sampler2D t, vec2 uv, vec4 s, vec2 rw, float palm) {
+    vec2 thresholds = keyp.xy * max(palm, 0.02);
+    float centre = smoothstep(thresholds.x, thresholds.y, texture2D(t, uv).r);
+    if (spreadI < 0.5 || centre >= 1.0) return centre;
     vec2 d = spreadI / s.xy;
+    float support = 0.0;
     float lo = (rw.x + 0.5) / s.y, hi = (rw.y - 0.5) / s.y;   // this frame's rows only
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;
         vec2 q = uv + vec2(cos(a), sin(a)) * d;
         q.y = clamp(q.y, lo, hi);
-        m = max(m, texture2D(t, q).r);
+        support += smoothstep(thresholds.x, thresholds.y, texture2D(t, q).r);
     }
-    return m;
+    // A straight edge covers at most half the ring on its dark side.
+    return max(centre, smoothstep(4.0, 6.0, support));
 }
 void main() {
     if (!gl_FrontFacing || vback > fade.y) discard;
@@ -177,22 +183,11 @@ void main() {
     float keyA = 1.0;
     bool inside = solidp.z > 0.5 && texture2D(solid, gl_FragCoord.xy * solidp.xy).g > 0.5;
     if (look.z > 0.5 && !inside) {
-        float kl = l, kref = ref;
-        if (yuv.x > 0.5) {
-            kref = -1.0;
-            if (ia.z > 0.5) {
-                kl = irmax(irA, ia.xy, sIA, rowsI.xy);
-                kref = palmI.x;
-            } else if (ib.z > 0.5) {
-                kl = irmax(irB, ib.xy, sIB, rowsI.zw);
-                kref = palmI.y;
-            }
-        }
-        if (kref >= 0.0) {
-            keyA = smoothstep(keyp.x, keyp.y, kl / max(kref, 0.02));
-            keyA *= keyA;
-            alpha *= keyA;
-        }
+        if (!colour) keyA = smoothstep(keyp.x, keyp.y, l / max(ref, 0.02));
+        else if (ia.z > 0.5) keyA = irkey(irA, ia.xy, sIA, rowsI.xy, palmI.x);
+        else if (ib.z > 0.5) keyA = irkey(irB, ib.xy, sIB, rowsI.zw, palmI.y);
+        keyA *= keyA;
+        alpha *= keyA;
     }
     if (alpha < 0.03) discard;
     float le = yuv.x > 0.5 ? l : mix(max(l, ref * 0.9), l, keyA);
@@ -224,12 +219,10 @@ void main() {
 
 // The camera hands' second pass: the picture tinted, its opacity, the outline's antialiasing (how
 // much of the pixel's neighbourhood is hand), as kRimFs does it, and the soft edge. The edge: how
-// much of a disc `soft` texels wide round the pixel the core covers (two rings of taps, weighted by
-// the area each stands for; the core's buffer is sampled smoothly). Half of it at
-// the core's own outline, none a disc's radius out, so the picture is whole to the core's outline
-// and gone `soft` past it, with no line anywhere: unlike the surface's own edge, which showed as a
-// bubble round the fingers over anything bright. A fingertip's round end covers a little less than
-// a straight side does, so "whole" is 0.45 of the disc, not half.
+// much of the nearby core is visible, sampled on two rings. Weight the nearer ring most so
+// two fingers across a gap don't add up to a solid patch of hand. A small hollow between curled
+// fingers can still fill in when the core surrounds it on almost all sides. A fingertip's round
+// end covers a little less than a straight side, so "whole" is 0.45 of the weighted samples.
 inline const char *kCameraRimFs = R"(
 precision highp float;
 uniform sampler2D tex;
@@ -258,13 +251,14 @@ void main() {
         float inner = 0.0, outer = 0.0;
         for (int i = 0; i < 8; ++i) {
             float a = (float(i) + 0.5) * 0.7853982;
-            inner += in_core(vec2(cos(a), sin(a)) * soft * 0.42);
+            inner += in_core(vec2(cos(a), sin(a)) * soft * 0.28);
         }
         for (int i = 0; i < 12; ++i) {
             float a = float(i) * 0.5235988;
-            outer += in_core(vec2(cos(a), sin(a)) * soft * 0.85);
+            outer += in_core(vec2(cos(a), sin(a)) * soft * 0.80);
         }
-        whole = smoothstep(0.0, 0.45, 0.06 * in_core(vec2(0.0)) + 0.36 * inner / 8.0 + 0.58 * outer / 12.0);
+        whole = smoothstep(0.0, 0.45, 0.10 * in_core(vec2(0.0)) + 0.74 * inner / 8.0 + 0.16 * outer / 12.0);
+        whole = max(whole, smoothstep(0.72, 0.92, outer / 12.0));
     }
     gl_FragColor = vec4(c.rgb * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole * mix(1.0, texture2D(backing, uv).a, backed));
 })";

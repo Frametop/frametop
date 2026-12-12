@@ -6,8 +6,8 @@
 // handcamerafeed.h takes the frames a hand is drawn from.
 //
 // How the picture is made: the hand's surface (handmesh::Build, from the tracked skeleton, a little
-// fatter: Params::grow) is drawn for each eye, and each point of it takes its colour from the camera
-// frame that skeleton came from: the point goes into the head's frame as it was at capture time,
+// fatter: Params::grow) is drawn for each eye. To sample the picture, step back by that extra
+// thickness along the eye ray. The point goes into the head's frame as it was at capture time,
 // then through the camera's fisheye (Kannala-Brandt) calibration into its image. So the picture is
 // the camera's own, reprojected at the hand's real depth for each eye. Its edge is two things. The
 // IR light makes the hand much brighter than a room a metre behind it, so pixels much darker than the
@@ -23,7 +23,8 @@
 // cameras, while they run), a hand one of them sees is drawn from their pictures instead
 // (Params::colour; ColourPair, Ring::ReadColour). Those are Y and Cb,Cr planes (FH_FMT_NV12), made
 // RGB in the shader (Params::matrix, Params::tv). The colour cameras aren't lit by the headset's IR,
-// so nothing is cut away by brightness there: the tracked hand's soft edge alone ends the picture.
+// so the key uses the tracking frames when available. A dark speck surrounded by bright pixels
+// can still show the colour picture. Without a tracking frame only the soft edge applies.
 // They aren't exposed together with the tracking cameras either, and their capture times are on
 // another clock, so a hand's colour frame is the one dequeued nearest its tracking frame
 // (Params::lagMs moves that): up to half a colour frame (17 ms at 30 a second) off the hand's
@@ -68,7 +69,7 @@ struct Params {
     float wrist[2] = {0.005f, 0.03f};   // the wrist's end: fading out from [0] to [1] m behind the wrist joint
     bool key = true;        // cut away what's much darker than the palm
     float keyLo = 0.5f, keyHi = 0.72f;   // ... the key ramps from lo to hi times the palm's brightness
-    float keySpread = 3;    // a colour picture's key: the brightest tracking-camera pixel this many px round
+    float keySpread = 3;    // radius (px) to check for hand around a dark spot in the colour picture's IR key
     float solid = 0.004f;   // m inside the tracked hand's surface where the key never cuts (< 0: off, keyed all over)
     float gain = 0;         // brightness: 0 auto (the palm lifted to `bright`), else this
     float bright = 0.44f;

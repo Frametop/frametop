@@ -115,6 +115,7 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
             handcut::Hand surface;
             Use use[kUses];
             SampleUploads uploads;
+            handcut::Hull arm;
             bool ready = false;
         } sides[2];
         for (const auto &h : hands.seen()) {
@@ -122,13 +123,14 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
             side.look = settings;
             side.surface = WithArm(h, head, side.look);
             side.ready = feed.Take(side.uploads, h.right, side.surface, head, last, offset, side.use);
+            if (side.ready) side.arm = feed.Arm(side.surface, head, side.use);
         }
         for (const auto &h : hands.seen()) {
-            auto &[look, surface, use, uploads, ready] = sides[h.right];
+            auto &[look, surface, use, uploads, arm, ready] = sides[h.right];
             if (!ready || stop || !ft_pin_allowed()) continue;
             uploads.Send(gpu);
             const auto &width = fit[h.right].width;
-            handmesh::Build(surface, pos, mesh, surface.hasElbow ? look.wrist[1] : 0, &width);
+            handmesh::Build(surface, pos, mesh, surface.hasElbow ? look.wrist[1] : 0, &width, &arm);
             handmesh::RoundHulls(mesh);
             handmesh::Quad q;
             if (!handmesh::Place(mesh, eyes, .04, q, feed.params.grow)) continue;
@@ -163,6 +165,8 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
                 for (double x : RoomToHead(head, p)) info["joints_head_m"].append(x);
             if (surface.hasElbow)
                 for (double x : RoomToHead(head, surface.elbow)) info["arm_end_m"].append(x);
+            for (const auto &v : arm.v)
+                for (double x : RoomToHead(head, v.data())) info["arm_hull_m"].append(x);
             Json::StreamWriterBuilder writer;
             writer["indentation"] = "";
             index << Json::writeString(writer, info) << std::endl;

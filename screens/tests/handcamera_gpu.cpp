@@ -201,6 +201,70 @@ int main() {
     gpu.Read(out, pixels);
     for (int e : {0, 1})
         check(alpha(e, -10) > 245 && alpha(e, 28) < 10, "trace crossed panel edge", e);
+    // A completely discarded interior texel has no colour left. Restore
+    // it from the ring without crossing the open slit alongside it.
+    std::fill(frame.begin(), frame.end(), 158);
+    for (int y = 0; y < h; ++y) std::fill_n(frame.data() + y*w + w/2 - 16, 3, 5);
+    for (int y = h/2; y <= h/2+1; ++y)
+        std::fill_n(frame.data() + y*w + w/2, 2, 5);
+    gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+    gpu.Upload(cam.tex, w, 0, h, frame.data());
+    handcamera::Params pinhole;
+    pinhole.solid = -1;
+    pinhole.keySpread = 0;
+    for (const auto *src : {&grey, &colour}) {
+        for (bool trace : {false, true}) {
+            pinhole.trace = trace;
+            gpu.DrawCamera(out, strip, q, centre, src->use, pinhole, q);
+            gpu.Read(out, pixels);
+            for (int e : {0, 1}) {
+                check(trace ? alpha(e, 0) > 220 : alpha(e, 0) < 64, "discarded hole", e);
+                check(alpha(e, -15) < 32, "open slit filled", e);
+                const auto red = pixels[4 * ((res / 2 * 2 + e) * res + res / 2)];
+                if (trace) check(red > 120, "hole filled with black", e);
+            }
+        }
+    }
+    // A rolled wrist used to turn the thin axis of the old tube toward
+    // both visible edges of the forearm. Render the same arm over black.
+    std::fill(frame.begin(), frame.end(), 5);
+    for (int y = h / 2 - 68; y <= h / 2 + 68; ++y)
+        std::fill_n(frame.data() + y*w, w, 90);
+    gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+    gpu.Upload(cam.tex, w, 0, h, frame.data());
+    handcut::Hand rolled{};
+    for (int j = 0; j < 21; ++j) {
+        rolled.p[j][0] = j ? -.1415f : -.06f;
+        rolled.p[j][2] = -.30f;
+    }
+    rolled.p[5][2] += .03f;
+    rolled.p[17][2] -= .03f;
+    rolled.hasElbow = true;
+    rolled.elbow[0] = .10f;
+    rolled.elbow[2] = -.30f;
+    lens.colour = false;
+    float light = 0;
+    const auto arm = handcamera::ArmHull(rolled, head, {lens, frame, 0, h}, &light);
+    check(std::abs(light * 255 - 90) < 1, "arm exposure lost", 0);
+    const handcamera::Fit fit;
+    handcamera::Params sleeve;
+    sleeve.wrist[0] = .072f;
+    sleeve.wrist[1] = .16f;
+    for (bool fitted : {false, true}) {
+        grey.use[0].armLight = colour.use[2].armLight = light;
+        handmesh::Mesh surface;
+        handmesh::Build(rolled, centre[0], surface, .16f, &fit.width, fitted ? &arm : nullptr);
+        handmesh::RoundHulls(surface);
+        for (const auto *src : {&grey, &colour}) {
+            gpu.DrawCamera(out, surface, q, eyes, src->use, sleeve, q);
+            gpu.Read(out, pixels);
+            for (int e : {0, 1}) for (int sign : {-1, 1}) {
+                auto atY = [&](int y) { return pixels[4 * (((res / 2 + y) * 2 + e) * res + res / 2) + 3]; };
+                check(fitted ? atY(sign * 56) > 220 : atY(sign * 56) < 40, "forearm edge clipped", e);
+                check(atY(sign * 80) < 10, "black room included", e);
+            }
+        }
+    }
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

@@ -1319,6 +1319,38 @@ void TestCameraArm() {
         if (handcamera::Usable(cam, spot)) CHECK(spot.y >= lo && spot.y < hi);
     }
     NEAR(far, look.wrist[1], 1e-5);
+
+    // A horizontal arm over black. The wrist is 56 mm high and the
+    // forearm widens to 86 mm while drifting down 12 mm. The surface
+    // should include both edges regardless of how the palm is rolled.
+    auto horizontal = OpenHand(0, 0, .45);
+    horizontal.p[9][1] = .0815f;
+    horizontal.elbow[0] = .16f;
+    horizontal.elbow[1] = 0;
+    horizontal.elbow[2] = -.45f;
+    std::vector<uint8_t> image(640 * 480, 8);
+    for (int x = 318; x < 430; ++x) {
+        const double t = (x - 318) / 96.;
+        for (int y = 200; y < 290; ++y)
+            if (std::abs(y - 242 - 7*t) <= 17 + 9*t) image[y*640 + x] = 158;
+    }
+    auto shape = handcamera::ArmHull(horizontal, head, {cam, image, 0, 480});
+    CHECK(shape.v.size() == 16);
+    if (shape.v.size() == 16) {
+        const auto &a = shape.v[8], &b = shape.v[12];
+        NEAR(std::abs(a[1] - b[1]), .086, .008);
+        NEAR((a[1] + b[1]) * .5, -.012, .005);
+        handmesh::Build(horizontal, eye, mesh, .16f, &fit.width, &shape);
+        float top = 0, bottom = 0;
+        for (const auto &v : mesh.v) if (v.back > .15f)
+            top = std::max(top, v.p[1]), bottom = std::min(bottom, v.p[1]);
+        CHECK(top > .024 && bottom < -.046);
+    }
+    // A cropped edge must not become a measurement.
+    auto cropped = handcamera::ArmHull(horizontal, head, {cam, image, 0, 250});
+    CHECK(cropped.v.size() == 16);
+    if (cropped.v.size() == 16) NEAR(cropped.v[8][1] + cropped.v[12][1], 0, 1e-5);
+    CHECK(handcamera::ArmHull(horizontal, head, {cam, {}, 0, 480}).v.empty());
 }
 
 void TestCameraRows() {

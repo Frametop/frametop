@@ -131,7 +131,8 @@ void RoundHulls(Mesh &m) {
     }
 }
 
-void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub, const std::array<float, 5> *width) {
+void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub, const std::array<float, 5> *width,
+           const handcut::Hull *arm) {
     out.clear();
     handcut::MatteParams p;
     p.shape = handcut::MatteShape::Mesh;
@@ -151,7 +152,7 @@ void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stu
     out.hulls = out.v.size();
     for (size_t i = 0; i < matte.hulls.size(); ++i) {
         const size_t first = out.v.size();
-        AddHull(matte.hulls[i].v, out);
+        AddHull(i == 2 && arm && !arm->v.empty() ? arm->v : matte.hulls[i].v, out);
         if (width && p.forearm && i == 2) {
             // Only fade the arm. A flexed wrist can put fingertips farther
             // along the forearm axis than the far ring.

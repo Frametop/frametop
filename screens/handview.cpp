@@ -913,6 +913,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glUniform4f(U("keyp"), p.keyLo, p.keyHi, a.palm, b.palm);
     glUniform2f(U("fade"), p.wrist[0], p.wrist[1]);
     const bool trace = handcamera::Trace(p) && (!colour || irKey);
+    glUniform1f(U("armLight"), trace ? (colour ? ia.armLight : a.armLight) : 0.f);
     const float reach = trace ? handcamera::Reach(p) : p.grow;
     glUniform1f(U("grow"), reach);
     if (!solid) mesh();
@@ -951,6 +952,11 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
         glUseProgram(resolve_);
         glUniform1f(glGetUniformLocation(resolve_, "backed"), behind ? 1.f : 0.f);
         glUniform1i(glGetUniformLocation(resolve_, "backing"), 2);
+        // A missing fragment can be intentional in a shared space.
+        glUniform1f(glGetUniformLocation(resolve_, "repair"), !things_ && soft >= .5f ? 1.f : 0.f);
+        glUniform1i(glGetUniformLocation(resolve_, "interior"), 3);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, coreTex_);
     }
     glUseProgram(cameraRim_);
     glUniform1f(glGetUniformLocation(cameraRim_, "backed"), behind ? 1.f : 0.f);
@@ -1925,7 +1931,8 @@ int main(int argc, char **argv) {
                 }
                 const handcamera::Fit base;
                 const auto &fit = calibration.mismatch ? base : calibration.fit[si];
-                handmesh::Build(surface, capPos, mesh, surface.hasElbow ? picture.wrist[1] : 0, &fit.width);
+                const auto arm = camHands.Arm(surface, capHead, use);
+                handmesh::Build(surface, capPos, mesh, surface.hasElbow ? picture.wrist[1] : 0, &fit.width, &arm);
                 handmesh::RoundHulls(mesh);
                 const bool overPanels = roomOn && !demo && !picture.room && behind.fresh(now / 1000000);
                 // Shared-space objects need the hand at its physical depth for occlusion.

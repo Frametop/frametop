@@ -107,6 +107,7 @@ uniform vec4 kIB;
 uniform vec4 sIA;
 uniform vec4 sIB;
 uniform vec4 rowsI;
+uniform float armLight;  // primary IR only, when both arm edges were visible
 uniform vec2 palmI;    // the palm's brightness in each
 uniform vec2 gainI;    // ...and its gain
 uniform vec3 tintI;    // what their grey is tinted with, where it stands in for the colour
@@ -188,8 +189,13 @@ void main() {
     // wrist joint solid so a shadow there cannot detach it from the hand.
     float armKey = smoothstep(0.018, 0.045, vback);
     if (look.z > 0.5 && (!inside || armKey > 0.0)) {
-        if (!colour) keyA = smoothstep(keyp.x, keyp.y, l / max(ref, 0.02));
-        else if (ia.z > 0.5) keyA = irkey(irA, ia.xy, sIA, rowsI.xy, palmI.x);
+        // The sides of a curved arm can receive less IR than the palm.
+        // Adjust only the arm and only on the lens that measured it.
+        float level = colour ? palmI.x : ref;
+        if (armLight > 0.0 && (colour || a.z > 0.5))
+            level = mix(level, clamp(armLight, level * 0.55, level), armKey);
+        if (!colour) keyA = smoothstep(keyp.x, keyp.y, l / max(level, 0.02));
+        else if (ia.z > 0.5) keyA = irkey(irA, ia.xy, sIA, rowsI.xy, level);
         else if (ib.z > 0.5) keyA = irkey(irB, ib.xy, sIB, rowsI.zw, palmI.y);
         keyA *= keyA;
         // A bright table can pass the IR key. Follow the edge in the
@@ -361,12 +367,15 @@ void main() {
 })";
 
 // Resolve the silhouette in the same frame. Suppress single-pixel islands
-// and pinholes, leaving an edge with support on either side alone. Never
-// restore a fragment rejected by the source or its occlusion test.
+// and pinholes, leaving an edge with support on either side alone. When
+// the key discarded a pixel entirely, restore colour as well as opacity
+// only inside the tracked shape and surrounded by a continuous ring.
 inline const char *kResolveFs = R"(
 precision highp float;
 uniform sampler2D mask;
 uniform sampler2D source;
+uniform sampler2D interior;
+uniform float repair;
 uniform sampler2D backing;
 uniform float backed;
 varying vec2 uv;
@@ -375,7 +384,23 @@ uniform vec2 texel;
 void main() {
     vec2 p = gl_FragCoord.xy * texel;
     vec4 c = texture2D(mask, p);
-    if (texture2D(source, p).a < 0.51) { gl_FragColor = c; return; }
+    if (texture2D(source, p).a < 0.51) {
+        if (repair > 0.5 && texture2D(interior, p).r > 0.9 && c.a < 0.5) {
+            vec4 ring = vec4(0.0);
+            float weakest = 1.0;
+            for (int i = 0; i < 12; ++i) {
+                float a = float(i) * 0.5235988;
+                vec2 at = p + 2.75 * vec2(cos(a), sin(a)) * texel;
+                vec4 tap = texture2D(mask, clamp(at, box.xy, box.zw));
+                weakest = min(weakest, tap.a);
+                ring += tap;
+            }
+            float allowed = mix(1.0, texture2D(backing, uv).a, backed);
+            c = mix(c, ring / 12.0, smoothstep(0.52, 0.88, weakest) * allowed);
+        }
+        gl_FragColor = c;
+        return;
+    }
     float support = 0.0;
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;

@@ -13,7 +13,7 @@
 
 #include "handcamerafit.h"
 #include "handcamerachroma.h"
-#include "handregistration.h"
+#include "handcameraarm.h"
 
 namespace handcamera {
 
@@ -185,6 +185,13 @@ struct Feed {
         if (HasColour()) ++(outOfColour ? greyOut : greyLate);
         if (From(gpu, false, side, h, head, captureNs, rawOff, use)) return true;
         return ++missed, why = "no camera frame", false;
+    }
+
+    // Call before taking the next hand: rows holds the primary tracking exposure.
+    handcut::Hull Arm(const handcut::Hand &h, const Mat &head, Use use[kUses]) const {
+        Use &ir = use[0].colour ? use[2] : use[0];
+        if (!Trace(params) || !ir.ok) return {};
+        return ArmHull(h, head, {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, &ir.armLight);
     }
 
 private:

@@ -352,12 +352,14 @@ inline double Score(const Cam &c, const handcut::Hand &h, const Mat &head, float
     // The arm can enter the lens circle with either end outside it.
     // Include it without changing which cameras win for the fingers.
     if (end) {
+        const double armScale = std::clamp(norm(RoomToHead(head, h.p[9]) - RoomToHead(head, h.p[0])) / .0815, .7, 1.4);
         for (float t : {0.f, 0.5f, 1.f}) {
             float p[3];
             for (int i = 0; i < 3; ++i) p[i] = h.p[0][i] + t * (end[i] - h.p[0][i]);
             const Spot s = See(c, head, p);
             if (!s.ok) continue;
-            const double pad = 1.5 * (0.045 + reach) * s.perM + 3;
+            // Include the measured forearm, its lateral drift and the edge probes.
+            const double pad = 1.5 * (0.068 * armScale + reach) * s.perM + 3;
             lo = std::min(lo, s.y - pad), hi = std::max(hi, s.y + pad);
         }
     }
@@ -437,6 +439,7 @@ struct Use {
     float f[4] = {}, k[4] = {}, s[4] = {};
     float rows[2] = {};  // the rows of it that are this frame's: [0] up to [1]
     float gain = 1, palm = 0.5f;
+    float armLight = 0;  // measured IR level on the forearm, zero without reliable edges
     ChromaKey edge;
     int camera = -1;    // source index in Feed::cams, for fit recordings
     int64_t dequeueDeltaNs = 0;   // colour minus tracking dequeue, not exposure time

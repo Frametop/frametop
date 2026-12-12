@@ -234,6 +234,11 @@ HAND_INTERACTIONS = [
 # "Lazy susan brings screens to you", sent live to ft-screens ("spindistance M"). At least 0.9 m,
 # behind frunner's search; a screen pushed or pulled in the slot keeps its own until the reset button.
 SPIN_DISTANCE_DEFAULT, SPIN_DISTANCE_MIN, SPIN_DISTANCE_MAX, SPIN_DISTANCE_STEP = 1.0, 0.9, 3.0, 0.05
+# How still the head must be for a side-sweep to count (HANDS_SWEEP_HEAD_TURN, deg/s; handinput.h
+# Params::sweepHeadTurn): the Hands page's slider under the side-sweep switch, sent live to ft-screens
+# ("handsetting HANDS_SWEEP_HEAD_TURN N"). Lower is stricter: a glance at another screen turns the head
+# 100 deg/s or more.
+SWEEP_HEAD_DEFAULT, SWEEP_HEAD_MIN, SWEEP_HEAD_MAX, SWEEP_HEAD_STEP = 40, 10, 120, 5
 sys.path.insert(0, os.path.join(REPO, "voice"))
 import voice_commands  # noqa: E402  Frametop Voice's commands and settings (standard library)
 import voice_settings  # noqa: E402
@@ -2275,6 +2280,27 @@ class Backend(QObject):
         value = format(round(min(max(value, SPIN_DISTANCE_MIN), SPIN_DISTANCE_MAX), 2), "g")
         write_conf_value("SCREEN_SPIN_DISTANCE", value)
         self._send(f"spindistance {value}", SCREENS)
+        self.spinChanged.emit()
+
+    @Property("QVariantMap", constant=True)
+    def sweepHeadRange(self):
+        return {"min": SWEEP_HEAD_MIN, "max": SWEEP_HEAD_MAX, "step": SWEEP_HEAD_STEP, "default": SWEEP_HEAD_DEFAULT}
+
+    @Property(float, notify=spinChanged)
+    def sweepHeadTurn(self):
+        """HANDS_SWEEP_HEAD_TURN, kept within the slider's range."""
+        try:
+            v = float(read_conf().get("HANDS_SWEEP_HEAD_TURN", ""))
+        except ValueError:
+            return SWEEP_HEAD_DEFAULT
+        return min(max(v, SWEEP_HEAD_MIN), SWEEP_HEAD_MAX)
+
+    @Slot(float)
+    def setSweepHeadTurn(self, value):
+        """HANDS_SWEEP_HEAD_TURN, and to ft-screens now: no side-sweep while the head turns faster."""
+        value = format(round(min(max(value, SWEEP_HEAD_MIN), SWEEP_HEAD_MAX)), "g")
+        write_conf_value("HANDS_SWEEP_HEAD_TURN", value)
+        self._send(f"handsetting HANDS_SWEEP_HEAD_TURN {value}", SCREENS)
         self.spinChanged.emit()
 
     # --- Smoother hands mode, 60 fps hand tracking (hands/handsrate.py) ---

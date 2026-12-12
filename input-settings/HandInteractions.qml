@@ -1,6 +1,7 @@
 // The Hands page's interaction switches (ft_input_settings.py HAND_INTERACTIONS), one group at a
 // time: each group's heading says how many of its switches are on and opens to show them, each
-// with what it does under it. The lazy susan's distance (SCREEN_SPIN_DISTANCE) sits under its switch.
+// with what it does under it. The lazy susan's distance (SCREEN_SPIN_DISTANCE) sits under its switch,
+// and how still the head must be for a side-sweep (HANDS_SWEEP_HEAD_TURN) under the side-sweep's.
 // Groups and rows are counted, not listed: a new list would rebuild them and close the open groups.
 import QtQuick
 import QtQuick.Controls as Controls
@@ -15,6 +16,7 @@ ColumnLayout {
     // Direct touch (Hand input) switches all of them.
     readonly property bool usable: !!backend.handMethods.touch
     readonly property var spinRange: backend.spinDistanceRange
+    readonly property var headRange: backend.sweepHeadRange
     // The groups' names, in the list's order: set once, they never change.
     property var groups: []
     Component.onCompleted: groups = all.map(e => e.group).filter((g, i, every) => every.indexOf(g) === i)
@@ -76,6 +78,23 @@ ColumnLayout {
                         tip: "How far in front of you a switched screen appears (at least 0.9 m so Frunner stays in front). "
                              + "If you push or pull a screen closer or farther, it remembers that distance until reset."
                         onMoved: list.backend.setSpinDistance(value)
+                    }
+                    Ft.SliderRow {
+                        visible: row.entry.key === "HANDS_SWEEP"
+                        enabled: list.usable && row.entry.on
+                        Layout.leftMargin: Kirigami.Units.gridUnit * 2.4
+                        from: list.headRange.min
+                        to: list.headRange.max
+                        stepSize: list.headRange.step
+                        snapMode: Controls.Slider.SnapAlways
+                        value: list.backend.sweepHeadTurn
+                        sliderWidth: Kirigami.Units.gridUnit * 10
+                        shown: "Head under " + value.toFixed(0) + "°/s"
+                        reset: list.headRange.default
+                        resetText: "Default (" + list.headRange.default + "°/s)"
+                        tip: "Sweeps only count while your head is steady: turning it faster than this (or within a moment after) "
+                             + "ignores the sweep, so glancing at another screen never switches. Lower is stricter."
+                        onMoved: list.backend.setSweepHeadTurn(value)
                     }
                 }
             }

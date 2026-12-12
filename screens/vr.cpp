@@ -6024,6 +6024,7 @@ bool ft_vr_init(void) {
     k.motionPress = handcut::Setting("HANDS_MOTION_PRESS", "1") != "0";
     k.sweep = handcut::Setting("HANDS_SWEEP", "0") != "0";
     k.sweepBack = handcut::Setting("HANDS_SWEEP_BACK", "0") != "0";
+    num("HANDS_SWEEP_HEAD_TURN", k.sweepHeadTurn, 0, 360);   // no lazy susan stroke while the head turns faster (deg/s; 0: any)
     {
         const std::string aim = handcut::Setting("HANDS_TAP_AIM", "path");
         k.aimMode = aim == "finger" ? 1 : aim == "straight" ? 0 : 2;
@@ -7373,6 +7374,16 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
                 PlaceChrome(s);
                 ApplyAlpha(s);
             }
+            std::snprintf(reply, size, "ok %s %s", key, word);
+            return;
+        }
+        if (!std::strcmp(key, "HANDS_SWEEP_HEAD_TURN")) {
+            // the lazy susan's head check now (Frametop Settings' Hands page, the slider under the side-sweep switch)
+            double value;
+            if (!ft_conf_number(word, &value) || value < 0 || value > 360)
+                return (void)std::snprintf(reply, size, "error handsetting HANDS_SWEEP_HEAD_TURN 0-360");
+            g_handInput.params().sweepHeadTurn = value;
+            std::printf("hands: lazy susan strokes only while the head turns under %.0f deg/s (Input Settings)\n", value);
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
         }

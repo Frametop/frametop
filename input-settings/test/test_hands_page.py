@@ -63,6 +63,16 @@ class Page(unittest.TestCase):
         self.assertEqual(self.sent[-1][0], "spindistance 3")
         self.assertIn("# mine", Path(fis.CONF_PATH).read_text())
 
+    def test_sweep_head_turn(self):
+        self.assertEqual(self.b.sweepHeadTurn, 40)
+        self.b.setSweepHeadTurn(62.4)
+        self.assertEqual(fis.read_conf()["HANDS_SWEEP_HEAD_TURN"], "62")
+        self.assertEqual(self.sent[-1], ("handsetting HANDS_SWEEP_HEAD_TURN 62", fis.SCREENS))
+        self.b.setSweepHeadTurn(500)
+        self.assertEqual(self.sent[-1][0], "handsetting HANDS_SWEEP_HEAD_TURN 120")
+        fis.write_conf_value("HANDS_SWEEP_HEAD_TURN", "nope")
+        self.assertEqual(self.b.sweepHeadTurn, 40)
+
     def test_pinch_scroll_switch(self):
         self.assertFalse(self.b.pinchScrollInverted)
         self.b.setPinchScrollInverted(True)

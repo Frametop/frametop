@@ -290,6 +290,7 @@ struct Rig {
     bool busy = false;
     bool typing[2] = {false, false};
     bool armed[2] = {false, false};   // "grab that" has the hand (Input::grabThatArmed)
+    Mat head = Identity();             // the head (Input::head; the hands stay in the room's frame)
     std::vector<Event> events;
     std::vector<Carry> carries;
     std::vector<std::string> logs;
@@ -302,7 +303,7 @@ struct Rig {
             if (k == 0) hands.Feed(&synth.file, sizeof(fh_hands_t), &synth.g, Identity(), now);
             else hands.Feed(nullptr, 0, nullptr, Identity(), now);
             Input i;
-            i.nowNs = now, i.hands = &hands, i.head = Identity(), i.haveHead = true;
+            i.nowNs = now, i.hands = &hands, i.head = head, i.haveHead = true;
             i.allowed[0] = allowed[0], i.allowed[1] = allowed[1], i.pointerBusy = busy;
             i.typing[0] = typing[0], i.typing[1] = typing[1];
             i.grabThatArmed[0] = armed[0], i.grabThatArmed[1] = armed[1];
@@ -4246,6 +4247,37 @@ void TestSweep() {
     auto sixty = run(150, {0.25, -0.15}, 0.4);
     show("tilted 60 deg, one hand", sixty);
     CHECK(sixty.size() == 1);
+    // the head turning past a still hand (user, 2026-12-12: looking from one stacked screen to another swept):
+    // the hand 45 cm out, on its edge, the head turning 50 deg in 0.4 s reads as a 38 cm stroke in its frame
+    auto turn = [](double headTurnLimit, double seconds) {
+        Rig r;
+        r.in.params().sweepHeadTurn = headTurnLimit;
+        SynthHand h;
+        h.palm = true, h.rollDeg = 90, h.tiltDeg = 0, h.right = true;
+        h.palmAt[0] = 0, h.palmAt[1] = -0.2, h.palmAt[2] = -0.45;
+        auto yawed = [](double deg) {
+            const double a = deg * M_PI / 180, c = std::cos(a), sn = std::sin(a);
+            Mat m = Identity();
+            m.m[0][0] = c, m.m[0][2] = sn, m.m[2][0] = -sn, m.m[2][2] = c;
+            return m;
+        };
+        r.head = yawed(25);
+        for (int k = 0; k < 5; ++k) r.Frame({h});
+        const int frames = std::max(2, int(seconds * 30));
+        for (int k = 1; k <= frames; ++k) {
+            const double f = double(k) / frames;
+            r.head = yawed(25 - 50 * (3 * f * f - 2 * f * f * f));
+            r.Frame({h});
+        }
+        for (int k = 0; k < 4; ++k) r.Frame({h});
+        return r.Count(Event::Spin);
+    };
+    const int unchecked = turn(0, 0.4), checked = turn(40, 0.4), slowTurn = turn(40, 3);
+    std::printf("sweep: the head turning 50 deg past a still hand: %d spin(s) unchecked, %d with the head check, %d turning in 3 s\n",
+                unchecked, checked, slowTurn);
+    CHECK(unchecked == 1);   // (what the check is for: without it, a glance spins)
+    CHECK(checked == 0);
+    CHECK(slowTurn == 0);
 }
 
 void TestSusanPick() {

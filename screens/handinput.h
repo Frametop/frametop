@@ -461,6 +461,14 @@ struct Params {
     // a pinch or grip down keeps a hand from stroking, unless the hand is open sweepBusyOpen or more (ft-hands
     // read a pinch on a fully open hand mid-stroke, open 1.7: a testing session's missed stroke, 2026-10-14)
     double sweepBusyOpen = 1.5;
+    // The head still (user, 2026-12-12: "with large stacked screens and chair mounted split kbd, it's super
+    // easy to trigger a sweep just by looking in another direction, even with hands outside visible display
+    // range"): a stroke is measured in the head's frame, so a head turning past a still hand reads as the hand
+    // sweeping the other way (a 40 deg turn passes a hand 45 cm out by 30 cm). No stroke counts while the head
+    // turns faster than sweepHeadTurn deg/s or slides sideways faster than sweepHeadSlide m/s, nor for
+    // sweepHeadHoldMs after (the hands' frames come later than the head's). HANDS_SWEEP_HEAD_TURN (deg/s,
+    // Frametop Settings' slider under the side-sweep switch; 0: no check).
+    double sweepHeadTurn = 40, sweepHeadSlide = 0.25, sweepHeadHoldMs = 250;
     bool sweepTrace = false;   // a log line per frame of a stroke (handinput_test --take)
     bool flick = true;
     double flickSpeed = 1.2, flickTravel = 0.12, flickMs = 200, flickFitMs = 100, flickNear = 0.12, flickBack = 0.04;
@@ -936,6 +944,9 @@ private:
     // A flick by this hand at a panel (Params::flick), on a hands frame.
     void Flick(int s, const Input &in, const std::vector<Panel> &panels, const handcut::Hand &h);
     void Sweep(int s, const Input &in, const handcut::Hand &h);
+    // The head's turn and sideways slide (smoothed), and when it last moved too fast for a stroke (Params::sweepHeadTurn)
+    void TrackHeadTurn(const Input &in);
+    bool HeadStill(int64_t now) const { return p_.sweepHeadTurn <= 0 || now - headMovedNs_ > int64_t(p_.sweepHeadHoldMs * 1e6); }
     // A push by this hand into a panel (Params::push), on a hands frame.
     void Push(int s, const Input &in, const std::vector<Panel> &panels);
     // A frame's confidence for a held hand (Params::monoWeight): 1, less for one camera or near the
@@ -996,6 +1007,9 @@ private:
     fhsmooth::Point3 head_;   // the head carried panels face, smoothed
     Mat lastHead_{};          // the head as last given (throws aim from the eyes)
     bool haveHead_ = false;
+    double hdYaw_ = 0, hdX_ = 0, hdZ_ = 0, hdTurn_ = 0, hdSlide_ = 0;   // the head's yaw (rad), place, turn (deg/s) and slide (m/s)
+    int64_t hdNs_ = 0, headMovedNs_ = INT64_MIN / 2;
+    bool hdHave_ = false;
     int64_t frameNs_ = 0;
     // two hands on one panel: what it was when the second hand took it
     struct Stretch {

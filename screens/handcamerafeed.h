@@ -30,6 +30,8 @@ struct Feed {
     float gainNow[2][2] = {{0, 0}, {0, 0}};
     int64_t gainAt[2][2] = {{0, 0}, {0, 0}};
     int missed = 0;              // hands frames no camera had the picture of (the caller's count to clear)
+    int repeats = 0, lensChanges = 0;
+    double sumSkewMs = 0;
     int inColour = 0;            // ...and those drawn from the colour cameras (the same)
     int greyOut = 0, greyLate = 0;   // ...and from the tracking ones while the colour ones run: no colour camera saw the hand, or had a frame from then
     // Each side's colour, eased (Vivid): a picture from the colour cameras after a grey one fades in.
@@ -44,12 +46,13 @@ struct Feed {
     // the colour pair: the size its calibration was read for, and the ask
     int colourW = 0, colourH = 0;
     ColorAlignment alignment;
-    bool colourFailed = false, asking = false;
+    bool colourFailed = false;
+    int askedFps = 0;
     int64_t askedAt = INT64_MIN / 2, drawnAt = INT64_MIN / 2;
     std::string askFile = RunDir() + "/color-fps.view";
 
     ~Feed() {
-        if (asking) unlink(askFile.c_str());
+        if (askedFps) unlink(askFile.c_str());
     }
 
     // Ready to draw: the calibration, the ring and its names.
@@ -142,19 +145,23 @@ struct Feed {
         return false;
     }
 
-    // Asks ft-camd for the colour cameras' frames (color-fps.view, 30 a second) once a second
-    // while the camera hands are on and a hand was drawn in the last minute (`drawing`: one is now;
-    // the cameras take about half a second to start, and the hands are grey till then),
-    // and takes the ask back otherwise. `on`: the camera hands are what's drawn.
+    // Match the tracking cadence while drawing. After a brief loss keep the
+    // cameras warm at half rate for the rest of the minute, since starting
+    // them again takes about half a second. Refresh the request once a second.
     void Ask(int64_t now, bool on, bool drawing) {
         if (drawing) drawnAt = now;
-        const bool want = on && HasColour() && now - drawnAt < kColourIdle;
-        if (want && now - askedAt >= 1'000'000'000) {
+        const int64_t idle = now - drawnAt;
+        const int fps = !on || !HasColour() || idle >= kColourIdle ? 0 : idle < 2'000'000'000 ? 60 : 30;
+        if (fps && (fps != askedFps || now - askedAt >= 1'000'000'000)) {
+            if (FILE *f = std::fopen(askFile.c_str(), "w")) {
+                std::fprintf(f, "%d\n", fps);
+                std::fclose(f);
+                askedFps = fps;
+            }
             askedAt = now;
-            if (FILE *f = std::fopen(askFile.c_str(), "w")) std::fputs("30\n", f), std::fclose(f), asking = true;
-        } else if (!want && asking) {
+        } else if (!fps && askedFps) {
             unlink(askFile.c_str());
-            asking = false, askedAt = INT64_MIN / 2;
+            askedFps = 0;
         }
     }
 
@@ -168,14 +175,20 @@ struct Feed {
     bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[kUses]) {
         use[2] = use[3] = Use{};
         if (HasColour() && From(gpu, true, side, h, head, captureNs, rawOff, use)) {
+            Use &a = use[0];
+            auto &previous = history[side];
+            sumSkewMs += std::abs(a.dequeueDeltaNs) * 1e-6;
+            if (previous.time && captureNs > previous.time && captureNs - previous.time < 120'000'000) {
+                if (previous.rgb != a.camera) ++lensChanges;
+                else if (previous.exposure == a.dequeuedNs) ++repeats;
+            }
             if (From(gpu, false, side, h, head, captureNs, rawOff, use + 2)) {
-                Use &a = use[0];
                 const Use &ir = use[2];
                 const Cam &lens = cams[a.camera];
                 const int first = int(a.rows[0]), last = int(a.rows[1]);
                 const V2 measured = RegisterColour({lens, colourRows, first, last},
                                                    {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, head, h);
-                const V2 shift = history[side].Update(measured, a.camera, ir.camera, head, h, captureNs);
+                const V2 shift = previous.Update(measured, a.camera, ir.camera, head, h, captureNs, lens, a.dequeuedNs);
                 // Both eyes use the same exposure. Move its lookup only,
                 // never the tracked hand or the underlying calibration.
                 a.f[2] += float(shift[0]);
@@ -202,8 +215,8 @@ struct Feed {
 private:
     // How long the colour cameras' frames are asked for after the last hand drawn.
     static constexpr int64_t kColourIdle = 60'000'000'000;
-    // How far a colour frame may be from its tracking frame (both by when they were dequeued). They come 33 ms
-    // apart at best, and the one nearest may still be on its way: within 25 ms, as it was until 2026-12-10, a
+    // How far a colour frame may be from its tracking frame (both by when they were dequeued). They normally
+    // come 17 ms apart, and the one nearest may still be on its way: within 25 ms, as it was until 2026-12-10, a
     // frame a little late left the hand grey for one picture, a flash.
     static constexpr int64_t kColourWithin = 60'000'000;
     // A hand counts as in the colour picture with this many of its points there (the rest of it is drawn grey).
@@ -292,6 +305,7 @@ private:
             u.ok = true, u.tex = tex[best[k]], u.tex2 = tex2[best[k]], u.colour = colour;
             u.camera = best[k];
             if (colour) {
+                u.dequeuedNs = at;
                 u.dequeueDeltaNs = at - dequeued;
                 if (!first && params.key) u.edge = ColourEdge(c, head, h, pixels, y0, y1);
             }

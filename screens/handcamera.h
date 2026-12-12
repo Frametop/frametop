@@ -25,7 +25,7 @@
 // Without a tracking frame only the soft edge applies.
 // They aren't exposed together with the tracking cameras either, and their capture times are on
 // another clock, so a hand's colour frame is the one dequeued nearest its tracking frame
-// (Params::lagMs moves that): up to half a colour frame (17 ms at 30 a second) off the hand's
+// (Params::lagMs moves that): typically half a frame or less (8 ms at 60 Hz) off the hand's
 // place, which shows as the picture sliding on a fast hand. A hand the colour cameras don't see
 // (they look ahead, 145 degrees), or have no frame for, is drawn from the tracking cameras as before;
 // one across their picture's edge turns grey there, gradually (handcamerashader.h).
@@ -442,6 +442,7 @@ struct Use {
     float armLight = 0;  // measured IR level on the forearm, zero without reliable edges
     ChromaKey edge;
     int camera = -1;    // source index in Feed::cams, for fit recordings
+    int64_t dequeuedNs = 0;   // identifies repeated pictures from this camera
     int64_t dequeueDeltaNs = 0;   // colour minus tracking dequeue, not exposure time
     float vivid = 1;     // a colour picture's colour: 0 grey up to 1 all of it (Feed::Vivid)
 };

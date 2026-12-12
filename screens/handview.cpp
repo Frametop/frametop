@@ -2007,12 +2007,17 @@ int main(int argc, char **argv) {
                                       (among ? " and " + std::to_string(solids.things().size()) + " of the shared space's things" : "")).c_str());
             if (look.model == kCamera) {
                 const int n = sides[0].glides + sides[1].glides;
+                if (camHands.inColour)
+                    k += std::snprintf(line + k, sizeof line - k, ", %d repeated colour frames, %d lens changes, %.1f ms mean absolute dequeue skew",
+                                       camHands.repeats, camHands.lensChanges, camHands.sumSkewMs / camHands.inColour);
                 if (!camHands.params.glide) k += std::snprintf(line + k, sizeof line - k, ", not glided");
                 else
                     k += std::snprintf(line + k, sizeof line - k, ", glided %.1f mm avg to %.0f ms after the cameras",
                                        n ? (sides[0].glideMm + sides[1].glideMm) / n : 0.0,
                                        1000 * std::max(sides[0].glide.lagS, sides[1].glide.lagS));
             }
+            camHands.repeats = camHands.lensChanges = 0;
+            camHands.sumSkewMs = 0;
             camHands.missed = camHands.inColour = camHands.greyOut = camHands.greyLate = 0;
             k += std::snprintf(line + k, sizeof line - k, "; %s", stages.Line().c_str());
             statusLine = line;

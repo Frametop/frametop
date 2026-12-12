@@ -1490,21 +1490,21 @@ void TestRegistration() {
     int64_t stamp = 1'000'000'000, tick = 33'333'333;
     double worst = 0;
     for (int i = 0; i < 30; ++i) {
-        const V2 v = filter.Update({i % 2 ? 4. : 0., 1}, 2, 0, head, hand, stamp += tick);
+        const V2 v = filter.Update({i % 2 ? 4. : 0., 1}, 2, 0, head, hand, stamp += tick, lens, 0);
         if (i >= 10) worst = std::max(worst, std::abs(v[0] - 2));
     }
     CHECK(worst < .55);
     auto moving = hand;
     for (auto &p : moving.p) p[0] += .018f;
-    NEAR(filter.Update({-8, 0}, 2, 0, head, moving, stamp += tick)[0], -8, .001);
-    NEAR(filter.Update({7, 0}, 2, 0, head, hand, stamp += tick)[0], 7, .001);
-    NEAR(filter.Update({}, 2, 0, head, hand, stamp += tick)[0], 0, .001);
-    NEAR(filter.Update({4, 0}, 3, 0, head, hand, stamp += tick)[0], 4, .001);
-    NEAR(filter.Update({-3, 0}, 3, 1, head, hand, stamp += tick)[0], -3, .001);
-    NEAR(filter.Update({}, 3, 1, head, hand, stamp += 200'000'000)[0], 0, .001);
+    NEAR(filter.Update({-8, 0}, 2, 0, head, moving, stamp += tick, lens, 0)[0], -8, .001);
+    NEAR(filter.Update({7, 0}, 2, 0, head, hand, stamp += tick, lens, 0)[0], 7, .001);
+    NEAR(filter.Update({}, 2, 0, head, hand, stamp += tick, lens, 0)[0], 0, .001);
+    NEAR(filter.Update({4, 0}, 3, 0, head, hand, stamp += tick, lens, 0)[0], 4, .001);
+    NEAR(filter.Update({-3, 0}, 3, 1, head, hand, stamp += tick, lens, 0)[0], -3, .001);
+    NEAR(filter.Update({}, 3, 1, head, hand, stamp += 200'000'000, lens, 0)[0], 0, .001);
     auto turned = head;
     turned.m[0][3] += .015f;
-    NEAR(filter.Update({6, 0}, 3, 1, turned, hand, stamp + tick)[0], 6, .001);
+    NEAR(filter.Update({6, 0}, 3, 1, turned, hand, stamp + tick, lens, 0)[0], 6, .001);
 
     // A crop edge and a torn upload are not evidence of movement.
     CHECK(norm(RegisterColour({lens, rgb, 100, 104}, ir, head, hand)) == 0);
@@ -1601,6 +1601,23 @@ void TestCameraColour() {
     CHECK(y0 % 2 == 0 && y1 % 2 == 0 && y1 > y0 && y1 <= 480 && use[0].rows[0] == y0 && use[0].rows[1] == y1);
     CHECK(gpu.ups[0].w == 640 && gpu.ups[0].first == (y0 + 2) % 251);
     CHECK(gpu.ups[1].w == 320 && gpu.ups[1].y0 == y0 / 2 && gpu.ups[1].y1 == y1 / 2 && gpu.ups[1].first == 100 + (y0 / 2 + 2) % 100);
+    // This flat horizontal pattern gives no horizontal edge information.
+    // A second tracking pose uses the same colour exposure while the palm
+    // moves 6 mm to the right. Check that the lookup stays on that palm.
+    {
+        auto moved = h;
+        for (auto &point : moved.p) point[0] += .006f;
+        const auto &lens = feed.cams[use[0].camera];
+        const auto before = handcamera::See(lens, head, h.p[9]).x + use[0].f[2];
+        const int64_t tick = 16'666'667;
+        r.Frame(0, 2, T + rawOff + tick, D + tick);
+        r.Write();
+        CHECK(feed.Take(gpu, 0, moved, head, T + tick, rawOff, use));
+        CHECK(feed.repeats == 1 && feed.lensChanges == 0);
+        NEAR(handcamera::See(lens, head, moved.p[9]).x + use[0].f[2], before, .3);
+        r.Frame(0, 2, T + rawOff + tick, D + tick, false);
+        r.Write();
+    }
     // told to stay grey, or with no colour frame from then: from the tracking camera, as before
     for (int pass = 0; pass < 2; ++pass) {
         gpu.ups.clear();
@@ -1672,7 +1689,7 @@ void TestCameraColour() {
     feed.askFile = dir + "/color-fps.view";
     const int64_t s = 1'000'000'000;
     feed.Ask(100 * s, true, true);
-    CHECK(handcamera::ReadFile(feed.askFile) == "30\n");
+    CHECK(handcamera::ReadFile(feed.askFile) == "60\n");
     unlink(feed.askFile.c_str());
     feed.Ask(100 * s + s / 2, true, false);   // (once a second)
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
@@ -1681,11 +1698,15 @@ void TestCameraColour() {
     feed.Ask(161 * s, true, false);
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
     feed.Ask(162 * s, true, true);
-    feed.Ask(163 * s, false, true);   // another model
+    feed.Ask(165 * s, true, false);
+    CHECK(handcamera::ReadFile(feed.askFile) == "30\n");
+    feed.Ask(165 * s + s / 4, true, true);   // resume without waiting a second
+    CHECK(handcamera::ReadFile(feed.askFile) == "60\n");
+    feed.Ask(166 * s, false, true);   // another model
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
-    feed.Ask(164 * s, true, true);
+    feed.Ask(167 * s, true, true);
     feed.params.colour = false;       // told to stay grey
-    feed.Ask(165 * s, true, true);
+    feed.Ask(168 * s, true, true);
     CHECK(access(feed.askFile.c_str(), F_OK) != 0);
     // Room View settles the colour module after the hands have started.
     // A partial update must keep the last good pair, including the stereo baseline.

@@ -134,11 +134,11 @@ struct ColourAlignmentHistory {
     V2 shift{};
     V3 palm{};
     int rgb = -1, ir = -1;
-    int64_t time = 0;
+    int64_t time = 0, exposure = 0;
     double motion = 0;
 
     V2 Update(V2 measured, int colourLens, int trackingLens, const Mat &head,
-              const handcut::Hand &h, int64_t captureNs) {
+              const handcut::Hand &h, int64_t captureNs, const Cam &lens, int64_t colourNs) {
         V3 here{};
         for (int j : {0, 5, 9, 17}) here = here + RoomToHead(head, h.p[j]) * .25;
         const double dt = (captureNs - time) * 1e-9;
@@ -151,11 +151,24 @@ struct ColourAlignmentHistory {
             // after it stops. A moving exposure's offset can be much larger.
             const double keep = std::exp(-dt / .085) * (1 - std::max(motion, moving));
             measured = measured + (shift - measured) * keep;
+            // Two tracking frames can share one colour picture. The palm
+            // then occupies exactly the same sensor pixels it did last
+            // time. Carry that lookup along the measured palm displacement
+            // even when the IR and colour edges give a weak match.
+            if (colourNs && exposure == colourNs && moving > 0 && dt < .04) {
+                double z0, z1;
+                const V2 before = lens.cal.project(palm, &z0), now = lens.cal.project(here, &z1);
+                const V2 locked = shift + (before - now);
+                const int reach = kSearchSteps * SearchStep(See(lens, head, h.p[9]).perM);
+                if (z0 > .04 && z1 > .04 && std::abs(locked[0]) <= reach && std::abs(locked[1]) <= reach)
+                    measured = measured + (locked - measured) * moving;
+            }
         }
         shift = measured;
         palm = here;
         motion = moving;
         time = captureNs;
+        exposure = colourNs;
         rgb = colourLens;
         ir = trackingLens;
         return shift;

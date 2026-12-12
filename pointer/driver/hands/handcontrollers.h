@@ -72,6 +72,7 @@ private:
     void Connect(Side &s, double now);
     void CheckMap(double now);
     void CheckConf(double now);
+    void CheckTaps(const std::map<std::string, std::string> &conf);
     void CheckGamePose(double now);
     // The held aim's trim for a hand: the running game's own (gamepose.h), else frametop.conf's.
     const PoseTrim &TrimFor(bool right) const { return games_.pose().found ? games_.pose().hand[right ? 1 : 0] : trim_; }
@@ -97,6 +98,7 @@ private:
     GamePoseWatch games_;    // the running game's own trims, which replace trim_ (gamepose.h)
     TouchSettings touch_;    // frametop.conf's HANDS_TOUCH_MEET (touch.h)
     double scrollRate_ = 1;  // frametop.conf's POINTER_RAY_SCROLL: the three-finger scroll's speed, -1 inverted
+    ft_taps::Distances taps_[ft_taps::kFingers];   // frametop.conf's HANDS_TAP_* (conf/fttaps.h), for the chords
     ScrollLink scrollLink_;
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;

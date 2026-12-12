@@ -2,11 +2,12 @@
 // little), or a closed hand, held as one chord until the hand lets go. Plain logic with no OpenVR,
 // so pointer/tests/handchords-test.cpp checks it offline.
 //
-// Contacts: a finger touches when its tip comes within begin_m of the thumb's tip and lets go past
-// end_m (ft-hands' pinch uses 2 and 4.5 cm: hands/track/pinch.h). A fist: every fingertip nearer
-// the wrist than fist_begin times its knuckle is; it opens when their mean passes fist_end (the
-// gestures file's grip, hands/include/fh_gestures.h). A fist takes over from the taps (closing the
-// hand passes the thumb over the fingers).
+// Contacts: a finger touches when its tip comes within its begin_m of the thumb's tip and lets go past
+// its end_m (ft-hands' pinch uses 2 and 4.5 cm: hands/track/pinch.h). Each finger has its own pair,
+// frametop.conf's HANDS_TAP_<FINGER>_PRESS and _RELEASE (conf/fttaps.h), set live with SetTap.
+// A fist: every fingertip nearer the wrist than fist_begin times its knuckle is; it opens when their
+// mean passes fist_end (the gestures file's grip, hands/include/fh_gestures.h). A fist takes over from
+// the taps (closing the hand passes the thumb over the fingers).
 //
 // Chords: fingers that meet the thumb together don't arrive in the same frame. When a contact
 // begins that could still grow into a bigger mapped chord (index, with index+middle mapped), the
@@ -43,7 +44,7 @@ namespace fthand {
 enum : int { kIndex = 1, kMiddle = 2, kRing = 4, kLittle = 8, kFist = 16 };
 
 struct ChordParams {
-    double begin_m = 0.022, end_m = 0.040;
+    double begin_m[4] = {0.022, 0.022, 0.022, 0.022}, end_m[4] = {0.040, 0.040, 0.040, 0.040};   // index..little
     double fist_begin = 1.2, fist_end = 1.45;
     double settle_s = 0.06;
     double loose_m = 0.035, near_m = 0.05, loose_s = 0.11;
@@ -80,6 +81,10 @@ public:
     void SetGunGrip(bool on) { gun_ = on; }
     void SetLoose(int chord) { loose_ = chord; }   // 0 for none
     void SetQuiet(bool on) { quiet_ = on; }
+    // finger's (0 index .. 3 little) press and release distances, m. A contact down carries on and
+    // ends by the new release.
+    void SetTap(int finger, double begin_m, double end_m) { p_.begin_m[finger] = begin_m, p_.end_m[finger] = end_m; }
+    const ChordParams &Params() const { return p_; }
 
     // Feed a frame; returns the chord held now (0 for none).
     int Update(const HandSample &s) {
@@ -95,7 +100,7 @@ public:
         int touching = 0;
         for (int f = 0; f < 4; ++f) {
             const bool was = contacts_ & (1 << f);
-            if (was ? s.tip[f] <= p_.end_m : s.tip[f] < p_.begin_m) touching |= 1 << f;
+            if (was ? s.tip[f] <= p_.end_m[f] : s.tip[f] < p_.begin_m[f]) touching |= 1 << f;
         }
         bool near = false;   // a finger the loose chord still misses is on its way
         if (loose_ && (state_ == kIdle || state_ == kSettling) && (touching & loose_) && !(touching & ~loose_)) {

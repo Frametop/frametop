@@ -2,6 +2,7 @@
 #include "handcontrollers.h"
 
 #include "../../../conf/ft_conf.h"
+#include "../../../conf/fttaps.h"
 #include "../../../conf/vrdevices.h"
 
 #include <cmath>
@@ -232,6 +233,7 @@ void HandControllers::CheckConf(double now) {
                                 : "ft_pointer: thumb and finger touches as tracked (HANDS_TOUCH_MEET=0)");
     }
     scrollRate_ = ft_conf::Double(conf, "POINTER_RAY_SCROLL", 1);
+    CheckTaps(conf);
     const PoseTrim t{ft_conf::Double(conf, "HANDS_GAME_TILT", 0),    ft_conf::Double(conf, "HANDS_GAME_TURN", 0),
                      ft_conf::Double(conf, "HANDS_GAME_ROLL", 0),    ft_conf::Double(conf, "HANDS_GAME_FORWARD", 0),
                      ft_conf::Double(conf, "HANDS_GAME_INWARD", 0),  ft_conf::Double(conf, "HANDS_GAME_UP", 0)};
@@ -244,6 +246,21 @@ void HandControllers::CheckConf(double now) {
                   "ft_pointer: held hand pose: tilt %g, turn %g, roll %g degrees; forward %g, inward %g, up %g mm", t.tilt,
                   t.turn, t.roll, t.forward, t.inward, t.up);
     VRDriverLog()->Log(line);
+}
+
+// Each finger's tap press and release distances (conf/fttaps.h) for both hands' chords.
+void HandControllers::CheckTaps(const std::map<std::string, std::string> &conf) {
+    const ChordParams def;
+    for (int f = 0; f < ft_taps::kFingers; ++f) {
+        const ft_taps::Distances d = ft_taps::Read(conf, f, {def.begin_m[f], def.end_m[f]});
+        if (d == taps_[f]) continue;
+        taps_[f] = d;
+        for (Side &s : side_) s.chords.SetTap(f, d.press, d.release);
+        char line[160];
+        std::snprintf(line, sizeof line, "ft_pointer: %s taps press at %.0f mm and let go at %.0f mm", ft_taps::kFingerName[f],
+                      d.press * 1000, d.release * 1000);
+        VRDriverLog()->Log(line);
+    }
 }
 
 // The running game's own trims (gamepose.h), four times a second, so a game key's nudge shows at once.

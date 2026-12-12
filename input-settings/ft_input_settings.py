@@ -116,6 +116,7 @@ import input_commands  # noqa: E402  (the Commands page's logic)
 import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
 import remote_keys  # noqa: E402  (the Remote display keys page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
+import tap_distances  # noqa: E402  (the Hands page's Finger taps: each finger's press and release distances)
 import game_poses  # noqa: E402  (the Hands page's Hand pose per game and its game keys)
 import pinch_scroll  # noqa: E402  (the Hands page's pinch scroll: its direction and speed)
 import camera_hands  # noqa: E402  (the Hands page's real-hand passthrough: the camera hands)
@@ -611,6 +612,8 @@ class Backend(QObject):
         self._hand_buttons = hand_buttons.HandButtons(
             read_conf=read_conf, write_conf=write_conf_value, reload=self.reload_timer.start,
             say=self.message.emit, parent=self)
+        self._finger_taps = tap_distances.TapDistances(
+            read_conf=read_conf, write_conf=write_conf_value, say=self.message.emit, parent=self)
         self._camera_hands = camera_hands.CameraHands(
             read_conf=read_conf, write_conf=write_conf_value, send_view=lambda text: self._send(text, HANDVIEW),
             send_screens=lambda text: self._send(text, SCREENS), parent=self)
@@ -1673,6 +1676,11 @@ class Backend(QObject):
     def handButtons(self):
         """The Hands page's Hand buttons (hand_buttons.py)."""
         return self._hand_buttons
+
+    @Property(QObject, constant=True)
+    def fingerTaps(self):
+        """The Hands page's Finger taps (tap_distances.py)."""
+        return self._finger_taps
 
     @Property(QObject, constant=True)
     def gamePoses(self):

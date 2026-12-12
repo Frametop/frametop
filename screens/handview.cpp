@@ -15,6 +15,7 @@
 //   ft-handview [--status S] [--res PX] [--demo] [--seconds S]
 //   ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour] [--solids | --backed]
 //   ft-handview --thumb FILE.png [--res PX]
+//   ft-handview --record-fit
 //   ft-handview --models
 //
 //   --status S   every S seconds a line to the log: Room View, each hand, renders and their cost, and
@@ -97,6 +98,7 @@
 #include "handbacking.h"
 #include "handcut.h"
 #include "handfitguide.h"
+#include "handfitsample.h"
 #include "handgloves.h"
 #include "handhold.h"
 #include "handmesh.h"
@@ -1482,7 +1484,7 @@ int ListModels() {
 int main(int argc, char **argv) {
     double statusS = 0, seconds = 0;
     int res = 320;
-    bool demo = false, models = false, demoColour = false, demoSolid = false, demoBacked = false;
+    bool recordFit = false, demo = false, models = false, demoColour = false, demoSolid = false, demoBacked = false;
     const char *snapshot = nullptr, *thumb = nullptr;
     for (int i = 1; i < argc; ++i) {
         const bool more = i + 1 < argc;
@@ -1495,15 +1497,23 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--colour")) demoColour = true;
         else if (!std::strcmp(argv[i], "--solids")) demoSolid = true;
         else if (!std::strcmp(argv[i], "--backed")) demoBacked = true;
+        else if (!std::strcmp(argv[i], "--record-fit")) recordFit = true;
         else if (!std::strcmp(argv[i], "--models")) models = true;
         else return std::fprintf(stderr, "usage: ft-handview [--status S] [--res PX] [--demo] [--seconds S]\n"
                                          "       ft-handview --snapshot FILE.png [--res PX] [--seconds S] [--colour] [--solids | --backed]\n"
                                          "       ft-handview --thumb FILE.png [--res PX]\n"
+                                         "       ft-handview --record-fit\n"
                                          "       ft-handview --models\n"), 2;
     }
     signal(SIGINT, Stop);
     signal(SIGTERM, Stop);
     setvbuf(stdout, nullptr, _IOLBF, 0);
+    if (recordFit) {
+        if (argc != 2) return 2;
+        umask(0077);
+        stbi_write_png_compression_level = 2;
+        return handcamera::RecordFit<Gpu, Output>(ReadCameraLook(), MonoNs, stbi_write_png, g_stop);
+    }
     std::string lookLog;
     Look look = ReadLook(lookLog);
     if (!lookLog.empty()) std::fprintf(stderr, "%s\n", lookLog.c_str());

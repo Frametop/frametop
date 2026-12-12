@@ -145,4 +145,17 @@ ColumnLayout {
             }
         }
     }
+    Controls.Button {
+        objectName: "cameraHandsRecord"
+        text: box.hands.recording ? "Stop recording" : "Record an 8-second fit sample"
+        enabled: box.hands.recording || box.hands.on
+        onClicked: box.hands.recording ? box.hands.stopRecording() : box.hands.recordFit()
+    }
+    Ft.Hint {
+        text: "Saves hand images, a little of the background and joint positions on this headset. No audio or upload."
+    }
+    Ft.Hint {
+        visible: text !== ""
+        text: box.hands.sampleNote
+    }
 }

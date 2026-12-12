@@ -29,7 +29,7 @@ input-settings/test/test_camera_hands.py.
 import os
 import sys
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QProcess, Signal, Slot
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hands"))
 import camcheck  # noqa: E402
@@ -120,6 +120,45 @@ class CameraHands(QObject):
         self._view, self._screens = send_view, send_screens
         self._ring, self._camera_control = read_ring, camera_control
         self._note = ""
+        self._sample = QProcess(self)
+        self._sample.finished.connect(self._sampleFinished)
+        self._sample.errorOccurred.connect(self._sampleError)
+        self._sample_note = ""
+
+    @Property(str, notify=changed)
+    def sampleNote(self):
+        return self._sample_note
+
+    @Property(bool, notify=changed)
+    def recording(self):
+        return self._sample.state() != QProcess.NotRunning
+
+    @Slot()
+    def recordFit(self):
+        if self.recording or not self.on:
+            return
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self._sample_note = "Recording for 8 seconds. Spread your fingers, turn both hands and bend your wrists."
+        self._sample.start(os.path.join(root, "screens", "build", "ft-handview"), ["--record-fit"])
+        self.changed.emit()
+
+    @Slot()
+    def stopRecording(self):
+        if self.recording:
+            self._sample.terminate()
+
+    def _sampleError(self, error):
+        if error == QProcess.FailedToStart:
+            self._sample_note = "Could not start the hand recorder."
+            self.changed.emit()
+
+    def _sampleFinished(self, code, status):
+        lines = bytes(self._sample.readAllStandardOutput()).decode(errors="replace").splitlines()
+        if code == 0 and status == QProcess.NormalExit and lines and os.path.isabs(lines[-1]):
+            self._sample_note = "Saved on this headset in " + lines[-1]
+        else:
+            self._sample_note = "No complete sample. Check hand tracking and hold your hands in view."
+        self.changed.emit()
 
     @Property(bool, notify=changed)
     def on(self):

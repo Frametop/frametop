@@ -1,0 +1,136 @@
+// A separate, user-started process. No readback, file writes or camera
+// requests in the display loop. The same pose, square, textures and shader
+// produce a wide reference and the current mask for each available mode.
+#pragma once
+
+#include "handcameraarm.h"
+#include "handcamerafeed.h"
+#include "handmesh.h"
+#include "../conf/ft_pinlock.h"
+
+#include <chrono>
+#include <csignal>
+#include <thread>
+
+namespace handcamera {
+
+constexpr float kReference = .018f;
+constexpr int kSampleRes = 320;
+
+template<class Gpu, class Output>
+int SampleRows(Gpu &gpu, Output &out, const handmesh::Mesh &mesh, const handmesh::Quad &q, const double eyes[2][3],
+               const Use use[kUses], Params look, std::vector<uint8_t> &sheet) {
+    std::vector<uint8_t> pixels;
+    sheet.clear();
+    int count = 0;
+    auto pair = [&](const Use *sources) {
+        Params wide = look;
+        wide.grow = std::max(kReference, look.grow);
+        wide.soft = 0;
+        wide.key = false;
+        for (auto &p : {wide, look}) {
+            gpu.DrawCamera(out, mesh, q, eyes, sources, p, q);
+            gpu.Read(out, pixels);
+            sheet.insert(sheet.end(), pixels.begin(), pixels.end());
+            ++count;
+        }
+    };
+    pair(use);
+    if (use[0].colour && use[2].ok) {
+        const Use grey[kUses] = {use[2], use[3], {}, {}};
+        pair(grey);
+    }
+    return count;
+}
+
+// The pictures cover only the hands and a narrow strip around them. Set
+// up the eyes at capture time, without starting a second SteamVR overlay.
+template<class Gpu, class Output, class Clock, class Writer>
+int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_t &stop) {
+    if (!ft_pin_allowed()) return 1;
+    const std::string game = RunDir() + "/in-game";
+    const auto root = std::filesystem::path(FitPath()).parent_path();
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+    std::string dir = (root / "sample-XXXXXX").string();
+    if (ec || !mkdtemp(dir.data())) return 1;
+    std::ofstream index(dir + "/index.jsonl");
+    Gpu gpu;
+    Output out;
+    if (!index || !gpu.Init({}, kSampleRes) || !gpu.MakeOutput(out, false)) return 1;
+    const auto fit = ReadFit(FitPath());
+    Feed feed;
+    feed.params = settings;
+    feed.params.grow = std::max(kReference, settings.grow);   // copy enough rows for the wide picture too
+    handcut::Hands hands;
+    Mat identity{};
+    for (int i = 0; i < 3; ++i) identity.m[i][i] = 1;
+    std::vector<uint8_t> sheet;
+    handmesh::Mesh mesh;
+    int saved = 0;
+    int64_t last = 0;
+    const int64_t start = now();
+    for (int tick = 0; !stop && tick < 32; ++tick) {
+        int64_t wait = start + tick * 250000000LL - now();
+        if (wait > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
+        const int64_t t = now();
+        if (stop || t - start >= 8000000000LL || !ft_pin_allowed() || !access(game.c_str(), F_OK)) break;
+        if (!hands.Update(identity, t) || hands.captureNs() <= last || !feed.Ready(gpu, t)) continue;
+        last = hands.captureNs();
+        const Mat &head = hands.captureHead();
+        double pos[3], eyes[2][3];
+        for (int i = 0; i < 3; ++i) {
+            pos[i] = head.m[i][3];
+            for (int e : {0, 1}) eyes[e][i] = pos[i] + head.m[i][0] * (e ? .032 : -.032);
+        }
+        timespec raw;
+        clock_gettime(CLOCK_MONOTONIC_RAW, &raw);
+        const int64_t offset = raw.tv_sec * 1000000000LL + raw.tv_nsec - now();
+        for (const auto &h : hands.seen()) {
+            Params look = settings;
+            auto surface = WithArm(h, head, look);
+            Use use[kUses];
+            if (!feed.Take(gpu, h.right, surface, head, last, offset, use)) continue;
+            const auto &width = fit[h.right].width;
+            handmesh::Build(surface, pos, mesh, surface.hasElbow ? look.wrist[1] : 0, &width);
+            handmesh::RoundHulls(mesh);
+            handmesh::Quad q;
+            if (!handmesh::Place(mesh, eyes, .04, q, feed.params.grow)) continue;
+            int rows = SampleRows(gpu, out, mesh, q, eyes, use, look, sheet);
+            if (stop || !ft_pin_allowed()) break;
+            std::string name = std::to_string(last) + (h.right ? "-R.png" : "-L.png");
+            if (!png((dir + "/" + name).c_str(), kSampleRes * 2, kSampleRes * rows, 4, sheet.data(), kSampleRes * 8))
+                return 1;
+            Json::Value info;
+            info["file"] = name;
+            info["seconds"] = (t - start) / 1e9;
+            info["colour"] = use[0].colour;
+            info["ir"] = !use[0].colour || use[2].ok;
+            info["size_m"] = q.size;
+            info["grow_m"] = settings.grow;
+            info["soft_m"] = settings.soft;
+            for (float f : width) info["width"].append(f);
+            for (const auto &p : h.p)
+                for (double x : RoomToHead(head, p)) info["joints_head_m"].append(x);
+            if (surface.hasElbow)
+                for (double x : RoomToHead(head, surface.elbow)) info["arm_end_m"].append(x);
+            Json::StreamWriterBuilder writer;
+            writer["indentation"] = "";
+            index << Json::writeString(writer, info) << std::endl;
+            if (!index) return 1;
+            ++saved;
+        }
+    }
+    gpu.FreeOutput(out);
+    gpu.Done();
+    if (!saved) {
+        index.close();
+        unlink((dir + "/index.jsonl").c_str());
+        rmdir(dir.c_str());
+        return 1;
+    }
+    std::printf("%s\n", dir.c_str());
+    return 0;
+}
+
+}  // namespace handcamera

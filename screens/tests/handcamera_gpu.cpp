@@ -78,6 +78,14 @@ int main() {
     gpu.DrawCamera(out, patch, q, eyes, colour.use, p, q);
     gpu.Read(out, pixels);
     for (int e : {0, 1}) check(alpha(e, 12) < 64, "missed the test speck", e);
+    // The diagnostic pairs must share the same projection, with the
+    // unkeyed picture showing what the live mask has discarded.
+    std::vector<uint8_t> sheet;
+    const int rows = handcamera::SampleRows(gpu, out, patch, q, eyes, colour.use, p, sheet);
+    const size_t stride = 2 * res * res * 4, at = 4 * (res * res + res / 2 - 10) + 3;
+    check(rows == 4 && sheet.size() == 4 * stride, "missing sample rows", 0);
+    for (int i : {0, 2})
+        check(sheet.at(i * stride + at) > 230 && sheet.at((i+1) * stride + at) == 0, "reference and mask", 0);
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

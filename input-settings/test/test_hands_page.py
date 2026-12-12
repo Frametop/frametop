@@ -237,7 +237,7 @@ class Page(unittest.TestCase):
         # nothing here, so it isn't), and turns off wherever the cameras' mode is on.
 
         window = engine.rootObjects()[0]   # held: PySide drops a found child's wrapper with its parent's
-        for name in ("cameraHandsSwitch", "cameraHandsFit", "cameraHandsArmSwitch", "cameraHandsGuideSwitch",
+        for name in ("cameraHandsSwitch", "cameraHandsFit", "cameraHandsRecord", "cameraHandsArmSwitch", "cameraHandsGuideSwitch",
                      "cameraHandsGrowSlider", "cameraHandsSoftSlider", "cameraHandsBrightSlider",
                      "cameraSyncText", "cameraSyncButton", "pinchScrollSpeedSlider"):
             self.assertIsNotNone(window.findChild(QObject, name), name)   # (CameraHands.qml and CameraSync.qml, in their form rows)

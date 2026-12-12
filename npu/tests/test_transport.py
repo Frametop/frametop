@@ -108,13 +108,15 @@ class Admit(unittest.TestCase):
         c.close()
 
     def test_turned_away_closes_without_a_hello(self):
-        self.server.admit = lambda: False
+        def first_away():
+            """turns the first client away, admits the next"""
+            self.admits.append("second" if self.admits else "first")
+            return len(self.admits) > 1
+        self.server.admit = first_away
         c = self.client()
         c2 = None
         try:
             # the turned-away client is no event: the next thing wait() reports is the next client's
-            self.server.admit = lambda: self.admits.append("second") or True if self.admits else (
-                self.admits.append("first") or False)
             c2 = self.client()
             self.assertEqual(self.server.wait(), ("joined", None))
             self.assertEqual(self.admits, ["first", "second"])

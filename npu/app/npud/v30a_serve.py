@@ -25,11 +25,10 @@ A request that fails without harming the session (outputs refused, a job over it
 busy) is answered BAD and the daemon serves on. On SIGTERM/SIGINT or any other error: power released if held
 (abandoned if the session is unsafe), image retired, window and reservation restored, the arena compared with its
 start, lease released. Never a retry or a recovery: a session that needs recovery (RecoveryRequired) leaves the
-DSP for a reboot, and the daemon writes NEEDS_REBOOT in its run dir, which ft-hands and Frametop Settings read.
-Each start after that checks the DSP read-only first and exits at once while it still needs the reboot, so the
-unit's restarts stay cheap; the marker goes once a start finds the DSP sound.
+DSP for a reboot, and the daemon says so in its run dir (reboot.py). The serving loop runs at real-time priority
+(realtime.py).
 """
-import ctypes, gc, hashlib, os, signal, struct, sys, time
+import gc, hashlib, os, signal, struct, sys, time
 from pathlib import Path
 
 import numpy as np
@@ -38,8 +37,11 @@ HERE = Path(__file__).resolve().parent
 HMX = HERE.parent / 'spikes/hmx'
 sys.path[:0] = [str(HERE), str(HMX)]
 import heads_file                        # noqa: E402
+import reboot                            # noqa: E402
 import transport as T                    # noqa: E402
 import v30a_io as IO                     # noqa: E402
+from completion import install_checks    # noqa: E402
+from realtime import real_time           # noqa: E402
 
 LINK = HMX / 'link'                      # build_v30a_link.py's output, installed with the app (deploy/files.txt)
 LINK_FILES = ('link.json', 'teacher_link_loader.fjob', 'teacher_link.bin')
@@ -47,77 +49,6 @@ CHUNK = 3                                # the kernel's replay limit (framenpu _
 CHUNKS = (3, 4)                          # what a link record may name instead (RS_MAX_CROPS of its kernel)
 # the self-test's bounds for crop 0 against the host FP32 graph (FP16 on the device: 0.17 px max on real crops)
 SELFTEST = {'out0_px': 1.0, 'prob': 0.01, 'world': 0.01}
-NEEDS_REBOOT = 'needs-reboot'            # in the run dir: the DSP needs a reboot (hands/handsnpu.py, npusession.cpp)
-# The serving loop's real-time priority: under SteamVR's tracking threads (round robin 20 to 30), above everything
-# else. Once the DSP finishes a job the daemon must see it within the stock gate's 40 ms, or the DSP needs a
-# reboot, and an ordinary process on a hot, busy headset can wait longer than that for a core (2026-12-11, after
-# 2 h 20 min). It sleeps between its checks and works about a millisecond a request; this kernel doesn't throttle
-# real-time tasks (sched_rt_runtime_us -1), so none of its waits may spin. Startup and the self-test run before
-# it, at the unit's ordinary priority. NPUD_RT_PRIORITY=0 leaves it ordinary.
-RT_PRIORITY = 10
-
-
-class Refused(ValueError):
-    """a request whose job completed and was acknowledged, but whose outputs can't be used: answered BAD"""
-
-
-def prepare_process(cpus):
-    """the daemon's process, as root, before anything touches the DSP: 1 us timer slack (framenpu's completion
-    polls sleep 0.1 ms at a time), every page locked in RAM, code included (a page read back from disk mid-job can
-    miss the DSP's 40 ms completion window; the unit's MemorySwapMax=0 covers only what would be swapped), and its
-    cores (affinity.pick_cpus)"""
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.prctl(29, 1000, 0, 0, 0)                                 # PR_SET_TIMERSLACK
-    if libc.mlockall(3) != 0:                                     # MCL_CURRENT | MCL_FUTURE
-        print('mlockall: %s' % os.strerror(ctypes.get_errno()), file=sys.stderr, flush=True)
-    if cpus:
-        os.sched_setaffinity(0, cpus)
-
-
-def real_time(log, raw=None):
-    """the serving loop at RT_PRIORITY (SCHED_FIFO), or NPUD_RT_PRIORITY's (0: left as it is)"""
-    raw = os.environ.get('NPUD_RT_PRIORITY', '') if raw is None else raw
-    try:
-        prio = int(raw) if raw else RT_PRIORITY
-    except ValueError:
-        prio = RT_PRIORITY
-    if not 0 < prio < 20:          # never at or over SteamVR's tracking threads
-        log('real-time priority: off')
-        return
-    try:
-        os.sched_setscheduler(0, os.SCHED_FIFO | getattr(os, 'SCHED_RESET_ON_FORK', 0), os.sched_param(prio))
-        log('real-time priority: FIFO %d' % prio)
-    except OSError as e:
-        log('real-time priority: not set (%s)' % e)
-
-
-def install_checks(log):
-    """framenpu's completion checks as the daemon wants them: a request whose metadata check fails after a clean
-    acknowledge (a refused descriptor, or the job over its 20 ms budget on a hot DSP) is Refused, not
-    RecoveryRequired, since the session is sound; and a failed completion check logs the workers' rows first"""
-    import framenpu.mercury_runtime as R
-    import hardware_teacher_link as HL
-    metadata, complete = R._segment_metadata, HL.linked_completion
-
-    def checked(output, *rest, **kw):
-        try:
-            return metadata(output, *rest, **kw)
-        except R.RecoveryRequired as e:
-            words = struct.unpack('<256I', output[:1024].ljust(1024, b'\0'))
-            raise Refused('%s: refused descriptor %d, worker failure %d, words %s' % (
-                e, words[3] - 1, words[4], [(i, w) for i, w in enumerate(words) if w])) from None
-
-    def completion(result, *rest, **kw):
-        try:
-            return complete(result, *rest, **kw)
-        except Exception:
-            for row in result.workers:     # 2 status (2: a fault), 3 its SSR (cause in the low byte), 4 pc, 5 address
-                log('worker ' + ' '.join('%x' % w for w in row))
-            log('output ' + ' '.join('%x' % w for w in struct.unpack_from('<16I', result.output)))
-            raise
-    R._segment_metadata, HL.linked_completion = checked, completion
-
-
 def pack(model_dir, out):
     """the graph file: the two ncnn files as u8 arrays (v30a_io.is_graph knows it by 'v30a.param')"""
     d = Path(model_dir)
@@ -216,12 +147,12 @@ def runner_class():
 class Service:
     """the self-test and one client's requests at a time until SIGTERM or SIGINT (signals as service.Service: Stop
     at once only while waiting for the client, else a flag read between jobs). refusable: the errors a request can
-    end in without harming the session, answered BAD (main adds framenpu's DeviceBusy)"""
-    refusable = (ValueError,)
+    end in without harming the session, answered BAD (main adds framenpu's DeviceBusy; completion.Refused is a
+    ValueError)"""
 
-    def __init__(self, server, memory, served, log):
-        self.server, self.s, self.log = server, served, log
-        self.hold_ms = 0.0
+    def __init__(self, server, memory, served, log, refusable=(ValueError,)):
+        self.server, self.s, self.log, self.refusable = server, served, log, refusable
+        self.hold_ms, self.joined = 0.0, 0    # the latest client's: its hold, and the frames before it came
         self.shm = memory.map
         self.shm_np = np.frombuffer(self.shm, np.uint8)
         self.stats = {'frames': 0, 'errors': 0}
@@ -265,15 +196,16 @@ class Service:
         self.idle = False
         try:
             self.hold_ms = self.hold_power(runner)
+            self.joined, held = self.stats['frames'], True
         except Exception as e:
             if runner.dev._transport.poisoned:
                 raise
             self.log('client turned away, HMX power not held: %s' % e)
-            return False
+            held = False
         finally:
             self.idle = True
         self.check_stop()
-        return True
+        return held
 
     def release_power(self, runner):
         """-> whether HMX is off. A release that fails in the power sequence poisons the session and abandons the
@@ -367,7 +299,6 @@ class Service:
         if self.phases:
             self.phases.clear()       # the self-test's
         self._header(0, 0, 0)
-        joined = 0
         if self.release_power(runner):     # the self-test's: nobody is connected yet
             self.log('HMX power off until a client connects')
         server.admit = lambda: self.admit(runner)
@@ -381,16 +312,15 @@ class Service:
                 self.idle = False
             if ev == 'joined':
                 self.log('client connected, HMX power held (%.1f ms)' % self.hold_ms)
-                joined = stats['frames']
                 continue
             if ev == 'left':
-                self._left(runner, stats['frames'] - joined)
+                self._left(runner, stats['frames'] - self.joined)
                 continue
             req = T.parse(b, (0,), ())
             if req is None:
                 stats['errors'] += 1
                 if not server.reply(T.BAD):
-                    self._left(runner, stats['frames'] - joined)
+                    self._left(runner, stats['frames'] - self.joined)
                 continue
             _, n, _ = req
             t0 = time.perf_counter()
@@ -411,10 +341,10 @@ class Service:
                 stats['errors'] += 1
                 self.log('request refused: %s' % e)
                 if 'sent' not in answer and not server.reply(T.BAD):
-                    self._left(runner, stats['frames'] - joined)
+                    self._left(runner, stats['frames'] - self.joined)
                 continue
             if answer.get('sent') is False:
-                self._left(runner, stats['frames'] - joined)
+                self._left(runner, stats['frames'] - self.joined)
 
     def _left(self, runner, nframes):
         """the client's session ended (it left, or server.reply dropped it): HMX power off until the next one"""
@@ -447,18 +377,6 @@ def hmx_mhz(raw):
     return mhz
 
 
-def needs_reboot(marker, why, log):
-    """the session needs recovery: say so where ft-hands and Frametop Settings look, for the rest of the boot (the
-    unit keeps its run dir between starts)"""
-    try:
-        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
-        with os.fdopen(fd, 'w') as f:
-            f.write('%s %s\n' % (time.strftime('%FT%T%z'), why))
-    except OSError as e:
-        log('could not write %s: %s' % (marker, e))
-    log('the DSP needs a reboot: %s' % why)
-
-
 def main(a, log):
     """ft_npud.main's arguments (a.graph a v30a graph file); root, cores already set"""
     import v30a_device as D       # framenpu on sys.path, and HL's 20 KiB reservation
@@ -466,7 +384,6 @@ def main(a, log):
     from framenpu import _mercury_common as C
     from framenpu.errors import DeviceBusy
     install_checks(log)
-    Service.refusable = (ValueError, DeviceBusy)
     from framenpu.power import HmxPower
     from framenpu.resident_gemm import _lease, RECORD
     from framenpu.resident_landmark import CONTROL, ARENA_START, ARENA_END
@@ -480,16 +397,15 @@ def main(a, log):
     if bad:
         raise SystemExit('ft-npud: %s must be root-owned and not group/other-writable: %s' % (a.dir, '; '.join(bad)))
     a.dir = Path(os.path.realpath(a.dir))
-    marker = a.dir / NEEDS_REBOOT
-    if marker.exists():
+    marker = a.dir / reboot.NEEDS_REBOOT
+
+    def unsound():
         try:
             with PowerSnapshot() as power:
                 settled_health(power, power.read())
         except RecoveryRequired as e:
-            log('the DSP still needs a reboot (%s); hand tracking uses the CPU until then' % e)
-            raise SystemExit(1)
-        log('the DSP is sound again: serving')
-        marker.unlink()
+            return str(e)
+    rechecking = reboot.recheck(marker, unsound, log)
     if a.det is not None:
         log('v30a: --det not served (the detector runs on the INT8 image); the client keeps its CPU palm search')
     log('v30a: link %s (--link names the INT8 image)' % LINK)
@@ -533,7 +449,7 @@ def main(a, log):
         os.close(hfd)
         memory = T.Memory()
         server = T.Server(sock_path, a.uid, memory)
-        svc = Service(server, memory, s, log)
+        svc = Service(server, memory, s, log, refusable=(ValueError, DeviceBusy))
         svc.install_signals()
 
         with PowerSnapshot() as power:
@@ -565,6 +481,8 @@ def main(a, log):
                             dev._transport.wait = runner.pace.wait
                         log('self-test bit-exact (crop 0 vs host fp32: %s); graph %08x (v30a); serving %s' % (
                             ', '.join('%s %.3g' % kv for kv in errs.items()), s.gid, sock_path))
+                        if rechecking:
+                            reboot.clear(marker, log)
                         # what's here lives as long as the daemon: out of the cyclic collector's way, so a
                         # collection between a job's completion and its acknowledge has only a request's garbage
                         gc.collect()
@@ -577,6 +495,7 @@ def main(a, log):
                     except Stop:
                         log('stopping')
                     finally:
+                        retired = not runner.sealed    # until admin(8) retires it, whatever fails on the way
                         if runner.held_power is not None:
                             held, runner.held_power = runner.held_power, None
                             if unsafe or dev._transport.poisoned:
@@ -591,7 +510,7 @@ def main(a, log):
                                     log('HMX power left on at exit: %s' % e)   # a busy gate: the image is still retired
                         if runner.sealed and not unsafe and not dev._transport.poisoned:
                             runner.admin(8)
-                        retired = not runner.sealed
+                            retired = not runner.sealed
             except RecoveryRequired:
                 unsafe = True
                 raise
@@ -608,7 +527,7 @@ def main(a, log):
                 raise SystemExit('arena differs after restoration')
             settled_health(power, baseline)
     except RecoveryRequired as e:     # in the session, or a DSP found unsound as it starts
-        needs_reboot(marker, e, log)
+        reboot.write(marker, e, log)
         raise
     finally:
         if server is not None:

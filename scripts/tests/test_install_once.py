@@ -32,6 +32,7 @@ rel=${0#"$FAKE_ROOT"/}
 printf 'STEP %s %s\n' "$rel" "$*" | tee -a "$FAKE_LOG"
 case " $FAKE_FAIL " in *" $rel "*) exit 1 ;; esac
 case " ${FAKE_NOT_STARTED:-} " in *" $rel "*) exit 3 ;; esac   # npu/install.sh: in place, not started yet
+[ "$rel $1 ${2:-}" = "npu/install.sh install --quest" ] && [ "${FAKE_NO_QUEST:-0}" = 1 ] && exit 4   # tree.sh refused it
 [ "$rel" = hands/run.sh ] && [ -n "${FAKE_STEP_SLEEP:-}" ] && sleep "$FAKE_STEP_SLEEP"
 # hands/run.sh sets ft-camd's capabilities only when they're missing, and camrec/install.sh ft-camgrab's
 if [ -n "$PRIVILEGED" ] && ! { [ "${FAKE_CAPS:-0}" = 1 ] && [ "${rel#hands/}${rel#camrec/}" != "$rel$rel" ]; }; then
@@ -429,6 +430,17 @@ class InstallOnce(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("NPU hand tracking: installed, but ft-npud hasn't started yet; it keeps trying", out)
         self.assertNotIn("NPU hand tracking: not installed", out)
+
+    def test_a_quest_backbone_the_npu_cannot_serve_gets_frametops_model(self):
+        self.release()
+        self.cached()
+        self.write(self.root / "npu/engine.sh", "#!/bin/bash\nprintf '%s\\n' --quest /q\n")
+        code, out = self.run_install(args=["--yes"], FAKE_CAPS="1", FAKE_NO_QUEST="1")
+        self.assertEqual(code, 0, out)
+        npu = [s for s in self.log.read_text().splitlines() if s.startswith("STEP npu/install.sh")]
+        self.assertEqual(npu, ["STEP npu/install.sh install --quest /q", "STEP npu/install.sh install"])
+        self.assertIn("the Quest model's backbone can't run on the NPU (above), so it runs on the CPU", out)
+        self.assertIn("NPU hand tracking: on (ft-npud;", out)
 
     def test_camera_recording_is_offered_only_with_the_camera_module(self):
         self.release()

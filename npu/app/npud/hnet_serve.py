@@ -143,6 +143,7 @@ def main(a, log):
 
 if __name__ == '__main__':
     from affinity import pick_cpus
+    from realtime import prepare_process
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--graph', type=Path, required=True)
     ap.add_argument('--uid', type=int, required=True)
@@ -154,5 +155,5 @@ if __name__ == '__main__':
     a.det = None
     if os.geteuid() != 0:
         ap.error('root required')
-    V.prepare_process(pick_cpus(a.cpus))
+    prepare_process(pick_cpus(a.cpus))
     sys.exit(main(a, lambda m: print(time.strftime('%T ') + m, file=sys.stderr, flush=True)))

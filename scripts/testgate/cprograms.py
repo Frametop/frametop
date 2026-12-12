@@ -276,6 +276,8 @@ def items(root, env=os.environ):
         P("park-test", "hands/tests/park_test.cpp", "hands/track/park.cpp", "hands/track/pidfile.cpp",
           flags=f"{CXX2} -Wno-unused-parameter"),
         P("npuheads-test", "hands/tests/npuheads_test.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter"),
+        P("npuserver-test", "hands/tests/npuserver_test.cpp", "hands/track/npuserver.cpp",
+          flags=f"{CXX2} -Wno-unused-parameter"),
         P("npuclient-test", "hands/tests/npuclient_test.cpp", "hands/track/npuclient.cpp", "hands/track/npuserver.cpp",
           "hands/track/npusession.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter", libs="-lpthread"),
         P("pcvr-test", "hands/pcvr/pcvr-test.cpp", flags=ASAN),
@@ -291,11 +293,11 @@ def items(root, env=os.environ):
                         "(power/build.sh fetches it)"))
     if has("hands/build/ncnn/install/lib/libncnn.a"):
         make = ("make", "-s", "-C", "hands", "build/sides-test", "build/pinch-test", "build/flagbuf-test",
-                "build/questgeom-test", "build/questfilter-test", "build/questhands-test")
+                "build/questgeom-test", "build/questfilter-test", "build/questhands-test", "build/trackerdet-test")
         out += [Check(f"hands/tests/{n}_test.cpp", (f"hands/build/{n}-test",), prep=make, watch=("hands",))
-                for n in ("sides", "pinch", "flagbuf", "questgeom", "questfilter", "questhands")]
+                for n in ("sides", "pinch", "flagbuf", "questgeom", "questfilter", "questhands", "trackerdet")]
     else:
-        out.append(Skip("hands/tests/{sides,pinch,flagbuf,questgeom,questfilter,questhands}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
+        out.append(Skip("hands/tests/{sides,pinch,flagbuf,questgeom,questfilter,questhands,trackerdet}_test.cpp: SKIPPED: they link ncnn, which isn't built here "
                         "(hands/build.sh)"))
     # Offscreen readback through ft-handview's renderer, with the headers screens/build.sh fetches.
     if not os.access("/dev/dri/renderD128", os.R_OK | os.W_OK):

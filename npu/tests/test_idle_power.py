@@ -3,17 +3,17 @@ self-test's hold is released before the first client, each client's session hold
 server's admit hook), and the session's end releases it, whether the client left, a reply dropped it, or it was
 gone before its HELLO. A hold that finds the gate busy turns the client away; a release that couldn't claim the
 gate keeps the hold for the next try; one that poisoned the session raises and leaves nothing for the teardown to
-release again. A request that fails without harming the session is answered BAD and the daemon serves on; the
-needs-reboot marker and the serving loop's real-time priority."""
-import os
+release again. A request that fails without harming the session is answered BAD and the daemon serves on."""
 import pathlib
 import sys
-import tempfile
 import types
 import unittest
 
+import numpy as np
+
 NPUD = pathlib.Path(__file__).resolve().parents[1] / "app/npud"
 sys.path.insert(0, str(NPUD))
+import completion        # noqa: E402
 import transport as T    # noqa: E402
 import v30a_serve as V   # noqa: E402
 
@@ -80,13 +80,13 @@ class Server:
         return self.replies.pop(0)
 
 
-def serve(events, replies=(), fail_release=None, fail_hold=None, crops=None):
+def serve(events, replies=(), fail_release=None, fail_hold=None, crops=None, refusable=(ValueError,)):
     calls, logs = [], []
     runner = types.SimpleNamespace(dev=Dev(calls, fail_release, fail_hold), held_power=None)
     runner.held_power = runner.dev._hold_power()        # main's, for the self-test
     memory = types.SimpleNamespace(map=bytearray(T.SHM_BYTES))
     served = types.SimpleNamespace(gid=0)
-    svc = V.Service(Server(events, calls, replies), memory, served, logs.append)
+    svc = V.Service(Server(events, calls, replies), memory, served, logs.append, refusable)
     if crops is not None:
         svc.crops = crops
     try:
@@ -164,7 +164,7 @@ class IdlePower(unittest.TestCase):
 
     def test_a_refused_request_is_answered_bad_and_serving_goes_on(self):
         def crops(runner, crops, done=None):
-            raise V.Refused("Mercury replay metadata or budget differs: a job over its budget")
+            raise completion.Refused("Mercury replay metadata or budget differs: a job over its budget")
         calls, runner, svc = serve([("joined", None), ("request", b"\x01"), ("request", b"\x01")],
                                    replies=[True, True], crops=crops)
         self.assertEqual(svc.stats["errors"], 2)
@@ -175,68 +175,42 @@ class IdlePower(unittest.TestCase):
     def test_a_failure_in_a_poisoned_session_is_not_refused(self):
         def crops(runner, crops, done=None):
             runner.dev._transport.poisoned = True
-            raise V.Refused("refused, but the session is gone")
-        with self.assertRaises(V.Refused):
+            raise completion.Refused("refused, but the session is gone")
+        with self.assertRaises(completion.Refused):
             serve([("joined", None), ("request", b"\x01")], replies=[True], crops=crops)
+
+    def test_a_busy_gate_in_a_request_is_answered_bad(self):
+        def crops(runner, crops, done=None):
+            raise Busy("CDSP operation gate is busy")
+        calls, runner, svc = serve([("joined", None), ("request", b"\x01")], replies=[True], crops=crops,
+                                   refusable=(ValueError, Busy))
+        self.assertEqual(svc.stats["errors"], 1)
+        self.assertEqual(runner.held_power, 2)
+        self.assertIn("request refused: CDSP operation gate is busy", svc.logs)
+
+    def test_a_signal_during_a_refused_hold_stops(self):
+        calls = []
+        runner = types.SimpleNamespace(dev=Dev(calls, fail_hold="busy"), held_power=None)
+        runner.dev.n = 1                            # past main's hold
+        svc = V.Service(Server([], calls), types.SimpleNamespace(map=bytearray(T.SHM_BYTES)),
+                        types.SimpleNamespace(gid=0), lambda m: None)
+        svc.stopping = True                         # SIGTERM while the hold waited for the gate
+        with self.assertRaises(V.Stop):
+            svc.admit(runner)
+
+    def test_frames_are_counted_from_each_clients_own_hold(self):
+        def crops(runner, crops, done=None):
+            done(np.zeros(4, np.float32), 0.0)
+        _, _, svc = serve([("joined", None), ("request", b"\x01"), ("left", None), ("gone before hello", None)],
+                          replies=[True], crops=crops)
+        left = [m for m in svc.logs if m.startswith("client left")]
+        self.assertEqual(left, ["client left after 1 frames, HMX power off", "client left after 0 frames, HMX power off"])
 
     def test_logs_say_when_power_is_on_and_off(self):
         _, _, svc = serve([("joined", None), ("left", None)])
         self.assertEqual(svc.logs[0], "HMX power off until a client connects")
         self.assertRegex(svc.logs[1], r"^client connected, HMX power held \(\d+\.\d ms\)$")
         self.assertEqual(svc.logs[2], "client left after 0 frames, HMX power off")
-
-
-class NeedsReboot(unittest.TestCase):
-    def test_the_marker_says_why(self):
-        with tempfile.TemporaryDirectory() as d:
-            marker, logs = pathlib.Path(d) / V.NEEDS_REBOOT, []
-            V.needs_reboot(marker, "stock completion window expired after DSP completion", logs.append)
-            text = marker.read_text()
-            self.assertTrue(text.endswith(" stock completion window expired after DSP completion\n"), text)
-            self.assertEqual(marker.stat().st_mode & 0o777, 0o644)
-            self.assertIn("the DSP needs a reboot", logs[-1])
-
-    def test_a_marker_it_cannot_write_is_logged(self):
-        logs = []
-        V.needs_reboot(pathlib.Path("/nonexistent/dir") / V.NEEDS_REBOOT, "why", logs.append)
-        self.assertTrue(logs[0].startswith("could not write"))
-
-    def test_it_never_writes_through_a_link(self):
-        with tempfile.TemporaryDirectory() as d:
-            target, marker = pathlib.Path(d) / "target", pathlib.Path(d) / V.NEEDS_REBOOT
-            target.write_text("keep")
-            marker.symlink_to(target)
-            V.needs_reboot(marker, "why", lambda m: None)
-            self.assertEqual(target.read_text(), "keep")
-
-
-class RealTime(unittest.TestCase):
-    def setUp(self):
-        self.set, self.saved = [], os.sched_setscheduler
-        os.sched_setscheduler = lambda pid, policy, param: self.set.append((pid, policy, param.sched_priority))
-
-    def tearDown(self):
-        os.sched_setscheduler = self.saved
-
-    def test_fifo_under_steamvrs_tracking_threads(self):
-        logs = []
-        V.real_time(logs.append, "")
-        self.assertEqual([(p, prio) for p, _, prio in self.set], [(0, V.RT_PRIORITY)])
-        self.assertTrue(self.set[0][1] & os.SCHED_FIFO == os.SCHED_FIFO)
-        self.assertLess(V.RT_PRIORITY, 20)
-        self.assertEqual(logs, ["real-time priority: FIFO %d" % V.RT_PRIORITY])
-
-    def test_zero_or_too_high_leaves_it_ordinary(self):
-        for raw in ("0", "20", "99", "-1"):
-            V.real_time(lambda m: None, raw)
-        self.assertEqual(self.set, [])
-
-    def test_a_refusal_is_logged_not_raised(self):
-        def refuse(*a):
-            raise PermissionError(1, "Operation not permitted")
-        os.sched_setscheduler, logs = refuse, []
-        V.real_time(logs.append, "5")
-        self.assertTrue(logs[0].startswith("real-time priority: not set"))
 
 
 if __name__ == "__main__":

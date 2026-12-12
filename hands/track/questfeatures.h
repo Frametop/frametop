@@ -1,5 +1,5 @@
 // Research only: the Quest hand model's image backbone on the NPU. When ft-npud serves it (npu/install.sh install
-// --quest: npu/quest/quest_serve.py, heads file version 4), each 96 x 96 view goes to the DSP, up to
+// --quest: npu/quest/int8/serve.py, heads file version 4), each 96 x 96 view goes to the DSP, up to
 // NpuClient::kMaxCrops in one request, and Meta's (60, 4, 4) features come back for the model's heads, which
 // QuestHands runs on the CPU (track/questhands.h). It shares ft-npud's connection with the other NPU backends
 // (NpuSession), which step aside while the daemon serves the backbone.

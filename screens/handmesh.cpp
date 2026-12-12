@@ -131,12 +131,13 @@ void RoundHulls(Mesh &m) {
     }
 }
 
-void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub, bool camera) {
+void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stub, const std::array<float, 5> *width) {
     out.clear();
     handcut::MatteParams p;
     p.shape = handcut::MatteShape::Mesh;
     p.marginDeg = p.motionMaxDeg = p.minMarginM = 0;
     p.forearm = stub > 0;
+    if (width) p.width = *width;
     handcut::Matte matte;
     handcut::BuildMatte({h}, {}, headPos, p, matte);
     // the palm's pieces fill the gaps between the fingers' first bones and the knuckles: a
@@ -151,7 +152,7 @@ void Build(const handcut::Hand &h, const double headPos[3], Mesh &out, float stu
     for (size_t i = 0; i < matte.hulls.size(); ++i) {
         const size_t first = out.v.size();
         AddHull(matte.hulls[i].v, out);
-        if (camera && p.forearm && i == 2) {
+        if (width && p.forearm && i == 2) {
             // Only fade the arm. A flexed wrist can put fingertips farther
             // along the forearm axis than the far ring.
             const V w(h.p[0]), axis = (V(h.elbow) - w).unit();

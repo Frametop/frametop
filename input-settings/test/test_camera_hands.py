@@ -74,6 +74,14 @@ class Object(unittest.TestCase):
         self.assertEqual((self.conf["HANDS_CUTOUTS"], self.screens), ("0", ["cutouts off"]))
         self.assertFalse(self.hands.cutoutsOn)
 
+    def test_camera_fit_is_separate_from_tracking(self):
+        self.hands.setGuide(False)
+        self.hands.fit()
+        self.hands.skipFit()
+        self.assertFalse(self.hands.guide)
+        self.assertEqual(self.view, ["camera guide off", "camera fit start", "camera fit skip"])
+        self.assertNotIn("HANDS_PROFILE", self.conf)
+
     def test_forearm_switch(self):
         self.assertTrue(self.hands.arm)
         self.hands.setArm(False)

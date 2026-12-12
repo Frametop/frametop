@@ -11,12 +11,13 @@
 // no GPU call of its own and the tests can hand it a stand-in.
 #pragma once
 
-#include "handcamera.h"
+#include "handcamerafit.h"
 
 namespace handcamera {
 
 struct Feed {
     Params params;
+    Calibration *calibration = nullptr;
     Ring ring;
     std::vector<Cam> cams;                 // the tracking cameras first, then the colour pair
     std::vector<unsigned> tex, tex2;       // each camera's texture; a colour one's Cb,Cr (0: none)
@@ -249,6 +250,8 @@ private:
             u.rows[0] = float(y0), u.rows[1] = float(y1);
             // a colour picture is shown as it is: no IR lights the hand in it, so there's no palm to go by
             u.palm = colour ? 0.5f : PalmBrightness(c, h, head, rows, y0);
+            if (!colour && calibration && calibration->accept == captureNs && calibration->active())
+                calibration->current(side).Add(c, head, h, rows, y0, u.palm, captureNs);
             u.gain = colour ? params.colourGain : SmoothGain(side, k, Gain(params, u.palm), captureNs);
         }
         if (!use[0].ok && use[1].ok) std::swap(use[0], use[1]), std::swap(best[0], best[1]);

@@ -180,6 +180,8 @@ constexpr double kMarginMinDeg = -3, kMarginMaxDeg = 10;   // HANDS_MATTE_MARGIN
 constexpr double kMinFingerM = 0.001;   // a finger's hole is never narrower than this, each side
 constexpr double kOpacityMin = 0.1;     // HANDS_MATTE_OPACITY's range: kOpacityMin-1
 
+float JointRadius(int j);   // base mesh, joint 0..20, metres
+
 struct MatteParams {
     MatteShape shape = MatteShape::Mesh;
     // Margin around the hand, as an angle seen from the eyes: the probe measured the cutout
@@ -201,6 +203,7 @@ struct MatteParams {
     // A stub of the forearm behind the wrist (Mesh): the camera and capsule hands use it
     // (handmesh.cpp); a cutout ends at the wrist joint.
     bool forearm = false;
+    std::array<float, 5> width{1, 1, 1, 1, 1};   // per-finger radius factors, thumb first
     double Margin(double dist, double speed) const;
 };
 

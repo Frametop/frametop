@@ -148,6 +148,24 @@ class CameraHands(QObject):
             self.changed.emit()
 
     @Property(bool, notify=changed)
+    def guide(self):
+        return self._read().get("HANDS_VIEW_CAMERA_GUIDE", "1") != "0"
+
+    @Slot(bool)
+    def setGuide(self, on):
+        self._write("HANDS_VIEW_CAMERA_GUIDE", "1" if on else "0")
+        self._view(f"camera guide {'on' if on else 'off'}")
+        self.changed.emit()
+
+    @Slot()
+    def fit(self):
+        self._view("camera fit start")
+
+    @Slot()
+    def skipFit(self):
+        self._view("camera fit skip")
+
+    @Property(bool, notify=changed)
     def arm(self):
         return self._read().get("HANDS_VIEW_CAMERA_ARM", "1") != "0"
 

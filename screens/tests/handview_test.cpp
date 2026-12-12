@@ -1122,6 +1122,95 @@ handcut::Mat NoTurn() {
     return m;
 }
 
+void TestCameraFit() {
+    using namespace handcamera;
+    const auto head = NoTurn();
+    Cam cam = AheadCamera();
+    char dir[] = "/tmp/ft-fit-XXXXXX";
+    CHECK(mkdtemp(dir));
+    std::string file = std::string(dir) + "/fit";
+    Calibration fit(file);
+    std::vector<handcut::Hand> hands(2);
+    auto pose = [&](double z) {
+        const double palm[] = {0., 0., z}, up[] = {0., 1., 0.};
+        for (int side : {0, 1}) {
+            const double at[] = {side ? .115 : -.115, -.124, -.42};
+            CHECK(handskin::DemoPose("spread", side, at, palm, up, 0, hands[side]));
+        }
+    };
+    pose(1);
+    int64_t now = 1000000000;
+    auto tick = [&] {
+        now += 50000000;
+        fit.Tick(now, true, true, now, head, hands);
+    };
+    fit.Tick(now, false, true, now, head, hands);
+    CHECK(!fit.active());
+    tick();
+    CHECK(fit.stage == Calibration::Palms && fit.accept == now);
+    hands[1].stereo = false;
+    tick();
+    CHECK(!fit.accept);
+    hands[1].stereo = true;
+    const int w = cam.cal.width, y0 = 100;
+    auto hold = [&] {
+        const auto stage = fit.stage;
+        for (int i = 0; i < 30 && fit.stage == stage; ++i) {
+            tick();
+            if (!fit.accept) continue;
+            for (int side : {0, 1}) {
+                const auto &h = hands[side];
+                // Synthetic separated bright fingers with deliberately
+                // different widths. No visible outline on the thumb.
+                std::vector<uint8_t> rows(w * 300, 15);
+                for (int j : {6, 10, 14, 18}) {
+                    const auto a = See(cam, head, h.p[j]), b = See(cam, head, h.p[j+1]);
+                    const double mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+                    const double r = (side ? 1.12 : .85) * (handcut::JointRadius(j) + handcut::JointRadius(j+1)) * .54 * a.perM;
+                    for (int y = int(my) - 10; y <= int(my) + 10; ++y)
+                        for (int x = int(mx) - 10; x <= int(mx) + 10; ++x)
+                            if (std::hypot(x + .5 - mx, y + .5 - my) <= r) rows.at((y-y0)*w+x) = 190;
+                }
+                auto &s = fit.current(side);
+                s.Add(cam, head, h, rows, y0, .75, now);
+                size_t count = s.lengths.size();
+                s.Add(cam, head, h, rows, y0, .75, now);
+                CHECK(s.lengths.size() == count);
+            }
+        }
+    };
+    hold();
+    CHECK(fit.stage == Calibration::Backs && access(file.c_str(), F_OK) != 0);
+    tick();
+    CHECK(!fit.accept);   // still palms
+    pose(-1);
+    hold();
+    CHECK(fit.stage == Calibration::Saved);
+    const Pair saved = ReadFit(file);
+    CHECK(saved[0].size.sane() && saved[1].size.sane());
+    CHECK(saved[0].width[2] < .97 && saved[1].width[2] > 1.03);
+    CHECK(saved[0].width[0] == 1);
+    struct stat info{};
+    CHECK(stat(file.c_str(), &info) == 0 && (info.st_mode & 0777) == 0600);
+    fit.Tick(now, false, false, now, head, hands);
+    for (int i = 0; i < 30; ++i) tick();
+    CHECK(!fit.active());
+    for (auto &h : hands)
+        for (auto &p : h.p)
+            for (int j = 0; j < 3; ++j) p[j] *= .78f;
+    tick();
+    CHECK(!fit.active());
+    for (int i = 0; i < 25; ++i) tick();
+    CHECK(fit.mismatch && fit.stage == Calibration::Palms);
+    now += 20000000000LL;
+    tick();
+    CHECK(!fit.active() && ReadFit(file)[0].width == saved[0].width);
+    std::ofstream(file) << "camera-fit-1 0.08 0.06 0.9 0.9 9 1 1";
+    CHECK(!ReadFit(file)[0].size.sane());
+    unlink(file.c_str());
+    rmdir(dir);
+}
+
 void TestCameraArm() {
     const auto head = NoTurn();
     const auto cam = AheadCamera();
@@ -1141,7 +1230,8 @@ void TestCameraArm() {
     surface = handcamera::WithArm(h, head, look);
     CHECK(surface.elbow[0] > 0.06);
     handmesh::Mesh mesh;
-    handmesh::Build(surface, eye, mesh, look.wrist[1], true);
+    handcamera::Fit fit;
+    handmesh::Build(surface, eye, mesh, look.wrist[1], &fit.width);
     handmesh::RoundHulls(mesh);
     int lo, hi;
     CHECK(handcamera::Score(cam, surface, head, look.grow, 0.03, &lo, &hi, 15, surface.elbow) > 0);
@@ -1581,6 +1671,7 @@ int main() {
     TestStyles();
     TestGloves();
     TestCamera();
+    TestCameraFit();
     TestCameraArm();
     TestCameraRows();
     TestCameraColour();

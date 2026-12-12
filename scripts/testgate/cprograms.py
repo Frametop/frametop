@@ -304,7 +304,7 @@ def items(root, env=os.environ):
               and os.path.exists(f"{openvr}/libopenvr_api.so")):
         out.append(Skip("screens/tests/handcamera_gpu.cpp: SKIPPED: needs screens/build.sh headers and libopenvr_api.so"))
     else:
-        out.append(P("handcamera-gpu", "screens/tests/handcamera_gpu.cpp", "screens/handsolidgpu.cpp",
+        out.append(P("handcamera-gpu", "screens/tests/handcamera_gpu.cpp", "screens/label.cpp", "screens/overlaytex.cpp", "screens/handsolidgpu.cpp",
                      "screens/handbackinggpu.cpp", "screens/vroutput.cpp", "screens/handmesh.cpp", "screens/handskin.cpp",
                      "screens/handmodels.cpp", "avatar/modelfile.cpp", HANDASSET, "screens/handrobot.cpp", "screens/handcut.cpp",
                      "screens/handrender.cpp", "screens/rendernode.cpp", "hands/track/calib.cpp",

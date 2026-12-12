@@ -96,6 +96,7 @@
 #include "handcamerashader.h"
 #include "handbacking.h"
 #include "handcut.h"
+#include "handfitguide.h"
 #include "handgloves.h"
 #include "handhold.h"
 #include "handmesh.h"
@@ -1331,7 +1332,8 @@ bool DrawDemoCamera(Gpu &gpu, Output &o, const handcamera::Demo &cam, const hand
     for (int i = 0; i < 3; ++i) pose.m[i][i] = 1, pose.m[i][3] = float(head[i]);
     handcamera::Params look = p;
     const auto surface = handcamera::WithArm(h, pose, look);
-    handmesh::Build(surface, head, mesh, surface.hasElbow ? look.wrist[1] : 0, true);
+    const handcamera::Fit demoFit;
+    handmesh::Build(surface, head, mesh, surface.hasElbow ? look.wrist[1] : 0, &demoFit.width);
     handmesh::RoundHulls(mesh);
     if (!handmesh::Place(mesh, eyes, 0.04, q, p.grow)) return false;
     gpu.DrawCamera(o, mesh, q, eyes, cam.use, look, q, behind);
@@ -1556,6 +1558,12 @@ int main(int argc, char **argv) {
     handrobot::Bones robot;
     handcamera::Feed camHands;
     camHands.params = ReadCameraLook();
+    handcamera::Calibration calibration;
+    calibration.automatic = handcut::Setting("HANDS_VIEW_CAMERA_GUIDE", "1") != "0";
+    handcamera::FitGuide guide;
+    camHands.calibration = &calibration;
+    bool worn = false;
+    int64_t nextWear = 0;
     handbacking::Behind behind;   // ft-screens' panels: where a camera hand is drawn with Room View on
     handsolids::List solids;      // ...and what of the shared space is round the hands
     float slack = kSlackM;
@@ -1699,6 +1707,17 @@ int main(int argc, char **argv) {
             } else if (!std::strcmp(buf, "flash")) {
                 flashAt = now;
                 reply = std::string("ok ") + std::to_string(int(sides[0].visible) + int(sides[1].visible));
+            } else if (!std::strcmp(buf, "camera fit start")) {
+                calibration.Start(now, true);
+                reply = "ok";
+            } else if (!std::strcmp(buf, "camera fit skip")) {
+                calibration.Stop();
+                calibration.offered = true;
+                reply = "ok";
+            } else if (!std::strcmp(buf, "camera guide off") || !std::strcmp(buf, "camera guide on")) {
+                calibration.automatic = !std::strcmp(buf, "camera guide on");
+                if (!calibration.automatic) calibration.Stop();
+                reply = "ok";
             } else if (!std::strncmp(buf, "camera ", 7)) {
                 reply = handcamera::Command(buf + 7, camHands.params)
                             ? "ok"
@@ -1774,6 +1793,16 @@ int main(int argc, char **argv) {
         // the colour cameras' frames, while the camera hands show (or just did)
         camHands.Ask(now, camera, sides[0].show || sides[1].show);
 
+        if (now >= nextWear) {
+            nextWear = now + 250000000;
+            const auto activity = vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd);
+            worn = activity == vr::k_EDeviceActivityLevel_UserInteraction || activity == vr::k_EDeviceActivityLevel_UserInteraction_Timeout;
+        }
+        const bool canFit = camera && !inGame && hp.bPoseIsValid && ft_pin_allowed() && (!roomOn || look.inRoom)
+                            && !(heard && (g_word.side[0] == 2 || g_word.side[1] == 2));
+        calibration.Tick(now, worn, canFit, hands.captureNs(), hands.captureHead(), shown);
+        guide.Update(now, calibration);
+
         for (int si = 0; si < 2; ++si) {
             Side &s = sides[si];
             const handcut::Hand *tracked = nullptr;
@@ -1841,7 +1870,9 @@ int main(int argc, char **argv) {
                     s.lastFrame = frame;
                     continue;
                 }
-                handmesh::Build(surface, capPos, mesh, surface.hasElbow ? picture.wrist[1] : 0, true);
+                const handcamera::Fit base;
+                const auto &fit = calibration.mismatch ? base : calibration.fit[si];
+                handmesh::Build(surface, capPos, mesh, surface.hasElbow ? picture.wrist[1] : 0, &fit.width);
                 handmesh::RoundHulls(mesh);
                 if (!handmesh::Place(mesh, eyes, 0.04, q, camHands.params.grow)) continue;
                 handfront::Bring(q, eyes, solids.planes(now));
@@ -1946,6 +1977,7 @@ int main(int argc, char **argv) {
         vr::VROverlay()->DestroyOverlay(s.overlay);
         for (Output &o : s.out) gpu.FreeOutput(o);
     }
+    guide.Done();
     gpu.Done();
     vr::VR_Shutdown();
     close(sock);

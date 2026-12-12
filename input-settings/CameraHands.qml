@@ -50,6 +50,28 @@ ColumnLayout {
         enabled: box.hands.on
         onToggled: box.hands.setArm(checked)
     }
+    Controls.Switch {
+        objectName: "cameraHandsGuideSwitch"
+        text: "Offer setup for new hand sizes"
+        checked: box.hands.guide
+        enabled: box.hands.on
+        onToggled: box.hands.setGuide(checked)
+    }
+    RowLayout {
+        enabled: box.hands.on
+        Controls.Button {
+            objectName: "cameraHandsFit"
+            text: "Fit my hands"
+            onClicked: box.hands.fit()
+        }
+        Controls.Button {
+            text: "Skip setup"
+            onClicked: box.hands.skipFit()
+        }
+    }
+    Ft.Hint {
+        text: "Hold both hands open in the rings, palms toward you, then turn them over. Finishing replaces the saved fit on this headset. Setup saves measurements only."
+    }
     GridLayout {
         columns: 2
         columnSpacing: Kirigami.Units.largeSpacing

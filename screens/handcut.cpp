@@ -391,8 +391,6 @@ void Hands::Points(int64_t nowNs, bool predict, double leadMs, std::vector<HandP
 
 // ------------------------------------------------------------------------------- matte
 
-namespace {
-
 // A finger's half-width at each joint, metres, at the average hand's size: real hands
 // (thumb and index about 20 mm across at the base, 15 at the tip), not ft-hands' capsules
 // (which have a margin in them). The margin is added on top (MatteParams::Margin).
@@ -404,6 +402,8 @@ float JointRadius(int j) {
                                 0.0092f, 0.0083f, 0.0076f, 0.0068f};          // little
     return r[j];
 }
+
+namespace {
 
 struct V {
     double x, y, z;
@@ -481,7 +481,8 @@ void BuildMatte(const std::vector<Hand> &hands, const std::vector<Capsule> &file
         static const int kBones[][2] = {{1, 2},   {2, 3},   {3, 4},   {5, 6},   {6, 7},   {7, 8},   {9, 10},  {10, 11},
                                         {11, 12}, {13, 14}, {14, 15}, {15, 16}, {17, 18}, {18, 19}, {19, 20}};
         for (const auto &b : kBones) {
-            const double ra = JointRadius(b[0]) * k, rb = JointRadius(b[1]) * k;
+            const double scale = k * p.width[(b[0] - 1) / 4];
+            const double ra = JointRadius(b[0]) * scale, rb = JointRadius(b[1]) * scale;
             V a = P[b[0]], e = P[b[1]];
             if (b[1] % 4 == 0) {
                 const V d = e - a;

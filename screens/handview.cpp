@@ -74,7 +74,7 @@
 //                             avatars folder again first, so a model just imported is there
 //   models                    reads the folder again -> "ok <every model's name, | between>"
 //   state                     -> "ok <the status line>"
-//   camera grow <mm>|soft <mm>|arm on|off|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|
+//   camera tight on|off|margin <mm>|grow <mm>|soft <mm>|arm on|off|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|
 //          bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off|match on|off|trace on|off
 //                             the camera hands' look, live (handcamera::Params) -> "ok"
 //   backing <n> ...           ft-screens' word: the panels a camera hand is drawn over with Room View on
@@ -865,7 +865,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
         glColorMask(GL_FALSE, GL_TRUE, GL_FALSE, GL_FALSE);
         glUseProgram(cameraCore_);
         glUniform2f(glGetUniformLocation(cameraCore_, "fade"), p.wrist[0], p.wrist[1]);
-        glUniform1f(glGetUniformLocation(cameraCore_, "grow"), -p.solid);
+        glUniform1f(glGetUniformLocation(cameraCore_, "grow"), p.tight ? -p.solid : p.margin);
         Eyes(q, eyes, cameraCore_, GLsizei(m.idx.size()), view);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
@@ -875,7 +875,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, coreTex_);
     glUniform1i(U("solid"), 6);
-    glUniform3f(U("solidp"), 1.f / float(2 * eye_), 1.f / float(eye_), solid ? 1.f : 0.f);
+    glUniform3f(U("solidp"), 1.f / float(2 * eye_), 1.f / float(eye_), solid ? (p.tight ? 1.f : 2.f) : 0.f);
     // colour cameras' frames: their Cb,Cr planes too, made RGB as the look says, and shown as they are
     const bool colour = a.colour && b.colour;
     float range[3], k[4];
@@ -932,9 +932,9 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glUniform3f(U("look"), a.gain, b.gain, p.key && (!colour || irKey) ? 1.f : 0.f);
     glUniform4f(U("keyp"), p.keyLo, p.keyHi, a.palm, b.palm);
     glUniform2f(U("fade"), p.wrist[0], p.wrist[1]);
-    const bool trace = handcamera::Trace(p) && (!colour || irKey);
-    glUniform1f(U("armLight"), trace ? (colour ? ia.armLight : a.armLight) : 0.f);
-    const float reach = trace ? handcamera::Reach(p) : p.grow;
+    const bool resolve = handcamera::Resolve(p) && (!colour || irKey);
+    glUniform1f(U("armLight"), resolve ? (colour ? ia.armLight : a.armLight) : 0.f);
+    const float reach = resolve ? handcamera::Reach(p) : handcamera::Grow(p);
     glUniform1f(U("grow"), reach);
     if (!solid) mesh();
     Eyes(q, eyes, camera_, GLsizei(m.idx.size()), view);
@@ -955,7 +955,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     }
     // the core, into its own buffer: where the picture is whole, for the rim pass to fade it out from
     const float pxPerM = float(eye_ * q.nearer / std::max(q.size, 1e-3));
-    const float core = handcamera::Core(p), soft = (p.grow - core) * pxPerM;   // texels
+    const float core = handcamera::Core(p), soft = (handcamera::Grow(p) - core) * pxPerM;   // texels
     if (soft >= 0.5f) {
         glBindFramebuffer(GL_FRAMEBUFFER, core_);
         glViewport(0, 0, 2 * eye_, eye_);
@@ -968,7 +968,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     }
     glDisableVertexAttribArray(1), glDisableVertexAttribArray(2);
     if (behind) backing_.Draw(seen, eyes, *behind, painter_, things_);
-    if (trace) {
+    if (resolve) {
         glUseProgram(resolve_);
         glUniform1f(glGetUniformLocation(resolve_, "colourEdge"), colour ? 1.f : 0.f);
         glUniform1f(glGetUniformLocation(resolve_, "backed"), behind ? 1.f : 0.f);
@@ -988,7 +988,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     const float asItIs[3] = {1, 1, 1};
     glUniform3fv(glGetUniformLocation(cameraRim_, "hue"), 1, colour ? asItIs : p.tint);
     glUniform1f(glGetUniformLocation(cameraRim_, "soft"), soft);
-    glUniform1f(glGetUniformLocation(cameraRim_, "probe"), trace ? .006f * pxPerM : 0.f);
+    glUniform1f(glGetUniformLocation(cameraRim_, "probe"), resolve && p.tight ? .006f * pxPerM : 0.f);
     glUniform1i(glGetUniformLocation(cameraRim_, "core"), 1);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, coreTex_);
@@ -997,7 +997,7 @@ void Gpu::DrawCamera(Output &o, const handmesh::Mesh &m, const handmesh::Quad &q
     glBindTexture(GL_TEXTURE_2D, scratchTex_);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    Rim(o, q, handstyle::kStyles[0], RimOf::Camera, trace);
+    Rim(o, q, handstyle::kStyles[0], RimOf::Camera, resolve);
     glBindTexture(GL_TEXTURE_2D, scratchTex_);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -1383,11 +1383,12 @@ void Render(Gpu &gpu, Output &o, const Look &look, const handcut::Hand &h, const
 // HANDS_VIEW_COLOR (0: never from the colour cameras; else from them while they run).
 handcamera::Params ReadCameraLook() {
     handcamera::Params p;
+    p.tight = handcut::Setting("HANDS_VIEW_CAMERA_TIGHT", "1") != "0";
     p.arm = handcut::Setting("HANDS_VIEW_CAMERA_ARM", "1") != "0";
     p.colour = handcut::Setting("HANDS_VIEW_COLOR", "1") != "0";
     p.room = handcut::Setting("HANDS_VIEW_CAMERA_ROOM", "0") == "1";
     p.glide = handcut::Setting("HANDS_VIEW_CAMERA_GLIDE", "1") != "0";
-    const std::pair<const char *, const char *> keys[] = {{"HANDS_VIEW_CAMERA_GROW", "grow"}, {"HANDS_VIEW_CAMERA_SOFT", "soft"},
+    const std::pair<const char *, const char *> keys[] = {{"HANDS_VIEW_CAMERA_MARGIN", "margin"}, {"HANDS_VIEW_CAMERA_GROW", "grow"}, {"HANDS_VIEW_CAMERA_SOFT", "soft"},
                                                                {"HANDS_VIEW_CAMERA_BRIGHT", "bright"}};
     for (const auto &[name, word] : keys) {
         const std::string v = handcut::Setting(name, "");
@@ -1678,7 +1679,6 @@ int main(int argc, char **argv) {
     // the displays' timing (handtiming.h): SteamVR's, its rate and time to photons read every 2 s; how long
     // a draw takes from its tick to its buffer being up (followed, with some slack); the way there, timed
     handtiming::Vsync vsync;
-    bool haveVsync = false;
     int64_t displayAt = INT64_MIN / 2;
     handtiming::Ready ready;
     constexpr double kReadySlackS = 0.001;
@@ -1696,7 +1696,7 @@ int main(int argc, char **argv) {
         }
         float since = 0;
         uint64_t count = 0;
-        haveVsync = vr::VRSystem()->GetTimeSinceLastVsync(&since, &count) && since >= 0 && since < 1;
+        const bool haveVsync = vr::VRSystem()->GetTimeSinceLastVsync(&since, &count) && since >= 0 && since < 1;
         if (haveVsync) vsync.sinceS = since;
         return haveVsync;
     };
@@ -1806,7 +1806,7 @@ int main(int argc, char **argv) {
             } else if (!std::strncmp(buf, "camera ", 7)) {
                 reply = handcamera::Command(buf + 7, camHands.params)
                             ? "ok"
-                            : "error camera grow <mm>|soft <mm>|arm on|off|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|"
+                            : "error camera tight on|off|margin <mm>|grow <mm>|soft <mm>|arm on|off|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|"
                               "bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off|match on|off|trace on|off";
             } else if (double secs = 0; std::sscanf(buf, "poses %lf", &secs) == 1) {
                 reply = "ok";
@@ -1860,7 +1860,12 @@ int main(int argc, char **argv) {
             }
         }
         // when what's drawn now reaches the eyes: the hands are moved ahead to then
-        const double photonS = readVsync(now) ? handtiming::Photons(vsync, ready.s + kReadySlackS) : 0.025;
+        // Pair the display phase with the time it was read. A late submit
+        // below can sample another phase while processing the first hand.
+        const int64_t phaseAt = MonoNs();
+        const bool timed = readVsync(phaseAt);
+        const int64_t shownPhoton = timed ? phaseAt + int64_t(handtiming::Photons(vsync, 0) * 1e9) : 0;
+        const double photonS = timed ? (phaseAt - now) * 1e-9 + handtiming::Photons(vsync, ready.s + kReadySlackS) : 0.025;
         hands.SetPrediction(true, photonS * 1000);
         // the camera hands: where the cameras saw them (their pictures are from then), not moved ahead
         const bool camera = look.model == kCamera && !demo;
@@ -1910,7 +1915,8 @@ int main(int argc, char **argv) {
             if (!why && !h) why = "not tracked";
             if (h && h != tracked) h->Palm(palm);
             s.show = !why;
-            if (s.drawing >= 0 && gpu.Passed(s.out[s.drawing])) submit(s);
+            const bool submitted = s.drawing >= 0 && gpu.Passed(s.out[s.drawing]);
+            if (submitted) submit(s);
             if (why) {
                 s.why = why;
                 if (s.visible) vr::VROverlay()->HideOverlay(s.overlay), s.visible = false;
@@ -1919,8 +1925,9 @@ int main(int argc, char **argv) {
             }
             s.why = s.hold.frozen() ? "held" : "shown";
             // a camera hand's picture moved along to this display frame's photons (handglide.h)
-            if (camera && camHands.params.glide && s.visible && s.shown >= 0 && s.out[s.shown].captureNs > 0 && haveVsync)
-                place(s, now + int64_t(handtiming::Photons(vsync, 0) * 1e9));
+            // submit already placed a newly finished buffer at its own display time.
+            if (!submitted && camera && camHands.params.glide && s.visible && s.shown >= 0 && s.out[s.shown].captureNs > 0 && timed)
+                place(s, shownPhoton);
             // draw on a new hands frame, and every display frame while it moves (half a millimetre or more:
             // it's predicted on) or a frame blends in; a held hand stays as it was drawn
             const double moved = std::sqrt((palm[0] - s.lastPalm[0]) * (palm[0] - s.lastPalm[0]) +
@@ -2022,8 +2029,8 @@ int main(int argc, char **argv) {
                                    s.draws ? s.gpuMs / s.draws : 0.0, s.busy, s.hold.holds, s.hold.jumps);
             if (look.model == kCamera)
                 k += std::snprintf(line + k, sizeof line - k, "; camera hands: drawn %.0f mm past the hand, the last %.0f fading, "
-                                   "%d frames without a picture, %d in colour (%s; grey beside them %d out of its picture, %d with no frame), %s", camHands.params.grow * 1000,
-                                   (camHands.params.grow - handcamera::Core(camHands.params)) * 1000, camHands.missed, camHands.inColour,
+                                   "%d frames without a picture, %d in colour (%s; grey beside them %d out of its picture, %d with no frame), %s", handcamera::Grow(camHands.params) * 1000,
+                                   (handcamera::Grow(camHands.params) - handcamera::Core(camHands.params)) * 1000, camHands.missed, camHands.inColour,
                                    !camHands.params.colour ? "off" : camHands.HasColour() ? "the colour cameras run" : "no colour cameras", camHands.greyOut, camHands.greyLate,
                                    !roomOn ? "whole (Room View off)" : camHands.params.room ? "over the room too"
                                    : !behind.fresh(now / 1000000) ? "whole (no panels from ft-screens)"

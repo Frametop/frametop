@@ -5,17 +5,19 @@ as the headset's cameras see them, drawn by ft-handview in place of a hand model
 It took the place of the hand cut-outs' card (holes in Frametop's panels for Room View to show
 through: HANDS_CUTOUTS, hands/cutouts.md). The switch picks the camera hands or goes back to the
 model drawn before (HANDS_VIEW_MODEL_DRAWN keeps its name), and either way turns cut-outs that
-are still on off: the two would both draw the hand. Three sliders shape the picture, each a
+are still on off: the two would both draw the hand. The tight profile follows the outline.
+With it off, a separate margin protects the fingers. Each slider changes a
 setting ft-handview reads as it starts and a `camera` command it takes at once:
 
+  HANDS_VIEW_CAMERA_TIGHT   follow the camera outline unless set to 0
+  HANDS_VIEW_CAMERA_MARGIN  mm of extra coverage with the tight profile off
   HANDS_VIEW_CAMERA_GROW    mm past the tracked hand the picture reaches
   HANDS_VIEW_CAMERA_SOFT    ... the last this many mm of it fading out
   HANDS_VIEW_CAMERA_BRIGHT  how bright the hand is lifted to (0.05 to 1)
 
-A second switch, HANDS_VIEW_COLOR (on unless "0"), lets the hands come in colour when the
+The colour switch, HANDS_VIEW_COLOR (on unless "0"), lets the hands come in colour when the
 Arcturus camera module puts Room View in colour (black and white without the module); off keeps
-them black and white, which lines up better (the colour cameras are slower and aren't the ones the hand is tracked with). ft-handview
-takes it at once as `camera colour on|off`.
+them black and white, which uses the tracking cameras. ft-handview takes it at once as `camera colour on|off`.
 
 The module's own app can hold the colour cameras instead of SteamVR: Arcturus's Camera Control
 takes them for its colour Room View. Then no hands can be in colour, so the page says that
@@ -44,6 +46,7 @@ COLOUR_KEY = "HANDS_VIEW_COLOR"
 # name: (frametop.conf key, least, most, step, default); grow and soft in mm, as screens/handcamera.h's
 # Params start (its Command takes more: these are the ends that still look like a hand)
 LOOK = {
+    "margin": ("HANDS_VIEW_CAMERA_MARGIN", 0.0, 5.0, 0.5, 1.5),
     "grow": ("HANDS_VIEW_CAMERA_GROW", 0.0, 12.0, 0.5, 5.0),
     "soft": ("HANDS_VIEW_CAMERA_SOFT", 0.0, 10.0, 0.5, 6.0),
     "bright": ("HANDS_VIEW_CAMERA_BRIGHT", 0.3, 1.0, 0.02, 0.44),
@@ -203,6 +206,16 @@ class CameraHands(QObject):
     @Slot()
     def skipFit(self):
         self._view("camera fit skip")
+
+    @Property(bool, notify=changed)
+    def tight(self):
+        return self._read().get("HANDS_VIEW_CAMERA_TIGHT", "1") != "0"
+
+    @Slot(bool)
+    def setTight(self, on):
+        self._write("HANDS_VIEW_CAMERA_TIGHT", "1" if on else "0")
+        self._view(f"camera tight {'on' if on else 'off'}")
+        self.changed.emit()
 
     @Property(bool, notify=changed)
     def arm(self):

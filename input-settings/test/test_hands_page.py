@@ -238,9 +238,18 @@ class Page(unittest.TestCase):
 
         window = engine.rootObjects()[0]   # held: PySide drops a found child's wrapper with its parent's
         for name in ("cameraHandsSwitch", "cameraHandsFit", "cameraHandsRecord", "cameraHandsArmSwitch", "cameraHandsGuideSwitch",
-                     "cameraHandsGrowSlider", "cameraHandsSoftSlider", "cameraHandsBrightSlider",
+                     "cameraHandsTightSwitch", "cameraHandsMarginSlider", "cameraHandsGrowSlider", "cameraHandsSoftSlider", "cameraHandsBrightSlider",
                      "cameraSyncText", "cameraSyncButton", "pinchScrollSpeedSlider"):
             self.assertIsNotNone(window.findChild(QObject, name), name)   # (CameraHands.qml and CameraSync.qml, in their form rows)
+
+        edge = window.findChild(QObject, "cameraHandsGrowSlider")
+        margin = window.findChild(QObject, "cameraHandsMarginSlider")
+        self.assertTrue(edge.property("visible"))
+        self.assertFalse(margin.property("visible"))
+        self.b.cameraHands.setTight(False)
+        self.assertFalse(edge.property("visible"))
+        self.assertTrue(margin.property("visible"))
+        self.b.cameraHands.setTight(True)
 
         def enabled(installed, mode, cameras):
             self.b._hands_refreshing = True   # the page's timer doesn't ask the host again meanwhile

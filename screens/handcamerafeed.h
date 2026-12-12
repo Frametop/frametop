@@ -208,7 +208,7 @@ struct Feed {
     // Call before taking the next hand: rows holds the primary tracking exposure.
     handcut::Hull Arm(const handcut::Hand &h, const Mat &head, Use use[kUses]) const {
         Use &ir = use[0].colour ? use[2] : use[0];
-        if (!Trace(params) || !ir.ok) return {};
+        if (!Resolve(params) || !ir.ok) return {};
         return ArmHull(h, head, {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, &ir.armLight);
     }
 

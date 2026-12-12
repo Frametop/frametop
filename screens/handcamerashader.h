@@ -93,7 +93,7 @@ uniform vec4 kB;
 uniform vec4 sA;       // width, height, usable radius (px), 1 if there's a frame
 uniform vec4 sB;
 uniform vec4 rows;     // the rows that are this frame's: A's first and one past its last, B's
-uniform vec3 look;     // gain A, gain B, key on (1/0)
+uniform vec3 look;     // gain A, gain B, key 0 off, 1 tight, 2 forgiving
 uniform vec4 keyp;     // key lo, key hi, palm brightness A, B (0..1)
 uniform vec2 fade;     // the wrist's end: fading from fade.x to fade.y behind the wrist (m)
 uniform sampler2D irA; // a colour picture's key: the tracking cameras, as camA's uniforms say
@@ -115,7 +115,7 @@ uniform vec4 edgeA, edgeB; // Cb,Cr hand/background discriminant and confidence 
 uniform vec4 edgeSupport;  // forearm agreement A/B, lower reference luma A/B
 uniform float spreadI; // radius (px) to check around a dark pixel in the IR picture
 uniform sampler2D solid; // .g: 1 where the hand's solid middle is (the tracked surface, Params::solid inside it)
-uniform vec3 solidp;     // 1 / its width, 1 / its height, on (1/0)
+uniform vec3 solidp;     // 1 / its width, 1 / its height, 0 off, 1 tight, 2 forgiving
 vec3 proj(mat4 M, vec4 f, vec4 k, vec4 s, vec2 rw, vec3 p) {
     vec3 c = (M * vec4(p, 1.0)).xyz;
     float r = length(c.xy);
@@ -195,11 +195,14 @@ void main() {
     }
     float alpha = 1.0 - smoothstep(fade.x, fade.y, vback);
     float keyA = 1.0;
-    bool inside = solidp.z > 0.5 && texture2D(solid, gl_FragCoord.xy * solidp.xy).g > 0.5;
+    // A forgiving margin reaches the visible rim. Keep its fractional
+    // coverage so the protected edge moves smoothly over a dark desk.
+    float coverage = solidp.z > 0.5 ? texture2D(solid, gl_FragCoord.xy * solidp.xy).g : 0.0;
+    if (solidp.z < 1.5) coverage = coverage > 0.5 ? 1.0 : 0.0;
     // Let the image trim the estimated arm even inside the tube. Keep the
     // wrist joint solid so a shadow there cannot detach it from the hand.
     float armKey = smoothstep(0.018, 0.045, vback);
-    if (look.z > 0.5 && (!inside || armKey > 0.0)) {
+    if (look.z > 0.5 && (coverage < 1.0 || armKey > 0.0)) {
         // The sides of a curved arm can receive less IR than the palm.
         // Adjust only the arm and only on the lens that measured it.
         float level = colour ? palmI.x : ref;
@@ -222,7 +225,7 @@ void main() {
             float matte = smoothstep(0.23, 0.67, dot(edge.xy, cc) + edge.z);
             keyA = mix(keyA, matte, weight * (matte > keyA ? 0.45 : 1.0));
         }
-        if (inside) keyA = mix(1.0, keyA, armKey);
+        keyA = mix(keyA, 1.0, coverage * (1.0 - armKey));
         alpha *= keyA;
     }
     if (alpha < 0.03) discard;

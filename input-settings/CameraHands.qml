@@ -1,7 +1,5 @@
-// The Hands page's real-hand passthrough (camera_hands.py: HANDS_VIEW_MODEL=camera and
-// HANDS_VIEW_CAMERA_GROW, _SOFT, _BRIGHT, HANDS_VIEW_COLOR): the switch, colour or black and white, then how far past your hand the cameras'
-// picture reaches, how softly it ends, and how bright it is. One form row: InputPages.qml gives
-// it its label.
+// The Hands page's real-hand passthrough (camera_hands.py). The tight
+// profile and the forgiving mask keep separate edge settings.
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -41,7 +39,7 @@ ColumnLayout {
         text: box.hands.colourNote
     }
     Ft.Hint {
-        text: "With the Arcturus camera module in colour mode; without it your hands are black and white. Colour hands line up and track a little worse than black and white: the colour cameras run slower and aren't the ones your hand is tracked with. Off keeps your hands black and white."
+        text: "Colour requires the Arcturus camera module. Black and white can line up better during movement because it uses the same cameras that track your hands."
     }
     Controls.Switch {
         objectName: "cameraHandsArmSwitch"
@@ -72,17 +70,42 @@ ColumnLayout {
     Ft.Hint {
         text: "Match the outlines with the backs of your hands facing you. When both turn green, turn your palms toward the headset. This replaces your saved measurements."
     }
+    Controls.Switch {
+        objectName: "cameraHandsTightSwitch"
+        text: "Tight hand profile"
+        checked: box.hands.tight
+        enabled: box.hands.on
+        onToggled: box.hands.setTight(checked)
+    }
+    Ft.Hint {
+        text: "Tries to follow your fingers as closely as possible. The edges can flicker or clip as you move. Turn this off to adjust the mask margin."
+    }
     GridLayout {
         columns: 2
         columnSpacing: Kirigami.Units.largeSpacing
         rowSpacing: Kirigami.Units.smallSpacing
         enabled: box.hands.on
 
-        Controls.Label { text: "Edge:"; Layout.alignment: Qt.AlignRight | Qt.AlignVCenter }
+        Controls.Label { text: box.hands.tight ? "Edge:" : "Mask margin:"; Layout.alignment: Qt.AlignRight | Qt.AlignVCenter }
         RowLayout {
             Controls.Label { text: "tighter"; opacity: 0.7 }
             Controls.Slider {
+                id: marginSlider
+                objectName: "cameraHandsMarginSlider"
+                visible: !box.hands.tight
+                Accessible.name: "Mask margin"
+                from: box.ranges.margin.min
+                to: box.ranges.margin.max
+                stepSize: box.ranges.margin.step
+                snapMode: Controls.Slider.SnapAlways
+                value: box.look.margin
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 12
+                onMoved: box.hands.setLook("margin", value)
+            }
+            Controls.Slider {
                 id: growSlider
+                visible: box.hands.tight
+                Accessible.name: "Edge"
                 objectName: "cameraHandsGrowSlider"
                 from: box.ranges.grow.min
                 to: box.ranges.grow.max
@@ -93,10 +116,14 @@ ColumnLayout {
                 onMoved: box.hands.setLook("grow", value)
             }
             Controls.Label { text: "wider"; opacity: 0.7 }
-            Controls.Label { text: growSlider.value + " mm"; Layout.preferredWidth: Kirigami.Units.gridUnit * 3.5 }
+            Controls.Label { text: (box.hands.tight ? growSlider.value : marginSlider.value) + " mm"; Layout.preferredWidth: Kirigami.Units.gridUnit * 3.5 }
         }
         Item { Layout.preferredWidth: 1 }
-        Ft.Hint { text: "How far past your tracked hand the picture reaches. Tighter hugs the fingers and can clip a thick one; wider shows more of what's behind your hand." }
+        Ft.Hint {
+            text: box.hands.tight
+                  ? "Sets the edge when the camera cannot tell your fingers from the background."
+                  : "Adds space around your tracked fingers before the edge fades. A wider margin can show more of the room between your fingers."
+        }
 
         Controls.Label { text: "Softness:"; Layout.alignment: Qt.AlignRight | Qt.AlignVCenter }
         RowLayout {
@@ -139,7 +166,7 @@ ColumnLayout {
                 icon.name: "edit-undo"
                 display: Controls.AbstractButton.IconOnly
                 text: "Defaults"
-                Controls.ToolTip.text: "Edge, softness and brightness as they come"
+                Controls.ToolTip.text: "Reset edge, mask margin, softness and brightness"
                 Controls.ToolTip.visible: hovered
                 onClicked: box.hands.resetLook()
             }

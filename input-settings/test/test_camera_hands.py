@@ -46,9 +46,9 @@ class Settings(unittest.TestCase):
         self.assertNotIn("HANDS_CUTOUTS", ch.switch({"HANDS_CUTOUTS": "0"}, True)[0])
 
     def test_look_defaults_range_and_junk(self):
-        self.assertEqual(ch.look({}), {"grow": 5.0, "soft": 6.0, "bright": 0.44})
+        self.assertEqual(ch.look({}), {"margin": 1.5, "grow": 5.0, "soft": 6.0, "bright": 0.44})
         got = ch.look({"HANDS_VIEW_CAMERA_GROW": "40", "HANDS_VIEW_CAMERA_SOFT": "thin", "HANDS_VIEW_CAMERA_BRIGHT": "0.1"})
-        self.assertEqual(got, {"grow": 12.0, "soft": 6.0, "bright": 0.3})
+        self.assertEqual(got, {"margin": 1.5, "grow": 12.0, "soft": 6.0, "bright": 0.3})
 
 
 class Object(unittest.TestCase):
@@ -80,6 +80,19 @@ class Object(unittest.TestCase):
         self.hands.skipFit()
         self.assertFalse(self.hands.guide)
         self.assertEqual(self.view, ["camera guide off", "camera fit start", "camera fit skip"])
+        self.assertNotIn("HANDS_PROFILE", self.conf)
+
+    def test_profile_preserves_separate_edges(self):
+        self.assertTrue(self.hands.tight)
+        self.hands.setLook("grow", 4.5)
+        self.hands.setTight(False)
+        self.assertFalse(self.hands.tight)
+        self.hands.setLook("margin", 9)
+        self.assertEqual(self.view[-2:], ["camera tight off", "camera margin 5"])
+        self.hands.setTight(True)
+        self.assertEqual(self.view[-1], "camera tight on")
+        self.assertEqual(self.hands.look["grow"], 4.5)
+        self.assertEqual(self.hands.look["margin"], 5)
         self.assertNotIn("HANDS_PROFILE", self.conf)
 
     def test_forearm_switch(self):
@@ -120,12 +133,12 @@ class Object(unittest.TestCase):
         self.assertEqual(self.view[-1], "camera soft 10")
         self.hands.setLook("bright", 0.8)
         self.assertEqual(self.conf["HANDS_VIEW_CAMERA_BRIGHT"], "0.8")
-        self.assertEqual(self.hands.look, {"grow": 3.5, "soft": 10.0, "bright": 0.8})
+        self.assertEqual(self.hands.look, {"margin": 1.5, "grow": 3.5, "soft": 10.0, "bright": 0.8})
         n = len(self.view)
         self.hands.setLook("tint", 1)   # not a slider: nothing written or sent
         self.assertEqual(len(self.view), n)
         self.hands.resetLook()
-        self.assertEqual(self.hands.look, {"grow": 5.0, "soft": 6.0, "bright": 0.44})
+        self.assertEqual(self.hands.look, {"margin": 1.5, "grow": 5.0, "soft": 6.0, "bright": 0.44})
         self.assertEqual(self.hands.ranges["grow"], {"min": 0.0, "max": 12.0, "step": 0.5, "default": 5.0})
 
 

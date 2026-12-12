@@ -24,7 +24,8 @@ int SampleRows(Gpu &gpu, Output &out, const handmesh::Mesh &mesh, const handmesh
     int count = 0;
     auto pair = [&](const Use *sources) {
         Params wide = look;
-        wide.grow = std::max(kReference, look.grow);
+        wide.tight = true;
+        wide.grow = std::max(kReference, Grow(look));
         wide.soft = 0;
         wide.key = false;
         for (auto &p : {wide, look}) {
@@ -84,7 +85,8 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
     const auto fit = ReadFit(FitPath());
     Feed feed;
     feed.params = settings;
-    feed.params.grow = std::max(kReference, settings.grow);   // copy enough rows for the wide picture too
+    feed.params.tight = true;
+    feed.params.grow = std::max(kReference, Grow(settings));   // copy enough rows for the wide picture too
     handcut::Hands hands;
     Mat identity{};
     for (int i = 0; i < 3; ++i) identity.m[i][i] = 1;
@@ -157,7 +159,9 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
             }
             info["size_m"] = q.size;
             info["trace"] = Trace(look) && (!use[0].colour || use[2].ok);
-            info["grow_m"] = settings.grow;
+            info["tight"] = settings.tight;
+            info["margin_m"] = settings.margin;
+            info["grow_m"] = Grow(settings);
             info["soft_m"] = settings.soft;
             for (float f : width) info["width"].append(f);
             for (const auto &p : h.p)

@@ -1001,6 +1001,29 @@ void TestGlide() {
         CHECK(std::fabs(d[1]) < 1e-9 && std::fabs(d[2]) < 1e-9);
     }
     CHECK(worst < 0.0005);   // within half a millimetre of an even path, against up to 9 mm unmoved
+    // Steady 0.6 m/s motion with 59.73 Hz camera frames on a 90 Hz
+    // display. Occasionally miss one display slot or redraw an exposure.
+    handglide::Glide sweep;
+    double previous = 0, peak = 0;
+    auto captured = [](int n) { return 960'000'000LL + int64_t(n * 1e9 / 59.73); };
+    for (int tick = 0, n = 0; tick < 900; ++tick) {
+        const int64_t photon = 1'000'000'000LL + int64_t(tick) * 1'000'000'000 / 90;
+        auto draw = [&](int64_t cap) {
+            const double p[3] = {cap * .6e-9, 0, -.4};
+            sweep.Frame(p, cap, photon);
+        };
+        while (captured(n) + 35'000'000 + (n % 37 == 4 ? vsyncNs : 0) <= photon) draw(captured(n++));
+        if (tick % 61 == 19) draw(sweep.captureNs);
+        double delta[3];
+        sweep.Shift(sweep.captureNs, photon, delta);
+        double at = sweep.captureNs * .6e-9 + delta[0];
+        if (tick >= 90) peak = std::max(peak, std::abs(at - previous - .6 / 90));
+        previous = at;
+    }
+    CHECK(peak < .0005);
+    const double stop[3] = {sweep.palm[0], 0, -.4};
+    sweep.Frame(stop, sweep.captureNs + frameNs, sweep.captureNs + frameNs + latencyNs);
+    CHECK(sweep.leadLimitS == handglide::kMaxLeadS);
     // still: no move
     handglide::Glide s;
     const double a[3] = {0.1, 1, -0.4}, b[3] = {0.1002, 1, -0.4};
@@ -1829,6 +1852,15 @@ void TestCameraEdge() {
     CHECK(handcamera::Command("trace off", p) && handcamera::Reach(p) == p.grow);
     CHECK(handcamera::Command("trace on", p) && handcamera::Trace(p));
     CHECK(!handcamera::Command("trace maybe", p));
+    CHECK(p.tight && handcamera::Command("tight off", p));
+    CHECK(!handcamera::Trace(p) && handcamera::Resolve(p));
+    NEAR(handcamera::Core(p), .0015, 1e-7);
+    CHECK(handcamera::Command("margin 12", p));
+    NEAR(handcamera::Reach(p), .005 + p.soft, 1e-7);
+    CHECK(!handcamera::Command("margin nan", p) && !handcamera::Command("tight maybe", p));
+    CHECK(handcamera::Command("tight on", p));
+    NEAR(handcamera::Grow(p), .005, 1e-7);
+    CHECK(handcamera::Trace(p));
     p.key = false;
     CHECK(!handcamera::Trace(p) && handcamera::Reach(p) == p.grow);
     p.key = true;

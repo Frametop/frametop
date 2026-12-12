@@ -66,6 +66,8 @@ constexpr int kCameraEyePx = 512;
 
 // How the camera hands look; the live commands (handview.cpp's `camera ...`) change them.
 struct Params {
+    bool tight = true;      // follow camera edges, otherwise protect a fixed margin around tracked fingers
+    float margin = 0.0015f; // m beyond the tracked surface before the forgiving profile fades
     float grow = 0.005f;    // m past the tracked hand the picture reaches
     float soft = 0.006f;    // ...fading out over the last this much (handcamerashader.h); 0: the surface's own hard edge
     bool arm = true;       // add the tapered forearm when there is room in front of the lens
@@ -101,15 +103,20 @@ inline void YuvToRgb(const Params &p, float range[3], float k[4]) {
     k[0] = 2 * (1 - kr), k[1] = -2 * (1 - kb) * kb / kg, k[2] = -2 * (1 - kr) * kr / kg, k[3] = 2 * (1 - kb);
 }
 
+// The tight profile keeps the original outer reach. A forgiving margin
+// sets the inner edge of the fade, independent of the tight setting.
+inline float Grow(const Params &p) { return p.tight ? p.grow : p.margin + p.soft; }
+
 // Where the picture is still whole: this far past the tracked hand (m), the fade taking the rest out to
-// p.grow. Under the tracked surface when the fade is longer than the reach (4 mm at most: the thinnest
+// Grow(p). Under the tracked surface when the fade is longer than the reach (4 mm at most: the thinnest
 // finger keeps a body).
-inline float Core(const Params &p) { return std::max(p.grow - p.soft, -0.004f); }
+inline float Core(const Params &p) { return std::max(Grow(p) - p.soft, -0.004f); }
 
 // Extra image for sampling both sides of a boundary. Keep the original
 // fade as a fallback wherever the exposure shows no clear edge.
-inline bool Trace(const Params &p) { return p.trace && p.key && p.soft > 0 && p.grow > 0; }
-inline float Reach(const Params &p) { return Trace(p) ? std::max(p.grow, .010f) : p.grow; }
+inline bool Resolve(const Params &p) { return p.trace && p.key && p.soft > 0 && Grow(p) > 0; }
+inline bool Trace(const Params &p) { return p.tight && Resolve(p); }
+inline float Reach(const Params &p) { return Trace(p) ? std::max(p.grow, .010f) : Grow(p); }
 
 inline std::string RunDir() { return "/run/user/" + std::to_string(getuid()) + "/frametop-hands"; }
 
@@ -398,6 +405,8 @@ inline float Gain(const Params &p, float palm) { return p.gain > 0 ? p.gain : st
 inline bool Command(const char *s, Params &p) {
     float a = 0, b = 0, c = 0;
     char word[16];
+    if (!std::strcmp(s, "tight on") || !std::strcmp(s, "tight off")) return p.tight = !std::strcmp(s, "tight on"), true;
+    if (std::sscanf(s, "margin %f", &a) == 1 && std::isfinite(a)) return p.margin = std::clamp(a, 0.f, 5.f) / 1000, true;
     if (std::sscanf(s, "grow %f", &a) == 1) return p.grow = std::clamp(a, 0.f, 30.f) / 1000, true;
     if (std::sscanf(s, "soft %f", &a) == 1) return p.soft = std::clamp(a, 0.f, 30.f) / 1000, true;
     if (!std::strcmp(s, "arm on")) return p.arm = true, true;

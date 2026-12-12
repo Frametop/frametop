@@ -427,6 +427,30 @@ int main() {
         for (int e : {0, 1})
             check(worst[e] < (gpu.CoreSamples() == 4 ? .25 : .35), "stationary finger edge shimmer", e);
     }
+    // The same finger on a dark desk, now with a forgiving margin. Both
+    // camera paths should retain the requested extra strip and release it
+    // immediately on return to the tight profile.
+    q.pose.m[0][3] = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) frame[y*w + x] = std::abs(x - w / 2) < 12 ? 158 : 20;
+    gpu.Upload(cam.tex, w, 0, h, frame.data());
+    gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+    for (const auto *camera : {&grey, &colour}) {
+        handcamera::Params profile;
+        profile.tight = false;
+        for (float margin : {0.f, .003f, .005f, -1.f}) {
+            if (margin < 0) profile.tight = true;
+            else profile.margin = margin;
+            gpu.DrawCamera(out, still, q, centre, camera->use, profile, q);
+            gpu.Read(out, pixels);
+            for (int e : {0, 1}) {
+                double width = 0;
+                for (int x = 0; x < 22; ++x) width += alpha(e, x) / 255.;
+                check(std::abs(width * mm - (8 + 1000 * std::max(0.f, margin))) < 1,
+                      "incorrect finger margin", e);
+            }
+        }
+    }
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

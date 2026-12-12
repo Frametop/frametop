@@ -2224,6 +2224,15 @@ Item {
                     Layout.maximumWidth: Kirigami.Units.gridUnit * 30
                 }
 
+                // Each finger's tap press and release distances: FingerTaps.qml (tap_distances.py).
+                FingerTaps {
+                    view: root.backend.fingerTaps
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                }
+
                 // The hands as Frame controllers in VR games, and which chord presses which button:
                 // HandButtons.qml (hand_buttons.py).
                 HandButtons {

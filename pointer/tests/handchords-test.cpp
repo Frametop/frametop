@@ -3,6 +3,7 @@
 // Build and run: just test-c (or g++ -std=c++17 -I. pointer/tests/handchords-test.cpp).
 #include "pointer/driver/hands/chords.h"
 #include "pointer/driver/hands/typinggate.h"
+#include "conf/fttaps.h"
 
 #include <cstdio>
 
@@ -104,6 +105,49 @@ void HysteresisKeepsAHeldContact() {
     CHECK(c.Update(s) == 0, "past end: released");
     s.t += kDt, s.tip[3] = 0.03;
     CHECK(c.Update(s) == 0, "back inside the gap from open: not a touch");
+}
+
+// Each finger's own press and release (HANDS_TAP_*: conf/fttaps.h), set live.
+void EachFingerHasItsOwnTapDistances() {
+    ChordTracker c;
+    c.SetMapped(kMapped);
+    c.SetTap(3, 0.030, 0.060);   // the little finger: easier to press, slower to let go
+    HandSample s = Hand(0, 0);
+    s.tip[3] = 0.028;
+    CHECK(c.Update(s) == kLittle, "little at 28 mm presses with a 30 mm press");
+    s.t += kDt, s.tip[3] = 0.055;
+    CHECK(c.Update(s) == kLittle, "and holds at 55 mm with a 60 mm release");
+    s.t += kDt, s.tip[3] = 0.065;
+    CHECK(c.Update(s) == 0, "and lets go past 60 mm");
+    s.tip[3] = kOpen;
+    // the ring finger could grow into middle+ring, so it waits: three updates at one distance
+    auto ring = [&](double tip) {
+        int held = 0;
+        for (int i = 0; i < 3; ++i) s.t += kDt, s.tip[2] = tip, held = c.Update(s);
+        return held;
+    };
+    CHECK(ring(0.028) == 0, "the ring finger keeps the default 22 mm press");
+    c.SetTap(2, 0.012, 0.030);
+    CHECK(ring(0.015) == 0, "a tighter ring press: 15 mm isn't a touch");
+    CHECK(ring(0.010) == kRing, "10 mm is");
+    CHECK(ring(0.025) == kRing, "and it holds inside its 30 mm release");
+}
+
+// frametop.conf's keys to distances: unset keeps the default, and the limits and the gap hold.
+void TapKeysReadAndClamp() {
+    const ft_taps::Distances def{0.022, 0.040};
+    std::map<std::string, std::string> conf;
+    CHECK(ft_taps::Read(conf, 1, def) == def, "no keys: the default");
+    conf["HANDS_TAP_MIDDLE_PRESS"] = "0.03";
+    ft_taps::Distances d = ft_taps::Read(conf, 1, def);
+    CHECK(d.press == 0.03 && d.release == 0.040, "a press alone (got %g/%g)", d.press, d.release);
+    conf["HANDS_TAP_MIDDLE_RELEASE"] = "0.031";
+    d = ft_taps::Read(conf, 1, def);
+    CHECK(d.release == 0.03 + ft_taps::kGap, "a release too near its press moves out to the gap (got %g)", d.release);
+    conf["HANDS_TAP_MIDDLE_PRESS"] = "0.5", conf["HANDS_TAP_MIDDLE_RELEASE"] = "1";
+    d = ft_taps::Read(conf, 1, def);
+    CHECK(d.press == ft_taps::kPressMax && d.release == ft_taps::kReleaseMax, "kept within the limits");
+    CHECK(ft_taps::Key(3, true) == "HANDS_TAP_LITTLE_RELEASE", "the little finger's key");
 }
 
 void LostHandLetsGo() {
@@ -295,6 +339,8 @@ int main() {
     QuickTapPressesForOneUpdate();
     FistTakesOver();
     HysteresisKeepsAHeldContact();
+    EachFingerHasItsOwnTapDistances();
+    TapKeysReadAndClamp();
     LostHandLetsGo();
     StickDragsAndTaps();
     RightPinchClicksOrScrolls();

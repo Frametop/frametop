@@ -253,4 +253,6 @@ LAYOUT_SLIDE_SPEED=0.5     # arranging screens: how fast the invisible controlle
 
 HANDS_PINCH_END=0.045      # ft-hands: a pinch ends once thumb and index are this far apart (m)
 HANDS_PINCH_DRAG_OPEN=0.065 # ... a pinch held 0.3 s or more (a drag) ends this far apart, or HANDS_PINCH_DRAG_OPEN_S (0.2) past HANDS_PINCH_END
+#HANDS_TAP_INDEX_PRESS=0.022    # finger taps: a fingertip this near the thumb's tip (m) taps (Frametop Settings' Hands page, Finger taps; conf/fttaps.h; read within a second)
+#HANDS_TAP_INDEX_RELEASE=0.040  # ... and lets go once they're this far apart. The same for MIDDLE, RING and LITTLE. Unset: the hand controllers press at 22 mm and let go at 40; ft-hands' index and middle pinches at 20 mm and HANDS_PINCH_END
 HANDS_GRIP_TAKEOVER_S=0.1  # ... a grip (fist) ends a pinch only this soon after it began

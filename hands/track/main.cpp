@@ -94,6 +94,7 @@
 #include "questhands.h"
 #include "record.h"
 #include "sides.h"
+#include "tapwatch.h"
 
 #include <sched.h>
 #include <sys/prctl.h>
@@ -443,6 +444,17 @@ int main(int argc, char **argv) {
     pinch_params.other_finger = 12;
     Pinch pinch(pinch_params);
     Pinch middle(middle_params);
+    // Each finger's press and release distances from Frametop Settings (HANDS_TAP_*), followed live.
+    TapWatch taps({pinch_params.begin_m, pinch_params.end_m}, {middle_params.begin_m, middle_params.end_m});
+    auto check_taps = [&] {
+        if (!taps.check(mono_ns())) return;
+        pinch.set_distances(taps.index().press, taps.index().release);
+        middle.set_distances(taps.middle().press, taps.middle().release);
+        std::printf("taps: index %.0f/%.0f mm, middle %.0f/%.0f mm (press/release)\n", 1000 * taps.index().press,
+                    1000 * taps.index().release, 1000 * taps.middle().press, 1000 * taps.middle().release);
+        std::fflush(stdout);
+    };
+    check_taps();
     Grip grip(grip_params);
     std::unique_ptr<Recorder> rec;
     uint64_t rec_start = 0, rec_next_ns = 0;   // rec_next_ns: --record-hz's next set, capture clock
@@ -1071,6 +1083,7 @@ int main(int argc, char **argv) {
                 if (std::fclose(f) == 0 && ok) std::rename(tmp.c_str(), npu_status_file.c_str());
             }
         }
+        check_taps();
         if (can_park && mono_ns() - t_park > 250'000'000) {
             t_park = mono_ns();
             struct stat pst;

@@ -110,6 +110,9 @@ public:
     // The two distances a hand profile learns for its wearer (profile::learned_pinch), set while it
     // runs. A pinch that's down carries on by the distances it ends by, which these aren't.
     void set_learned(double begin_m, double dip_max_m) { p_.begin_m = begin_m, p_.dip_max_m = dip_max_m; }
+    // The press and release distances (HANDS_TAP_INDEX_* or _MIDDLE_*: tapwatch.h), set live. A pinch
+    // that's down carries on and ends by the new end_m.
+    void set_distances(double begin_m, double end_m) { p_.begin_m = begin_m, p_.end_m = end_m; }
     // After each processed set: the hands out of Tracker::step, the tracker's views (for
     // the world landmarks) and the capture time. Hands in `gripping` (their ids) are closed:
     // no pinch begins on them, and one that's down on them ends, as lost.

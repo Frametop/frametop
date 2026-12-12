@@ -51,7 +51,7 @@ In VRChat and other games that put the skeleton on an avatar, the avatar gets th
 
 ## Buttons
 
-Touching fingers to the thumb makes a chord (`chords.h`): any set of index, middle, ring and little, or a fist. A chord the map uses is pressed once its fingers have touched for 60 ms. A contact that could still grow into a larger mapped chord waits that long to see if it does; one that can't presses at once. A tap shorter than that still presses for one frame. A fist takes over from finger chords, and after a fist the thumb has to open before the next tap counts.
+Touching fingers to the thumb makes a chord (`chords.h`): any set of index, middle, ring and little, or a fist. A finger touches once its tip is within 22 mm of the thumb's and lets go past 40 mm. Each finger's pair is `HANDS_TAP_<FINGER>_PRESS` and `_RELEASE` in `frametop.conf` (`conf/fttaps.h`, read within a second), which Frametop Settings' Hands page sets under Finger taps; ft-hands' index and middle pinches go by the same keys (`hands/track/tapwatch.h`). A chord the map uses is pressed once its fingers have touched for 60 ms. A contact that could still grow into a larger mapped chord waits that long to see if it does; one that can't presses at once. A tap shorter than that still presses for one frame. A fist takes over from finger chords, and after a fist the thumb has to open before the next tap counts.
 
 The map lives in `~/.config/frametop/hand-buttons.conf` (`buttonmap.h` reads it; `input-settings/hand_buttons.py` writes it from the Hands page). The driver reads it again within a second of a change. Without the file, the defaults are:
 

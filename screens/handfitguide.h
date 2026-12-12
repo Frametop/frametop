@@ -60,7 +60,8 @@ struct FitGuide {
         if (now < next) return;
         next = now + 100000000;
         if (!overlay) {
-            if (vr->CreateOverlay("frametop.handfit", "Frametop hand fit", &overlay) != vr::VROverlayError_None)
+            // The pointer passes through frametop.guide.* even over a panel.
+            if (vr->CreateOverlay("frametop.guide.handfit", "Frametop hand fit", &overlay) != vr::VROverlayError_None)
                 return fit.Stop();
             Mat rel{};
             rel.m[0][0] = rel.m[1][1] = rel.m[2][2] = 1;

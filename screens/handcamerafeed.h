@@ -13,6 +13,7 @@
 
 #include "handcamerafit.h"
 #include "handcamerachroma.h"
+#include "handregistration.h"
 
 namespace handcamera {
 
@@ -36,7 +37,8 @@ struct Feed {
     int64_t vividAt[2] = {INT64_MIN / 2, INT64_MIN / 2};
     bool loaded = false, failed = false;
     int64_t namesAt = INT64_MIN / 2;
-    std::vector<uint8_t> rows;
+    // Retain the two primary uploads for matching without copying them.
+    std::vector<uint8_t> rows, colourRows, spare;
     const char *why = "no camera ring (ft-camd)";
     // the colour pair: the size its calibration was read for, and the ask
     int colourW = 0, colourH = 0;
@@ -163,7 +165,19 @@ struct Feed {
     bool Take(Gpu &gpu, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[kUses]) {
         use[2] = use[3] = Use{};
         if (HasColour() && From(gpu, true, side, h, head, captureNs, rawOff, use)) {
-            From(gpu, false, side, h, head, captureNs, rawOff, use + 2);
+            if (From(gpu, false, side, h, head, captureNs, rawOff, use + 2)) {
+                Use &a = use[0];
+                const Use &ir = use[2];
+                const Cam &lens = cams[a.camera];
+                const int first = int(a.rows[0]), last = int(a.rows[1]);
+                const V2 shift = RegisterColour({lens, colourRows, first, last},
+                                               {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, head, h);
+                // Both eyes use the same exposure. Move its lookup only,
+                // never the tracked hand or the underlying calibration.
+                a.f[2] += float(shift[0]);
+                a.f[3] += float(shift[1]);
+                if (params.key) a.edge = ColourEdge(lens, head, h, colourRows, first, last, shift);
+            }
             use[0].vivid = use[1].vivid = Vivid(side, true, captureNs);
             return ++inColour, true;
         }
@@ -242,22 +256,30 @@ private:
             const Cam &c = cams[best[k]];
             int y0 = span[best[k]][0], y1 = span[best[k]][1];
             int64_t at = 0;
+            const bool first = k == 0 || !use[0].ok;
+            auto &pixels = !first ? spare : (colour ? colourRows : rows);
             if (colour) {
+                if (first) {
+                    // The registered lookup can land beyond the original crop.
+                    const int pad = kSearchSteps * SearchStep(See(c, head, h.p[9]).perM);
+                    y0 = std::max(0, y0 - pad);
+                    y1 = std::min(c.cal.height, y1 + pad);
+                }
                 // whole pairs of rows: a row of Cb,Cr goes with two of Y
                 y0 &= ~1, y1 = std::min(y1 + 1, c.cal.height) & ~1;
-                if (!ring.ReadColour(c.ring, dequeued + int64_t(params.lagMs * 1e6), y0, y1, rows, &at, kColourWithin)) continue;
-                gpu.Upload(tex[best[k]], c.cal.width, y0, y1, rows.data());
-                gpu.Upload2(tex2[best[k]], c.cal.width / 2, y0 / 2, y1 / 2, rows.data() + size_t(y1 - y0) * c.cal.width);
+                if (!ring.ReadColour(c.ring, dequeued + int64_t(params.lagMs * 1e6), y0, y1, pixels, &at, kColourWithin)) continue;
+                gpu.Upload(tex[best[k]], c.cal.width, y0, y1, pixels.data());
+                gpu.Upload2(tex2[best[k]], c.cal.width / 2, y0 / 2, y1 / 2, pixels.data() + size_t(y1 - y0) * c.cal.width);
             } else {
-                if (!ring.Read(c.ring, captureNs, rawOff, y0, y1, &rows, &at)) continue;
-                gpu.Upload(tex[best[k]], c.cal.width, y0, y1, rows.data());
+                if (!ring.Read(c.ring, captureNs, rawOff, y0, y1, &pixels, &at)) continue;
+                gpu.Upload(tex[best[k]], c.cal.width, y0, y1, pixels.data());
             }
             Use &u = use[k];
             u.ok = true, u.tex = tex[best[k]], u.tex2 = tex2[best[k]], u.colour = colour;
             u.camera = best[k];
             if (colour) {
                 u.dequeueDeltaNs = at - dequeued;
-                if (params.key) u.edge = ColourEdge(c, head, h, rows, y0, y1);
+                if (!first && params.key) u.edge = ColourEdge(c, head, h, pixels, y0, y1);
             }
             RoomToCamera(c.cal, head, u.to);
             u.f[0] = float(c.cal.fx), u.f[1] = float(c.cal.fy), u.f[2] = float(c.cal.cx), u.f[3] = float(c.cal.cy);
@@ -265,9 +287,9 @@ private:
             u.s[0] = float(c.cal.width), u.s[1] = float(c.cal.height), u.s[2] = float(c.usable);
             u.rows[0] = float(y0), u.rows[1] = float(y1);
             // a colour picture is shown as it is: no IR lights the hand in it, so there's no palm to go by
-            u.palm = colour ? 0.5f : PalmBrightness(c, h, head, rows, y0);
+            u.palm = colour ? 0.5f : PalmBrightness(c, h, head, pixels, y0);
             if (calibration && calibration->accept[side] == captureNs && calibration->active())
-                calibration->current(side).Add(c, head, h, rows, y0, u.palm, captureNs);
+                calibration->current(side).Add(c, head, h, pixels, y0, u.palm, captureNs);
             u.gain = colour ? params.colourGain : SmoothGain(side, k, Gain(params, u.palm), captureNs);
         }
         if (!use[0].ok && use[1].ok) std::swap(use[0], use[1]), std::swap(best[0], best[1]);

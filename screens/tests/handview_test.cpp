@@ -12,6 +12,7 @@
 #include "../handfitsample.h"
 #include "../handgloves.h"
 #include "../handmesh.h"
+#include "../handroom.h"
 #include "../../avatar/modelfile.h"
 #include "../handmodels.h"
 #include "../handhold.h"
@@ -123,6 +124,54 @@ handcut::Hand OpenHand(double x, double y, double z) {
 
 void Apply(const float m[16], const float p[3], double out[4]) {
     for (int r = 0; r < 4; ++r) out[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];   // column-major
+}
+
+void TestRoomProjection() {
+    handcamera::Params params;
+    CHECK(params.matchRoom && handcamera::Command("match off", params) && !params.matchRoom);
+    CHECK(handcamera::Command("match on", params) && params.matchRoom);
+    // Look along -X from a translated head. Each lens is below and ahead
+    // of its eye, with a baseline different from the user's IPD.
+    const handcut::Mat head = {{{0, 0, 1, 1}, {0, 1, 0, 1.5}, {-1, 0, 0, -2}}};
+    const double eyes[2][3] = {{1, 1.5, -1.97}, {1, 1.5, -2.03}};
+    std::vector<handcamera::Cam> cams(2);
+    handmesh::Reprojection view;
+    CHECK(!handcamera::RoomProjection(cams, head, eyes, view));
+    for (int e = 0; e < 2; ++e) {
+        cams[e].name = e ? "passthrough_right" : "passthrough_left";
+        cams[e].colour = true;
+        cams[e].ring = e;
+        cams[e].cal.origin = V3{e ? .032 : -.032, -.005, -.057};
+    }
+    CHECK(handcamera::RoomProjection(cams, head, eyes, view));
+    handmesh::Mesh m;
+    handmesh::AddCapsule({{.69f, 1.4f, -2.15f}, {.45f, 1.3f, -2.2f}, .012f, .008f}, m);
+    handmesh::Quad q;
+    CHECK(handmesh::Place(m, eyes, .04, q, 0, &view));
+    for (int e = 0; e < 2; ++e) {
+        // Compare the actual MVP against explicit ray intersections on
+        // the room plane. A panel's MVP has no hand correction.
+        float hand[16], panel[16];
+        handmesh::EyeMatrix(q, eyes[e], .05, 3, hand, &view.map[e]);
+        handmesh::EyeMatrix(q, eyes[e], .05, 3, panel);
+        const double camera[3] = {.943, 1.495, e ? -2.032 : -1.968};
+        bool inside = true, aligned = true;
+        for (const auto &v : m.v) {
+            float hit[3];
+            double a[4], b[4];
+            const double t = (-1 - camera[0]) / (v.p[0] - camera[0]);
+            for (int j = 0; j < 3; ++j) hit[j] = float(camera[j] + t * (v.p[j] - camera[j]));
+            Apply(hand, v.p, a);
+            Apply(panel, hit, b);
+            for (int j = 0; j < 2; ++j) {
+                inside &= a[3] > 0 && std::abs(a[j] / a[3]) < 1;
+                aligned &= std::abs(a[j] / a[3] - b[j] / b[3]) < 1e-5;
+            }
+        }
+        CHECK(inside && aligned);
+    }
+    cams[0].ring = -1;
+    CHECK(!handcamera::RoomProjection(cams, head, eyes, view));
 }
 
 void TestMesh() {
@@ -1379,6 +1428,35 @@ struct FakeGpu {
     void Upload2(unsigned tex, int w, int y0, int y1, const uint8_t *rows) { ups.push_back({tex, w, y0, y1, rows[0], true}); }
 };
 
+// A high-contrast pattern shifts between exposures. The colour sensor sees
+// the reverse contrast, and its buffer starts at a different row.
+void TestRegistration() {
+    using namespace handcamera;
+    const Cam lens = AheadCamera();
+    const Mat head = NoTurn();
+    const auto hand = OpenHand(0, -.12, .4);
+    const int w = lens.cal.width;
+    std::vector<uint8_t> grey(w * 300), rgb(w * 260);
+    const LumaPlane ir{lens, grey, 80, 380}, colour{lens, rgb, 100, 360};
+    CHECK(norm(RegisterColour(colour, ir, head, hand)) == 0);
+    auto pattern = [](int x, int y) {
+        return (x / 11 + y / 17 + (x + y) / 13) % 2 ? 165 : 60;
+    };
+    for (int y = 80; y < 380; ++y)
+        for (int x = 0; x < w; ++x) grey[(y - 80) * w + x] = pattern(x, y);
+    for (int shift : {-4, 0, 4}) {
+        for (int y = 100; y < 360; ++y)
+            for (int x = 0; x < w; ++x) rgb[(y - 100) * w + x] = 255 - pattern(x - shift, y + shift / 2);
+        const V2 d = RegisterColour(colour, ir, head, hand);
+        NEAR(d[0], shift, .55);
+        NEAR(d[1], -shift / 2, .55);
+    }
+    // A crop edge and a torn upload are not evidence of movement.
+    CHECK(norm(RegisterColour({lens, rgb, 100, 104}, ir, head, hand)) == 0);
+    rgb.pop_back();
+    CHECK(norm(RegisterColour(colour, ir, head, hand)) == 0);
+}
+
 // The camera hands in colour: the colour module's pair in the ring, a colour frame read by when it
 // was dequeued, and a hand drawn from the colour cameras when they have it, else from the tracking ones.
 void TestCameraColour() {
@@ -1740,6 +1818,7 @@ int main() {
     TestCameraFit();
     TestCameraArm();
     TestCameraRows();
+    TestRegistration();
     TestCameraColour();
     TestCameraEdge();
     TestRoomView();
@@ -1751,6 +1830,7 @@ int main() {
     TestGlide();
     TestRobot();
     TestMesh();
+    TestRoomProjection();
     TestModels();
     for (int model = 0; model < handasset::kModels; ++model) {
         const int before = g_fail;

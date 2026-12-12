@@ -83,6 +83,7 @@ struct Params {
     // With Room View on the room's picture shows the real hands, so a hand is drawn only where a panel is
     // behind it (handbacking.h); true: over the room too, on top of the real one.
     bool room = false;
+    bool matchRoom = true;  // use Room View's projection over panels with a calibrated colour pair
     // Move the picture along with the hand every display frame between camera frames (handglide.h;
     // HANDS_VIEW_CAMERA_GLIDE, on unless 0).
     bool glide = true;
@@ -408,6 +409,7 @@ inline bool Command(const char *s, Params &p) {
         return p.matrix = m, p.tv = word[0] == 't', true;
     if (std::sscanf(s, "cgain %f", &a) == 1) return p.colourGain = std::clamp(a, 0.1f, 8.f), true;
     if (std::sscanf(s, "lag %f", &a) == 1) return p.lagMs = std::clamp(a, -50.f, 50.f), true;
+    if (!std::strcmp(s, "match on") || !std::strcmp(s, "match off")) return p.matchRoom = !std::strcmp(s, "match on"), true;
     if (!std::strcmp(s, "room on") || !std::strcmp(s, "room off")) return p.room = s[6] == 'n', true;
     if (!std::strcmp(s, "glide on") || !std::strcmp(s, "glide off")) return p.glide = s[7] == 'n', true;
     return false;

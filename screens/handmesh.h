@@ -55,15 +55,22 @@ struct Quad {
     double nearer = 1;   // drawn this much nearer than the hand is, and smaller (handfront.h)
 };
 
+// Optional per-eye mapping from the physical surface to its apparent
+// position in Room View. Only the hand uses it. The panel stays put.
+struct Reprojection {
+    handcut::Mat map[2];
+    double camera[2][3];
+};
+
 // The square through the hand's centre, facing the middle of the eyes, just big enough for
 // what either eye sees of the mesh on it (plus `margin` of the size each side), the mesh drawn
 // `grow` m fatter (each point moved out along its normal). False when the hand is too close to the
 // eyes to draw (within 8 cm) or nothing's left.
-bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, double grow = 0);
+bool Place(const Mesh &m, const double eyes[2][3], double margin, Quad &out, double grow = 0, const Reprojection *view = nullptr);
 
 // The eye's projection for drawing onto the square: room -> clip space, the square filling
 // the viewport, its top at the top of the buffer (the first row). GL order (column-major).
 // Depth runs from `nearM` to `farM` metres along the eye's view of the square.
-void EyeMatrix(const Quad &q, const double eye[3], double nearM, double farM, float out[16]);
+void EyeMatrix(const Quad &q, const double eye[3], double nearM, double farM, float out[16], const handcut::Mat *map = nullptr);
 
 }  // namespace handmesh

@@ -260,10 +260,14 @@ void main() {
     // clear, but coloured as it was: SteamVR mixes a pixel's colour with its neighbours', and black
     // ones made a dark line along the edge of a thing in front of the hand
     if (c.a < 0.25) { gl_FragColor = vec4(c.rgb * hue, 0.0); return; }
-    float cov = 2.0;
+    // Count visible neighbours, not merely fragments that survived the
+    // depth pass. Isolated background specks otherwise act like solid hand.
+    float cov = 2.0, support = 0.0;
     for (int i = 0; i < 8; ++i) {
         float a = float(i) * 0.7853982;
-        cov += step(0.25, at(vec2(cos(a), sin(a)) * 0.7).a);
+        float neighbour = at(vec2(cos(a), sin(a)) * (soft >= 0.5 ? 1.35 : 0.7)).a;
+        cov += step(0.25, neighbour);
+        support += smoothstep(0.53, 0.77, neighbour);
     }
     float whole = 1.0;
     if (soft >= 0.5) {
@@ -278,6 +282,10 @@ void main() {
         }
         whole = smoothstep(0.0, 0.45, 0.10 * in_core(vec2(0.0)) + 0.74 * inner / 8.0 + 0.16 * outer / 12.0);
         whole = max(whole, smoothstep(0.72, 0.92, outer / 12.0));
+        // Keep a continuous rim at a well-supported edge. Increasing the
+        // sampling radius alone shaves a strip off both sides of a finger.
+        cov = max(cov, min(10.0, 2.0 + 1.45 * support));
+        whole *= smoothstep(1.0, 3.0, support);
     }
     gl_FragColor = vec4(c.rgb * hue, (cov / 10.0) * clamp(c.a * 2.0 - 1.0, 0.0, 1.0) * whole * mix(1.0, texture2D(backing, uv).a, backed));
 })";

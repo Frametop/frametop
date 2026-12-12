@@ -126,6 +126,42 @@ int main() {
             check(shift ? alpha(e, 34) < 20 : alpha(e, 34) > 245, "desk or ambiguous colour", e);
         }
     }
+    // The panel ends at x=0, at hand depth. Allow a few millimetres
+    // of overlap to hide motion at the seam, never a whole extra finger.
+    const std::vector<float> halfPanel = {
+        -.1f,-.1f,-.25f, 0,-.1f,-.25f, 0,.1f,-.25f,
+        -.1f,-.1f,-.25f, 0,.1f,-.25f, -.1f,.1f,-.25f};
+    gpu.DrawCamera(out, patch, q, eyes, grey.use, p, q, &halfPanel);
+    gpu.Read(out, pixels);
+    for (int e : {0, 1}) {
+        check(alpha(e, -10) > 245 && alpha(e, 3) > 235, "gap at panel edge", e);
+        check(alpha(e, 22) < 10, "hand doubled beyond panel", e);
+    }
+    // A camera ahead of each eye makes the hand appear nearer in Room
+    // View. Its centre moves in opposite directions on the two halves.
+    // The panel boundary must stay put through the projection change.
+    std::vector<handcamera::Cam> pair(2, lens);
+    for (int e : {0, 1}) {
+        pair[e].ring = e;
+        pair[e].name = e ? "passthrough_right" : "passthrough_left";
+        pair[e].cal.origin = V3{eyes[e][0], 0, -.057};
+    }
+    handmesh::Reprojection view;
+    if (!handcamera::RoomProjection(pair, head, eyes, view)) return 1;
+    gpu.DrawCamera(out, patch, q, eyes, grey.use, p, q, &halfPanel, &view);
+    gpu.Read(out, pixels);
+    for (int e : {0, 1})
+        check(alpha(e, 3) > 235 && alpha(e, 22) < 10, "panel moved with hand", e);
+    for (int y = 0; y < h; ++y) std::fill_n(frame.data() + y * w, w / 2, 20);
+    gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+    for (const auto *source : {&grey, &colour}) {
+        gpu.DrawCamera(out, patch, q, eyes, source->use, p, q, nullptr, &view);
+        gpu.Read(out, pixels);
+        for (int e : {0, 1}) {
+            const int edge = e ? -17 : 17;
+            check(alpha(e, edge - 3) < 32 && alpha(e, edge + 3) > 220, "wrong Room View disparity", e);
+        }
+    }
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

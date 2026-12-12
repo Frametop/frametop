@@ -146,7 +146,12 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
                 if (!u.ok) continue;
                 Json::Value source;
                 source["name"] = feed.cams[u.camera].name;
-                if (u.colour) source["dequeue_delta_ms"] = u.dequeueDeltaNs / 1e6;
+                if (u.colour) {
+                    source["dequeue_delta_ms"] = u.dequeueDeltaNs / 1e6;
+                    const auto &cal = feed.cams[u.camera].cal;
+                    source["shift_px"].append(u.f[2] - float(cal.cx));
+                    source["shift_px"].append(u.f[3] - float(cal.cy));
+                }
                 info["sources"].append(source);
             }
             info["size_m"] = q.size;

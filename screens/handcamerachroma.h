@@ -10,11 +10,12 @@ namespace handcamera {
 // The sensor's Cb,Cr pairs follow the copied luma rows. Average a small
 // patch rather than letting one noisy chroma sample decide the outline.
 inline ChromaKey ColourEdge(const Cam &c, const Mat &head, const handcut::Hand &h,
-                           const std::vector<uint8_t> &rows, int y0, int y1) {
+                           const std::vector<uint8_t> &rows, int y0, int y1, V2 shift = {}) {
     const int w = c.cal.width, lines = y1 - y0;
     if (w < 4 || lines < 4 || (w | y0 | y1) & 1 || rows.size() < size_t(w) * (lines + lines / 2)) return {};
     auto sample = [&](double x, double y, V3 &out) {
-        y -= y0;
+        x += shift[0];
+        y += shift[1] - y0;
         if (!(x >= .5 && x < w - 1.5 && y >= .5 && y < lines - 1.5)) return false;
         const size_t i = size_t(lines + int((y - .5) / 2)) * w + (int(x - .5) & ~1);
         for (int k : {0, 1})

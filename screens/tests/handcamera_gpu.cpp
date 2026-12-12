@@ -162,6 +162,45 @@ int main() {
             check(alpha(e, edge - 3) < 32 && alpha(e, edge + 3) > 220, "wrong Room View disparity", e);
         }
     }
+    // A foreground stripe 40 mm across, shifted right by 2 mm relative
+    // to the tracked surface. Try brighter, darker and identical backgrounds.
+    // Give each eye the same coaxial test camera to isolate segmentation.
+    q.distance = .30;
+    q.pose.m[2][3] = -.30f;
+    const double centre[2][3] = {};
+    handmesh::Mesh strip;
+    for (float y : {-.04f, .04f})
+        for (float x : {-.02f, .02f})
+            strip.v.push_back({{x, y, -.30f}, {x < 0 ? -1.f : 1.f, 0, 0}, 0});
+    strip.idx = patch.idx;
+    std::vector<uint8_t> neutral(w * h / 2, 128);
+    gpu.Upload2(cam.tex2, w / 2, 0, h / 2, neutral.data());
+    cam.edge = {};
+    for (int background : {225, 20, 158}) {
+        std::fill(frame.begin(), frame.end(), uint8_t(background));
+        for (int y = 0; y < h; ++y)
+            std::fill_n(frame.data() + y * w + w / 2 - 36, 80, 158);
+        gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+        gpu.Upload(cam.tex, w, 0, h, frame.data());
+        for (const auto *src : {&grey, &colour}) {
+            handcamera::Params look;
+            for (bool trace : {false, true}) {
+                look.trace = trace;
+                gpu.DrawCamera(out, strip, q, centre, src->use, look, q);
+                gpu.Read(out, pixels);
+                for (int e : {0, 1}) {
+                    const bool follows = trace && background != 158;
+                    check((follows || background == 20) ? alpha(e, -39) < 70 : alpha(e, -39) > 135, "trim shifted edge", e);
+                    check(follows ? alpha(e, 41) > 160 : alpha(e, 41) < 115, "recover shifted edge", e);
+                    check(alpha(e, -30) > 245 && alpha(e, 47) < 30, "stripe interior and exterior", e);
+                }
+            }
+        }
+    }
+    gpu.DrawCamera(out, patch, q, eyes, grey.use, {}, q, &halfPanel);
+    gpu.Read(out, pixels);
+    for (int e : {0, 1})
+        check(alpha(e, -10) > 245 && alpha(e, 28) < 10, "trace crossed panel edge", e);
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

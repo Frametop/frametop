@@ -235,7 +235,7 @@ private:
 
     template <class Gpu>
     bool From(Gpu &gpu, bool colour, int side, const handcut::Hand &h, const Mat &head, int64_t captureNs, int64_t rawOff, Use use[2]) {
-        const float reach = params.grow + 0.004f;   // the rows to take hold the surface as fat as it's drawn
+        const float reach = Reach(params) + 0.004f;   // the rows to take hold the surface as fat as it's drawn
         int best[2] = {-1, -1}, span[FH_RING_MAX_CAMS][2] = {};
         double score[2] = {-1, -1};
         for (int ci = 0; ci < int(cams.size()) && ci < FH_RING_MAX_CAMS; ++ci) {

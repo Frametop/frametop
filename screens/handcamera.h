@@ -6,16 +6,15 @@
 // handcamerafeed.h takes the frames a hand is drawn from.
 //
 // How the picture is made: the hand's surface (handmesh::Build, from the tracked skeleton, a little
-// fatter: Params::grow) is drawn for each eye. To sample the picture, step back by that extra
+// fatter: Reach) is drawn for each eye. To sample the picture, step back by that extra
 // thickness along the eye ray. The point goes into the head's frame as it was at capture time,
 // then through the camera's fisheye (Kannala-Brandt) calibration into its image. So the picture is
 // the camera's own, reprojected at the hand's real depth for each eye. Its edge is two things. The
 // IR light makes the hand much brighter than a room a metre behind it, so pixels much darker than the
 // palm are cut away (Params::key), and the hand's own outline shows. That can't work with something
-// as near as the hand behind it (a desk, a keyboard, your lap: lit as brightly), so the picture also
-// fades out a few millimetres past the tracked hand whatever it shows (Params::grow, Params::soft):
-// there, a soft edge at the fingers instead of a band of desk round them (user, 2026-12-08: "the
-// glovey look"; the tracking is "good enough" to draw the edge from). The forearm (handcameraarm.h) fades along its own axis.
+// as near as the hand behind it. Trace compares the two sides of each edge
+// in this image, keeping the soft tracked outline (Params::grow, Params::soft)
+// where the samples are ambiguous. The forearm fades along its own axis.
 //
 // In colour: with the Arcturus colour module's cameras in ft-camd's ring (its two passthrough
 // cameras, while they run), a hand one of them sees is drawn from their pictures instead
@@ -83,6 +82,7 @@ struct Params {
     // With Room View on the room's picture shows the real hands, so a hand is drawn only where a panel is
     // behind it (handbacking.h); true: over the room too, on top of the real one.
     bool room = false;
+    bool trace = true;      // follow local camera edges around the tracked surface
     bool matchRoom = true;  // use Room View's projection over panels with a calibrated colour pair
     // Move the picture along with the hand every display frame between camera frames (handglide.h;
     // HANDS_VIEW_CAMERA_GLIDE, on unless 0).
@@ -101,6 +101,11 @@ inline void YuvToRgb(const Params &p, float range[3], float k[4]) {
 // p.grow. Under the tracked surface when the fade is longer than the reach (4 mm at most: the thinnest
 // finger keeps a body).
 inline float Core(const Params &p) { return std::max(p.grow - p.soft, -0.004f); }
+
+// Extra image for sampling both sides of a boundary. Keep the original
+// fade as a fallback wherever the exposure shows no clear edge.
+inline bool Trace(const Params &p) { return p.trace && p.key && p.soft > 0 && p.grow > 0; }
+inline float Reach(const Params &p) { return Trace(p) ? std::max(p.grow, .010f) : p.grow; }
 
 inline std::string RunDir() { return "/run/user/" + std::to_string(getuid()) + "/frametop-hands"; }
 
@@ -409,6 +414,7 @@ inline bool Command(const char *s, Params &p) {
         return p.matrix = m, p.tv = word[0] == 't', true;
     if (std::sscanf(s, "cgain %f", &a) == 1) return p.colourGain = std::clamp(a, 0.1f, 8.f), true;
     if (std::sscanf(s, "lag %f", &a) == 1) return p.lagMs = std::clamp(a, -50.f, 50.f), true;
+    if (!std::strcmp(s, "trace on") || !std::strcmp(s, "trace off")) return p.trace = !std::strcmp(s, "trace on"), true;
     if (!std::strcmp(s, "match on") || !std::strcmp(s, "match off")) return p.matchRoom = !std::strcmp(s, "match on"), true;
     if (!std::strcmp(s, "room on") || !std::strcmp(s, "room off")) return p.room = s[6] == 'n', true;
     if (!std::strcmp(s, "glide on") || !std::strcmp(s, "glide off")) return p.glide = s[7] == 'n', true;

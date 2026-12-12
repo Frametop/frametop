@@ -1667,6 +1667,13 @@ void TestCameraEdge() {
     // defaults, 5 and 6 mm, start the fade 1 mm inside the tracked surface: the look Daenon picked)
     handcamera::Params p;
     CHECK(p.soft > 0 && p.grow > 0);
+    CHECK(handcamera::Reach(p) > p.grow);
+    CHECK(handcamera::Command("trace off", p) && handcamera::Reach(p) == p.grow);
+    CHECK(handcamera::Command("trace on", p) && handcamera::Trace(p));
+    CHECK(!handcamera::Command("trace maybe", p));
+    p.key = false;
+    CHECK(!handcamera::Trace(p) && handcamera::Reach(p) == p.grow);
+    p.key = true;
     NEAR(handcamera::Core(p), p.grow - p.soft, 1e-7);
     CHECK(handcamera::Command("grow 16", p) && handcamera::Command("soft 0", p));   // no fade: the surface's own edge
     NEAR(handcamera::Core(p), 0.016, 1e-7);

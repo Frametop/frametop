@@ -155,6 +155,7 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
                 info["sources"].append(source);
             }
             info["size_m"] = q.size;
+            info["trace"] = Trace(look) && (!use[0].colour || use[2].ok);
             info["grow_m"] = settings.grow;
             info["soft_m"] = settings.soft;
             for (float f : width) info["width"].append(f);

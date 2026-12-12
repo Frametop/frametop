@@ -4121,13 +4121,25 @@ void UpdateSteamTouches(const std::vector<handinput::Carry> &carries) {
 palmmenu::PalmMenu g_palm;
 
 void UpdatePalmMenu(const handinput::Input &in, const std::vector<handinput::Panel> &panels) {
+    // A visible fit guide owns both palm poses. Check faster than the
+    // menu's dwell, without changing the saved or live menu preference.
+    // Looking up the overlay again also handles a restarted ft-handview.
+    static bool fitting = false;
+    static int64_t nextCheck = 0;
+    if (in.nowNs >= nextCheck && (fitting || !g_hands.seen().empty())) {
+        nextCheck = in.nowNs + 75'000'000;
+        vr::VROverlayHandle_t guide;
+        auto *overlays = vr::VROverlay();
+        fitting = overlays->FindOverlay(handcut::kFitGuide, &guide) == vr::VROverlayError_None &&
+                  overlays->IsOverlayVisible(guide);
+    }
     palmmenu::Input pin;
     pin.nowNs = in.nowNs, pin.hands = &g_hands, pin.head = in.head, pin.haveHead = in.haveHead;
     // busy: near input presses or holds with that hand, or "grab that" has it; at a panel: near input
     // has it near one, or it's within the touch zone and a margin of one (a card pinch from below has
     // the palm up toward the face)
     for (int k = 0; k < 2; ++k) {
-        pin.allowed[k] = in.haveHead && !g_beside && HandsAllowed(k) && !CalPanelUp();
+        pin.allowed[k] = in.haveHead && !g_beside && HandsAllowed(k) && !CalPanelUp() && !fitting;
         pin.busy[k] = g_handInput.pressing(k) || g_handInput.grabbing(k) || g_grabThat.armed(k) ||
                       g_grabThat.claims(k, g_handInput.frameNs());
         pin.atPanel[k] = g_handInput.near(k) || handinput::HandAtPanel(g_hands, k, panels, g_handInput.params());

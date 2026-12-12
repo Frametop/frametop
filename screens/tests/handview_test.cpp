@@ -9,6 +9,7 @@
 // Build and run: the justfile's test-c.
 #include "../handcameraarm.h"
 #include "../handcamerafeed.h"
+#include "../handfitsample.h"
 #include "../handgloves.h"
 #include "../handmesh.h"
 #include "../../avatar/modelfile.h"
@@ -1147,23 +1148,32 @@ void TestCameraFit() {
     fit.Tick(now, false, true, now, head, hands);
     CHECK(!fit.active());
     tick();
-    CHECK(fit.stage == Calibration::Palms && fit.accept == now);
+    CHECK(fit.stage == Calibration::Backs && !fit.accept[0] && !fit.accept[1]);  // palms cannot start
+    pose(-1);
+    tick();
+    CHECK(fit.accept[0] == now && fit.accept[1] == now);
     hands[1].stereo = false;
     tick();
-    CHECK(!fit.accept);
+    CHECK(fit.accept[0] == now && !fit.accept[1]);
     hands[1].stereo = true;
     const int w = cam.cal.width, y0 = 100;
-    auto hold = [&] {
+    auto hold = [&](bool backs) {
         const auto stage = fit.stage;
-        for (int i = 0; i < 30 && fit.stage == stage; ++i) {
+        for (int i = 0; i < 42 && fit.stage == stage; ++i) {
+            // Each side's progress survives losing the other hand. Brief
+            // interruptions on this side pause the hold instead of resetting it.
+            hands[1].stereo = !backs || (i >= 10 && i % 4 != 0);
             tick();
-            if (!fit.accept) continue;
+            if (i == 14 && backs) CHECK(fit.current(0).done && !fit.current(1).done);
             for (int side : {0, 1}) {
+                if (!fit.accept[side]) continue;
                 const auto &h = hands[side];
                 // Synthetic separated bright fingers with deliberately
                 // different widths. No visible outline on the thumb.
                 std::vector<uint8_t> rows(w * 300, 15);
-                for (int j : {6, 10, 14, 18}) {
+                // No clear edges on the backs. Only two clean fingers
+                // on the palms and only in the second camera.
+                if (!backs) for (int j : {6, 10}) {
                     const auto a = See(cam, head, h.p[j]), b = See(cam, head, h.p[j+1]);
                     const double mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
                     const double r = (side ? 1.12 : .85) * (handcut::JointRadius(j) + handcut::JointRadius(j+1)) * .54 * a.perM;
@@ -1172,19 +1182,20 @@ void TestCameraFit() {
                             if (std::hypot(x + .5 - mx, y + .5 - my) <= r) rows.at((y-y0)*w+x) = 190;
                 }
                 auto &s = fit.current(side);
-                s.Add(cam, head, h, rows, y0, .75, now);
+                s.Add(cam, head, h, {}, y0, .75, now);
                 size_t count = s.lengths.size();
                 s.Add(cam, head, h, rows, y0, .75, now);
-                CHECK(s.lengths.size() == count);
+                s.Add(cam, head, h, rows, y0, .75, now);
+                CHECK(s.lengths.size() == count && s.widths[2].size() <= count);
             }
         }
     };
-    hold();
-    CHECK(fit.stage == Calibration::Backs && access(file.c_str(), F_OK) != 0);
+    hold(true);
+    CHECK(fit.stage == Calibration::Palms && access(file.c_str(), F_OK) != 0);
     tick();
-    CHECK(!fit.accept);   // still palms
-    pose(-1);
-    hold();
+    CHECK(!fit.accept[0] && !fit.accept[1]);   // still backs
+    pose(1);
+    hold(false);
     CHECK(fit.stage == Calibration::Saved);
     const Pair saved = ReadFit(file);
     CHECK(saved[0].size.sane() && saved[1].size.sane());
@@ -1192,6 +1203,19 @@ void TestCameraFit() {
     CHECK(saved[0].width[0] == 1);
     struct stat info{};
     CHECK(stat(file.c_str(), &info) == 0 && (info.st_mode & 0777) == 0600);
+    // A light wall has the same luminance as the finger. Only its chroma
+    // separates the two edges. With uniform chroma too, no width is valid.
+    Cam colour = cam;
+    colour.colour = true;
+    std::vector<uint8_t> nv12(w * 300 * 3 / 2, 128);
+    const auto &hand = hands[1];
+    CHECK(!FingerWidth(colour, head, hand, 2, nv12, y0, .5));
+    auto a = See(cam, head, hand.p[10]), b = See(cam, head, hand.p[11]);
+    for (int y = 0; y < 150; ++y)
+        for (int x = 0; x < w; x += 2)
+            if (std::abs(x + 1 - (a.x + b.x) * .5) < 6) nv12[(300+y)*w+x+1] = 142;
+    float ratio = FingerWidth(colour, head, hand, 2, nv12, y0, .5);
+    CHECK(ratio > .72f && ratio < 1.3f);
     fit.Tick(now, false, false, now, head, hands);
     for (int i = 0; i < 30; ++i) tick();
     CHECK(!fit.active());
@@ -1201,7 +1225,7 @@ void TestCameraFit() {
     tick();
     CHECK(!fit.active());
     for (int i = 0; i < 25; ++i) tick();
-    CHECK(fit.mismatch && fit.stage == Calibration::Palms);
+    CHECK(fit.mismatch && fit.stage == Calibration::Backs);
     now += 20000000000LL;
     tick();
     CHECK(!fit.active() && ReadFit(file)[0].width == saved[0].width);
@@ -1486,6 +1510,20 @@ void TestCameraColour() {
         for (int i : {1, 2}) r.Frame(i, 2, 99, D + 9'000'000);
         r.Write();
         CHECK(feed.ring.Check(r.path));
+    }
+    // Both hands keep their tracking and colour planes even when the
+    // camera ring and scratch buffer have moved on before the second draw.
+    handcamera::SampleUploads staged[2];
+    for (int side : {0, 1}) {
+        CHECK(feed.Take(staged[side], side, h, head, T, rawOff, use));
+        CHECK(use[0].colour && use[2].ok);
+    }
+    std::fill(feed.rows.begin(), feed.rows.end(), 0);
+    for (const auto &pair : staged) {
+        gpu.ups.clear();
+        pair.Send(gpu);
+        CHECK(gpu.ups.size() == 5 && gpu.ups[1].pairs && gpu.ups[1].first == 100 + (y0 / 2 + 2) % 100);
+        CHECK(gpu.ups[4].first == (gpu.ups[4].y0 + 1) % 251);
     }
     // no tracking frame from then: nothing to place a colour one by, and nothing to draw
     CHECK(!feed.Take(gpu, 0, h, head, T + 40'000'000, rawOff, use) && feed.missed == 1);

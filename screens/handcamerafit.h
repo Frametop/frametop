@@ -1,5 +1,5 @@
-// Camera-only calibration. Derive widths from the tracking images already
-// being uploaded, never from the colour frames (different exposure time).
+// Camera-only calibration. Use the tracking images already being uploaded.
+// On a steady hand the colour cameras can resolve edges lost in infrared.
 #pragma once
 
 #include "handcamera.h"
@@ -88,22 +88,47 @@ inline float FingerWidth(const Cam &c, const Mat &head, const handcut::Hand &h, 
     const V2 edge2 = c.cal.project(ray + c.cal.origin - across * radius, &depth);
     const double expected = .5 * std::abs(dx * (edge1[0] - edge2[0]) + dy * (edge1[1] - edge2[1]));
     if (!(expected >= 3 && expected < 50)) return 0;
-    const int w = c.cal.width, height = int(rows.size() / w);
-    auto sample = [&](int t) {
-        int x = int(std::floor(m.x + t * dx)), y = int(std::floor(m.y + t * dy)) - y0;
-        return x >= 0 && x < w && y >= 0 && y < height ? int(rows[y * w + x]) : -1;
+    const int w = c.cal.width;
+    if (w <= 0 || rows.empty()) return 0;
+    const int lines = int(rows.size() / w);
+    const int height = c.colour ? lines * 2 / 3 : lines;
+    // In front of a bright wall the background can have the same IR
+    // brightness as the finger. Compare colour to this finger's centre,
+    // averaging along the bone to reduce noise in the half-resolution UV.
+    auto chroma = [&](int t, V2 &uv) {
+        uv = {};
+        for (int offset : {-2, 0, 2}) {
+            int x = int(std::floor(m.x + t*dx - offset*dy));
+            int y = int(std::floor(m.y + t*dy + offset*dx)) - y0;
+            if (x < 0 || x >= w || y < 0 || y >= height) return false;
+            size_t k = size_t(height + y/2) * w + (x & ~1);
+            if (k + 1 >= rows.size()) return false;
+            uv[0] += rows[k] / 3., uv[1] += rows[k+1] / 3.;
+        }
+        return true;
     };
-    const double threshold = palm * 255 * .60;
-    if (sample(0) < threshold * 1.25) return 0;
+    V2 centre{};
+    if (c.colour && !chroma(0, centre)) return 0;
+    // Positive inside, negative outside. Both edges must be visible in
+    // the same camera. Never treat the limit of a crop as a finger edge.
+    auto sample = [&](int t) -> double {
+        if (c.colour) {
+            V2 uv;
+            return chroma(t, uv) ? 8. - norm(uv - centre) : NAN;
+        }
+        int x = int(std::floor(m.x + t * dx)), y = int(std::floor(m.y + t * dy)) - y0;
+        if (x < 0 || x >= w || y < 0 || y >= height) return NAN;
+        return rows[y * w + x] - palm * 255 * .60;
+    };
+    if (!c.colour && !(sample(0) >= palm * 255 * .15)) return 0;
     auto edge = [&](int sign) {
-        int prev = sample(0);
+        double prev = sample(0);
         for (int d = 1; d <= expected * 1.85; ++d) {
-            int v = sample(d * sign);
-            if (v < 0) return 0.;
-            if (v < threshold) {
-                int next = sample((d + 1) * sign);
-                if (next < 0 || next >= threshold) return 0.;
-                return d - (threshold - v) / (prev - v);
+            double v = sample(d * sign);
+            if (!std::isfinite(v)) return 0.;
+            if (v < 0) {
+                if (!(sample((d + 1) * sign) < 0)) return 0.;
+                return d + v / (prev - v);
             }
             prev = v;
         }
@@ -117,75 +142,109 @@ inline float FingerWidth(const Cam &c, const Mat &head, const handcut::Hand &h, 
 struct Samples {
     std::vector<double> lengths, spans;
     std::vector<float> widths[5];
-    int64_t first = 0, last = 0;
+    int64_t last = 0, held = 0;
+    enum Source { Missing, Colour, Tracking } measured[5] = {};
+    bool done = false;
 
     template<class T> static T Median(std::vector<T> v) {
         auto mid = v.begin() + v.size() / 2;
         std::nth_element(v.begin(), mid, v.end());
         return *mid;
     }
-    int reliable() const {
-        int n = 0;
-        for (auto &v : widths) n += v.size() >= 5;
-        return n;
-    }
     void Add(const Cam &c, const Mat &head, const handcut::Hand &h, const std::vector<uint8_t> &rows, int y0, float palm, int64_t at) {
-        if (at <= last || lengths.size() >= 90) return;
-        if (last && at - last > 200000000) *this = {};
-        if (!first) first = at;
-        last = at;
-        Size s = Measure(h);
-        lengths.push_back(s.length);
-        spans.push_back(s.span);
-        for (int i = 0; i < 5; ++i)
-            if (float w = FingerWidth(c, head, h, i, rows, y0, palm)) widths[i].push_back(w);
+        if (done || at < last) return;
+        if (at != last) {
+            // A brief loss pauses just this hand. Count only time spent on
+            // valid frames, never a long pause or two views of the same pose.
+            if (last && at - last <= 200'000'000) held += std::min<int64_t>(at - last, 100'000'000);
+            last = at;
+            std::fill_n(measured, 5, Missing);
+            if (lengths.size() < 90) {
+                Size s = Measure(h);
+                lengths.push_back(s.length);
+                spans.push_back(s.span);
+            }
+        }
+        // The other camera can see a gap hidden from the first. Use at most
+        // one width per finger and exposure so it doesn't double the vote.
+        for (int i = 0; i < 5; ++i) {
+            const Source incoming = c.colour ? Colour : Tracking;
+            if (measured[i] >= incoming || widths[i].size() >= 90) continue;
+            if (float w = FingerWidth(c, head, h, i, rows, y0, palm)) {
+                if (measured[i] == Missing) widths[i].push_back(w);
+                else widths[i].back() = w;   // prefer the frame tracked at this instant
+                measured[i] = incoming;
+            }
+        }
     }
     double progress() const {
-        return std::min({1., lengths.size() / 12., (last - first) / 650000000., reliable() / 3.});
+        return std::min({1., lengths.size() / 8., held / 500000000.});
     }
 };
+
+// The positions are also the centres of the guide's palms in the headset.
+constexpr double kFitX = .125, kFitY = -.09, kFitDepth = .42;
 
 // Require an open, steady hand on each side, and two independent holds.
 // Never overwrite a saved fit on a timeout, a tracking loss or a partial pose.
 struct Calibration {
-    enum Stage { Idle, Palms, Backs, Saved, Failed };
+    enum Stage { Idle, Backs, Palms, Saved, Failed };
     Stage stage = Idle;
     std::string path;
     Pair fit;
-    Samples samples[2][2];   // palm/back, left/right
-    int64_t until = 0, last = 0, accept = 0;
+    Samples samples[2][2];   // back/palm, left/right
+    int64_t until = 0, last = 0, accept[2] = {}, readyAt = 0;
     bool offered = false, mismatch = false, automatic = true;
     int different = 0;
     const char *hint[2] = {};
     explicit Calibration(std::string file = FitPath()) : path(file), fit(ReadFit(path)) {}
     bool active() const { return stage == Palms || stage == Backs; }
-    Samples &current(int side) { return samples[stage == Backs][side]; }
+    Samples &current(int side) { return samples[stage == Palms][side]; }
     void Stop() {
         stage = Idle;
-        accept = 0;
+        readyAt = 0;
+        accept[0] = accept[1] = 0;
         for (auto &pose : samples) for (auto &s : pose) s = {};
     }
     void Start(int64_t now, bool manual) {
         Stop();
-        stage = Palms;
-        until = now + (manual ? 45000000000LL : 15000000000LL);
+        stage = Backs;
+        until = now + (manual ? 45'000'000'000LL : 20'000'000'000LL);
         offered = true;
         hint[0] = hint[1] = "Raise hand";
     }
     const char *Check(const handcut::Hand *h, const Mat &head) const {
-        if (!h || !h->stereo || h->confidence < .65 || !Measure(*h).sane()) return "Raise hand";
+        if (!h) return "Raise hand";
+        if (!h->stereo || h->confidence < .55 || !Measure(*h).sane()) return "Face the headset";
         const V3 mid = (RoomToHead(head, h->p[0]) + RoomToHead(head, h->p[9])) * .5;
-        if (mid[2] < -.50) return "Move closer";
-        if (mid[2] > -.34) return "Move away";
-        if (std::hypot(mid[0] - (h->right ? .115 : -.115), mid[1] + .080) > .065) return "Center here";
+        if (mid[2] < -.55) return "Move closer";
+        if (mid[2] > -.28) return "Move farther away";
+        const double dx = mid[0] - (h->right ? kFitX : -kFitX), dy = mid[1] - kFitY;
+        if (std::hypot(dx, dy) > .095) {
+            if (std::abs(dy) > std::abs(dx)) return dy < 0 ? "Move up" : "Move down";
+            return dx < 0 ? "Move right" : "Move left";
+        }
         double n[3];
         handshape::PalmNormal(*h, n);
         double facing = 0;
         for (int i = 0; i < 3; ++i) facing += n[i] * head.m[i][2];
-        if ((stage == Backs ? -facing : facing) < .72) return "Turn hand";
-        if (handshape::Openness(*h) < 1.55) return "Open hand";
-        if (h->speed() > .20) return "Hold still";
+        if ((stage == Backs ? -facing : facing) < .60) return stage == Backs ? "Show back" : "Show palm";
+        if (handshape::Openness(*h) < 1.48) return "Open hand";
+        if (h->speed() > .32) return "Hold still";
         return nullptr;
+    }
+    // Either pose can supply each width. Do not block the turn prompt
+    // because one side of a finger was in shadow or touching a neighbour.
+    bool usableWidth(int side, int finger) const {
+        const auto &u = samples[0][side].widths[finger], &v = samples[1][side].widths[finger];
+        return u.size() + v.size() >= 5 &&
+               (u.size() < 5 || v.size() < 5 || std::abs(Samples::Median(u) - Samples::Median(v)) < .25f);
+    }
+    int measuredFingers(int side) const {
+        int n = 0;
+        for (int i = 0; i < 5; ++i)
+            n += usableWidth(side, i);
+        return n;
     }
     void Finish(int64_t now) {
         Pair next;
@@ -203,10 +262,9 @@ struct Calibration {
             f.size = {(one.length + two.length) / 2, (one.span + two.span) / 2};
             for (int i = 0; i < 5; ++i) {
                 auto &u = a.widths[i], &v = b.widths[i];
-                if (u.size() < 5 && v.size() < 5) continue;
-                float x = u.size() >= 5 ? Samples::Median(u) : Samples::Median(v);
-                float y = v.size() >= 5 ? Samples::Median(v) : x;
-                if (std::abs(x - y) < .25f) f.width[i] = std::clamp((x + y) / 2, .8f, 1.25f);
+                if (!usableWidth(side, i)) continue;
+                u.insert(u.end(), v.begin(), v.end());
+                f.width[i] = std::clamp(Samples::Median(u), .8f, 1.25f);
             }
         }
         Stop();
@@ -225,7 +283,7 @@ struct Calibration {
         for (const auto &h : hands) both[h.right] = &h;
         bool gap = at - last > 200000000;
         last = at;
-        accept = 0;
+        accept[0] = accept[1] = 0;
         if (stage == Idle) {
             if (!automatic || offered) return;
             if (fit[0].size.sane()) {
@@ -245,24 +303,29 @@ struct Calibration {
             } else if (!both[0] && !both[1]) return;
             Start(now, false);
         }
-        for (int side : {0, 1}) hint[side] = Check(both[side], head);
-        if (gap || hint[0] || hint[1]) {
-            current(0) = {}, current(1) = {};
-            if (hint[0] || hint[1]) return;
-        }
-        if (current(0).progress() >= 1 && current(1).progress() >= 1 &&
-            at - std::min(current(0).last, current(1).last) < 200000000) {
-            if (stage == Backs) return Finish(now);
-            stage = Backs;
-            until = now + 25000000000LL;
-            hint[0] = hint[1] = "Turn hand";
-            return;
-        }
         for (int side : {0, 1}) {
-            if (current(side).lengths.size() >= 24 && current(side).reliable() < 3) hint[side] = "Spread fingers";
-            if (current(side).lengths.size() >= 90) current(side) = {};
+            auto &s = current(side);
+            if (!s.done && s.progress() >= 1 && (stage == Backs || measuredFingers(side) >= 2)) s.done = true;
+            if (s.done) {
+                hint[side] = "Ready";
+                continue;
+            }
+            hint[side] = Check(both[side], head);
+            if (!hint[side]) {
+                accept[side] = at;
+                if (s.progress() >= 1) hint[side] = "Try a darker backdrop";
+            }
         }
-        accept = at;
+        if (current(0).done && current(1).done) {
+            // Let both green outlines register before asking for the turn.
+            if (!readyAt) readyAt = now;
+            if (now - readyAt < 400'000'000) return;
+            readyAt = 0;
+            if (stage == Palms) return Finish(now);
+            stage = Palms;
+            until = now + 35'000'000'000LL;
+            hint[0] = hint[1] = "Show palm";
+        }
     }
 };
 

@@ -70,7 +70,7 @@ ColumnLayout {
         }
     }
     Ft.Hint {
-        text: "Hold both hands open in the rings, palms toward you, then turn them over. Finishing replaces the saved fit on this headset. Setup saves measurements only."
+        text: "Match the outlines with the backs of your hands facing you. When both turn green, turn your palms toward the headset. This replaces your saved measurements."
     }
     GridLayout {
         columns: 2

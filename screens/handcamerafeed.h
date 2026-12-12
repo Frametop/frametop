@@ -250,7 +250,7 @@ private:
             u.rows[0] = float(y0), u.rows[1] = float(y1);
             // a colour picture is shown as it is: no IR lights the hand in it, so there's no palm to go by
             u.palm = colour ? 0.5f : PalmBrightness(c, h, head, rows, y0);
-            if (!colour && calibration && calibration->accept == captureNs && calibration->active())
+            if (calibration && calibration->accept[side] == captureNs && calibration->active())
                 calibration->current(side).Add(c, head, h, rows, y0, u.palm, captureNs);
             u.gain = colour ? params.colourGain : SmoothGain(side, k, Gain(params, u.palm), captureNs);
         }

@@ -43,6 +43,30 @@ int SampleRows(Gpu &gpu, Output &out, const handmesh::Mesh &mesh, const handmesh
     return count;
 }
 
+// Copy both sides from the short camera ring before drawing or encoding
+// either PNG. They share textures, so replay the uploads one hand at a time.
+struct SampleUploads {
+    struct Plane {
+        unsigned tex;
+        int w, y0, y1;
+        bool pairs;
+        std::vector<uint8_t> bytes;
+    };
+    std::vector<Plane> planes;
+    void Upload(unsigned tex, int w, int y0, int y1, const uint8_t *src) {
+        planes.push_back({tex, w, y0, y1, false, {src, src + size_t(y1 - y0) * w}});
+    }
+    void Upload2(unsigned tex, int w, int y0, int y1, const uint8_t *src) {
+        planes.push_back({tex, w, y0, y1, true, {src, src + size_t(y1 - y0) * w * 2}});
+    }
+    template<class Gpu> void Send(Gpu &gpu) const {
+        for (const Plane &p : planes) {
+            if (p.pairs) gpu.Upload2(p.tex, p.w, p.y0, p.y1, p.bytes.data());
+            else gpu.Upload(p.tex, p.w, p.y0, p.y1, p.bytes.data());
+        }
+    }
+};
+
 // The pictures cover only the hands and a narrow strip around them. Set
 // up the eyes at capture time, without starting a second SteamVR overlay.
 template<class Gpu, class Output, class Clock, class Writer>
@@ -86,11 +110,23 @@ int RecordFit(Params settings, Clock now, Writer png, const volatile sig_atomic_
         timespec raw;
         clock_gettime(CLOCK_MONOTONIC_RAW, &raw);
         const int64_t offset = raw.tv_sec * 1000000000LL + raw.tv_nsec - now();
-        for (const auto &h : hands.seen()) {
-            Params look = settings;
-            auto surface = WithArm(h, head, look);
+        struct Side {
+            Params look;
+            handcut::Hand surface;
             Use use[kUses];
-            if (!feed.Take(gpu, h.right, surface, head, last, offset, use)) continue;
+            SampleUploads uploads;
+            bool ready = false;
+        } sides[2];
+        for (const auto &h : hands.seen()) {
+            Side &side = sides[h.right];
+            side.look = settings;
+            side.surface = WithArm(h, head, side.look);
+            side.ready = feed.Take(side.uploads, h.right, side.surface, head, last, offset, side.use);
+        }
+        for (const auto &h : hands.seen()) {
+            auto &[look, surface, use, uploads, ready] = sides[h.right];
+            if (!ready || stop || !ft_pin_allowed()) continue;
+            uploads.Send(gpu);
             const auto &width = fit[h.right].width;
             handmesh::Build(surface, pos, mesh, surface.hasElbow ? look.wrist[1] : 0, &width);
             handmesh::RoundHulls(mesh);

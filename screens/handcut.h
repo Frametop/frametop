@@ -52,6 +52,10 @@ struct HmdMatrix34_t {
 
 namespace handcut {
 
+// ft-handview shows this during fitting. ft-screens defers the palm menu
+// for exactly the time the guide is visible.
+constexpr char kFitGuide[] = "frametop.guide.handfit";
+
 using Mat = vr::HmdMatrix34_t;
 
 struct Capsule {         // in the room (standing universe), metres

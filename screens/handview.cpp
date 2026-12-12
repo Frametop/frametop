@@ -20,7 +20,7 @@
 //
 //   --status S   every S seconds a line to the log: Room View, each hand, renders and their cost, and
 //                the time from the cameras to the eyes, stage by stage (handtiming.h)
-//   --res PX     each eye's half of a hand's buffer, PX square (default 320)
+//   --res PX     each eye's half of a hand's buffer, PX square (live camera 512, otherwise 320)
 //   --demo       two slowly opening and turning hands 45 cm ahead of where your head is at the start,
 //                whatever Room View, the tracking or the helper say (trying the look, the cost)
 //   --snapshot   no SteamVR: draws demo poses (open, palm away, palm up, fist, point, pinch, spread)
@@ -1197,6 +1197,10 @@ handcut::Hand DemoHand(const Mat &head, bool right, double t) {
 // The settings that pick how a hand is drawn (HANDS_VIEW_*), and the live commands' changes.
 constexpr int kCapsules = -1, kRobot = -2, kCamera = -3;   // Look::model's that aren't handmodels'
 
+// The camera square includes the forearm. At 43 cm across, a 16 mm
+// finger spans about 19 texels here versus 12 in the model buffer.
+constexpr int kCameraEyePx = 512;
+
 struct Look {
     int model = 0;              // the 3D model (handmodels'), or kCapsules, kRobot, kCamera
     const Style *style = &handstyle::kStyles[0];
@@ -1534,7 +1538,7 @@ int ListModels() {
 
 int main(int argc, char **argv) {
     double statusS = 0, seconds = 0;
-    int res = 320;
+    int res = 0;
     bool recordFit = false, demo = false, models = false, demoColour = false, demoSolid = false, demoBacked = false;
     const char *snapshot = nullptr, *thumb = nullptr;
     for (int i = 1; i < argc; ++i) {
@@ -1569,6 +1573,7 @@ int main(int argc, char **argv) {
     Look look = ReadLook(lookLog);
     if (!lookLog.empty()) std::fprintf(stderr, "%s\n", lookLog.c_str());
     if (models) return ListModels();
+    if (!res) res = look.model == kCamera && !snapshot && !thumb && !demo ? kCameraEyePx : 320;
     if (snapshot) return Snapshot(snapshot, res, seconds > 0 ? seconds : 5, look, demoColour, demoSolid, demoBacked);
     if (thumb) return Thumbnail(thumb, res, look);
 

@@ -5,7 +5,7 @@
 #undef main
 
 int main() {
-    constexpr int res = 320;
+    constexpr int res = kCameraEyePx;
     const double eyes[2][3] = {{-0.032, 0, 0}, {0.032, 0, 0}};
     Gpu gpu;
     Output out;
@@ -17,7 +17,7 @@ int main() {
     const int w = int(grey.use[0].s[0]), h = int(grey.use[0].s[1]);
     std::vector<uint8_t> frame(w * h, 158), pixels;
     handmesh::Quad q{};
-    q.size = 0.16;   // half a millimetre per output pixel
+    q.size = res * .0005;   // half a millimetre per output pixel
     q.pose.m[0][0] = q.pose.m[1][1] = q.pose.m[2][2] = 1;
     auto alpha = [&](int eye, int x) {
         return pixels[4 * ((res / 2 * 2 + eye) * res + res / 2 + x) + 3];
@@ -295,6 +295,54 @@ int main() {
             // Filtering samples both sides of the edge, even the clear texel.
             for (int x : {-14, -13, 21, 22})
                 check(std::abs(red(x) - 130) < 25, "room colour in filtered edge", e);
+        }
+    }
+    // A diagonal finger inside a typical hand-and-forearm square.
+    // Sum coverage along each row to locate its boundary to a fraction
+    // of a pixel. A staircase has large changes in this position error.
+    q.size = .43;
+    q.distance = .40;
+    q.pose.m[2][3] = -.40f;
+    const double mm = 1000 * q.size / res;
+    for (float slope : {.14f, .37f, .72f}) {
+        handmesh::Mesh slant;
+        for (float y : {-.06f, .06f})
+            for (float x : {-.008f, .008f})
+                slant.v.push_back({{x - y * slope, y, -.40f}, {x < 0 ? -1.f : 1.f, 0, 0}, 0});
+        slant.idx = patch.idx;
+        for (int background : {235, 20}) {
+            // 8 mm to either side at 40 cm is 12 camera pixels.
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const double dx = std::abs(x - w / 2 - (y - h / 2) * slope);
+                    const double cover = std::clamp(12.5 - dx, 0., 1.);
+                    frame[y*w + x] = uint8_t(background + (158 - background) * cover + .5);
+                }
+            gpu.Upload(cam.tex, w, 0, h, frame.data());
+            gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+            gpu.DrawCamera(out, slant, q, centre, colour.use, {}, q);
+            gpu.Read(out, pixels);
+            for (int e : {0, 1}) {
+                double steps = 0, transition = 0, last = 0, bias = 0;
+                const int n = int(38 / mm);
+                for (int y = -n; y < n; ++y) {
+                    const double mid = (y + .5) * slope;
+                    const int begin = int(std::round(mid));
+                    double right = begin;
+                    for (int x = begin; x < begin + int(17 / mm); ++x) {
+                        const double a = pixels[4 * (((res / 2 + y) * 2 + e) * res + res / 2 + x) + 3] / 255.;
+                        right += a;
+                        transition += 4 * a * (1 - a);
+                    }
+                    const double error = (right - mid) * mm - 8;
+                    bias += error;
+                    if (y != -n) steps += (error - last) * (error - last);
+                    last = error;
+                }
+                check(std::sqrt(steps / (2*n - 1)) < .15, "stair steps on diagonal finger", e);
+                check(transition * mm / (2*n) < .9, "blurred diagonal finger", e);
+                check(std::abs(bias / (2*n)) < .45, "diagonal finger edge displaced", e);
+            }
         }
     }
     gpu.FreeOutput(out);

@@ -35,6 +35,8 @@ varying vec2 uv;
 float at(vec2 d) { return texture2D(tex, clamp(uv + d * past, box.xy, box.zw)).a; }
 void main() {
     float m = at(vec2(0.0));
+    // The spread is a maximum. A fully covered pixel already has it.
+    if (m >= 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
     for (int r = 1; r <= 6; ++r) {
         float far = float(r) / 6.0, w = 1.0 - smoothstep(0.5, 1.0, far);
         for (int i = 0; i < 12; ++i) {

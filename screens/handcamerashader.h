@@ -434,6 +434,11 @@ void main() {
     if (!missing) {
         // A small opening in a panel is still an opening.
         float allowed = mix(1.0, texture2D(backing, uv).a, backed);
+        // At a straight boundary the ring is half covered. Use its
+        // fractional coverage for a smooth, roughly one-pixel transition.
+        // Opposing edges in a gap cancel, as do the taps around a hole.
+        float edge = smoothstep(1.0, 3.0, dot(inward, inward));
+        c.a = mix(c.a, smoothstep(2.5, 5.5, support), 0.75 * edge * smoothstep(0.9, 1.0, allowed));
         c.a = clamp(c.a, allowed * smoothstep(4.5, 7.3, support), smoothstep(1.35, 4.0, support));
     }
     // SteamVR filters straight RGB across the silhouette, including

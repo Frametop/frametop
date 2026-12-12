@@ -1,7 +1,7 @@
-"""npu/app/npud/v30a_serve.py's teardown, offline, with framenpu faked: the window and reservation are written back
-only once the image is retired. When retiring it (admin 8) fails, on a busy operation gate or after releasing HMX
-power failed too, the image is still sealed and the arena is left as it is. A session that needs recovery writes
-the needs-reboot marker."""
+"""npu/app/npud/v30a_serve.py's main, offline, with framenpu faked. Its teardown writes the window and reservation
+back only once the image is retired: when retiring it (admin 8) fails, on a busy operation gate or after releasing
+HMX power failed too, the image is still sealed and the arena is left as it is. A session that needs recovery
+writes the needs-reboot marker, and a start that finds one keeps it until its self-test passes."""
 import contextlib
 import os
 import pathlib
@@ -115,10 +115,16 @@ class Runner:
         self.sealed = False
 
 
-def run(fail):
-    """main through its self-test to a Stop (or the failure): (what main raised, writes to the window and
-    reservation, the log, the run dir's files)"""
+def run(fail, marker=False):
+    """main through its self-test to a Stop (or the failure; 'selftest': the self-test fails), with a needs-reboot
+    marker from an earlier start or not: (what main raised, writes to the window and reservation, the log, the run
+    dir's files)"""
     writes, logs = [], []
+
+    def selftest(self, runner, model, crops):
+        if fail == "selftest":
+            raise SystemExit("self-test: a 4-crop request differs from the crops alone")
+        return {}
 
     def serve(self, runner):
         if fail == "recovery":
@@ -131,7 +137,9 @@ def run(fail):
             mock.patch.multiple(V, runner_class=lambda: Runner, load_model=lambda p: None, install_checks=lambda log: None,
                                 Served=lambda model, image, chunk: types.SimpleNamespace(gid=1, mp=None, chunk=chunk),
                                 heads_file=types.SimpleNamespace(pack_float=lambda gid: b"h")), \
-            mock.patch.multiple(V.Service, selftest=lambda self, runner, model, crops: {}, serve=serve):
+            mock.patch.multiple(V.Service, selftest=selftest, serve=serve):
+        if marker:
+            reboot.write(pathlib.Path(d) / reboot.NEEDS_REBOOT, "an earlier start's", lambda m: None)
         a = types.SimpleNamespace(dir=pathlib.Path(d), uid=os.getuid(), graph=pathlib.Path("/dev/null"), det=None,
                                   require_root_owned=False)
         try:
@@ -167,6 +175,20 @@ class Teardown(unittest.TestCase):
         self.assertEqual(raised, "RecoveryRequired")
         self.assertEqual(writes, [WIN_LO])
         self.assertIn(reboot.NEEDS_REBOOT, files)
+
+
+class Marker(unittest.TestCase):
+    def test_a_passing_self_test_clears_it(self):
+        raised, _, logs, files = run(None, marker=True)
+        self.assertIsNone(raised)
+        self.assertNotIn(reboot.NEEDS_REBOOT, files)
+        self.assertLess(logs.index("the DSP looks sound again: trying it"), logs.index("the DSP is sound again"))
+
+    def test_a_failing_self_test_keeps_it(self):
+        raised, _, logs, files = run("selftest", marker=True)
+        self.assertEqual(raised, "SystemExit")
+        self.assertIn(reboot.NEEDS_REBOOT, files)
+        self.assertNotIn("the DSP is sound again", logs)
 
 
 if __name__ == "__main__":

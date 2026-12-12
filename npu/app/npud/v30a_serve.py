@@ -507,7 +507,7 @@ def main(a, log):
                                     if dev._transport.poisoned:
                                         unsafe = True
                                         raise
-                                    log('HMX power left on at exit: %s' % e)   # a busy gate: the image is still retired
+                                    log('HMX power left on at exit: %s' % e)   # a busy gate: retiring the image claims it again
                         if runner.sealed and not unsafe and not dev._transport.poisoned:
                             runner.admin(8)
                             retired = not runner.sealed

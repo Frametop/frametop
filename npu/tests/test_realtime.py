@@ -4,6 +4,7 @@ import os
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "app/npud"))
 import realtime as R   # noqa: E402
@@ -11,11 +12,11 @@ import realtime as R   # noqa: E402
 
 class RealTime(unittest.TestCase):
     def setUp(self):
-        self.set, self.saved = [], os.sched_setscheduler
-        os.sched_setscheduler = lambda pid, policy, param: self.set.append((pid, policy, param.sched_priority))
-
-    def tearDown(self):
-        os.sched_setscheduler = self.saved
+        self.set = []
+        patch = mock.patch.object(os, "sched_setscheduler",
+                                  lambda pid, policy, param: self.set.append((pid, policy, param.sched_priority)))
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_fifo_under_steamvrs_tracking_threads(self):
         logs = []
@@ -44,8 +45,9 @@ class RealTime(unittest.TestCase):
     def test_a_refusal_is_logged_not_raised(self):
         def refuse(*a):
             raise PermissionError(1, "Operation not permitted")
-        os.sched_setscheduler, logs = refuse, []
-        R.real_time(logs.append, "5")
+        logs = []
+        with mock.patch.object(os, "sched_setscheduler", refuse):
+            R.real_time(logs.append, "5")
         self.assertTrue(logs[0].startswith("real-time priority: not set"))
 
 

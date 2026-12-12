@@ -570,7 +570,7 @@ if [ "$do_npu" = 1 ] && [ "$hands_done" = 1 ]; then
   if [ "$npu_rc" = 4 ]; then
     # a backbone the int8 server has no tuning for (the FP16 one that served it is gone): Frametop's model on the
     # NPU, rather than an older ft-npud left serving it
-    echo "NPU hand tracking: the Quest model's backbone can't run on the NPU (above), so it runs on the CPU, and ft-npud serves Frametop's model"
+    echo "NPU hand tracking: ft-npud can't take the Quest model's backbone (above): installing it with Frametop's model instead, and the backbone runs on the CPU"
     npu_engine=() npu_rc=0
     "$root/npu/install.sh" install || npu_rc=$?
   fi

@@ -119,6 +119,13 @@ class RootSh(unittest.TestCase):
         self.assertIn(f'UNIT = "{unit}"', (REPO / "hands/handsnpu.py").read_text())
         self.assertIn(f"BindReadOnlyPaths={tree}:{mnt}\n", UNIT.read_text())
 
+    def test_a_crashed_runs_files_go_and_the_marker_stays(self):
+        unit = UNIT.read_text()
+        run_dir = re.search(r"--dir (\S+)", unit)[1]
+        self.assertIn("RuntimeDirectoryPreserve=restart\n", unit)
+        self.assertIn(f"ExecStopPost=/usr/bin/rm -f {run_dir}/ft-npud.sock {run_dir}/ft-npud.heads\n", unit)
+        self.assertIn("a.dir / 'ft-npud.sock', a.dir / 'ft-npud.heads'", (REPO / "npu/app/npud/v30a_serve.py").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

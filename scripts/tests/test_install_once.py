@@ -439,7 +439,7 @@ class InstallOnce(unittest.TestCase):
         self.assertEqual(code, 0, out)
         npu = [s for s in self.log.read_text().splitlines() if s.startswith("STEP npu/install.sh")]
         self.assertEqual(npu, ["STEP npu/install.sh install --quest /q", "STEP npu/install.sh install"])
-        self.assertIn("the Quest model's backbone can't run on the NPU (above), so it runs on the CPU", out)
+        self.assertIn("ft-npud can't take the Quest model's backbone (above): installing it with Frametop's model instead", out)
         self.assertIn("NPU hand tracking: on (ft-npud;", out)
 
     def test_camera_recording_is_offered_only_with_the_camera_module(self):

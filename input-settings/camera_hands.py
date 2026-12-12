@@ -15,13 +15,11 @@ setting ft-handview reads as it starts and a `camera` command it takes at once:
   HANDS_VIEW_CAMERA_SOFT    ... the last this many mm of it fading out
   HANDS_VIEW_CAMERA_BRIGHT  how bright the hand is lifted to (0.05 to 1)
 
-The colour switch, HANDS_VIEW_COLOR (on unless "0"), lets the hands come in colour when the
-Arcturus camera module puts Room View in colour (black and white without the module); off keeps
-them black and white, which uses the tracking cameras. ft-handview takes it at once as `camera colour on|off`.
+HANDS_VIEW_COLOR (on unless "0") uses the Arcturus feed when available. Off keeps the hands
+black and white using the tracking cameras. ft-handview applies `camera colour on|off` live.
 
-The module's own app can hold the colour cameras instead of SteamVR: Arcturus's Camera Control
-takes them for its colour Room View. Then no hands can be in colour, so the page says that
-(colour_note).
+Camera Control can switch Room View to the tracking cameras for night vision. The Hands page
+reports which cameras the broker has without changing the saved colour preference.
 
 Plain functions for the settings, and CameraHands, the page's object ("backend.cameraHands"),
 which reads and writes frametop.conf and talks to ft-handview and ft-screens only through what
@@ -35,7 +33,6 @@ from PySide6.QtCore import Property, QObject, QProcess, Signal, Slot
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hands"))
 import camcheck  # noqa: E402
-import camsync  # noqa: E402
 
 MODEL = "camera"
 MODEL_KEY = "HANDS_VIEW_MODEL"
@@ -100,28 +97,28 @@ def colour_wanted(conf):
     return conf.get(COLOUR_KEY, "").strip() != "0"
 
 
-def colour_note(conf, ring, camera_control):
-    """Why the hands are black and white though colour is on: Camera Control runs and ft-camd (its
-    ring, camcheck.read_ring's) has the tracking cameras but no colour ones. Else ""."""
-    if not (is_on(conf) and colour_wanted(conf) and camera_control):
+def colour_note(conf, ring):
+    """Report availability, independent of who controls the cameras or whether a hand is in view."""
+    if not is_on(conf):
         return ""
-    if not ring or not ring["alive"] or ring["colour"]:
-        return ""
-    return ("Black and white for now: SteamVR doesn't have the colour cameras. Arcturus Camera Control takes them for "
-            "its own colour Room View. Turn off its automatic switch and its colour passthrough; if your hands stay "
-            "black and white, restart SteamVR.")
+    if not colour_wanted(conf):
+        return "Hands stay black and white, even in colour Room View."
+    if not ring or not ring["alive"]:
+        return "Waiting for the headset cameras."
+    if not ring["colour"]:
+        return "Hands are black and white for now. Colour will return automatically when available."
+    return "Colour cameras available."
 
 
 class CameraHands(QObject):
     changed = Signal()
 
     def __init__(self, read_conf, write_conf, send_view, send_screens, parent=None,
-                 read_ring=lambda: camcheck.read_ring(camcheck.default_ring()),
-                 camera_control=camsync.camera_control_runs):
+                 read_ring=lambda: camcheck.read_ring(camcheck.default_ring())):
         super().__init__(parent)
         self._read, self._write = read_conf, write_conf
         self._view, self._screens = send_view, send_screens
-        self._ring, self._camera_control = read_ring, camera_control
+        self._ring = read_ring
         self._note = ""
         self._sample = QProcess(self)
         self._sample.finished.connect(self._sampleFinished)
@@ -183,9 +180,13 @@ class CameraHands(QObject):
 
     @Slot()
     def refresh(self):
-        """Look again at who has the colour cameras (the page, as it opens)."""
-        note = colour_note(self._read(), self._ring(), self._camera_control())
-        if note != self._note:
+        """Read just the camera list and heartbeat while the page is visible."""
+        self._update_note()
+
+    def _update_note(self, *, settings_changed=False):
+        conf = self._read()
+        note = colour_note(conf, self._ring() if is_on(conf) and colour_wanted(conf) else None)
+        if settings_changed or note != self._note:
             self._note = note
             self.changed.emit()
 
@@ -231,8 +232,7 @@ class CameraHands(QObject):
     def setColour(self, on):
         self._write(COLOUR_KEY, "1" if on else "0")
         self._view(f"camera colour {'on' if on else 'off'}")
-        self.changed.emit()
-        self.refresh()
+        self._update_note(settings_changed=True)
 
     @Property("QVariantMap", notify=changed)
     def look(self):
@@ -252,7 +252,7 @@ class CameraHands(QObject):
             self._view(f"model {model}")
         if CUTOUTS_KEY in writes:
             self._screens("cutouts off")
-        self.changed.emit()
+        self._update_note(settings_changed=True)
 
     @Slot(str, float)
     def setLook(self, what, value):

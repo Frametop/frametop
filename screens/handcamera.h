@@ -128,7 +128,8 @@ public:
     Ring &operator=(const Ring &) = delete;
     ~Ring() { Close(); }
     // (Re)maps the ring when it's new or ft-camd made a new one. `path`: the ring's file.
-    bool Check(const std::string &path = RunDir() + "/cam-ring") {
+    bool Check(const std::string &path = RunDir() + "/cam-ring", bool *remapped = nullptr) {
+        if (remapped) *remapped = false;
         struct stat st;
         if (stat(path.c_str(), &st) != 0) return Close(), false;
         if (base_ && st.st_ino == ino_ && size_t(st.st_size) == size_) return true;
@@ -141,6 +142,7 @@ public:
         base_ = static_cast<const uint8_t *>(p), size_ = size_t(st.st_size), ino_ = st.st_ino;
         if (size_ < sizeof(fh_ring_hdr_t) || std::memcmp(hdr()->magic, FH_RING_MAGIC, 8) != 0 || hdr()->version != FH_RING_VERSION)
             return Close(), false;
+        if (remapped) *remapped = true;
         return true;
     }
     void Close() {

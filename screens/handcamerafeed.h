@@ -1,7 +1,7 @@
 // The camera hands' feed (handcamera.h): the frames a hand is drawn from. It holds the calibrated
 // cameras (the tracking ones read once, the colour module's two when ft-camd's ring has them),
 // ft-camd's ring of their frames, which ring camera each is (ft-hands' sides.json and the ring's own
-// colour pair, read again every 2 s), a texture per camera (two for a colour one) and the look (the
+// colour pair, read on handoff and every 2 s), a texture per camera (two for a colour one) and the look (the
 // camera command). It also asks ft-camd for the colour cameras' frames while hands are drawn
 // (Ask): ft-camd copies none unasked.
 //
@@ -46,7 +46,7 @@ struct Feed {
     // the colour pair: the size its calibration was read for, and the ask
     int colourW = 0, colourH = 0;
     ColorAlignment alignment;
-    bool colourFailed = false;
+    int colourFailures = 0;
     int askedFps = 0;
     int64_t askedAt = INT64_MIN / 2, drawnAt = INT64_MIN / 2;
     std::string askFile = RunDir() + "/color-fps.view";
@@ -55,9 +55,24 @@ struct Feed {
         if (askedFps) unlink(askFile.c_str());
     }
 
+    // Camera availability never changes the wearer's preference. Turning
+    // colour back on also retries a module that was still starting up.
+    bool SetLook(const char *command) {
+        const bool wasColour = params.colour;
+        if (!Command(command, params)) return false;
+        if (params.colour != wasColour) {
+            for (auto &h : history) h = {};
+            if (params.colour) {
+                namesAt = INT64_MIN / 2;
+                colourFailures = 0;
+            }
+        }
+        return true;
+    }
+
     // Ready to draw: the calibration, the ring and its names.
     template <class Gpu>
-    bool Ready(Gpu &gpu, int64_t now) {
+    bool Ready(Gpu &gpu, int64_t now, const std::string &dir = RunDir()) {
         if (!loaded && !failed) {
             std::map<std::string, Camera> cal;
             std::string err;
@@ -78,10 +93,21 @@ struct Feed {
             loaded = true;
         }
         if (failed) return false;
-        if (!ring.Check()) return why = "no camera ring (ft-camd)", namesAt = INT64_MIN / 2, false;
-        if (now - namesAt >= 2'000'000'000) {
+        bool remapped;
+        if (!ring.Check(dir + "/cam-ring", &remapped)) {
+            for (Cam &c : cams) c.ring = -1;
+            why = "no camera ring (ft-camd)";
+            return false;
+        }
+        // Night vision can replace the ring between two draws. Its camera
+        // indices may be different even when the camera count is the same.
+        if (remapped) {
+            for (auto &h : history) h = {};
+            colourFailures = 0;
+        }
+        if (remapped || now - namesAt >= 2'000'000'000) {
             namesAt = now;
-            const auto names = RingNames(ReadFile(RunDir() + "/sides.json"));
+            const auto names = RingNames(ReadFile(dir + "/sides.json"));
             for (Cam &c : cams) {
                 if (c.colour) continue;
                 const auto it = names.find(c.name);
@@ -100,12 +126,14 @@ struct Feed {
         const bool pair = ColourPair(ring.hdr(), &left, &right);   // (or one alone: the other -1)
         const int one = left >= 0 ? left : right;
         const int w = pair ? int(ring.hdr()->cams[one].width) : 0, h = pair ? int(ring.hdr()->cams[one].height) : 0;
-        if (pair && !colourW && !colourFailed) {
+        // Bound retries of a slow EEPROM read to three discovery ticks
+        // per connection. A transient failure at boot used to last all session.
+        if (pair && !colourW && colourFailures < 3) {
             std::map<std::string, Camera> cal;
             std::string err, how;
             if (!load_color_calibration(cal, "passthrough_left", "passthrough_right", false, w, h, err, &how, &alignment)) {
                 std::fprintf(stderr, "handview: camera hands: no colour (%s)\n", err.c_str());
-                colourFailed = true;
+                ++colourFailures;
             } else {
                 for (const char *n : {"passthrough_left", "passthrough_right"}) {
                     Cam c;

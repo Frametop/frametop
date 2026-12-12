@@ -13,7 +13,13 @@ ColumnLayout {
     readonly property var ranges: hands.ranges
     spacing: Kirigami.Units.smallSpacing
     Layout.maximumWidth: Kirigami.Units.gridUnit * 30
-    Component.onCompleted: hands.refresh()
+    Timer {
+        running: box.visible && box.hands.on
+        triggeredOnStart: true
+        interval: 1000
+        repeat: true
+        onTriggered: box.hands.refresh()
+    }
 
     Controls.Switch {
         objectName: "cameraHandsSwitch"
@@ -28,18 +34,18 @@ ColumnLayout {
     }
     Controls.Switch {
         objectName: "cameraHandsColourSwitch"
-        text: "In colour when Room View is in colour"
+        text: "Use colour hands when available"
         checked: box.hands.colour
         enabled: box.hands.on
         onToggled: box.hands.setColour(checked)
     }
     Ft.Hint {
-        objectName: "cameraHandsColourNote"
-        visible: text !== ""
-        text: box.hands.colourNote
+        text: "Hands switch to black and white during night vision and back to colour when the Arcturus feed returns. Turn this off to keep hands black and white. Room View is unchanged."
     }
     Ft.Hint {
-        text: "Colour requires the Arcturus camera module. Black and white can line up better during movement because it uses the same cameras that track your hands."
+        objectName: "cameraHandsColourNote"
+        visible: box.hands.on && text !== ""
+        text: box.hands.colourNote
     }
     Controls.Switch {
         objectName: "cameraHandsArmSwitch"

@@ -110,21 +110,33 @@ class Object(unittest.TestCase):
         self.assertEqual((self.conf["HANDS_VIEW_COLOR"], self.view[-1]), ("0", "camera colour off"))
         self.assertFalse(self.hands.colour)
 
-    def test_says_why_the_hands_are_grey_while_camera_control_has_the_colour_cameras(self):
-        ring = {"alive": True, "colour": []}
-        self.assertIn("Camera Control", ch.colour_note({}, ring, True))
-        self.assertEqual(ch.colour_note({}, ring, False), "")                          # no module's app: no note
-        self.assertEqual(ch.colour_note({}, {"alive": True, "colour": ["c"]}, True), "")   # in colour already
-        self.assertEqual(ch.colour_note({}, {"alive": False, "colour": []}, True), "")
-        self.assertEqual(ch.colour_note({}, None, True), "")
-        self.assertEqual(ch.colour_note({"HANDS_VIEW_COLOR": "0"}, ring, True), "")
-        self.assertEqual(ch.colour_note({"HANDS_VIEW_MODEL": "robot"}, ring, True), "")
+    def test_night_vision_changes_availability_only(self):
+        ring = {"alive": True, "colour": ["left", "right"]}
         hands = ch.CameraHands(lambda: dict(self.conf), self.conf.__setitem__, self.view.append, self.screens.append,
-                               read_ring=lambda: ring, camera_control=lambda: True)
+                               read_ring=lambda: ring)
         hands.refresh()
-        self.assertIn("Camera Control", hands.colourNote)
+        self.assertIn("Colour cameras available", hands.colourNote)
+        ring["alive"] = False
+        hands.refresh()
+        self.assertIn("Waiting", hands.colourNote)
+        ring.update(alive=True, colour=[])
+        hands.refresh()
+        self.assertTrue(hands.colour)
+        self.assertIn("automatically", hands.colourNote)
+        self.assertEqual((self.view, self.screens, self.conf), ([], [], {"OTHER": "1"}))
+        ring["colour"] = ["left"]
+        hands.refresh()
+        self.assertIn("Colour cameras available", hands.colourNote)
         hands.setColour(False)
-        self.assertEqual(hands.colourNote, "")
+        for cameras in ([], ["left", "right"]):
+            ring["colour"] = cameras
+            hands.refresh()
+            self.assertIn("stay black and white", hands.colourNote)
+            self.assertFalse(hands.colour)
+        self.assertEqual(self.view, ["camera colour off"])
+        hands.setColour(True)
+        self.assertIn("Colour cameras available", hands.colourNote)
+        self.assertEqual((self.view[-1], self.screens), ("camera colour on", []))
 
     def test_sliders_write_and_send_in_range(self):
         self.hands.setLook("grow", 3.5)

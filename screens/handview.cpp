@@ -1804,7 +1804,7 @@ int main(int argc, char **argv) {
                 if (!calibration.automatic) calibration.Stop();
                 reply = "ok";
             } else if (!std::strncmp(buf, "camera ", 7)) {
-                reply = handcamera::Command(buf + 7, camHands.params)
+                reply = camHands.SetLook(buf + 7)
                             ? "ok"
                             : "error camera tight on|off|margin <mm>|grow <mm>|soft <mm>|arm on|off|wrist <from mm> <to mm>|key <lo> <hi>|key off|key spread <px>|solid <mm>|solid off|gain <x>|gain auto|"
                               "bright <0-1>|tint <r> <g> <b>|colour on|off|yuv 601|709 full|tv|cgain <x>|lag <ms>|room on|off|match on|off|trace on|off";

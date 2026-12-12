@@ -1680,6 +1680,32 @@ void TestCameraColour() {
     CHECK(ring.Read(0, T + 2'000'000, rawOff, 0, 0, nullptr, &at, &dq) && at == T && dq == D);
     CHECK(ring.Read(0, T + 9'000'000, rawOff, 10, 12, &rows, &at) && at == T + next && rows[0] == 12);
 
+    // The broker may see colour before the module's calibration is readable.
+    // Simulate a late EEPROM at boot without accessing the headset.
+    {
+        const char *root = std::getenv("FRAME_JOB_DEVICE_ROOT");
+        const std::string saved = root ? root : "";
+        const bool hadRoot = root != nullptr;
+        setenv("FRAME_JOB_DEVICE_ROOT", dir.c_str(), 1);
+        handcamera::Feed boot;
+        FakeGpu fake;
+        boot.loaded = boot.params.colour = true;
+        CHECK(boot.Ready(fake, T, dir) && !boot.HasColour());
+        const auto sensor = dir + "/sys/devices/platform/soc@0/ac15000.cci/i2c-0/0-0050";
+        std::filesystem::create_directories(sensor);
+        std::filesystem::create_directories(dir + "/persist");
+        std::ofstream(dir + "/persist/device_config.json") << "{}";
+        std::ofstream(sensor + "/eeprom")
+            << R"({"alignment_method":"test","cameras":[{"sourceCamera":"passthrough_left","width":640,"height":480},)"
+               R"({"sourceCamera":"passthrough_right","width":640,"height":480}]})";
+        CHECK(boot.Ready(fake, T + 2'000'000'000, dir) && boot.HasColour());
+        CHECK(boot.cams.size() == 2);
+        if (hadRoot) setenv("FRAME_JOB_DEVICE_ROOT", saved.c_str(), 1);
+        else unsetenv("FRAME_JOB_DEVICE_ROOT");
+        std::filesystem::remove_all(dir + "/sys");
+        std::filesystem::remove_all(dir + "/persist");
+    }
+
     // a hand ahead, which every camera sees: from the colour pair, its Y rows and the Cb,Cr rows that go with them
     handcamera::Feed feed;
     FakeGpu gpu;
@@ -1768,6 +1794,30 @@ void TestCameraColour() {
         r.Write();
         CHECK(feed.ring.Check(r.path));
     }
+    // Replace the ring between draws, as when Camera Control switches to
+    // night vision and back. A handoff must not change the user's choice.
+    std::ofstream(dir + "/sides.json") << R"({"cameras":{"cameras":{"slam_left":{"ring":"cam0"}}}})";
+    feed.colourW = 640, feed.colourH = 480;
+    TestRing night(dir, {RingCam("cam0", "og01a1b 4-0060", 2, false, 640, 480)});
+    night.Frame(0, 1, T + rawOff, D);
+    int64_t tick = T;
+    auto replace = [&](TestRing &source, bool colour) {
+        unlink(source.path.c_str());
+        source.Write();
+        tick += 16'000'000;
+        CHECK(feed.Ready(gpu, tick, dir) && feed.HasColour() == colour);
+        CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && use[0].colour == colour);
+    };
+    replace(night, false);
+    CHECK(feed.params.colour);
+    replace(r, true);
+    CHECK(feed.SetLook("colour off"));
+    CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && !use[0].colour);
+    replace(night, false);
+    replace(r, false);
+    CHECK(!feed.params.colour && feed.SetLook("colour on"));
+    CHECK(feed.Ready(gpu, tick, dir) && feed.Take(gpu, 0, h, head, T, rawOff, use) && use[0].colour);
+    unlink((dir + "/sides.json").c_str());
     // Both hands keep their tracking and colour planes even when the
     // camera ring and scratch buffer have moved on before the second draw.
     handcamera::SampleUploads staged[2];
@@ -1816,7 +1866,6 @@ void TestCameraColour() {
     // Room View settles the colour module after the hands have started.
     // A partial update must keep the last good pair, including the stereo baseline.
     feed.cams[0].name = "slam_right";
-    feed.colourW = 640, feed.colourH = 480;
     feed.params.colour = true;
     feed.alignment.serial = "test";
     feed.alignment.path = dir + "/history";

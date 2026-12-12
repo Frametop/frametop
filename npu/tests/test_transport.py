@@ -63,5 +63,84 @@ class Memory(unittest.TestCase):
                 self.assertEqual(getattr(bare, name), getattr(fcntl, name), name)
 
 
+class Admit(unittest.TestCase):
+    """the server's admit hook runs before a new client's HELLO: refused, the client is closed without one; a
+    client gone before its HELLO is reported 'left', so what admit did is undone"""
+
+    def setUp(self):
+        import socket
+        import tempfile
+        self.socket = socket
+        self.T = load_transport(fcntl)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.memory = self.T.Memory()
+        self.server = self.T.Server(pathlib.Path(self.tmp.name) / "ft-npud.sock", os.getuid(), self.memory)
+        self.server.listen()
+        self.admits = []
+
+    def tearDown(self):
+        self.server.close()
+        self.memory.map.close()
+        os.close(self.memory.fd)
+        self.tmp.cleanup()
+
+    def client(self):
+        c = self.socket.socket(self.socket.AF_UNIX, self.socket.SOCK_SEQPACKET)
+        c.connect(str(self.server.path))
+        return c
+
+    def hello(self, c):
+        c.settimeout(2)
+        msg, anc, _, _ = c.recvmsg(1, self.socket.CMSG_SPACE(4))
+        for _, _, data in anc:
+            os.close(int.from_bytes(data[:4], "little"))
+        return msg, len(anc)
+
+    def test_admitted_before_its_hello(self):
+        def admit():
+            self.admits.append("admit")
+            return True
+        self.server.admit = admit
+        c = self.client()
+        self.assertEqual(self.server.wait(), ("joined", None))
+        self.assertEqual(self.admits, ["admit"])
+        self.assertEqual(self.hello(c), (self.T.HELLO, 1))
+        c.close()
+
+    def test_turned_away_closes_without_a_hello(self):
+        def first_away():
+            """turns the first client away, admits the next"""
+            self.admits.append("second" if self.admits else "first")
+            return len(self.admits) > 1
+        self.server.admit = first_away
+        c = self.client()
+        c2 = None
+        try:
+            # the turned-away client is no event: the next thing wait() reports is the next client's
+            c2 = self.client()
+            self.assertEqual(self.server.wait(), ("joined", None))
+            self.assertEqual(self.admits, ["first", "second"])
+            self.assertEqual(self.hello(c), (b"", 0))      # closed: no HELLO, no memory
+            self.assertEqual(self.server.rejected, 1)
+        finally:
+            c.close()
+            if c2 is not None:
+                c2.close()
+
+    def test_gone_before_its_hello_is_left(self):
+        c = self.client()
+        c.close()
+        self.server.admit = lambda: True
+        self.assertEqual(self.server.wait(), ("left", None))
+        self.assertIsNone(self.server.conn)
+
+    def test_no_hook_is_as_before(self):
+        c = self.client()
+        self.assertEqual(self.server.wait(), ("joined", None))
+        self.assertEqual(self.hello(c), (self.T.HELLO, 1))
+        c.close()
+        self.assertEqual(self.server.wait(), ("left", None))
+
+
 if __name__ == "__main__":
     unittest.main()

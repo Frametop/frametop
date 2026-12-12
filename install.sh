@@ -567,6 +567,13 @@ if [ "$do_npu" = 1 ] && [ "$hands_done" = 1 ]; then
   npu_engine=()
   mapfile -t npu_engine < <(on_frame "/usr/bin/bash $(printf %q "$FRAME_REPO/npu/engine.sh")") || true
   "$root/npu/install.sh" install "${npu_engine[@]}" || npu_rc=$?
+  if [ "$npu_rc" = 4 ]; then
+    # a backbone the int8 server has no tuning for (the FP16 one that served it is gone): Frametop's model on the
+    # NPU, rather than an older ft-npud left serving it
+    echo "NPU hand tracking: ft-npud can't take the Quest model's backbone (above): installing it with Frametop's model instead, and the backbone runs on the CPU"
+    npu_engine=() npu_rc=0
+    "$root/npu/install.sh" install || npu_rc=$?
+  fi
   if [ "$npu_rc" = 0 ] && [ "${npu_engine[0]:-}" = --quest ]; then
     echo "NPU hand tracking: on, with the Quest model's backbone (HANDS_ENGINE=quest; ft-npud)"
   elif [ "$npu_rc" = 0 ]; then

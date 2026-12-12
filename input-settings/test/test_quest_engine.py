@@ -80,6 +80,7 @@ class Folder(unittest.TestCase):
         unit.parent.mkdir(parents=True)
         unit.write_text("ExecStart=/var/lib/ft-npud/app/npud/hnet_serve.py\n")
         self.assertEqual(qe.npu_serves(roots=(self.dir,)), "frametop")
+        # a unit from before 2026-12-12, when the Quest backbone was served in FP16 too
         unit.write_text("ExecStart=/var/lib/ft-npud/python/bin/python3 -I -B /var/lib/ft-npud/quest/quest_serve.py\n")
         self.assertEqual(qe.npu_serves(roots=("/nonexistent", self.dir)), "quest")
         unit.write_text("ExecStart=/var/lib/ft-npud/python/bin/python3 -I -B /var/lib/ft-npud/quest/int8/serve.py\n")

@@ -18,10 +18,17 @@ SELFTEST of the host FP32 graph), then 4-, 3-, 2- and 1-crop requests through th
 reproduce the single-crop outputs bit for bit. After the self-test HMX power is held only while a client is
 connected: released when it leaves (and before the first one comes), held again when the next one connects, each
 under the operation gate (device._hold_power, _release_power), so HMX is off while hand tracking is off or parked.
-On SIGTERM/SIGINT or any error: power released if held (abandoned if the session is unsafe), image retired, window
-and reservation restored, the arena compared with its start, lease released. Never a retry or a recovery.
+A new client's power is held before its HELLO, so its first request doesn't wait for it (the client's timeout is
+50 ms; a cold hold has taken 108).
+
+A request that fails without harming the session (outputs refused, a job over its budget, the operation gate
+busy) is answered BAD and the daemon serves on. On SIGTERM/SIGINT or any other error: power released if held
+(abandoned if the session is unsafe), image retired, window and reservation restored, the arena compared with its
+start, lease released. Never a retry or a recovery: a session that needs recovery (RecoveryRequired) leaves the
+DSP for a reboot, and the daemon says so in its run dir (reboot.py). The serving loop runs at real-time priority
+(realtime.py).
 """
-import hashlib, os, signal, struct, sys, time
+import gc, hashlib, os, signal, struct, sys, time
 from pathlib import Path
 
 import numpy as np
@@ -29,9 +36,13 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 HMX = HERE.parent / 'spikes/hmx'
 sys.path[:0] = [str(HERE), str(HMX)]
+import dspgate                           # noqa: E402
 import heads_file                        # noqa: E402
+import reboot                            # noqa: E402
 import transport as T                    # noqa: E402
 import v30a_io as IO                     # noqa: E402
+from completion import install_checks    # noqa: E402
+from realtime import real_time           # noqa: E402
 
 LINK = HMX / 'link'                      # build_v30a_link.py's output, installed with the app (deploy/files.txt)
 LINK_FILES = ('link.json', 'teacher_link_loader.fjob', 'teacher_link.bin')
@@ -138,14 +149,18 @@ def runner_class():
 
 class Service:
     """the self-test and one client's requests at a time until SIGTERM or SIGINT (signals as service.Service: Stop
-    at once only while waiting for the client, else a flag read between jobs)"""
+    at once only while waiting for the client, else a flag read between jobs). refusable: the errors a request can
+    end in without harming the session, answered BAD (main adds framenpu's DeviceBusy; completion.Refused is a
+    ValueError)"""
 
-    def __init__(self, server, memory, served, log):
-        self.server, self.s, self.log = server, served, log
+    def __init__(self, server, memory, served, log, refusable=(ValueError,)):
+        self.server, self.s, self.log, self.refusable = server, served, log, refusable
+        self.hold_ms, self.joined = 0.0, 0    # the latest client's: its hold, and the frames before it came
         self.shm = memory.map
         self.shm_np = np.frombuffer(self.shm, np.uint8)
         self.stats = {'frames': 0, 'errors': 0}
         self.idle = self.stopping = False
+        self.refusals = dspgate.Refusals()
         # NPUD_PHASES=1: wall ms summed over a client's requests (stage: stem columns into the window; submit:
         # the DSP jobs as framenpu runs them; read: the final maps to outputs), logged when it leaves
         self.phases = {} if os.environ.get('NPUD_PHASES') else None
@@ -176,6 +191,34 @@ class Service:
         t0 = time.perf_counter()
         runner.held_power = runner.dev._hold_power()
         return (time.perf_counter() - t0) * 1e3
+
+    def admit(self, runner):
+        """the server's admit hook, before a new client's HELLO: HMX power held for it. False (the client closed
+        without a HELLO; it tries again in 2 s) when the gate is busy; a hold that poisoned the session raises.
+        It runs inside server.wait(), so it marks the daemon busy: a signal meanwhile only sets the flag, read here
+        once the hold is done (main's teardown releases it)"""
+        self.idle = False
+        try:
+            with dspgate.claim_budget(runner.dev, dspgate.ADMIT_CLAIM_S):
+                self.hold_ms = self.hold_power(runner)
+            self.joined, held = self.stats['frames'], True
+            self.refusals.served()      # the gate came free
+        except Exception as e:
+            if runner.dev._transport.poisoned:
+                raise
+            self.log('client turned away, HMX power not held: %s' % e)
+            self._refused(e)
+            held = False
+        finally:
+            self.idle = True
+        self.check_stop()
+        return held
+
+    def _refused(self, e):
+        """a request or a client refused: past dspgate.GIVE_UP_S of only that, E ends the daemon"""
+        if self.refusals.refused():
+            self.log('refused everything for %g s: giving up' % dspgate.GIVE_UP_S)
+            raise e
 
     def release_power(self, runner):
         """-> whether HMX is off. A release that fails in the power sequence poisons the session and abandons the
@@ -269,9 +312,9 @@ class Service:
         if self.phases:
             self.phases.clear()       # the self-test's
         self._header(0, 0, 0)
-        joined = 0
         if self.release_power(runner):     # the self-test's: nobody is connected yet
             self.log('HMX power off until a client connects')
+        server.admit = lambda: self.admit(runner)
         server.listen()
         while True:
             self.idle = True
@@ -281,17 +324,16 @@ class Service:
             finally:
                 self.idle = False
             if ev == 'joined':
-                self.log('client connected, HMX power held (%.1f ms)' % self.hold_power(runner))
-                joined = stats['frames']
+                self.log('client connected, HMX power held (%.1f ms)' % self.hold_ms)
                 continue
             if ev == 'left':
-                self._left(runner, stats['frames'] - joined)
+                self._left(runner, stats['frames'] - self.joined)
                 continue
             req = T.parse(b, (0,), ())
             if req is None:
                 stats['errors'] += 1
                 if not server.reply(T.BAD):
-                    self._left(runner, stats['frames'] - joined)
+                    self._left(runner, stats['frames'] - self.joined)
                 continue
             _, n, _ = req
             t0 = time.perf_counter()
@@ -302,18 +344,23 @@ class Service:
             def done(outs, wrap):
                 self.shm_np[T.OUTS:T.OUTS + outs.nbytes] = outs.view(np.uint8).ravel()
                 stats['frames'] += 1
+                self.refusals.served()
                 self._header(b[0], wrap, (time.perf_counter() - t0) * 1e3)
                 answer['sent'] = server.reply(T.OK)
             try:
-                self.crops(runner, crops, done)
-            except ValueError as e:    # a bad request's outputs (not the session's): BAD, and the next request
+                with dspgate.claim_budget(runner.dev, dspgate.REQUEST_CLAIM_S):
+                    self.crops(runner, crops, done)
+            except self.refusable as e:    # this request's failure, not the session's: BAD, and the next request
+                if runner.dev._transport.poisoned:
+                    raise
                 stats['errors'] += 1
                 self.log('request refused: %s' % e)
+                self._refused(e)
                 if 'sent' not in answer and not server.reply(T.BAD):
-                    self._left(runner, stats['frames'] - joined)
+                    self._left(runner, stats['frames'] - self.joined)
                 continue
             if answer.get('sent') is False:
-                self._left(runner, stats['frames'] - joined)
+                self._left(runner, stats['frames'] - self.joined)
 
     def _left(self, runner, nframes):
         """the client's session ended (it left, or server.reply dropped it): HMX power off until the next one"""
@@ -352,6 +399,7 @@ def main(a, log):
     from framenpu import Device, RecoveryRequired
     from framenpu import _mercury_common as C
     from framenpu.errors import DeviceBusy
+    install_checks(log)
     from framenpu.power import HmxPower
     from framenpu.resident_gemm import _lease, RECORD
     from framenpu.resident_landmark import CONTROL, ARENA_START, ARENA_END
@@ -361,6 +409,26 @@ def main(a, log):
     from trust import untrusted, loaded_files, run_dir_untrusted
     HL = D.HL
 
+    bad = run_dir_untrusted(a.dir)
+    if bad:
+        raise SystemExit('ft-npud: %s must be root-owned and not group/other-writable: %s' % (a.dir, '; '.join(bad)))
+    a.dir = Path(os.path.realpath(a.dir))
+    marker = a.dir / reboot.NEEDS_REBOOT
+
+    def sealed_left(mem):
+        return struct.unpack_from('<I', mem, HL.SEAL_AT)[0] == HL.SEAL
+
+    def unsound():
+        try:
+            with PowerSnapshot() as power:
+                regs = power.read()
+                dspgate.settle(lambda: settled_health(power, regs), RecoveryRequired)
+            with Device() as observer:
+                left = sealed_left(observer._transport.memory)
+        except RecoveryRequired as e:
+            return str(e)
+        return reboot.hmx_busy(regs) or (left and 'an earlier run left its image sealed') or None
+    rechecking = reboot.recheck(marker, unsound, log)
     if a.det is not None:
         log('v30a: --det not served (the detector runs on the INT8 image); the client keeps its CPU palm search')
     log('v30a: link %s (--link names the INT8 image)' % LINK)
@@ -385,10 +453,6 @@ def main(a, log):
         bad = untrusted(loaded_files([LINK / n for n in LINK_FILES] + [a.graph]))
         if bad:
             raise SystemExit('ft-npud: loaded from files that aren\'t root-only: %s' % '; '.join(bad))
-    bad = run_dir_untrusted(a.dir)
-    if bad:
-        raise SystemExit('ft-npud: %s must be root-owned and not group/other-writable: %s' % (a.dir, '; '.join(bad)))
-    a.dir = Path(os.path.realpath(a.dir))
     sock_path, heads_path, old_shm = a.dir / 'ft-npud.sock', a.dir / 'ft-npud.heads', a.dir / 'ft-npud.shm'
     try:
         lease = _lease()
@@ -408,20 +472,22 @@ def main(a, log):
         os.close(hfd)
         memory = T.Memory()
         server = T.Server(sock_path, a.uid, memory)
-        svc = Service(server, memory, s, log)
+        svc = Service(server, memory, s, log, refusable=(ValueError, DeviceBusy))
         svc.install_signals()
 
         with PowerSnapshot() as power:
             baseline = power.read()
-            settled_health(power, baseline)
+            dspgate.settle(lambda: settled_health(power, baseline), RecoveryRequired)
             with Device() as observer:
                 mem = observer._transport.memory
                 if bytes(mem[CONTROL:CONTROL + 8]) == RECORD:
                     raise SystemExit('resident refusal record present')
+                if sealed_left(mem):     # its retiring found the gate busy: sealing over it would lose it
+                    raise RecoveryRequired('an earlier run left its image sealed')
                 before = bytes(mem[ARENA_START:ARENA_END])
             window = before[C.WIN_LO - ARENA_START:C.WIN_HI_WIDE - ARENA_START]
             reservation = before[HL.CODE - ARENA_START:HL.CODE + HL.CODE_BYTES - ARENA_START]
-            unsafe, retired = False, True
+            unsafe, retired = False, True     # retired: no image of this run left sealed
             audits = {'restored_jobs': 0, 'restored_hmx_jobs': 0}
             try:
                 with audited_device(power, audits)(
@@ -430,6 +496,7 @@ def main(a, log):
                     runner.mem[C.WIN_LO:C.WIN_HI_WIDE] = bytes(C.WIN_HI_WIDE - C.WIN_LO)
                     runner.install(s.mp)      # the table and the resident images; a fresh residency tag
                     try:
+                        real_time(log)            # the self-test's jobs have the same 40 ms as a request's
                         runner.seal()
                         svc.hold_power(runner)
                         log('image sealed, power held: self-test')
@@ -440,6 +507,12 @@ def main(a, log):
                             dev._transport.wait = runner.pace.wait
                         log('self-test bit-exact (crop 0 vs host fp32: %s); graph %08x (v30a); serving %s' % (
                             ', '.join('%s %.3g' % kv for kv in errs.items()), s.gid, sock_path))
+                        if rechecking:
+                            reboot.clear(marker, log)
+                        # what's here lives as long as the daemon: out of the cyclic collector's way, so a
+                        # collection between a job's completion and its acknowledge has only a request's garbage
+                        gc.collect()
+                        gc.freeze()
                         svc.serve(runner)
                     except RecoveryRequired:
                         unsafe = True
@@ -447,17 +520,27 @@ def main(a, log):
                     except Stop:
                         log('stopping')
                     finally:
-                        if runner.held_power is not None:
-                            held, runner.held_power = runner.held_power, None
-                            if unsafe or dev._transport.poisoned:
-                                held.abandon()
-                            else:
-                                dev._release_power(held)
-                        if runner.sealed:
-                            retired = False
-                            if not unsafe and not dev._transport.poisoned:
-                                runner.admin(8)
-                                retired = True
+                        # the image retired first, with the power still held (a retire that powered HMX itself
+                        # would find it on), then the power released; each waits out a busy gate a while
+                        retired = not runner.sealed    # until admin(8) retires it, whatever fails on the way
+                        try:
+                            if runner.sealed and not unsafe and not dev._transport.poisoned:
+                                dspgate.retry_busy(lambda: runner.admin(8), DeviceBusy, log, 'retiring the image')
+                                retired = not runner.sealed
+                        finally:
+                            if runner.held_power is not None:
+                                held, runner.held_power = runner.held_power, None
+                                if unsafe or dev._transport.poisoned:
+                                    held.abandon()
+                                else:
+                                    try:
+                                        dspgate.retry_busy(lambda: dev._release_power(held), DeviceBusy, log,
+                                                           'releasing HMX power')
+                                    except Exception as e:
+                                        if dev._transport.poisoned:
+                                            unsafe = True
+                                            raise
+                                        log('HMX power left on at exit: %s' % e)
             except RecoveryRequired:
                 unsafe = True
                 raise
@@ -472,7 +555,10 @@ def main(a, log):
                 log('arena restored: %s' % (after == before))
             if after != before:
                 raise SystemExit('arena differs after restoration')
-            settled_health(power, baseline)
+            dspgate.settle(lambda: settled_health(power, baseline), RecoveryRequired)
+    except RecoveryRequired as e:     # in the session, or a DSP found unsound as it starts
+        reboot.write(marker, e, log)
+        raise
     finally:
         if server is not None:
             server.close()

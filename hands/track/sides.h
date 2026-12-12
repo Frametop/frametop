@@ -71,7 +71,12 @@ public:
     // Evidence so far
     int votes[2] = {0, 0};
     double span_s() const { return first_ns_ >= 0 ? (last_ns_ - first_ns_) / 1e9 : 0; }
-    double median_miss_mm(int way) const;   // over the voted pairs; -1 if none met that way
+    double median_miss_mm(int way) const;   // over the latest voted pairs; -1 if none met that way
+    // The misses the medians are over: the latest pairs', at most kMissesKept. Votes split for good (more than
+    // max_other the other way) never decide, and every pair's miss was kept, copied and sorted for the sides file
+    // every 2 s, for as long as ft-hands ran.
+    static constexpr size_t kMissesKept = 4096;
+    size_t misses_kept() const { return misses_[0].size(); }
     std::string summary() const;            // for the log
     std::string json() const;               // for the sides file and recordings
 

@@ -190,12 +190,14 @@ std::vector<Palm> Nets::palms(const Image &img, V2 center, double size, double r
     float tm[6];
     crop_matrix(center, size, rotation, kPalmSize, tm);
     ncnn::Extractor ex = palm_.create_extractor();
-    ex.input("in0", crop(img, tm, kPalmSize, palm_contrast_));
     ncnn::Mat boxes, scores;
-    ex.extract("out0", boxes);
-    ex.extract("out1", scores);
-    const float *raw = boxes, *logit = scores;
     const int n = int(anchors_.size());
+    // a failed run (out of memory, say: the CPU models are the fallback when the NPU stops) finds no palm, rather
+    // than reading outputs it didn't write
+    if (ex.input("in0", crop(img, tm, kPalmSize, palm_contrast_)) != 0 || ex.extract("out0", boxes) != 0 ||
+        ex.extract("out1", scores) != 0 || boxes.total() < size_t(n) * 18 || scores.total() < size_t(n))
+        return {};
+    const float *raw = boxes, *logit = scores;
     const float min_logit = std::log(0.5f / 0.5f);  // score 0.5
     struct Cand { V2 c, s; V2 kp[7]; double score; };
     std::vector<Cand> cand;
@@ -263,13 +265,12 @@ Landmarks Nets::landmarks(const Image &img, const Roi &roi) const {
     float tm[6];
     crop_matrix(roi.center, roi.size, roi.rotation, kHandSize, tm);
     ncnn::Extractor ex = hand_.create_extractor();
-    ex.input("in0", crop(img, tm, kHandSize, hand_contrast_));
     ncnn::Mat screen, presence, right, world;
-    ex.extract("out0", screen);
-    ex.extract("out1", presence);
-    ex.extract("out2", right);
-    ex.extract("out3", world);
-    Landmarks lm;
+    Landmarks lm;   // presence 0: no hand, which is what a failed run gives (as palms())
+    if (ex.input("in0", crop(img, tm, kHandSize, hand_contrast_)) != 0 || ex.extract("out0", screen) != 0 ||
+        ex.extract("out1", presence) != 0 || ex.extract("out2", right) != 0 || ex.extract("out3", world) != 0 ||
+        screen.total() < 63 || world.total() < 63 || presence.total() < 1 || right.total() < 1)
+        return lm;
     const float *s = screen, *w = world;
     for (int i = 0; i < 21; ++i) {
         lm.pts[i] = to_image(tm, s[3 * i], s[3 * i + 1]);

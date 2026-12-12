@@ -26,7 +26,6 @@ loaded file, which then covers them). Root, as ft_npud.py. Still a prototype: th
 assignments on v30a_serve, and Final has no padding check (ship/hnet/README.md).
 """
 import argparse
-import ctypes
 import hashlib
 import os
 import struct
@@ -144,6 +143,7 @@ def main(a, log):
 
 if __name__ == '__main__':
     from affinity import pick_cpus
+    from realtime import prepare_process
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--graph', type=Path, required=True)
     ap.add_argument('--uid', type=int, required=True)
@@ -153,10 +153,7 @@ if __name__ == '__main__':
                     '(code, link build, graph, the C helper) is root-only all the way up (trust.py)')
     a = ap.parse_args()
     a.det = None
-    ctypes.CDLL(None, use_errno=True).prctl(29, 1000, 0, 0, 0)   # PR_SET_TIMERSLACK, 1 us (as ft_npud.py)
     if os.geteuid() != 0:
         ap.error('root required')
-    cpus = pick_cpus(a.cpus)
-    if cpus:
-        os.sched_setaffinity(0, cpus)
+    prepare_process(pick_cpus(a.cpus))
     sys.exit(main(a, lambda m: print(time.strftime('%T ') + m, file=sys.stderr, flush=True)))

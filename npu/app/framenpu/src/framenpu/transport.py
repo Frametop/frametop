@@ -105,6 +105,7 @@ class Transport:
             raise RecoveryRequired("device session needs recovery or already owns an operation")
         p = self.profile
         end = time.monotonic() + timeout
+        installed = None
         while time.monotonic() < end:
             expected = ctypes.c_uint32(1)
             if self.get(p.control) == 1 and self._cas(
@@ -113,10 +114,13 @@ class Transport:
                 self.owned = True
                 seen = (self.get(p.callback), self.get(p.control + 4), self.get(p.control))
                 if seen[0] or seen[1]:
+                    # Frametop's change (not upstream framenpu): another user's callback or command, seen
+                    # between its own claim and release: give the gate back unchanged and wait it out within
+                    # the timeout, as for a busy gate, rather than fail the request at once.
                     self.release_unsubmitted()
-                    raise DeviceBusy(
-                        "another callback or command is installed (callback %#x, command %d, state %d)" % seen
-                    )
+                    installed = seen
+                    time.sleep(0.001)
+                    continue
                 if seen[2] != 1:
                     # Nothing installed, but the master left idle between the two reads (it does
                     # so briefly right after a completed job): give the gate back unchanged and
@@ -127,6 +131,10 @@ class Transport:
                     continue
                 return
             time.sleep(0.001)
+        if installed is not None:
+            raise DeviceBusy(
+                "another callback or command is installed (callback %#x, command %d, state %d)" % installed
+            )
         raise DeviceBusy("CDSP operation gate is busy")
 
     def release_unsubmitted(self):

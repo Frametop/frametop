@@ -34,6 +34,7 @@ KEY = "HANDS_NPU"
 CONF_PATH = handsmode.CONF_PATH
 DEFAULT_DIR = "/run/ft-npud"   # kNpuDefaultDir in hands/track/npuserver.h
 HEADS = "ft-npud.heads"
+NEEDS_REBOOT = "needs-reboot"   # ft-npud's marker: the DSP needs a reboot (npu/app/npud/reboot.py)
 UNIT = "/etc/systemd/system/ft-npud.service"   # npu/root.sh installs it
 ROOTS = ("", "/run/host")      # the host's / from the host, and from the container
 
@@ -56,6 +57,18 @@ def service_there(where=DEFAULT_DIR, roots=None):
     return any(os.path.lexists(root + where + "/" + HEADS) for root in roots)
 
 
+def needs_reboot(where=DEFAULT_DIR, roots=None):
+    """ft-npud's word that the DSP needs a reboot, at WHERE under each of ROOTS: its first line, or "" """
+    roots = ROOTS if roots is None else roots
+    for root in roots:
+        try:
+            with open(root + where + "/" + NEEDS_REBOOT, encoding="utf-8", errors="replace") as f:
+                return f.readline().strip() or "no reason given"
+        except OSError:
+            continue
+    return ""
+
+
 def service_installed(roots=None):
     """Whether ft-npud's unit is installed (npu/install.sh), under each of ROOTS or the roots given."""
     roots = ROOTS if roots is None else roots
@@ -67,9 +80,14 @@ def state(conf=None, conf_path=CONF_PATH, roots=None):
     runs}. Reads only."""
     conf = ft_conf.read(conf_path) if conf is None else conf
     where = folder(conf.get(KEY, ""))
-    available = service_there(where or DEFAULT_DIR, roots)
     note = ""
-    if where and not available:
+    # the marker comes first: a start trying the DSP again writes its heads file before its self-test passes
+    reboot = needs_reboot(where or DEFAULT_DIR, roots) if where else ""
+    available = not reboot and service_there(where or DEFAULT_DIR, roots)
+    if reboot:
+        note = ("The NPU needs the headset restarted, so hand tracking uses the CPU until then. (ft-npud: %s)"
+                % reboot)
+    elif where and not available:
         if where == DEFAULT_DIR and not service_installed(roots):
             note = ("NPU hand tracking isn't installed, so hand tracking uses the CPU. It's recommended: "
                     "install it with npu/install.sh in a terminal (it needs your password), or with the "

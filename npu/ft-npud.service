@@ -7,7 +7,8 @@ Description=Frametop NPU hand tracking (ft-npud)
 After=dsp_service.service
 # no Requires=: a dsp_service restart must not stop ft-npud mid-job
 # It never gives up for the boot (a DSP that isn't ready yet at boot, a dsp_service restart): it tries again,
-# from 5 s apart to 2 min apart (RestartSteps).
+# from 5 s apart to 2 min apart (RestartSteps). A DSP left needing a reboot is marked in the run dir
+# (/run/ft-npud/needs-reboot, for ft-hands and Frametop Settings); each try then only checks it, read-only.
 StartLimitIntervalSec=0
 RequiresMountsFor=/home/.steamos/offload/var/lib/ft-npud
 
@@ -30,6 +31,10 @@ CPUAffinity=2-4
 MemorySwapMax=0
 RuntimeDirectory=ft-npud
 RuntimeDirectoryMode=0755
+# kept from one try to the next, for the needs-reboot marker (the daemon replaces its socket and heads file)
+RuntimeDirectoryPreserve=restart
+# but not a crashed run's socket and heads file: until the next try they'd say ft-npud serves (hands/handsnpu.py)
+ExecStopPost=/usr/bin/rm -f /run/ft-npud/ft-npud.sock /run/ft-npud/ft-npud.heads
 KillSignal=SIGTERM
 # a DSP job is never cut short; the self-test is the longest wait (~1 s)
 TimeoutStopSec=10

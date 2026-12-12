@@ -1,7 +1,7 @@
 """npu/quest/tree.sh, offline: it makes TREE-quest from a tree with the real ft-npud.service, with the wearer's
-backbone at graphs/quest_backbone.npz (0600) and the unit's ExecStart running the int8 server on it, or
-quest_serve.py when the model has no int8 backbone, the rest of the unit unchanged; it leaves the tree it copied alone, and refuses a missing backbone or a unit it doesn't
-know."""
+backbone's int8 weights at graphs/quest_backbone.npz (0600) and the unit's ExecStart running the int8 server on
+them, the rest of the unit unchanged; it leaves the tree it copied alone, and refuses a model with no int8
+backbone (there is no FP16 server any more), a missing backbone or a unit it doesn't know."""
 import pathlib
 import shutil
 import stat
@@ -21,7 +21,6 @@ class QuestTree(unittest.TestCase):
         (self.tree / "quest/int8").mkdir(parents=True)
         (self.tree / "quest/int8/serve.py").write_text("")
         (self.tree / "graphs").mkdir()
-        (self.tree / "quest/quest_serve.py").write_text("")
         (self.tree / "graphs/landmarks.npz").write_bytes(b"hdq")
         shutil.copy(UNIT, self.tree / "ft-npud.service")
         # in place of the tree's Python: extract.py MODEL_DIR OUT writes OUT if MODEL_DIR holds an int8 model
@@ -68,9 +67,15 @@ class QuestTree(unittest.TestCase):
     def test_the_quest_tree_serves_the_backbone_in_int8(self):
         self.assertNotIn("warning", self.serves("quest/int8/serve.py", b"int8"))
 
-    def test_a_model_with_no_int8_backbone_is_served_in_fp16(self):
+    def test_a_model_with_no_int8_backbone_is_refused(self):
         (self.model / "fwdpe_2view_int8.onnx").unlink()
-        self.assertIn("FP16", self.serves("quest/quest_serve.py", b"backbone"))
+        code, out = self.tree_sh()
+        self.assertEqual(code, 1, out)
+        self.assertIn("no int8 backbone", out)
+        self.assertIn("runs on the CPU", out)
+        self.assertFalse((self.tmp / "tree-quest").exists())
+        self.assertFalse((self.tmp / "tree-quest.new").exists())
+        self.assertEqual((self.tree / "ft-npud.service").read_text(), UNIT.read_text())
 
     def test_no_backbone_is_refused(self):
         (self.model / "quest_backbone.npz").unlink()

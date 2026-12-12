@@ -94,7 +94,7 @@ bool NpuClient::open(const std::string &dir, size_t out_bytes, uint32_t graph_id
     if (!whole || status != kHello || fd < 0) {
         if (fd >= 0) ::close(fd);
         close();
-        return err = !whole && status == 0xff ? "ft-npud closed the connection (another user?)"
+        return err = !whole && status == 0xff ? "ft-npud closed the connection (another user, or the DSP was busy)"
                    : status == kBusy        ? "ft-npud serves another client"
                                             : "ft-npud's hello carried no memory",
                false;

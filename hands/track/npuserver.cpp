@@ -26,6 +26,21 @@ std::string npu_server_dir(const std::string &dir) {
     return exists(host + heads) ? host : dir;
 }
 
+std::string npu_needs_reboot(const std::string &dir) {
+    if (dir.empty() || dir[0] != '/') return "";
+    for (const std::string &d : {dir, "/run/host" + dir}) {
+        std::FILE *f = std::fopen((d + "/needs-reboot").c_str(), "r");
+        if (!f) continue;
+        char line[256] = "";
+        const bool got = std::fgets(line, sizeof line, f) != nullptr;
+        std::fclose(f);
+        std::string why = got ? line : "";
+        while (!why.empty() && (why.back() == '\n' || why.back() == '\r')) why.pop_back();
+        return why.empty() ? "no reason given" : why;
+    }
+    return "";
+}
+
 uid_t npu_overflow_uid() {
     unsigned long v = 65534;
     if (FILE *f = std::fopen("/proc/sys/kernel/overflowuid", "r")) {

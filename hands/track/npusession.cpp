@@ -15,6 +15,8 @@ bool NpuSession::ensure() {
     std::string e;
     const std::string dir = npu_server_dir(dir_);   // /run/host + dir_ inside the container
     if (!heads_.load(dir + "/ft-npud.heads", e) || !client_.open(dir, heads_.out_bytes(), heads_.graph_id, e)) {
+        const std::string reboot = npu_needs_reboot(dir_);
+        if (!reboot.empty()) e = "the NPU needs the headset restarted (ft-npud: " + reboot + ")";
         if (e != err_) std::fprintf(stderr, "npu: %s; the CPU models instead\n", e.c_str());
         err_ = e;
         return false;

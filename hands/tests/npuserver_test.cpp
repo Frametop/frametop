@@ -80,6 +80,20 @@ int main() {
     // overflowuid reads as a number
     CHECK(npu_overflow_uid() > 0);
 
+    // ft-npud's needs-reboot marker: its first line, none without one, and only at an absolute folder
+    CHECK(npu_needs_reboot(safe).empty());
+    CHECK(npu_needs_reboot("").empty() && npu_needs_reboot("run/x").empty());
+    const std::string marker = safe + "/needs-reboot";
+    if (std::FILE *f = std::fopen(marker.c_str(), "w")) {
+        std::fputs("2026-12-11T22:13:54-0700 stock completion window expired after DSP completion\nmore\n", f);
+        std::fclose(f);
+    }
+    CHECK(npu_needs_reboot(safe) == "2026-12-11T22:13:54-0700 stock completion window expired after DSP completion");
+    if (std::FILE *f = std::fopen(marker.c_str(), "w")) std::fclose(f);   // empty: still a marker
+    CHECK(npu_needs_reboot(safe) == "no reason given");
+    unlink(marker.c_str());
+    CHECK(npu_needs_reboot(safe).empty());
+
     rmdir(deep.c_str()), rmdir(open_dir.c_str()), rmdir(safe.c_str()), rmdir(base.c_str());
     if (failures) return std::printf("npuserver: %d failures\n", failures), 1;
     std::printf("npuserver: ok\n");

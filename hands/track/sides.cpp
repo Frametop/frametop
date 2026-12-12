@@ -96,6 +96,8 @@ int SideCheck::add(const std::vector<Seen> &views, int64_t t_ns) {
             if (v < 0) continue;
             ++votes[v], ++voted;
             misses_[0].push_back(m.m[0]), misses_[1].push_back(m.m[1]);
+            if (misses_[0].size() > kMissesKept)   // the older half goes (kMissesKept)
+                for (std::vector<double> &w : misses_) w.erase(w.begin(), w.begin() + kMissesKept / 2);
             if (first_ns_ < 0) first_ns_ = t_ns;
             last_ns_ = t_ns;
         }

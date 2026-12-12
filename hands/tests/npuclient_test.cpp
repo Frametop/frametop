@@ -161,7 +161,7 @@ void busy_old_unsealed_and_closed() {
         Fake f;
         NpuClient cl;
         CHECK(!open_with(f, cl, err, [&] { ::close(accept4(f.srv, nullptr, nullptr, 0)); }));   // another UID
-        CHECK(err == "ft-npud closed the connection (another user?)");
+        CHECK(err == "ft-npud closed the connection (another user, or the DSP was busy)");
     }
     {
         NpuClient cl;

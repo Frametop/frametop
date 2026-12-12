@@ -7,7 +7,7 @@
 // A float-output graph (heads file version 3: v30a on the HMX image, npu-hands npud/v30a_serve.py) comes finished:
 // kFloatOuts f32 a crop, out0 [63] (x, y, z in crop pixels), presence, side, world [63], as ncnn's out0..out3; the
 // file is its 12-word header alone and decode() only copies.
-// A backbone graph (version 4: the Quest hand model's, npu/quest/quest_serve.py) returns image features, f32
+// A backbone graph (version 4: the Quest hand model's, npu/quest/int8/serve.py) returns image features, f32
 // [feat_c][feat_h][feat_w] a crop, for a head that runs elsewhere (track/questfeatures.h); the header names the
 // shape, the crop (96) and the first 8 bytes of the backbone's id, and decode() isn't used.
 #pragma once

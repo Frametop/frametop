@@ -12,6 +12,7 @@
 #                             ft-hands' HANDS_ENGINE=quest (npu/quest/tree.sh). Its landmark and palm models
 #                             then run on the CPU. A plain install puts the landmark model back; install.sh,
 #                             updating it, passes npu/engine.sh's arguments, so it keeps the engine in use.
+#                             Exit 4: that backbone can't be served (tree.sh says why), before anything changed.
 #   npu/install.sh uninstall
 #   npu/install.sh status     what's installed, checked against its MANIFEST (no sudo)
 set -euo pipefail
@@ -39,7 +40,7 @@ case ${1:-install} in
     if [ -n "$model" ]; then
       # a ~ at the start is the Frame user's home (the folder is on the Frame, even from a PC)
       case $model in '~/'*) m='"$HOME"/'$(q "${model#\~/}") ;; *) m=$(q "$model") ;; esac
-      on_frame "/usr/bin/bash $(q "$FRAME_REPO/npu/quest/tree.sh") $(q "$tree") $m"
+      on_frame "/usr/bin/bash $(q "$FRAME_REPO/npu/quest/tree.sh") $(q "$tree") $m" || exit 4
       tree=$tree-quest
     fi
     frame_sudo "/usr/bin/bash $(q "$root_sh") install $(q "$tree") $uid" ;;

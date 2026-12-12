@@ -239,6 +239,10 @@ public:
     // following its hand), and every hand's 3D starts over from its views at the next step.
     void exchange(const std::string &a, const std::string &b);
 
+    // How long a view waits for its camera's next frame before it's dropped: a camera that stops joining sets (the
+    // upper ones out of step, a colour module unplugged) would otherwise hold its hands' ids as tracked for good,
+    // and the palm search, which skips tracked hands, would never look for them again.
+    static constexpr int64_t kWaitingNs = 1'000'000'000;
 private:
     struct View {
         const Camera *cam;
@@ -248,6 +252,7 @@ private:
         bool has_lm = false;
         int frames = 0;
         bool fresh = false;     // lm is from this step
+        int64_t seen_ns = 0;    // the step its lm last came from (a waiting view expires: kWaitingNs)
     };
     struct Tile {
         const Camera *cam;

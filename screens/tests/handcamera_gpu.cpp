@@ -393,6 +393,40 @@ int main() {
             }
         }
     }
+
+    // A stationary finger as the surrounding quad drifts by one texel.
+    // Undo the grid motion before comparing successive right edges.
+    handmesh::Mesh still;
+    for (float y : {-.06f, .06f})
+        for (float x : {-.008f, .008f})
+            still.v.push_back({{x, y, -.40f}, {x < 0 ? -1.f : 1.f, 0, 0}, 0});
+    still.idx = patch.idx;
+    for (int background : {20, 158, 235}) {
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                double cover = std::clamp(12.5 - std::abs(x - w / 2), 0., 1.);
+                frame[y*w + x] = uint8_t(background + (158 - background) * cover + .5);
+            }
+        gpu.Upload(cam.tex, w, 0, h, frame.data());
+        gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+        double last[2] = {}, worst[2] = {};
+        for (int i = 0; i <= 12; ++i) {
+            double offset = i / 12.;
+            q.pose.m[0][3] = float(offset * q.size / res);
+            gpu.DrawCamera(out, still, q, centre, colour.use, {}, q);
+            gpu.Read(out, pixels);
+            for (int e : {0, 1}) {
+                double edge = offset;
+                for (int x = 0; x < 20; ++x) edge += alpha(e, x) / 255.;
+                if (i) worst[e] = std::max(worst[e], std::abs(edge - last[e]));
+                last[e] = edge;
+            }
+        }
+        // Only the geometry distinguishes finger from desk at equal brightness.
+        if (background == 158 && gpu.CoreSamples() == 1) continue;
+        for (int e : {0, 1})
+            check(worst[e] < (gpu.CoreSamples() == 4 ? .25 : .35), "stationary finger edge shimmer", e);
+    }
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

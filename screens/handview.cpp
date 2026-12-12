@@ -499,6 +499,7 @@ bool Invert(const float m[16], float out[16]) {
 class Gpu {
 public:
     bool Init(const std::vector<uint64_t> &modifiers, int eyePx);
+    int CoreSamples() const { return coreSamples_; }
     // vr false: an offscreen buffer to read back (--snapshot), no SteamVR
     bool MakeOutput(Output &o, bool vr = true);
     void FreeOutput(Output &o);
@@ -558,6 +559,7 @@ private:
     const handsolids::List *things_ = nullptr;
     float slack_ = 0;
     Output traced_;
+    int coreSamples_ = 1;
     GLuint resolve_ = 0;
     GLuint body_ = 0, skin_ = 0, robot_ = 0, robotRim_ = 0, robotVbo_ = 0, robotIbo_ = 0, cap_ = 0, rim_ = 0, glove_ = 0, gloveRim_ = 0, camera_ = 0, cameraCore_ = 0, cameraDepth_ = 0, cameraRim_ = 0, scratchTex_ = 0, scratchDepth_ = 0, scratch_ = 0, coreTex_ = 0, core_ = 0, vbo_ = 0, ibo_ = 0, quad_ = 0;
     // A model's hands on the GPU, uploaded when first drawn and again when its data changes.
@@ -626,7 +628,23 @@ bool Gpu::Init(const std::vector<uint64_t> &modifiers, int eyePx) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glGenFramebuffers(1, &core_);
     glBindFramebuffer(GL_FRAMEBUFFER, core_);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coreTex_, 0);
+    // Where the camera sees little contrast, the tracked silhouette sets
+    // opacity. Resolve fractional coverage here so a moving quad can't
+    // flip a whole column of pixels. Keep the camera shading single-sample.
+    const char *ext = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
+    if (ext && (" " + std::string(ext) + " ").find(" GL_EXT_multisampled_render_to_texture ") != std::string::npos) {
+        auto attach = reinterpret_cast<PFNGLFRAMEBUFFERTEXTURE2DMULTISAMPLEEXTPROC>(
+            eglGetProcAddress("glFramebufferTexture2DMultisampleEXT"));
+        GLint samples = 0;
+        glGetIntegerv(GL_MAX_SAMPLES_EXT, &samples);
+        if (attach && samples >= 4) {
+            attach(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coreTex_, 0, 4);
+            if (glGetError() == GL_NO_ERROR && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+                coreSamples_ = 4;
+        }
+    }
+    if (coreSamples_ == 1)
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coreTex_, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         return std::fprintf(stderr, "handview: core framebuffer incomplete\n"), false;
     glGenBuffers(1, &vbo_);
@@ -1634,9 +1652,9 @@ int main(int argc, char **argv) {
     handbacking::Behind behind;   // ft-screens' panels: where a camera hand is drawn with Room View on
     handsolids::List solids;      // ...and what of the shared space is round the hands
     float slack = kSlackM;
-    std::printf("ft-handview: %dx%d per eye per hand%s; %s, %s; Room View %s, %s with it on\n", res, res,
+    std::printf("ft-handview: %dx%d per eye per hand%s; %s, %s; Room View %s, %s with it on; camera mask %dx\n", res, res,
                 demo ? ", demo hands" : "", ModelName(look.model), look.style->name,
-                force == roomview::Force::Auto ? "detected" : roomview::Name(force), look.inRoom ? "drawn" : "not drawn");
+                force == roomview::Force::Auto ? "detected" : roomview::Name(force), look.inRoom ? "drawn" : "not drawn", gpu.CoreSamples());
 
     bool scene = false, constructRoomView = true;
     int64_t nextScene = 0, nextSettings = 0;

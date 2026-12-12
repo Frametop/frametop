@@ -136,8 +136,11 @@ float within(vec2 uv, vec4 s) {   // 0 at the picture's edge, 1 from kEdge px in
 }
 float irkey(sampler2D t, vec2 uv, vec4 s, vec2 rw, float palm) {
     vec2 thresholds = keyp.xy * max(palm, 0.02);
-    float centre = smoothstep(thresholds.x, thresholds.y, texture2D(t, uv).r);
-    if (spreadI < 0.5 || centre >= 1.0) return centre;
+    float value = texture2D(t, uv).r;
+    float limit = 0.21 * palm;
+    if (spreadI < 0.5 || value >= thresholds.y + 0.75 * limit)
+        return smoothstep(thresholds.x, thresholds.y, value);
+    float low = value, high = value;
     vec2 d = spreadI / s.xy;
     float support = 0.0;
     float lo = (rw.x + 0.5) / s.y, hi = (rw.y - 0.5) / s.y;   // this frame's rows only
@@ -145,8 +148,16 @@ float irkey(sampler2D t, vec2 uv, vec4 s, vec2 rw, float palm) {
         float a = float(i) * 0.7853982;
         vec2 q = uv + vec2(cos(a), sin(a)) * d;
         q.y = clamp(q.y, lo, hi);
-        support += smoothstep(thresholds.x, thresholds.y, texture2D(t, q).r);
+        float sampleY = texture2D(t, q).r;
+        low = min(low, sampleY);
+        high = max(high, sampleY);
+        support += smoothstep(thresholds.x, thresholds.y, sampleY);
     }
+    // On a high-contrast edge the normal key can flip within a fraction
+    // of a texel. Use the ring's range to widen it there. Keep the 62.5%
+    // point fixed, close to half opacity after squaring the key below.
+    float extra = clamp(0.38 * (high - low) - 0.5 * (thresholds.y - thresholds.x), 0.0, limit);
+    float centre = smoothstep(thresholds.x - 1.25 * extra, thresholds.y + 0.75 * extra, value);
     // A straight edge covers at most half the ring on its dark side.
     return max(centre, smoothstep(4.0, 6.0, support));
 }

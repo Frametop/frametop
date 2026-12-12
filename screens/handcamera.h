@@ -150,29 +150,21 @@ public:
     bool Read(int i, int64_t monoNs, int64_t rawOff, int y0, int y1, std::vector<uint8_t> *out, int64_t *at,
               int64_t *dequeued = nullptr) const {
         const fh_ring_cam_t &c = hdr()->cams[i];
-        const uint64_t latest = c.latest;
-        if (!latest || !Holds(c, c.height)) return false;
-        for (uint64_t n = latest; n + c.nslots > latest && n > 0; --n) {
-            const fh_ring_slot_t *s = Slot(c, n);
-            const uint64_t seq = s->seq;
-            if (seq != 2 * n + 2) continue;
-            const int64_t t = int64_t(s->capture_ns) - rawOff, dq = int64_t(s->dqbuf_ns);
-            if (std::llabs(t - monoNs) > 12'000'000) {
-                if (t < monoNs) return false;   // older ones only get further away
-                continue;
-            }
-            if (out) {
-                const uint8_t *px = reinterpret_cast<const uint8_t *>(s) + sizeof(fh_ring_slot_t);
-                out->resize(size_t(y1 - y0) * c.stride);
-                std::memcpy(out->data(), px + size_t(y0) * c.stride, out->size());
-            }
-            __atomic_thread_fence(__ATOMIC_ACQUIRE);
-            if (s->seq != seq) return false;   // torn: written over while it was copied
-            *at = t;
-            if (dequeued) *dequeued = dq;
-            return true;
+        if (!Holds(c, c.height)) return false;
+        const uint64_t best = Nearest(c, monoNs + rawOff, 12'000'000, &fh_ring_slot_t::capture_ns);
+        if (!best) return false;
+        const fh_ring_slot_t *s = Slot(c, best);
+        const int64_t t = int64_t(s->capture_ns) - rawOff, dq = int64_t(s->dqbuf_ns);
+        if (out) {
+            const uint8_t *px = reinterpret_cast<const uint8_t *>(s) + sizeof(fh_ring_slot_t);
+            out->resize(size_t(y1 - y0) * c.stride);
+            std::memcpy(out->data(), px + size_t(y0) * c.stride, out->size());
         }
-        return false;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (s->seq != 2 * best + 2) return false;   // torn: written over while it was copied
+        *at = t;
+        if (dequeued) *dequeued = dq;
+        return true;
     }
     // Colour camera i's frame (FH_FMT_NV12) dequeued nearest dequeuedNs (CLOCK_MONOTONIC), within
     // `within` ns: its Y rows y0..y1 (both even) copied into out, then the Cb,Cr rows y0/2..y1/2 that go
@@ -180,17 +172,9 @@ public:
     bool ReadColour(int i, int64_t dequeuedNs, int y0, int y1, std::vector<uint8_t> &out, int64_t *at,
                     int64_t within = 25'000'000) const {
         const fh_ring_cam_t &c = hdr()->cams[i];
-        const uint64_t latest = c.latest;
-        if (!latest || c.format != FH_FMT_NV12 || !Holds(c, c.height + c.height / 2) || y0 < 0 || y1 > int(c.height) || y0 >= y1 || (y0 | y1) & 1)
+        if (c.format != FH_FMT_NV12 || !Holds(c, c.height + c.height / 2) || y0 < 0 || y1 > int(c.height) || y0 >= y1 || (y0 | y1) & 1)
             return false;
-        uint64_t best = 0;
-        int64_t off = within + 1;
-        for (uint64_t n = latest; n + c.nslots > latest && n > 0; --n) {
-            const fh_ring_slot_t *s = Slot(c, n);
-            if (s->seq != 2 * n + 2) continue;
-            const int64_t d = std::llabs(int64_t(s->dqbuf_ns) - dequeuedNs);
-            if (d < off) off = d, best = n;
-        }
+        const uint64_t best = Nearest(c, dequeuedNs, within, &fh_ring_slot_t::dqbuf_ns);
         if (!best) return false;
         const fh_ring_slot_t *s = Slot(c, best);
         const int64_t dq = int64_t(s->dqbuf_ns);
@@ -206,6 +190,23 @@ public:
     }
 
 private:
+    // Successive bright tracking frames can be only 11.1 ms apart.
+    // Check all completed candidates in the window before copying one.
+    // Colour has a separate capture clock, so compare its dequeue times.
+    uint64_t Nearest(const fh_ring_cam_t &c, int64_t target, int64_t within, uint64_t fh_ring_slot_t::*stamp) const {
+        const uint64_t latest = c.latest;
+        uint64_t best = 0;
+        for (uint64_t n = latest; n && latest - n < c.nslots; --n) {
+            const fh_ring_slot_t *s = Slot(c, n);
+            if (__atomic_load_n(&s->seq, __ATOMIC_ACQUIRE) != 2 * n + 2) continue;
+            const int64_t delta = std::llabs(int64_t(s->*stamp) - target);
+            if (delta > within) continue;
+            best = n;
+            if (!delta) break;
+            within = delta - 1;   // on a tie keep the newer frame
+        }
+        return best;
+    }
     const fh_ring_slot_t *Slot(const fh_ring_cam_t &c, uint64_t n) const {
         return reinterpret_cast<const fh_ring_slot_t *>(base_ + c.slot_offset + (n % c.nslots) * c.slot_bytes);
     }

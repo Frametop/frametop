@@ -1553,6 +1553,33 @@ void TestRegistration() {
     std::printf("colour sweep: %d skips, %.3f px RMS, %.3f px worst error step\n", gaps, std::sqrt(squared / 600), maxStep);
     CHECK(gaps >= 2 && std::sqrt(squared / 600) < .5 && maxStep < 1);
 
+    // Hold the hand still and turn the headset at 20 degrees/s.
+    // Sample pairs of bright tracking frames at 90 Hz and an independent
+    // 60 Hz colour stream. Compare against the pose at colour exposure.
+    auto yaw = [&](double t) {
+        auto pose = head;
+        const double angle = t * 20 * M_PI / 180;
+        pose.m[0][0] = pose.m[2][2] = std::cos(angle);
+        pose.m[0][2] = std::sin(angle);
+        pose.m[2][0] = -pose.m[0][2];
+        return pose;
+    };
+    filter = {};
+    double uncorrected = 0, corrected = 0;
+    for (int i = 0; i < 60; ++i) {
+        const double t = (3 * (i / 2) + i % 2) / 90.;
+        const double rgbTime = std::round((t - .005) * 60) / 60 + .005;
+        frame.dequeuedNs = 1'000'000'000 + std::llround(rgbTime * 1e9);
+        frame.dequeueDeltaNs = std::llround((rgbTime - t) * 1e9);
+        const auto shift = filter.Update({}, frame, 0, yaw(t), hand, 1'000'000'000 + std::llround(t * 1e9), sensor, 0);
+        if (i < 6) continue;
+        const double dx = See(sensor, yaw(rgbTime), hand.p[9]).x - See(sensor, yaw(t), hand.p[9]).x;
+        uncorrected = std::max(uncorrected, std::abs(dx));
+        corrected = std::max(corrected, std::abs(dx - shift[0]));
+    }
+    std::printf("head turn: %.3f px original, %.3f px corrected peak error\n", uncorrected, corrected);
+    CHECK(uncorrected > 1 && corrected < .1);
+
     // A crop edge and a torn upload are not evidence of movement.
     CHECK(RegisterColour({lens, rgb, 100, 104}, ir, head, hand).strength == 0);
     rgb.pop_back();
@@ -1621,6 +1648,15 @@ void TestCameraColour() {
           !ring.ReadColour(1, D, 478, 482, rows, &at) && !ring.ReadColour(1, D, 104, 104, rows, &at) && !ring.ReadColour(0, D, 100, 104, rows, &at));
     CHECK(ring.ReadColour(1, D, 478, 480, rows, &at) && rows[640 * 2] == 100 + (239 + 2) % 100);
 
+    // In 90 Hz mode two bright frames arrive 11.1 ms apart. Both can
+    // be inside the 12 ms window by the time the first pose is drawn.
+    const int64_t next = 11'111'111;
+    r.Frame(0, 2, T + rawOff + next, D + next);
+    r.Write();
+    CHECK(ring.Read(0, T, rawOff, 10, 12, &rows, &at, &dq) && at == T && dq == D && rows[0] == 11);
+    CHECK(ring.Read(0, T + 2'000'000, rawOff, 0, 0, nullptr, &at, &dq) && at == T && dq == D);
+    CHECK(ring.Read(0, T + 9'000'000, rawOff, 10, 12, &rows, &at) && at == T + next && rows[0] == 12);
+
     // a hand ahead, which every camera sees: from the colour pair, its Y rows and the Cb,Cr rows that go with them
     handcamera::Feed feed;
     FakeGpu gpu;
@@ -1656,14 +1692,13 @@ void TestCameraColour() {
         for (auto &point : moved.p) point[0] += .006f;
         const auto &lens = feed.cams[use[0].camera];
         const auto before = handcamera::See(lens, head, h.p[9]).x + use[0].f[2];
-        const int64_t tick = 16'666'667;
-        r.Frame(0, 2, T + rawOff + tick, D + tick);
-        r.Write();
-        CHECK(feed.Take(gpu, 0, moved, head, T + tick, rawOff, use));
+        CHECK(feed.Take(gpu, 0, moved, head, T + next, rawOff, use));
+        CHECK(use[0].dequeueDeltaNs == 9'000'000 - next);
         CHECK(feed.repeats == 1 && feed.lensChanges == 0);
         NEAR(handcamera::See(lens, head, moved.p[9]).x + use[0].f[2], before, .3);
-        r.Frame(0, 2, T + rawOff + tick, D + tick, false);
+        r.Frame(0, 2, T + rawOff + next, D + next, false);
         r.Write();
+        CHECK(ring.Read(0, T + next, rawOff, 10, 12, &rows, &at) && at == T && rows[0] == 11);
     }
     // told to stay grey, or with no colour frame from then: from the tracking camera, as before
     for (int pass = 0; pass < 2; ++pass) {

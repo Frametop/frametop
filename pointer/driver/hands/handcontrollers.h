@@ -16,6 +16,7 @@
 // After kFlipsStop role changes they stay as they are until SteamVR restarts.
 #pragma once
 
+#include "../../../conf/fttaps.h"
 #include "../../../hands/include/fh_hands.h"
 #include "../../../hands/include/fh_shm.hpp"
 #include "gamepose.h"

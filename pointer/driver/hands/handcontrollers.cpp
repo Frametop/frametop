@@ -2,7 +2,6 @@
 #include "handcontrollers.h"
 
 #include "../../../conf/ft_conf.h"
-#include "../../../conf/fttaps.h"
 #include "../../../conf/vrdevices.h"
 
 #include <cmath>

@@ -611,11 +611,14 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         const double size = hand_size(v->lm);
         bool dup = false;
         for (View &o : next) dup = dup || (o.cam == v->cam && same_hand(o.lm, v->lm, size));
-        if (!dup) next.push_back(*v);
+        if (!dup) next.push_back(*v), next.back().seen_ns = t_ns;
         else ++stats.dups, note("dup %d %s", v->hand, v->cam->name.c_str());
     }
     views_ = next;
-    views_.insert(views_.end(), waiting.begin(), waiting.end());
+    for (const View &v : waiting) {
+        if (t_ns - v.seen_ns <= kWaitingNs) views_.push_back(v);
+        else note("expired %d %s", v.hand, v.cam->name.c_str());
+    }
 
     // 3. search for missing hands
     std::set<int> tracked;
@@ -828,6 +831,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
                 if (v.lm.presence >= min_presence_) {
                     v.roi = v.lm.next_roi();
                     v.frames = 1;
+                    v.seen_ns = t_ns;
                     views_.push_back(v);
                     if (tile_learning_ && fresh_tile[fi] >= 0 && !tile_found[size_t(fresh_tile[fi])]) {
                         tile_found[size_t(fresh_tile[fi])] = true;

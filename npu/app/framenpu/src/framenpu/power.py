@@ -28,6 +28,7 @@ _HELD = (
 # hexecutor/native/qd_hmx_power.h and docs/hexecutor/clocks.md): the PLL's L with its calibration L values
 # (0x44 each, the Lucid OLE PLL's), and the root undivided (CFG 0x200).
 HMX_MHZ = {364.8: 19, 499.2: 26, 672.0: 35, 806.4: 42, 979.2: 51}
+_PROGRAMS = {}   # _program's: (path, sha256, the file's stat) -> its verified 76 words
 
 
 def hmx_clock(mhz=None):
@@ -102,6 +103,18 @@ class HmxPower:
         self.abandoned = False
 
     def _program(self):
+        # Frametop's change (not upstream framenpu): the verified program, kept for the process's life while
+        # the firmware file is the same one (its stat), so a session that holds and releases HMX power for each
+        # client doesn't read and hash the 5.8 MB image under the operation gate every time (67 to 108 ms on a
+        # hot headset, 2026-12-11, past the hands client's 50 ms timeout).
+        st = os.stat(self.profile.qcom_path)
+        key = (self.profile.qcom_path, self.profile.qcom_sha256, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        if _PROGRAMS.get(key) is None:
+            _PROGRAMS.clear()
+            _PROGRAMS[key] = self._read_program()
+        return _PROGRAMS[key]
+
+    def _read_program(self):
         with open(self.profile.qcom_path, "rb") as stream:
             image = stream.read()
         if hashlib.sha256(image).hexdigest() != self.profile.qcom_sha256:

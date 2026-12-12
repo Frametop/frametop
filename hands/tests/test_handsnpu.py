@@ -93,6 +93,25 @@ class HandsNpu(unittest.TestCase):
         self.serve("/run/other")
         self.assertEqual(self.state()["note"], "")
 
+    def test_a_dsp_that_needs_a_reboot_says_so(self):
+        self.write("")
+        os.makedirs(os.path.dirname(self.root + hn.UNIT))
+        open(self.root + hn.UNIT, "w").close()
+        os.makedirs(self.root + hn.DEFAULT_DIR)
+        with open(self.root + hn.DEFAULT_DIR + "/" + hn.NEEDS_REBOOT, "w") as f:
+            f.write("2026-12-11T22:13:54-0700 stock completion window expired after DSP completion\n")
+        st = self.state()
+        self.assertFalse(st["available"])
+        self.assertIn("needs the headset restarted", st["note"])
+        self.assertIn("stock completion window expired", st["note"])
+        # a daemon that serves again (it found the DSP sound) is what counts, whatever is left behind
+        open(self.root + hn.DEFAULT_DIR + "/" + hn.HEADS, "w").close()
+        self.assertEqual(self.state()["note"], "")
+        # the CPU chosen: no note about the NPU at all
+        self.write("HANDS_NPU=0\n")
+        os.remove(self.root + hn.DEFAULT_DIR + "/" + hn.HEADS)
+        self.assertEqual(self.state()["note"], "")
+
     def test_cpu_has_no_note(self):
         self.write("HANDS_NPU=0\n")
         self.assertEqual(self.state(), {"npu": False, "available": False, "note": ""})

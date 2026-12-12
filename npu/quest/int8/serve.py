@@ -1,14 +1,20 @@
 """serve.py --graph QUEST_INT8.npz --uid UID [--link LINK_DIR] [--dir RUN_DIR] [--cpus 2-4]
-[--require-root-owned]: ft-npud serving the Quest hand model's image backbone in int8 (kernel.c, plan.py, extract.py's
-file), for the same client as ../quest_serve.py, whose session it is (v30a_serve's). A request is one pass of the
-kernel whatever its crop count: its four lanes are the crops.
+[--require-root-owned]: ft-npud serving the Quest hand model's image backbone (hands/quest/convert.py's, made from
+the wearer's own Quest firmware; nothing of Meta's ships with Frametop) in int8 (kernel.c, plan.py, extract.py's
+file). It is app/npud/v30a_serve.py's session (the lease, the seal, HMX power held while a client is connected, the
+paced wait, the early answer, the request loop, the teardown) with the model-specific parts replaced. A request is
+one pass of the kernel whatever its crop count: its four lanes are the crops.
+
+The client (ft-hands' Quest engine) writes each crop's 96 x 96 bytes at the start of its slot and reads FLOATS f32 a
+crop: Meta's features (60, 4, 4), which it feeds to the model's head (fwdpe_*_head.onnx) on the CPU. The heads file
+is version 4 (VERSION_FEATURES): its header names the feature shape, the crop and the first 8 bytes of the
+backbone's id, so the client can tell its head files come from the same conversion.
 
 The self-test runs four crops alone and then 4, 3, 2 and 1 together, which must be equal bit for bit, and bounds
 their features against plan.py's integer reference (HMX rounds a byte here and there one step off it).
 INT8_CHECK=1: first every descriptor's map against the reference's, logged.
 """
 import argparse
-import ctypes
 import hashlib
 import os
 import struct
@@ -20,17 +26,46 @@ from types import SimpleNamespace
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1] / 'app/npud')]
+sys.path[:0] = [str(HERE), str(HERE.parents[1] / 'app/npud'), str(HERE.parents[1] / 'app/probe')]
 import plan as P                         # noqa: E402
-import quest_serve as Q                  # noqa: E402
+import heads_file                        # noqa: E402
 import v30a_io as IO                     # noqa: E402
 import v30a_serve as V                   # noqa: E402
-from quest_plan import C                 # noqa: E402
+from synth_plan import C                 # noqa: E402  (framenpu's _mercury_common)
+
+VERSION_FEATURES = 4
+CROP = 96
+FEATURES = (60, 4, 4)
+FLOATS = int(np.prod(FEATURES))
+_HEADS = {}                              # gid -> heads file, for v30a_serve.main
 
 # the self-test's bound: each crop's features against the reference, rms over the reference's rms. HMX puts 2% of a
 # layer's bytes one step off it, either way, and the layers after spread that: 0.065 on these crops, 0.02 on real
 # ones (as far as either is from the float model). A layer with wrong scales gave 2.1
 SELFTEST = 0.12
+
+
+def pack_heads(gid, backbone_id):
+    """a version 4 heads file: the header alone; words 3..5 the feature shape, 6..7 the backbone id's first 8
+    bytes, 11 the crop"""
+    c, h, w = FEATURES
+    ident = struct.unpack('<2I', bytes.fromhex(backbone_id[:16]))
+    return struct.pack('<12I', heads_file.MAGIC, VERSION_FEATURES, gid, c, h, w, *ident, 0, 0, 0, CROP)
+
+
+def selftest_crops():
+    """four 96 x 96 u8 crops with a hand-like spread of values (smooth blobs, not noise, like the cameras')"""
+    rng = np.random.default_rng(5)
+    yy, xx = np.mgrid[0:CROP, 0:CROP] / CROP
+    out = []
+    for _ in range(4):
+        img = np.zeros((CROP, CROP))
+        for _ in range(6):
+            cy, cx, r, a = rng.uniform(0.2, 0.8), rng.uniform(0.2, 0.8), rng.uniform(0.05, 0.25), rng.uniform(0.2, 0.8)
+            img += a * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * r * r))
+        img += rng.normal(0, 0.02, img.shape)
+        out.append(np.rint(255 * img.clip(0, 1)).astype(np.uint8))
+    return out
 
 
 def load(path):
@@ -54,7 +89,7 @@ class Served:
         self.input = P.Input()
         h = hashlib.sha256(b'quest-int8' + net.sha + hashlib.sha256(image).digest() + self.mp.plan.table)
         self.gid = struct.unpack('<I', h.digest()[:4])[0]
-        Q._HEADS[self.gid] = Q.pack_heads(self.gid, net.meta['id'])
+        _HEADS[self.gid] = pack_heads(self.gid, net.meta['id'])
 
 
 class Service(V.Service):
@@ -112,7 +147,7 @@ class Service(V.Service):
         mem[P.WIN_LO:P.WIN_LO + len(s.mp.plan.table)] = s.mp.plan.table
 
     def selftest(self, runner, net, _crops):
-        crops = Q.selftest_crops()
+        crops = selftest_crops()
         if os.environ.get('INT8_CHECK'):
             self.check(runner, crops)
         alone = np.stack([self.crops(runner, [c])[0][0] for c in crops])
@@ -130,35 +165,10 @@ class Service(V.Service):
 
 
 def main(a, log):
-    import v30a_device                   # noqa: F401  (framenpu on sys.path)
-    import framenpu.mercury_runtime as R
-    metadata = R._segment_metadata
-
-    def checked(output, *rest, **kw):
-        """a request that completed with metadata to refuse failed, but the session is sound: an ordinary error, so
-        that the teardown retires the image"""
-        try:
-            return metadata(output, *rest, **kw)
-        except R.RecoveryRequired as e:
-            words = struct.unpack('<256I', output)
-            raise RuntimeError('%s: refused descriptor %d, worker failure %d, words %s' % (
-                e, words[3] - 1, words[4], [(i, w) for i, w in enumerate(words) if w]))
-    R._segment_metadata = checked
-    import hardware_teacher_link as HL
-    complete = HL.linked_completion
-
-    def completion(result, *rest, **kw):
-        try:
-            return complete(result, *rest, **kw)
-        except Exception:
-            for row in result.workers:     # 2 status (2: a fault), 3 its SSR (cause in the low byte), 4 pc, 5 address
-                log('worker ' + ' '.join('%x' % w for w in row))
-            log('output ' + ' '.join('%x' % w for w in struct.unpack_from('<16I', result.output)) + ' ticks %s' %
-                (struct.unpack_from('<48I', result.output, 384),))
-            raise
-    HL.linked_completion = completion
-    V.load_model, V.Served, V.Service, V.LINK, IO.FLOATS = load, Served, Service, a.link, Q.FLOATS
-    V.heads_file = SimpleNamespace(pack_float=lambda gid: Q._HEADS[gid])
+    # v30a_serve's session with this model: its loader, plan, self-test, link, output size and heads file (it
+    # writes heads_file.pack_float(gid); this one's is version 4, made by Served)
+    V.load_model, V.Served, V.Service, V.LINK, IO.FLOATS = load, Served, Service, a.link, FLOATS
+    V.heads_file = SimpleNamespace(pack_float=lambda gid: _HEADS[gid])
     log('Quest backbone in int8: %s, link %s' % (a.graph, a.link))
     return V.main(a, log)
 
@@ -175,13 +185,7 @@ if __name__ == '__main__':
                     'is root-only all the way up (trust.py)')
     a = ap.parse_args()
     a.det = None
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.prctl(29, 1000, 0, 0, 0)
-    if libc.mlockall(3) != 0:             # as ../quest_serve.py: a page read back mid-job can miss the DSP's window
-        print('mlockall: %s' % os.strerror(ctypes.get_errno()), file=sys.stderr, flush=True)
     if os.geteuid() != 0:
         ap.error('root required')
-    cpus = pick_cpus(a.cpus)
-    if cpus:
-        os.sched_setaffinity(0, cpus)
+    V.prepare_process(pick_cpus(a.cpus))
     sys.exit(main(a, lambda m: print(time.strftime('%T ') + m, file=sys.stderr, flush=True)))

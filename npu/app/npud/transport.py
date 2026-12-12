@@ -88,10 +88,12 @@ class Memory:
 
 class Server:
     """the doorbell: one client at a time, the memory's fd for it, BUSY for any other. Signals: wait() is the only
-    place the daemon blocks, and the caller marks itself idle around it."""
+    place the daemon blocks, and the caller marks itself idle around it. admit: None, or a hook that readies the
+    daemon for a new client before its HELLO (False: not now, and the client is closed without one)."""
 
     def __init__(self, path, uid, memory):
         self.path, self.uid, self.memory, self.conn = path, uid, memory, None
+        self.admit = None
         if path.exists() or path.is_symlink():
             path.unlink()
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_CLOEXEC)
@@ -121,23 +123,29 @@ class Server:
             return False
 
     def _accept(self):
+        """-> 'joined', None (turned away), or 'left': admitted, but gone before its HELLO could be sent, so the
+        caller undoes what admit did"""
         c, _ = self.srv.accept()
         if not self._peer_ok(c) or self.conn is not None:
             if self._peer_ok(c):      # another user's process learns nothing, not even that one is served
                 self._send(c, BUSY)
             self.rejected += 1
             c.close()
-            return False
+            return None
+        if self.admit is not None and not self.admit():
+            self.rejected += 1
+            c.close()
+            return None
         if not self._send(c, HELLO, (self.memory.fd,)):
             c.close()
-            return False
+            return 'left' if self.admit is not None else None
         self.conn = c
-        return True
+        return 'joined'
 
     def wait(self):
         """blocks until something happens: ('joined', None) for a new client, ('request', bytes) for the client's
-        next request, ('left', None) when it has gone. Connections while one is served are answered BUSY and
-        closed without an event."""
+        next request, ('left', None) when it has gone (or, admitted, before its HELLO). Connections while one is
+        served are answered BUSY and closed without an event."""
         while True:
             watch = [self.srv] + ([self.conn] if self.conn is not None else [])
             ready, _, _ = select.select(watch, [], [])
@@ -156,8 +164,10 @@ class Server:
                     return 'request', b
                 self.drop()
                 return 'left', None
-            if self.srv in ready and self._accept():
-                return 'joined', None
+            if self.srv in ready:
+                ev = self._accept()
+                if ev is not None:
+                    return ev, None
 
     def reply(self, b):
         """False (and the client dropped) when it can't take the reply now: it left, or it stopped reading. The

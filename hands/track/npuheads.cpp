@@ -193,6 +193,14 @@ void NpuHeads::decode(const uint8_t *out, float *screen, float *world, float &pr
     if (float_outs) {   // ncnn's out0..out3, as Nets::landmarks reads them
         float o[kFloatOuts];
         std::memcpy(o, out, sizeof o);
+        // a value that isn't a number (a DSP fault the daemon's checks didn't catch) makes the crop no hand,
+        // before the tracker's geometry and the next crop are made from it
+        if (!std::all_of(o, o + kFloatOuts, [](float v) { return std::isfinite(v); })) {
+            std::fill(screen, screen + 42, 0.f);
+            std::fill(world, world + (kFloatOuts - 65), 0.f);
+            presence = right = 0.f;
+            return;
+        }
         for (int k = 0; k < 21; ++k) screen[2 * k] = o[3 * k], screen[2 * k + 1] = o[3 * k + 1];
         presence = o[63], right = o[64];
         std::copy(o + 65, o + kFloatOuts, world);

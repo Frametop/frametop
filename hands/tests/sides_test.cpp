@@ -127,6 +127,13 @@ int main() {
     CHECK(sc.verdict() == SideCheck::Undecided);   // 6 of 26
     for (int i = 0; i < 4; ++i) sc.add(named, (26 + i) * s / 10);
     CHECK(sc.verdict() == SideCheck::AsNamed);     // 6 of 30
+    // votes split for good never decide; the misses kept for the medians stay bounded
+    sc.reset();
+    for (int i = 0; i < 3 * int(SideCheck::kMissesKept); ++i) sc.add(i % 2 ? swapped : named, i * s / 60);
+    CHECK(sc.verdict() == SideCheck::Undecided);
+    CHECK(sc.votes[0] + sc.votes[1] == 3 * int(SideCheck::kMissesKept));
+    CHECK(sc.misses_kept() <= SideCheck::kMissesKept && sc.misses_kept() >= SideCheck::kMissesKept / 2);
+    CHECK(sc.median_miss_mm(0) >= 0 && sc.median_miss_mm(1) >= 0);
     // the stricter check after a decision
     sc.reset();
     sc.min_clean = 20, sc.min_votes = 40;

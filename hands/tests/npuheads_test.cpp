@@ -136,6 +136,15 @@ static void float_outs() {
     h.decode(reinterpret_cast<const uint8_t *>(o), screen, world, p, r);
     CHECK(screen[0] == 0.f && screen[1] == 1.f && screen[2] == 3.f && screen[41] == 61.f);
     CHECK(p == 63.f && r == 64.f && world[0] == 65.f && world[62] == 127.f);
+    // a value that isn't a number anywhere: no hand, and nothing of it passed on
+    for (float bad : {std::nanf(""), INFINITY}) {
+        for (int at : {5, 63, 127}) {
+            for (int i = 0; i < 128; ++i) o[i] = float(i);
+            o[at] = bad;
+            h.decode(reinterpret_cast<const uint8_t *>(o), screen, world, p, r);
+            CHECK(p == 0.f && r == 0.f && screen[2] == 0.f && world[62] == 0.f);
+        }
+    }
     std::vector<uint8_t> longer(sizeof hdr + 4, 0);
     std::memcpy(longer.data(), hdr, sizeof hdr);
     CHECK(!h.parse(longer.data(), longer.size(), err));   // only the header

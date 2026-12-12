@@ -2,9 +2,11 @@
 
 What ft-npud serves with `npu/install.sh install --quest` ([../README.md](../README.md)): the Quest hand model's image backbone with its math in int8 rather than FP16, from Meta's own int8 model, on an HMX kernel of our own.
 
-Nothing of Meta's is here. `../tree.sh` makes the weights file on the headset, at install, from the wearer's own `fwdpe_2view_int8.onnx`. `tuning.json` holds only our own numbers: how far to move some of Meta's scales, and the ranges we measured on the last layer's outputs. It names the backbones it is for by their id. Another backbone is served in FP16.
+Nothing of Meta's is here. `../tree.sh` makes the weights file on the headset, at install, from the wearer's own `fwdpe_2view_int8.onnx`. `tuning.json` holds only our own numbers: how far to move some of Meta's scales, and the ranges we measured on the last layer's outputs. It names the backbones it is for by their id. Another backbone isn't served on the NPU (`../tree.sh` refuses it), and runs on the CPU.
 
 ## Result (2026-12-10, on the Frame, HMX at 499.2 MHz, 60 requests a second)
+
+Against the FP16 server it replaced (removed 2026-12-12):
 
 | | FP16 | int8 |
 | --- | --- | --- |
@@ -26,7 +28,7 @@ Tracking, 13 recordings replayed with `ft-handreplay --quest` through each (the 
 
 | File | What |
 | --- | --- |
-| `serve.py` | the daemon. `INT8_CHECK=1` in its environment checks every layer's map against the reference as it starts |
+| `serve.py` | the daemon: `app/npud/v30a_serve.py`'s session with this backbone's plan, link, heads header and self-test crops. `INT8_CHECK=1` in its environment checks every layer's map against the reference as it starts |
 | `plan.py` | the scales, parameter images and descriptors, and the reference in integers |
 | `extract.py` | the wearer's int8 ONNX and `tuning.json` -> the weights and scales, an `.npz` for `plan.py`. It holds Meta's weights: never commit or send it |
 | `tuning.json` | `calibrate.py`'s changes for each backbone it ran on |

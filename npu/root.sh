@@ -40,7 +40,7 @@ PYI=("$PY" -I -S -B)    # isolated: no cwd, no PYTHON* variables, no site, nothi
 CAP=$((1 << 30))        # bytes one pack may stream: more (a loop made after the check) fails the install
 MAXN=50000             # entries the owner's check may walk (a link fan-out or a /sys link): more fails it
 MEMBERS=(app python graphs quest "$UNIT")
-NEEDED=(app/npud/hnet_serve.py app/npud/trust.py quest/quest_serve.py python/bin/python3 graphs/landmarks.npz "$UNIT")
+NEEDED=(app/npud/hnet_serve.py app/npud/trust.py quest/int8/serve.py python/bin/python3 graphs/landmarks.npz "$UNIT")
 QUEST=graphs/quest_backbone.npz   # only in a tree that serves the Quest model
 
 usage() { echo "usage: root.sh install SRC UID | uninstall | status | check UNIT ROOT" >&2; exit 2; }

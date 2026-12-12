@@ -1,6 +1,7 @@
 // track/tracker.cpp with a palm detector (DetectorRounds): palms collected for a camera whose frame is missing
 // from this step are not searched (they used to reach images.at() and throw), and the next camera's palms still
-// reach the landmark backend. Fakes only: no models, no ft-npud.
+// reach the landmark backend. And a view whose camera stops sending frames waits for it at most
+// Tracker::kWaitingNs, then is dropped. Fakes only: no models, no ft-npud.
 //   build/trackerdet-test
 #include "../track/landmarkbatch.h"
 #include "../track/palmdetector.h"
@@ -39,16 +40,31 @@ struct FakeDetector : PalmDetector {
     }
 };
 
-// records the images it was asked about; finds no hand there
+// records the images it was asked about; finds no hand there, or with `hand`, a hand in the middle of each crop
 struct FakeBatch : LandmarkBatch {
     std::vector<const uint8_t *> seen;   // each image's pixels
+    bool hand = false;
     bool run(const std::vector<const Image *> &images, const std::vector<Roi> &rois, const std::vector<int> &,
              std::vector<Landmarks> &out) override {
         for (const Image *im : images) seen.push_back(im->data);
         out.assign(rois.size(), Landmarks{});
+        if (hand)
+            for (Landmarks &lm : out) {
+                lm.presence = 1;
+                lm.pts[0] = {320, 300};   // the wrist, then four joints a finger, upwards
+                for (int k = 1; k < 21; ++k) lm.pts[k] = {280 + 20.0 * ((k - 1) / 4), 280 - 20.0 * ((k - 1) % 4 + 1)};
+                for (int k = 0; k < 21; ++k)
+                    lm.world[k][0] = (lm.pts[k][0] - 320) / 1000, lm.world[k][1] = (lm.pts[k][1] - 300) / 1000;
+            }
         return true;
     }
 };
+
+bool traced(const std::vector<std::string> &trace, const std::string &what) {
+    for (const std::string &line : trace)
+        if (line.rfind(what, 0) == 0) return true;
+    return false;
+}
 
 Camera cam(const std::string &name) {
     Camera c;
@@ -82,6 +98,32 @@ int main() {
     } catch (const std::exception &e) {
         std::printf("FAIL: step threw %s\n", e.what());
         ++failures;
+    }
+
+    // a camera that stops joining sets: its hand's view waits a second, then goes
+    {
+        Tracker tr(cams, nets, pool);
+        FakeDetector det;
+        FakeBatch batch;
+        batch.hand = true;
+        std::vector<std::string> trace;
+        tr.set_palm_detector(&det);
+        tr.set_landmark_batch(&batch);
+        tr.set_trace(&trace);
+        try {
+            tr.step({{"a", ia}, {"b", ib}}, t0);              // a posted
+            tr.step({{"a", ia}, {"b", ib}}, t0 + step_ns);    // a's palm: a hand in a
+            CHECK(!batch.seen.empty());
+            int64_t t = t0 + step_ns;
+            const int64_t last_a = t;
+            while ((t += step_ns) - last_a <= Tracker::kWaitingNs) tr.step({{"b", ib}}, t);   // a stops
+            CHECK(!traced(trace, "expired"));
+            tr.step({{"b", ib}}, t);
+            CHECK(traced(trace, "expired"));
+        } catch (const std::exception &e) {
+            std::printf("FAIL: step threw %s\n", e.what());
+            ++failures;
+        }
     }
     std::printf(failures ? "trackerdet: %d failures\n" : "trackerdet: ok\n", failures);
     return failures != 0;

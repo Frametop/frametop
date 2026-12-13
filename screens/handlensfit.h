@@ -305,11 +305,15 @@ private:
 
     Prior Of(const Pair &p, int64_t ns) const {
         const double age = (ns - p.liveAt) * 1e-9;
+        // Over an applied correction the live offset speaks only once it's as sure as that is: a
+        // lens a fit knows never drops to less sure for a hand's first few matches there.
+        constexpr double kApplied = .8;   // how sure an applied correction is
+        const bool applied = mode == Mode::Apply && p.hasApplied;
         if (p.liveAt && age >= 0 && age < kLiveStale && p.weight > 0) {
-            const double w = p.weight * std::exp(-age / kLiveStale);
-            if (w >= .3 || !(mode == Mode::Apply && p.hasApplied)) return {p.live, std::min(1., w / 2)};
+            const double c = std::min(1., p.weight * std::exp(-age / kLiveStale) / 2);
+            if (!applied || c >= kApplied) return {p.live, c};
         }
-        if (mode == Mode::Apply && p.hasApplied) return {p.applied, .8};
+        if (applied) return {p.applied, kApplied};
         return {};
     }
 

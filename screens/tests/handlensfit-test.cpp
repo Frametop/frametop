@@ -202,10 +202,15 @@ static void TestApplyAndRollback() {
     const Prior pr = l.For(4, 0, kS);
     NEAR(pr.confidence, .8, 1e-9);
     NEAR(pr.offset[0], p.applied[0], 1e-9);
-    // a fresh live offset wins over it
+    // a fresh live offset wins over it once it's as sure, and the lens is never less sure meanwhile
     int64_t t = kS;
-    for (int i = 0; i < 30; ++i) l.Learn(4, 0, {1, 0}, .9, t += 33'333'333);
+    bool steady = true;
+    for (int i = 0; i < 30; ++i) l.Learn(4, 0, {1, 0}, .9, t += 33'333'333), steady = steady && l.For(4, 0, t).confidence >= .8 - 1e-9;
+    CHECK(steady);
+    NEAR(l.For(4, 0, t).offset[0], p.applied[0], 1e-9);
+    for (int i = 0; i < 40; ++i) l.Learn(4, 0, {1, 0}, .9, t += 33'333'333);
     NEAR(l.For(4, 0, t).offset[0], 1, .1);
+    CHECK(l.For(4, 0, t).confidence >= .8);
     // the lens is knocked back to where its calibration has it: the applied correction makes the
     // newest samples worse than none, and goes
     did = 0;

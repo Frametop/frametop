@@ -29,12 +29,12 @@ struct LensFit {
         lensfit::Mode m;
         if (!std::strcmp(word, "state")) return reply = "ok " + Line(cams), true;
         if (!std::strcmp(word, "reset")) {
-            lenses.Reset();
-            if (forgot) *forgot = true;
             // (another module's corrections stay: they aren't this one's to forget; and before the
-            // colour module is known, which one's they are can't be told)
+            // colour module is known, which one's they are can't be told, so nothing is forgotten)
             const std::string module = lensfit::ModuleOf(file);
             if (serial.empty() && !module.empty()) return reply = "error the colour module isn't known yet", true;
+            lenses.Reset();
+            if (forgot) *forgot = true;
             reply = module != serial || lensfit::WriteFile(file, serial, {}) ? "ok" : "error can't remove " + file;
             return true;
         }

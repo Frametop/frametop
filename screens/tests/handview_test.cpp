@@ -1529,6 +1529,30 @@ void TestLensHandoff() {
     CHECK(!filter.velocityKnown && norm(filter.velocity) == 0);
 }
 
+// `camera lensfit reset` before the colour module is known, with a file there: it might be another
+// module's, so nothing is forgotten, nor the file removed; once known, both go.
+void TestLensFitReset() {
+    using namespace handcamera;
+    char dir[] = "/tmp/handview-lensfit-XXXXXX";
+    CHECK(mkdtemp(dir));
+    LensFit fit;
+    fit.file = std::string(dir) + "/colour-lens-fit";
+    CHECK(lensfit::WriteFile(fit.file, "MOD-A", {{"rgb", "ir", {.001, 0}, {}, false}}));
+    fit.lenses.Learn(4, 0, {1, 0}, .9, 1'000'000'000);
+    std::string reply;
+    bool forgot = false;
+    CHECK(fit.Command("reset", {}, "", reply, &forgot));
+    CHECK(reply.rfind("error", 0) == 0 && !forgot);
+    CHECK(fit.lenses.pairs().count({4, 0}) == 1);
+    CHECK(lensfit::ModuleOf(fit.file) == "MOD-A");
+    CHECK(fit.Command("reset", {}, "MOD-A", reply, &forgot));
+    CHECK(reply == "ok" && forgot);
+    CHECK(fit.lenses.pairs().empty());
+    CHECK(lensfit::ModuleOf(fit.file).empty());
+    unlink(fit.file.c_str());
+    rmdir(dir);
+}
+
 void TestRegistration() {
     using namespace handcamera;
     const Cam lens = AheadCamera();
@@ -2110,6 +2134,7 @@ int main() {
     TestCameraRows();
     TestRegistration();
     TestLensHandoff();
+    TestLensFitReset();
     TestCameraColour();
     TestCameraEdge();
     TestRoomView();

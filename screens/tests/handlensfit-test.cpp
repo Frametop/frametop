@@ -102,6 +102,24 @@ static void TestRestingPose() {
     CHECK(f.tried);
     CHECK(!f.better);
     CHECK(norm(f.offset) < 1);
+    // ...and a few samples from one pose across a cell's and a distance band's edges (four groups of
+    // two) aren't four places' word against three well-seen ones
+    std::deque<Sample> edge;
+    std::normal_distribution<double> wide(0, 1.5);
+    auto put = [&](std::deque<Sample> &to, double u, double v, double depth, V2 truth, std::normal_distribution<double> &noise) {
+        Sample e;
+        e.offset = {truth[0] + noise(rng), truth[1] + noise(rng)}, e.strength = .8, e.u = u, e.v = v, e.depth = depth;
+        to.push_back(e);
+    };
+    for (int i = 0; i < 120; ++i) {
+        if (i % 15 == 3) put(edge, i % 2 ? .32 : .34, .33, i % 4 < 2 ? .34 : .36, {4, 0}, n);
+        else put(edge, i % 3 == 0 ? .5 : i % 3 == 1 ? .15 : .85, i % 3 == 0 ? .5 : i % 3 == 1 ? .15 : .85,
+                 i % 3 == 0 ? .42 : i % 3 == 1 ? .3 : .6, {0, 0}, wide);
+    }
+    const Fit g = Evaluate(edge, {}, kLimit);
+    CHECK(g.tried);
+    CHECK(!g.better);
+    CHECK(norm(g.offset) < 1);
 }
 
 static void TestEvaluate() {

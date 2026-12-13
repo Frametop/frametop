@@ -31,9 +31,11 @@ struct LensFit {
         if (!std::strcmp(word, "reset")) {
             lenses.Reset();
             if (forgot) *forgot = true;
-            // (another module's corrections stay: they aren't this one's to forget)
-            const bool ours = lensfit::ModuleOf(file) == serial;
-            reply = !ours || lensfit::WriteFile(file, serial, {}) ? "ok" : "error can't remove " + file;
+            // (another module's corrections stay: they aren't this one's to forget; and before the
+            // colour module is known, which one's they are can't be told)
+            const std::string module = lensfit::ModuleOf(file);
+            if (serial.empty() && !module.empty()) return reply = "error the colour module isn't known yet", true;
+            reply = module != serial || lensfit::WriteFile(file, serial, {}) ? "ok" : "error can't remove " + file;
             return true;
         }
         if (!lensfit::ParseMode(word, &m)) return false;

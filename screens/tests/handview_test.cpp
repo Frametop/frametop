@@ -1500,14 +1500,14 @@ void TestLensHandoff() {
     const lensfit::Prior left{{4, -1}, .9}, right{{-2, 1}, .9};
     for (int i = 0; i < 30; ++i) filter.Update({{4, -1}, 1}, frame, 0, head, hand, stamp += tick, lens, 0, left);
     NEAR(filter.shift[0], 4, .05);
-    CHECK(filter.moving);
+    CHECK(filter.velocityKnown);
     // to the other lens with no match yet: its own offset at once
     frame.camera = 5;
     auto v = filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0, right);
     NEAR(v[0], -2, 1e-9);
     NEAR(v[1], 1, 1e-9);
     // ...and its velocity starts at zero, not measured: no still-hand sample from it (handcamerafeed.h)
-    CHECK(!filter.moving && norm(filter.velocity) == 0);
+    CHECK(!filter.velocityKnown && norm(filter.velocity) == 0);
     // a stray first match moves it less than it would without
     frame.camera = 4;
     filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0, left);
@@ -1523,6 +1523,10 @@ void TestLensHandoff() {
     for (int i = 0; i < 90; ++i) filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0, right);
     NEAR(filter.shift[0], -2, .05);
     NEAR(filter.shift[1], 1, .05);
+    CHECK(filter.velocityKnown);
+    // a tracking jump (8 cm in a frame) drops the velocity, and that zero isn't a still hand
+    filter.Update({}, frame, 0, head, OpenHand(.08, -.12, .4), stamp += tick, lens, 0, right);
+    CHECK(!filter.velocityKnown && norm(filter.velocity) == 0);
 }
 
 void TestRegistration() {

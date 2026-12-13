@@ -114,15 +114,26 @@ int Group(const S &e) {
     return (cy * 3 + cx) * 3 + (e.depth < .35 ? 0 : e.depth < .5 ? 1 : 2);
 }
 
-// How far the samples sit from `about` (px): the median, each place and distance counting alike
-// (a sample weighs 1 / how many share its group), so a hand resting in one spot for a minute is
-// one word, not hundreds.
+// What a sample weighs against the others: a place and distance counts once however long a hand
+// rests there, so a sample weighs 1 / how many share its group; but a group speaks with its full
+// word only with kGroupFull samples (a few samples across a cell or band edge are a few samples,
+// not four places), so never more than 1 / kGroupFull.
+constexpr int kGroupFull = 8;   // Spread's samples for a place or distance to count
 template <class S>
-double Spread(const std::vector<S> &s, V2 about) {
+std::vector<double> Weights(const std::vector<S> &s) {
     int count[27] = {};
     for (const S &e : s) ++count[Group(e)];
+    std::vector<double> w;
+    for (const S &e : s) w.push_back(1. / std::max(count[Group(e)], kGroupFull));
+    return w;
+}
+
+// How far the samples sit from `about` (px): the median, by their Weights.
+template <class S>
+double Spread(const std::vector<S> &s, V2 about) {
+    const std::vector<double> w = Weights(s);
     std::vector<std::pair<double, double>> d;
-    for (const S &e : s) d.emplace_back(norm(e.offset - about), 1. / count[Group(e)]);
+    for (size_t i = 0; i < s.size(); ++i) d.emplace_back(norm(s[i].offset - about), w[i]);
     return WeightedMedian(std::move(d));
 }
 
@@ -147,7 +158,7 @@ inline bool Spread(const std::deque<Sample> &s, std::string *why) {
 
 // A fit of `s` (oldest first): the strength-weighted median of every other sample, checked on the
 // rest against `current`, the correction in use. limit: the largest correction (px) each way. Each
-// place and distance counts alike in both (detail::Group): one pose's own tracking error, however
+// place and distance counts alike in both (detail::Weights): one pose's own tracking error, however
 // long the hand rests there, mustn't pass for the lens's.
 inline Fit Evaluate(const std::deque<Sample> &s, V2 current, V2 limit) {
     Fit f;
@@ -156,13 +167,12 @@ inline Fit Evaluate(const std::deque<Sample> &s, V2 current, V2 limit) {
     f.tried = true;
     std::vector<Sample> fit, held;
     for (size_t i = 0; i < s.size(); ++i) (i % 2 ? held : fit).push_back(s[i]);
-    int count[27] = {};
-    for (const Sample &e : fit) ++count[detail::Group(e)];
+    const std::vector<double> weight = detail::Weights(fit);
     std::vector<std::pair<double, double>> x, y;
-    for (const Sample &e : fit) {
-        const double w = e.strength / count[detail::Group(e)];
-        x.emplace_back(e.offset[0], w);
-        y.emplace_back(e.offset[1], w);
+    for (size_t i = 0; i < fit.size(); ++i) {
+        const double w = fit[i].strength * weight[i];
+        x.emplace_back(fit[i].offset[0], w);
+        y.emplace_back(fit[i].offset[1], w);
     }
     f.offset = {detail::WeightedMedian(x), detail::WeightedMedian(y)};
     for (int k = 0; k < 2; ++k) {

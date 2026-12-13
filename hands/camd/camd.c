@@ -1559,6 +1559,9 @@ int main(int argc, char **argv)
     if (nheld && xrclose_open(&holder_closes, holder.pid, held, nheld, NULL)) {
         struct epoll_event wake = { .events = EPOLLIN };
         epoll_ctl(tp.epfd, EPOLL_CTL_ADD, holder_closes.fd, &wake);
+        if (holder_closes.n < nheld)
+            fprintf(stderr, "inotify: watching %d of the holder's %d colour nodes (the others' letting go is caught "
+                    "by its exit only)\n", holder_closes.n, nheld);
     } else if (nheld) {
         fprintf(stderr, "inotify: %s (the colour cameras' holder letting go is caught by its exit only)\n",
                 strerror(errno));

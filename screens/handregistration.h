@@ -145,7 +145,7 @@ inline ColourMatch RegisterColour(const LumaPlane &rgb, const LumaPlane &ir, con
 struct ColourAlignmentHistory {
     V2 shift{}, bias{}, home{};
     V3 palm{}, velocity{};
-    bool moving = false;   // velocity is measured: two frames of this pair (a lens change starts it at zero)
+    bool velocityKnown = false;   // velocity is measured: two frames of this pair (a lens change starts it at zero)
     int rgb = -1, ir = -1;
     int64_t time = 0, exposure = 0, lastGood = 0;
 
@@ -157,7 +157,7 @@ struct ColourAlignmentHistory {
         const double dt = (captureNs - time) * 1e-9;
         const bool same = time && rgb == colour.camera && ir == trackingLens && dt >= 0 && dt < .12;
         if (same && dt == 0) return shift;
-        moving = same;
+        velocityKnown = same;
         const int reach = kSearchSteps * SearchStep(See(lens, head, h.p[9]).perM);
         home = prior.confidence > 0 ? prior.offset : V2{};
         if (!same) {
@@ -174,6 +174,7 @@ struct ColourAlignmentHistory {
             const double speed = norm(observed);
             const double keep = std::exp(-dt / .016);
             velocity = speed < 4 ? observed + (velocity - observed) * keep : V3{};
+            velocityKnown = speed < 4;   // (a tracking jump: its zero isn't a measured one)
             // A stationary palm still moves a little in the joint estimates.
             const double moving = std::clamp((norm(velocity) - .03) / .05, 0., 1.);
             const double skew = std::clamp(colour.dequeueDeltaNs * 1e-9 - lagMs * .001, -.025, .025);

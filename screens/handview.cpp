@@ -706,10 +706,15 @@ void Gpu::Body(GLuint prog, const handstyle::Tips &tips) {
 // Both eyes' halves of the body: `count` indices of what's bound.
 void Gpu::Eyes(const handmesh::Quad &q, const double eyes[2][3], GLuint prog, GLsizei count, const handmesh::Reprojection *view) {
     for (int e = 0; e < 2; ++e) {
-        float mvp[16];
+        float mvp[16], physical[16];
         handmesh::EyeMatrix(q, eyes[e], 0.05, q.distance + 1.0, mvp, view ? &view->map[e] : nullptr);
         glViewport(e * eye_, 0, eye_, eye_);
         glUniformMatrix4fv(glGetUniformLocation(prog, "mvp"), 1, GL_FALSE, mvp);
+        // Shown where Room View shows it, hidden by the shared space's things at its real depth
+        // (handcamerashader.h's FT_PHYSICAL_DEPTH; the body's shader hasn't those uniforms).
+        if (view) handmesh::EyeMatrix(q, eyes[e], 0.05, q.distance + 1.0, physical);
+        glUniformMatrix4fv(glGetUniformLocation(prog, "depthMvp"), 1, GL_FALSE, view ? physical : mvp);
+        glUniform1f(glGetUniformLocation(prog, "physical"), view ? 1.f : 0.f);
         // The shell samples back along the ray that produced this pixel.
         const double *origin = view ? view->camera[e] : eyes[e];
         glUniform3f(glGetUniformLocation(prog, "eye"), float(origin[0]), float(origin[1]), float(origin[2]));
@@ -1972,9 +1977,11 @@ int main(int argc, char **argv) {
                 handmesh::Build(surface, capPos, mesh, surface.hasElbow ? picture.wrist[1] : 0, &fit.width, &arm);
                 handmesh::RoundHulls(mesh);
                 const bool overPanels = roomOn && !demo && !picture.room && behind.fresh(now / 1000000);
-                // Shared-space objects need the hand at its physical depth for occlusion.
+                // Matched to Room View near the shared space's things too: only the hand's depth, which
+                // decides what they hide of it, is its physical one (handcamerashader.h). Switching the
+                // match off near them made the hand jump smaller each time a thing came and went.
                 handmesh::Reprojection projection;
-                const bool match = overPanels && !among && picture.matchRoom &&
+                const bool match = overPanels && picture.matchRoom &&
                                    handcamera::RoomProjection(camHands.cams, head, eyes, projection);
                 const auto *view = match ? &projection : nullptr;
                 if (!handmesh::Place(mesh, eyes, 0.04, q, handcamera::Reach(picture), view)) continue;

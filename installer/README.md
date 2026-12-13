@@ -13,6 +13,10 @@ A GTK 4 / libadwaita desktop app for installing, updating, uninstalling, and tro
 4. **Password handling**: If any kept component needs `sudo`, prompts once and verifies with `sudo -v` (or guides the user through setting a SteamOS password via `passwd` on a pty if none is set yet).
 5. **Background systemd job**: Runs `get.sh --release --version V --yes` with the selected flags inside a transient systemd user service (`frametop-installer`) so closing the window never interrupts an install. Progress is parsed from `~/.cache/frametop-installer/install.log`, and `run-install.sh` writes the exit code to `~/.cache/frametop-installer/result` before optionally restarting SteamVR.
 
+## FrameSpace runtime
+
+The **FrameSpace runtime…** button on the version page and after a successful install opens a separate flow. An installed FrameSpace Installer can open offline. On request, the Frametop Installer can also get the latest stable `FrameSpaceInstaller.flatpak` from `Frametop/framespace`, check its SHA-256 against the same tagged release's `SHA256SUMS`, install the bundle for the current user and open it. The user confirms the native runtime installation in that window. No SDK or demo apps are included. The action needs a public stable release with both assets. It is independent of the Frametop channel, component choices, installer self-update and uninstall.
+
 ## Auto-updates
 
 Because standalone Flatpak bundles have no remote repository, neither `flatpak update` nor Discover checks for newer builds. **Frametop Installer** handles this automatically in `selfupdate.py` and `update_page.py`:

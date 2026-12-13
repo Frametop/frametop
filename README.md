@@ -76,6 +76,14 @@ Restart SteamVR (or reboot the headset). Then open **Launch a program → Deskto
 - SteamOS's stock single-screen desktop stays available as **Native Desktop**.
 - **Pair a Bluetooth mouse or keyboard**: Pair it in Steam (**Settings → Bluetooth**). If you installed the Bluetooth fixes, run **Frametop Settings → Bluetooth → Apply Bluetooth fixes** once so it reconnects after sleep. For non-US layouts, set your language in **Frametop Settings → Keyboard & shortcuts → Desktop layout**.
 
+### Optional FrameSpace runtime
+
+[FrameSpace](https://github.com/Frametop/framespace) runs apps ported from Apple Vision Pro on Steam Frame. It has its own installer and update schedule.
+
+If Frametop Installer shows **FrameSpace runtime…**, choose it, then **Get FrameSpace Installer** or **Open installer**. In the separate window, choose **Install runtime**. If the shortcut is missing, open `FrameSpaceInstaller.flatpak` directly in Discover.
+
+Install apps separately. Apps with desktop shortcuts appear in the Frametop menu. FrameSpace works with controllers and can also use Frametop hand tracking. See [FrameSpace setup and updates](installer/README.md#framespace-runtime) for details.
+
 ---
 
 ## Using Frametop
@@ -213,6 +221,8 @@ If an update is interrupted partway, simply run it again—downloads resume and 
 ---
 
 ## Uninstall
+
+**Uninstall Frametop** leaves FrameSpace installed. To remove that runtime too, follow the [separate FrameSpace steps](installer/README.md#framespace-runtime).
 
 Frametop uninstalls in two safe steps so it never kills the desktop, keyboard, or mouse you're actively using:
 

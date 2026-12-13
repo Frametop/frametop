@@ -13,6 +13,26 @@ A GTK 4 / libadwaita desktop app for installing, updating, uninstalling, and tro
 4. **Password handling**: If any kept component needs `sudo`, prompts once and verifies with `sudo -v` (or guides the user through setting a SteamOS password via `passwd` on a pty if none is set yet).
 5. **Background systemd job**: Runs `get.sh --release --version V --yes` with the selected flags inside a transient systemd user service (`frametop-installer`) so closing the window never interrupts an install. Progress is parsed from `~/.cache/frametop-installer/install.log`, and `run-install.sh` writes the exit code to `~/.cache/frametop-installer/result` before optionally restarting SteamVR.
 
+## FrameSpace runtime
+
+FrameSpace is optional. Its installer manages the native server and launcher. Apps and the developer SDK ship separately.
+
+**Open the installer.** In builds with the **FrameSpace runtime…** shortcut, look on the version page or the confirmation page after a successful install. Choose **Get FrameSpace Installer** to download it or **Open installer** to use an existing copy offline. If the shortcut is missing, install `FrameSpaceInstaller.flatpak` from a [FrameSpace release](https://github.com/Frametop/framespace/releases) in Discover when available.
+
+| Task | Steps |
+|---|---|
+| Install | Choose **Install runtime** in FrameSpace Installer. Start SteamVR and open a separately installed app. |
+| Update | Close FrameSpace apps and wait ten seconds. Choose **Get latest installer** if offered, or install the new Flatpak in Discover. Then choose **Replace runtime**. |
+| Remove | Close FrameSpace apps and wait ten seconds. Choose **Remove runtime…** → **Remove runtime** in FrameSpace Installer, then remove the installer in Discover. |
+
+**Uninstall Frametop** leaves FrameSpace alone. Removing the runtime keeps independent apps and saved hand permissions. Demo pack users should run the pack's installed `uninstall.sh` instead. See the [FrameSpace removal guide](https://github.com/Frametop/framespace#remove-framespace).
+
+### Verify the shortcut before a release
+
+- Check the latest public stable release in `Frametop/framespace`. The shortcut requires a `vMAJOR.MINOR.PATCH` tag, `FrameSpaceInstaller.flatpak` and `SHA256SUMS`. It skips drafts and prereleases.
+- Test the download from Frametop Installer. Confirm it checks the bundle's SHA-256 against that release, installs it for the current user and lets the user confirm runtime installation separately.
+- Check that FrameSpace removal leaves Frametop working and that Frametop updates or removal leave FrameSpace installed. The Frametop channel selection does not change the FrameSpace version.
+
 ## Auto-updates
 
 Because standalone Flatpak bundles have no remote repository, neither `flatpak update` nor Discover checks for newer builds. **Frametop Installer** handles this automatically in `selfupdate.py` and `update_page.py`:

@@ -1485,6 +1485,43 @@ struct FakeGpu {
 
 // A high-contrast pattern shifts between exposures. The colour sensor sees
 // the reverse contrast, and its buffer starts at a different row.
+// A hand coming to a lens starts from what's known about it (handlensfit.h), not from one match,
+// and fades back to it rather than to zero: the jump between the two colour lenses (2026-12-12).
+void TestLensHandoff() {
+    using namespace handcamera;
+    const Cam lens = AheadCamera();
+    const Mat head = NoTurn();
+    const auto hand = OpenHand(0, -.12, .4);
+    ColourAlignmentHistory filter;
+    Use frame;
+    frame.camera = 4;
+    int64_t stamp = 1'000'000'000;
+    const int64_t tick = 16'666'667;
+    const lensfit::Prior left{{4, -1}, .9}, right{{-2, 1}, .9};
+    for (int i = 0; i < 30; ++i) filter.Update({{4, -1}, 1}, frame, 0, head, hand, stamp += tick, lens, 0, left);
+    NEAR(filter.shift[0], 4, .05);
+    // to the other lens with no match yet: its own offset at once
+    frame.camera = 5;
+    auto v = filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0, right);
+    NEAR(v[0], -2, 1e-9);
+    NEAR(v[1], 1, 1e-9);
+    // a stray first match moves it less than it would without
+    frame.camera = 4;
+    filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0, left);
+    frame.camera = 5;
+    v = filter.Update({{6, 1}, .5}, frame, 0, head, hand, stamp += tick, lens, 0, right);
+    CHECK(std::abs(v[0] - -2) < 2);
+    ColourAlignmentHistory bare;
+    bare.Update({}, frame, 1, head, hand, stamp, lens, 0);
+    frame.camera = 4;
+    NEAR(bare.Update({{6, 1}, .5}, frame, 0, head, hand, stamp += tick, lens, 0)[0], 3, 1e-9);   // as before: half of it
+    // matches stop: back to the lens's own offset, not to zero
+    frame.camera = 5;
+    for (int i = 0; i < 90; ++i) filter.Update({}, frame, 0, head, hand, stamp += tick, lens, 0, right);
+    NEAR(filter.shift[0], -2, .05);
+    NEAR(filter.shift[1], 1, .05);
+}
+
 void TestRegistration() {
     using namespace handcamera;
     const Cam lens = AheadCamera();
@@ -2065,6 +2102,7 @@ int main() {
     TestCameraArm();
     TestCameraRows();
     TestRegistration();
+    TestLensHandoff();
     TestCameraColour();
     TestCameraEdge();
     TestRoomView();

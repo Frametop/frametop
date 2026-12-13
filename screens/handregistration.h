@@ -3,6 +3,7 @@
 #pragma once
 
 #include "handcamera.h"
+#include "handlensfit.h"
 
 namespace handcamera {
 
@@ -138,23 +139,30 @@ inline ColourMatch RegisterColour(const LumaPlane &rgb, const LumaPlane &ir, con
 
 // Keep the slowly changing lens offset separate from the motion between
 // exposures. Only the offset is filtered. The hand pose and glide are live.
+// `home` is what the lens pair is known to need (handlensfit.h): a hand that comes to a lens
+// starts from it rather than from one match, and fades back to it, not to zero, once matches
+// stop. Without it (confidence 0) a new pairing starts from its first match, as before.
 struct ColourAlignmentHistory {
-    V2 shift{}, bias{};
+    V2 shift{}, bias{}, home{};
     V3 palm{}, velocity{};
     int rgb = -1, ir = -1;
     int64_t time = 0, exposure = 0, lastGood = 0;
 
     V2 Update(ColourMatch match, const Use &colour, int trackingLens, const Mat &head,
-              const handcut::Hand &h, int64_t captureNs, const Cam &lens, double lagMs) {
+              const handcut::Hand &h, int64_t captureNs, const Cam &lens, double lagMs,
+              lensfit::Prior prior = {}) {
         V3 here{};
         for (int j : {0, 5, 9, 17}) here = here + RoomToHead(head, h.p[j]) * .25;
         const double dt = (captureNs - time) * 1e-9;
         const bool same = time && rgb == colour.camera && ir == trackingLens && dt >= 0 && dt < .12;
         if (same && dt == 0) return shift;
         const int reach = kSearchSteps * SearchStep(See(lens, head, h.p[9]).perM);
+        home = prior.confidence > 0 ? prior.offset : V2{};
         if (!same) {
             velocity = {};
-            bias = shift = match.offset * match.strength;
+            // One match is a single frame's word; a known lens's own offset outweighs it.
+            const double trust = prior.confidence > 0 ? match.strength * (1 - .7 * prior.confidence) : match.strength;
+            bias = shift = home + (match.offset - home) * trust;
             lastGood = captureNs;
         } else {
             // Head-relative velocity also accounts for turning the headset.
@@ -186,7 +194,7 @@ struct ColourAlignmentHistory {
                 bias = bias + error * std::min(gain, .8 / std::max(.001, norm(error)));
                 if (match.strength >= .2) lastGood = captureNs;
             }
-            if (captureNs - lastGood > 500'000'000) bias = bias * std::exp(-dt / .2);
+            if (captureNs - lastGood > 500'000'000) bias = home + (bias - home) * std::exp(-dt / .2);
             shift = bias + motion;
             for (double &v : shift) v = std::clamp(v, -double(reach), double(reach));
         }

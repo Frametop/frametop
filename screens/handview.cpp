@@ -1644,6 +1644,8 @@ int main(int argc, char **argv) {
     handrobot::Bones robot;
     handcamera::Feed camHands;
     camHands.params = ReadCameraLook();
+    if (const std::string v = handcut::Setting("HANDS_VIEW_CAMERA_LENSFIT", "measure"); !lensfit::ParseMode(v, &camHands.lenses.mode))
+        std::fprintf(stderr, "handview: HANDS_VIEW_CAMERA_LENSFIT=%s (ignored: off, measure or apply)\n", v.c_str());
     handcamera::Calibration calibration;
     calibration.automatic = handcut::Setting("HANDS_VIEW_CAMERA_GUIDE", "1") != "0";
     handcamera::FitGuide guide;
@@ -1803,6 +1805,8 @@ int main(int argc, char **argv) {
                 calibration.automatic = !std::strcmp(buf, "camera guide on");
                 if (!calibration.automatic) calibration.Stop();
                 reply = "ok";
+            } else if (!std::strncmp(buf, "camera lensfit ", 15)) {
+                if (!camHands.LensCommand(buf + 15, reply)) reply = "error camera lensfit off|measure|apply|reset|state";
             } else if (!std::strncmp(buf, "camera ", 7)) {
                 reply = camHands.SetLook(buf + 7)
                             ? "ok"
@@ -2017,7 +2021,7 @@ int main(int argc, char **argv) {
 
         if (now - lastStatus >= int64_t((statusS > 0 ? statusS : 2) * 1e9)) {
             const double dt = (now - lastStatus) / 1e9, cpu1 = CpuSeconds();
-            char line[2048];
+            char line[4096];   // room for the lens fit's pairs too
             int k = std::snprintf(line, sizeof line, "room view %s (%s%s), helper %s; %s, %s; CPU %.1f%%", roomOn ? "on" : "off",
                                   room.why(), roomOn && !look.inRoom ? ": not drawn" : "", heard ? "heard" : "silent",
                                   ModelName(look.model), look.style->name, 100 * (cpu1 - cpu0) / dt);
@@ -2041,6 +2045,7 @@ int main(int argc, char **argv) {
                 if (camHands.inColour)
                     k += std::snprintf(line + k, sizeof line - k, ", %d repeated colour frames, %d lens changes, %.1f ms mean absolute dequeue skew",
                                        camHands.repeats, camHands.lensChanges, camHands.sumSkewMs / camHands.inColour);
+                if (camHands.inColour) k += std::snprintf(line + k, sizeof line - k, ", %s", camHands.LensLine().c_str());
                 if (!camHands.params.glide) k += std::snprintf(line + k, sizeof line - k, ", not glided");
                 else
                     k += std::snprintf(line + k, sizeof line - k, ", glided %.1f mm avg to %.0f ms after the cameras",

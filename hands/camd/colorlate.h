@@ -64,7 +64,7 @@ typedef struct {
     bool     changed;       /* ... and one of them has other buffers now than it had then     */
     bool     attached;      /* ft-camd attached at least one                                  */
     uint8_t  node[COLORLATE_MINORS];  /* colorlate_node_t, by minor                            */
-    int32_t  pid[COLORLATE_MINORS];   /* the process that dequeued its first frame             */
+    int32_t  pid[COLORLATE_MINORS];   /* the process that dequeued it when it was last asked    */
 } colorlate_t;
 
 /* A frame from a node ft-camd hasn't attached, dequeued by pid: ask its format, and whose it is,

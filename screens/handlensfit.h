@@ -118,21 +118,22 @@ int Group(const S &e) {
 // What a sample weighs against the others: a place and distance counts once however long a hand
 // rests there, so a sample weighs 1 / how many share its group; but a group speaks with its full
 // word only with kGroupFull samples (a few samples across a cell or band edge are a few samples,
-// not four places), so never more than 1 / kGroupFull.
+// not four places), so never more than 1 / `full`. `full` is kGroupFull for a whole window, and its
+// share of that for part of one (each half of Evaluate's takes half a place's samples).
 constexpr int kGroupFull = 8;   // Spread's samples for a place or distance to count
 template <class S>
-std::vector<double> Weights(const std::vector<S> &s) {
+std::vector<double> Weights(const std::vector<S> &s, int full = kGroupFull) {
     int count[27] = {};
     for (const S &e : s) ++count[Group(e)];
     std::vector<double> w;
-    for (const S &e : s) w.push_back(1. / std::max(count[Group(e)], kGroupFull));
+    for (const S &e : s) w.push_back(1. / std::max(count[Group(e)], full));
     return w;
 }
 
-// How far the samples sit from `about` (px): the median, by their Weights.
+// How far the samples sit from `about` (px): the median, by their Weights alone (not strength).
 template <class S>
-double Spread(const std::vector<S> &s, V2 about) {
-    const std::vector<double> w = Weights(s);
+double Spread(const std::vector<S> &s, V2 about, int full = kGroupFull) {
+    const std::vector<double> w = Weights(s, full);
     std::vector<std::pair<double, double>> d;
     for (size_t i = 0; i < s.size(); ++i) d.emplace_back(norm(s[i].offset - about), w[i]);
     return WeightedMedian(std::move(d));
@@ -167,7 +168,9 @@ inline Fit Evaluate(const std::deque<Sample> &s, V2 current, V2 limit) {
     f.tried = true;
     std::vector<Sample> fit, held;
     for (size_t i = 0; i < s.size(); ++i) (i % 2 ? held : fit).push_back(s[i]);
-    const std::vector<double> weight = detail::Weights(fit);
+    // Every other sample each: a place Spread passed with kGroupFull has half of them in each half.
+    constexpr int kHalfFull = detail::kGroupFull / 2;
+    const std::vector<double> weight = detail::Weights(fit, kHalfFull);
     std::vector<std::pair<double, double>> x, y;
     for (size_t i = 0; i < fit.size(); ++i) {
         const double w = fit[i].strength * weight[i];
@@ -180,8 +183,8 @@ inline Fit Evaluate(const std::deque<Sample> &s, V2 current, V2 limit) {
         f.clamped = f.clamped || c != f.offset[k];
         f.offset[k] = c;
     }
-    f.before = detail::Spread(held, current);
-    f.after = detail::Spread(held, f.offset);
+    f.before = detail::Spread(held, current, kHalfFull);
+    f.after = detail::Spread(held, f.offset, kHalfFull);
     f.better = f.after <= kBetter * f.before;
     char line[160];
     std::snprintf(line, sizeof line, "%+.1f,%+.1f px%s: held out %.1f -> %.1f px", f.offset[0], f.offset[1],

@@ -126,6 +126,26 @@ static void TestRestingPose() {
     CHECK(g.tried);
     CHECK(!g.better);
     CHECK(norm(g.offset) < 1);
+    // ...and one resting pose across a distance band's edge (two groups, many samples) isn't more
+    // than three places with just enough: those count in full in each half of the fit, too
+    std::deque<Sample> band;
+    std::uniform_real_distribution<double> small(-.25, .25);
+    const double place[3][3] = {{.5, .5, .42}, {.85, .85, .6}, {.15, .85, .42}};
+    for (int i = 0; i < 120; ++i) {
+        Sample e;
+        e.strength = .8;
+        if (i % 5 == 0) {
+            const double *at = place[(i / 5) % 3];
+            e.u = at[0], e.v = at[1], e.depth = at[2], e.offset = {small(rng), small(rng)};
+        } else {
+            e.u = .15, e.v = .15, e.depth = (i / 2) % 2 ? .351 : .349, e.offset = {4 + small(rng), small(rng)};
+        }
+        band.push_back(e);
+    }
+    const Fit b = Evaluate(band, {}, kLimit);
+    CHECK(b.tried);
+    CHECK(!b.better);
+    CHECK(norm(b.offset) < 1);
 }
 
 static void TestEvaluate() {

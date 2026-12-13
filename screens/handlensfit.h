@@ -176,6 +176,8 @@ public:
         int64_t liveAt = 0;
         std::deque<Sample> samples;
         size_t fresh = 0;    // samples since the last fit
+        int checks = 0;      // samples since the applied correction was last checked (each pair its own: one
+                             // counter for all of them, with two lenses taking turns, never reached one)
         V2 applied{}, previous{};
         bool hasApplied = false, hasPrevious = false;
         Fit last;            // the last fit tried, applied or not
@@ -232,7 +234,7 @@ public:
         p.samples.push_back(s);
         while (p.samples.size() > kWindow) p.samples.pop_front();
         int did = 0;
-        if (mode == Mode::Apply && p.hasApplied && p.samples.size() >= kCheck && ++checks_ % 10 == 0 && Check(p)) did = kChanged;
+        if (mode == Mode::Apply && p.hasApplied && p.samples.size() >= kCheck && ++p.checks % 10 == 0 && Check(p)) did = kChanged;
         if (++p.fresh < kRefit && p.last.tried) return did;
         p.fresh = 0;
         const V2 current = mode == Mode::Apply && p.hasApplied ? p.applied : V2{};
@@ -271,7 +273,6 @@ private:
     std::map<std::pair<int, int>, Pair> pairs_;
     int64_t lastExposure_[2] = {0, 0};
     int count_[2] = {0, 0};
-    int checks_ = 0;
 
     Prior Of(const Pair &p, int64_t ns) const {
         const double age = (ns - p.liveAt) * 1e-9;

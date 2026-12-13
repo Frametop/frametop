@@ -68,10 +68,13 @@ typedef struct {
 } colorlate_t;
 
 /* A frame from a node ft-camd hasn't attached, dequeued by pid: ask its format, and whose it is,
- * once (colorlate_pending). */
+ * once (colorlate_pending); again when a node answered no is dequeued by another process (one that
+ * couldn't be borrowed from gave the camera back to XRService, or to one that can). */
 static inline void colorlate_frame(colorlate_t *s, int64_t minor, int32_t pid)
 {
-    if (minor >= 0 && minor < COLORLATE_MINORS && s->node[minor] == COLORLATE_UNASKED)
+    if (minor < 0 || minor >= COLORLATE_MINORS)
+        return;
+    if (s->node[minor] == COLORLATE_UNASKED || (s->node[minor] == COLORLATE_OTHER && s->pid[minor] != pid))
         s->node[minor] = COLORLATE_ASK, s->pid[minor] = pid;
 }
 

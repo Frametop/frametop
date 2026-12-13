@@ -156,6 +156,25 @@ static void TestApplyAndRollback() {
     CHECK(line.find("lens fit off") == 0 && line.find("passthrough_left/slam_left") != std::string::npos);
 }
 
+// Both colour lenses applied and measured in turn, one lens knocked back: its correction is checked
+// and goes, though the other lens's samples come between (a check counted over all pairs together
+// fell on the other lens every time).
+static void TestTwoLensRollback() {
+    std::mt19937 rng(5);
+    Lenses l;
+    l.mode = Mode::Apply;
+    l.Restore(4, 0, {4, 0}, false, {});
+    l.Restore(5, 0, {4, 0}, false, {});
+    for (int i = 0; i < 150; ++i) {
+        l.Add(4, 0, Spot(i, {0, 0}, rng, .5), kLimit);
+        l.Add(5, 0, Spot(i, {4, 0}, rng, .5), kLimit);
+    }
+    CHECK(l.pairs().at({4, 0}).rollbacks == 1);
+    CHECK(!l.pairs().at({4, 0}).hasApplied || norm(l.pairs().at({4, 0}).applied) < 1);
+    CHECK(l.pairs().at({5, 0}).rollbacks == 0);
+    NEAR(l.pairs().at({5, 0}).applied[0], 4, .6);
+}
+
 static void TestFile() {
     char dir[] = "/tmp/lensfit-XXXXXX";
     CHECK(mkdtemp(dir));
@@ -175,11 +194,12 @@ static void TestFile() {
     }
     // another module's corrections aren't this one's
     CHECK(ReadFile(path, "AV62").empty());
-    // a file asking for more than a fit could give is ignored whole
+    // a pair asking for more than a fit and a refresh could give is left out; the others hold
     Saved huge = a;
     huge.angle[0] = .1;
-    CHECK(WriteFile(path, "AV61", {huge}));
-    CHECK(ReadFile(path, "AV61").empty());
+    CHECK(WriteFile(path, "AV61", {huge, b}));
+    const auto kept = ReadFile(path, "AV61");
+    CHECK(kept.size() == 1 && kept[0].rgb == "passthrough_right");
     // no serial, no file
     CHECK(!WriteFile(path, "", {a}));
     // an empty list removes it, and removing it again is fine
@@ -194,6 +214,7 @@ int main() {
     TestLive();
     TestEvaluate();
     TestApplyAndRollback();
+    TestTwoLensRollback();
     TestFile();
     if (failures) return std::printf("%d failures\n", failures), 1;
     std::printf("handlensfit-test: ok\n");

@@ -79,6 +79,13 @@ int main(void)
     CHECK(colorlate_pending(&other) == 0 && other.pid[0] == OTHER, "asked once, as the first one's");
     colorlate_answer(&other, 0, false);
     CHECK(!colorlate_restart(&other), "not borrowable: no restart");
+    colorlate_frame(&other, 0, OTHER);
+    CHECK(colorlate_pending(&other) < 0, "the same app again: not asked again");
+    /* ... then it gives the camera back and XRService streams it (no mono restart in between) */
+    colorlate_frame(&other, 0, XR);
+    CHECK(colorlate_pending(&other) == 0 && other.pid[0] == XR, "another dequeuer: asked again, as XRService's");
+    colorlate_answer(&other, 0, true);
+    CHECK(colorlate_restart(&other), "XRService has it now: start again");
     colorlate_t borrow = { .allowed = true, .wanted_start = true, .wanted_now = true };
     colorlate_frame(&borrow, 0, OTHER);
     colorlate_answer(&borrow, colorlate_pending(&borrow), true);

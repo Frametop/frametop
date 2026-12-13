@@ -50,15 +50,20 @@ inline std::vector<Saved> ReadFile(const std::string &path, const std::string &s
     std::istringstream head(line);
     std::string module;
     if (!(head >> tag >> module) || tag != "module" || module != serial) return {};
-    const double limit = 2 * kMaxDeg * M_PI / 180;   // a file can't ask for more than a fit could
+    // A fit applies at most kMaxDeg; XRService refreshing a lens's place can move it past that
+    // (Lenses::Rebase), so a file holds up to twice it. A pair further off than that is left out,
+    // not the file: the others still hold.
+    const double limit = 2 * kMaxDeg * M_PI / 180;
     while (std::getline(in, line)) {
         std::istringstream l(line);
         Saved s;
         if (!(l >> tag >> s.rgb >> s.ir >> s.angle[0] >> s.angle[1]) || tag != "pair") return {};
         s.hasPrevious = bool(l >> s.previous[0] >> s.previous[1]);
+        bool fits = true;
         for (double v : {s.angle[0], s.angle[1], s.previous[0], s.previous[1]})
-            if (!std::isfinite(v) || std::fabs(v) > limit) return {};
-        out.push_back(s);
+            if (!std::isfinite(v)) return {};
+            else fits = fits && std::fabs(v) <= limit;
+        if (fits) out.push_back(s);
     }
     return out;
 }

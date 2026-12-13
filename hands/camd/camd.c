@@ -1059,8 +1059,8 @@ static void setting(const char *key, char *out, size_t n);
 
 /*
  * Whether another process (pid) streams the colour camera at minor into buffers ft-camd could
- * borrow: VIDIOC_QUERYBUF names them in its fd table (xr_color_holder's test). Frames it can't
- * borrow mustn't start ft-camd again: that looped (colorlate.h).
+ * borrow (xr_color_borrowable, xr_color_holder's test too). Frames it can't borrow mustn't start
+ * ft-camd again: that looped (colorlate.h), and so would any other wide NV12 stream.
  */
 static bool other_named(pid_t pid, int minor)
 {
@@ -1070,7 +1070,7 @@ static bool other_named(pid_t pid, int minor)
     if (pid <= 0 || !xr_discover_pid(&st, pid, err, sizeof(err)))
         return false;
     for (int i = 0; i < st.ncameras; i++)
-        if ((int)st.cameras[i].minor == minor && st.cameras[i].nqbuf > 0)
+        if ((int)st.cameras[i].minor == minor && xr_color_borrowable(&st.cameras[i]))
             return true;
     return false;
 }

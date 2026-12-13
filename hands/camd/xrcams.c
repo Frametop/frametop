@@ -1066,14 +1066,9 @@ pid_t xr_color_holder(xr_state_t *st, pid_t skip)
         if (pid == skip || pid == getpid() || !holds_video(pid) || !xr_discover_pid(st, pid, err, sizeof(err)))
             continue;
 
-        for (int i = 0; i < st->ncameras && !found; i++) {
-
-            xr_layout_t l;
-            xr_camera_layout(&st->cameras[i], &l);
-
-            if (l.fmt == XR_FMT_NV12_WIDE && st->cameras[i].nqbuf > 0)
+        for (int i = 0; i < st->ncameras && !found; i++)
+            if (xr_color_borrowable(&st->cameras[i]))
                 found = pid;
-        }
     }
 
     closedir(d);
@@ -1082,6 +1077,14 @@ pid_t xr_color_holder(xr_state_t *st, pid_t skip)
         memset(st, 0, sizeof(*st));
 
     return found;
+}
+
+bool xr_color_borrowable(const xr_camera_t *cam)
+{
+    xr_layout_t l;
+    xr_camera_layout(cam, &l);
+
+    return l.fmt == XR_FMT_NV12_WIDE && xr_camera_queried(cam, (size_t)l.pitch * l.rows);
 }
 
 bool xr_discover_pid(xr_state_t *st, pid_t pid, char *err, size_t errn)

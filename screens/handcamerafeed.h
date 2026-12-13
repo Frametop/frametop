@@ -240,8 +240,9 @@ struct Feed {
                 a.f[3] += float(shift[1]);
                 if (params.key) a.edge = ColourEdge(lens, head, h, colourRows, first, last, shift);
                 // Measured against the uncorrected calibration, from a still hand two cameras see,
-                // so neither the correction nor the motion between exposures is learned back.
-                if (due && h.stereo && norm(previous.velocity) < kStillMps) {
+                // so neither the correction nor the motion between exposures is learned back (still
+                // as measured: a lens change starts the velocity at zero whatever the hand does).
+                if (due && h.stereo && previous.moving && norm(previous.velocity) < kStillMps) {
                     lensFit.Measure(a.camera, ir.camera, measured, head, h, captureNs, cams, alignment.serial);
                     if (second)
                         lensFit.Measure(use[1].camera, ir.camera,

@@ -15,7 +15,18 @@ A GTK 4 / libadwaita desktop app for installing, updating, uninstalling, and tro
 
 ## FrameSpace runtime
 
-The **FrameSpace runtime…** button on the version page and after a successful install opens a separate flow. An installed FrameSpace Installer can open offline. On request, the Frametop Installer can also get the latest stable `FrameSpaceInstaller.flatpak` from `Frametop/framespace`, check its SHA-256 against the same tagged release's `SHA256SUMS`, install the bundle for the current user and open it. The user confirms the native runtime installation in that window. No SDK or demo apps are included. The action needs a public stable release with both assets. It is independent of the Frametop channel, component choices, installer self-update and uninstall.
+**FrameSpace is optional.** Use **FrameSpace runtime…** on the version page or after installing Frametop. This opens a separate installer for Vision Pro apps ported to Steam Frame. Apps and the developer SDK ship separately.
+
+| To | Choose |
+|---|---|
+| Install for the first time | **Get FrameSpace Installer**, then **Install runtime** in its window |
+| Manage an existing install offline | **Open installer** |
+| Update | Close FrameSpace apps, wait ten seconds, then choose **Get latest installer** and **Replace runtime** |
+| Remove the runtime | **Open installer** → **Remove runtime…** → **Remove runtime**. Then uninstall FrameSpace Installer in Discover. |
+
+**Uninstall Frametop** leaves FrameSpace alone. Removing the runtime keeps separately installed apps and saved hand permissions. For a demo pack, run its installed `uninstall.sh` instead. See the [FrameSpace removal guide](https://github.com/Frametop/framespace#remove-framespace).
+
+On request, Frametop downloads `FrameSpaceInstaller.flatpak` from the latest public stable release of `Frametop/framespace`. It verifies the SHA-256 against that release's `SHA256SUMS` and installs the Flatpak for the current user. The tag must follow `vMAJOR.MINOR.PATCH` and both assets must be present. Frametop's release channel, component choices and automatic updates have no effect on FrameSpace.
 
 ## Auto-updates
 
@@ -78,7 +89,7 @@ Flatpak permissions (`installer/flatpak/build.sh`):
 
 ## Files
 
-- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
+- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `framespace.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
 - `host/`: Host-side scripts (`helper.py`, `askpass`, `run-install.sh`, `debug-report.sh`, `debug-features.sh`, `debug-lib.sh`, `debug-mask.py`, `fake-install.sh`); `get.sh` and `uninstall.sh` are bundled from the repo root.
 - `flatpak/`: Launcher, desktop file, AppStream metainfo, SVG icon, and `build.sh`.
 - `tests/`: Offline test suite (included in `just test`).

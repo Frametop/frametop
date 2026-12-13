@@ -166,6 +166,13 @@ int main() {
             every = every && bar != rows.end() && bar + 1 != rows.end() && (bar + 1)->item == Item::LockSize;
         }
         check("lock size: under bar position on every panel's main page", every);
+        for (const auto &rows : {d, f, g, st}) {
+            const auto lock = std::find(rows.begin(), rows.end(), panelmenu::Row{Item::LockSize});
+            check("resolution lock follows lock size", lock != rows.end() && lock + 1 != rows.end() && (lock + 1)->item == Item::ResolutionLock);
+        }
+        check("resolution lock is a tap toggle", panelmenu::Toggle(Item::ResolutionLock) &&
+              !panelmenu::Held(Item::ResolutionLock) && !panelmenu::Opens(Item::ResolutionLock) &&
+              panelmenu::Label({Item::ResolutionLock}) == "Resolution Lock");
         check("lock size: a toggle that opens nothing and isn't held", panelmenu::Toggle(Item::LockSize) && !panelmenu::Opens(Item::LockSize) &&
               !panelmenu::Held(Item::LockSize) && !panelmenu::Choice(Item::LockSize) && !panelmenu::Tile(Item::LockSize) &&
               panelmenu::Label({Item::LockSize}) == "Lock Size");

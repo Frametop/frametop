@@ -845,7 +845,7 @@ int HandlePixels() { return g_resizeCorner.sharp ? 256 : 64; }
 // over the panel's own edge (Depths::in, GlowIn).
 bandclear::Depths GlowDepths(const Screen &s) {
     const double out = resizecorner::LegacyGlowSize(s.grip);
-    return bandclear::Capped(s.bandRoom, out, resizecorner::CornerOut(out));
+    return bandclear::Capped(s.bandRoom, out, resizecorner::CornerOut(out), s.resolutionLocked);
 }
 // ...where the handle is (cornerX or cornerY 0: an edge), and how far in over the panel's edge it reaches
 // (a narrow gap's: bandclear.h's Room). Thinner than kNoBand all told, there's nothing to aim at.
@@ -1898,7 +1898,7 @@ void BeginResizeFacing(Screen &s, const Mat &p) {
 
 bool HandRay(uint32_t d);
 void StartDrag(Screen &s, Drag mode, vr::TrackedDeviceIndex_t dev) {
-    if (mode == Drag::Resize && (s.glueTo >= 0 || s.sizeLocked)) return;   // (sized by what it's glued to, or its size locked: UpdateCorner)
+    if (mode == Drag::Resize && (s.glueTo >= 0 || s.sizeLocked || (s.resolutionLocked && (!s.cornerX || !s.cornerY)))) return;
     if (s.layoutHeld) return;   // (Move All Windows has it till it's let go: another laser on its corner or bar)
     Mat d, p;
     if (dev == kNone || !DevicePose(dev, &d) || !ScreenPose(s, &p)) {
@@ -2008,6 +2008,14 @@ constexpr long kWindowResizeTicks = 90 * 30; // about 30 s for a PC window's str
 // A stretch has ended: the window gets its pixels, in one resize. The answer ("float") sets the panel
 // to the new crop; if none comes (the window can't take that size) it goes back (stretchUntil).
 void SendStretch(Screen &s) {
+    if (s.resolutionLocked) {
+        // A floating window's next crop must use the density we just dragged it to. A tile
+        // keeps its own scale on the grid (TileResized), separate from the window in the room.
+        const int i = ScreenIndexOf(s);
+        if (s.floating && s.mpp > 0 && !TileTiled(i))
+            SendFloat("density-nm " + std::to_string(i + 1) + " " + std::to_string(std::lround(s.mpp * 1e9)));
+        return;
+    }
     if (s.stretchW <= 0) return;
     if (s.stretchW == PictureW(s) && s.stretchH == PictureH(s)) return Stretch(s, 0, 0);
     if (s.Desktop()) {
@@ -2345,21 +2353,28 @@ void ScaleWindowPanel(Screen &s, double notches) {
     KeepCorner(s, oldW, oldH);
 }
 
-// A screen (or remote display) resized from the handle's corner to cu, cv (m from its centre, on its
-// surface): its width along the diagonal, the opposite corner where it was.
+// ResizeFromCorner has already bounded the width. Keep popups and input at the crop's scale.
+void ScalePicture(Screen &s, double width) {
+    s.metres = width;
+    if (s.resolutionLocked && (s.floating || s.gsapp) && PictureW(s) > 0) s.mpp = width / PictureW(s);
+    vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
+    ApplyCurve(s);
+}
+
+// A screen or resolution-locked window resized along its diagonal, the opposite corner kept.
 void ResizeScreen(Screen &s, double cu, double cv) {
     Mat p;
     if (!ScreenPose(s, &p)) return;
-    const double a = s.width > 0 ? double(s.height) / s.width : 9.0 / 16;
+    const int pw = PictureW(s);
+    const double a = pw > 0 ? double(PictureH(s)) / pw : 9.0 / 16;
     double u, v;
     // (from an edge: that axis, the aspect kept, the other way evenly about its middle)
-    const double w = s.cornerX && s.cornerY ? handinput::ResizeFromCorner(s.metres, a, s.cornerX, s.cornerY, cu, cv, kMinWidth, 12.0, &u, &v)
-                                            : resizecorner::ResizeFromEdge(s.metres, a, s.cornerX, s.cornerY, cu, cv, kMinWidth, 12.0, &u, &v);
+    const double w = s.cornerX && s.cornerY
+        ? handinput::ResizeFromCorner(s.metres, a, s.cornerX, s.cornerY, cu, cv, kMinWidth, 12.0, &u, &v, s.floating ? pw : 0)
+        : resizecorner::ResizeFromEdge(s.metres, a, s.cornerX, s.cornerY, cu, cv, kMinWidth, 12.0, &u, &v);
     if (std::fabs(w - s.metres) < 1e-5) return;
     const Mat moved = OnSurface(s, u, v, 0);
-    s.metres = w;
-    vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
-    ApplyCurve(s);
+    ScalePicture(s, w);
     if (s.pinned != kNone) Pin(s, s.pinned, Mul(s.pinRel, moved));
     else SetAbsolute(s, Mul(p, moved), s.universe);
 }
@@ -2589,6 +2604,7 @@ void UpdateDrag(Screen &s, int index) {
     double hx, hy;
     Mat l, p;
     if (!LaserPose(s.dragDevice, &l) || !ScreenPose(s, &p) || !RayOnSurface(s, p, l, &hx, &hy)) return;
+    if (s.resolutionLocked) return ResizeScreen(s, hx - s.grabX, hy - s.grabY);
     if (s.floating) return ResizeFloat(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
     if (IsWindowPanel(s)) return ResizeWindowPanel(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
     if (DesktopEdge(s, s.cornerX, s.cornerY)) return ResizeDesktopEdge(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
@@ -2739,7 +2755,7 @@ void SetFloat(Screen &s, double mpp, int x, int y, int w, int h, int title) {
     // and taking it made the panel that wide until the strip was laid out again, a jump on letting go
     // of a tile's resize (user, 2026-11-29: "I still see a flash on letting go resizing windows while
     // in tiled mode").
-    if (!first && s.mpp > 0 && TileTiled(ScreenIndexOf(s))) mpp = s.mpp;
+    if (!first && s.mpp > 0 && (TileTiled(ScreenIndexOf(s)) || (s.resolutionLocked && s.drag == Drag::Resize))) mpp = s.mpp;
     s.floatOn = true;
     s.mpp = mpp;
     s.cropX = x, s.cropY = y, s.cropW = w, s.cropH = h, s.titleH = title;
@@ -3668,6 +3684,7 @@ handinput::Panel InputPanel(const Screen &s, int index, const Mat &p) {
     P.glows = !s.floating;
     P.held = s.drag != Drag::None && !IsHandHolder(s.dragDevice);
     P.fixed = s.sizeLocked;
+    P.cornersOnly = s.resolutionLocked;
     double u[kControls], v[kControls];
     ControlUV(s, u, v);
     for (const auto &[k, kind] : kHandControls) {
@@ -4658,6 +4675,7 @@ void UpdateFarStretch(int64_t t) {
             if (it == g_screens.end() || !it->second.visible) why = "the panel went";
             else if (it->second.drag != Drag::None || (it->second.pinned != kNone && !FarTile(it->second, i))) why = "the panel is held or pinned";
             else if (it->second.sizeLocked) why = "its size is locked";
+            else if (it->second.resolutionLocked) why = "only its corners resize it";
             else if (sep < 0) { if (NsToMs(t - last) < 200) return; why = "a hand not seen"; }
             else if (sep < 0.05) why = "the fists together";
             else s = &it->second;
@@ -4679,6 +4697,7 @@ void UpdateFarStretch(int64_t t) {
     const auto it = g_screens.find(g_far.panel);
     if (it == g_screens.end() || !it->second.visible) return EndFarStretch("the panel went");
     Screen &s = it->second;
+    if (s.resolutionLocked || s.sizeLocked) return EndFarStretch("locked");
     if (s.drag != Drag::None || (s.pinned != kNone && !FarTile(s, g_far.panel))) return EndFarStretch("taken");
     for (int k = 0; k < 2; ++k) {
         if (NsToMs(t - g_far.seenNs[k]) > kFarLostMs) return EndFarStretch(k ? "the right hand lost" : "the left hand lost");
@@ -5879,23 +5898,21 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
         if (s.drag == Drag::None || !IsHandHolder(s.dragDevice)) continue;   // a laser took it, or it was let go
         if (c.kind == handinput::Carry::Resize) {
             if (s.sizeLocked) continue;   // (locked meanwhile)
-            if (s.floating) {
+            if (s.floating && !s.resolutionLocked) {
                 ResizeFloat(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
-            } else if (IsWindowPanel(s)) {   // (new pixels, as the laser's resize: a tile keeps its scale, TileResized)
+            } else if (!s.resolutionLocked && IsWindowPanel(s)) {   // (new pixels, as the laser's resize: a tile keeps its scale, TileResized)
                 ResizeWindowPanel(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
             } else if (DesktopEdge(s, c.sx, c.sy)) {   // (its resolution, as the laser's)
                 ResizeDesktopEdge(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
             } else if (c.width > 0) {   // the width, and the centre so the opposite corner stays put
-                s.metres = std::clamp(c.width, kMinWidth, 12.0);
-                vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
-                ApplyCurve(s);
+                ScalePicture(s, c.width);
                 Mat d;
                 if (s.pinned != kNone && PinFrame(s, &d)) Pin(s, s.pinned, Mul(Inverse(d), c.pose));
                 else if (s.pinned == kNone) SetAbsolute(s, c.pose, s.universe);
             }
             continue;
         }
-        if (c.width > 0 && !s.floating && !s.sizeLocked) {
+        if (c.width > 0 && !s.floating && !s.sizeLocked && !s.resolutionLocked) {
             s.metres = std::clamp(c.width, kMinWidth, 12.0);
             vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
             ApplyCurve(s);
@@ -7209,6 +7226,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         while (PollOverlay(s.handle, &ev)) {
             // (a locked panel's handle is put away: what was still queued for it, but a release)
             if (s.sizeLocked && ev.eventType != vr::VREvent_MouseButtonUp) continue;
+            if (s.resolutionLocked && ev.eventType == vr::VREvent_ScrollDiscrete) continue;
             if ((ev.eventType == vr::VREvent_MouseMove || ev.eventType == vr::VREvent_MouseButtonDown) &&
                 !overlayregion::Contains(s.resizeRegion, ev.data.mouse.x / HandlePixels(), ev.data.mouse.y / HandlePixels())) {
                 if (s.hover[kResizePart]) s.hover[kResizePart] = false, ApplyAlpha(s);

@@ -7,8 +7,8 @@
 // and its border still move it. What sets a size on purpose still does: Frametop Settings, a profile,
 // the `width` and `size` commands.
 //   Each panel's lock is remembered by its key (TileKnown's: "screen:2", "app:ID", "remote:HOST/APP")
-// in ~/.config/frametop-sizelock.txt, a line each, "KEY<TAB>locked" ("unlocked" once it was unlocked
-// again); a panel with no key yet keeps it for the session.
+// in ~/.config/frametop-sizelock.txt. Resolution Lock is independent: the corners still scale
+// the picture when Lock Size is off. A panel with no key yet keeps both for the session.
 #include "vrpanel.h"
 
 #include <cstdio>
@@ -19,8 +19,7 @@
 namespace ftvr {
 namespace {
 
-const char *const kLocked = "locked", *const kUnlocked = "unlocked";
-dashtiles::Memory g_lockMemory;         // key -> "locked", or "unlocked" once it was unlocked again
+dashtiles::Memory g_lockMemory;         // key -> locked, unlocked (the original states), resolution or both
 std::map<int, std::string> g_lockKey;   // panel -> its key (TileKnown's)
 
 std::string LocksPath() {
@@ -40,22 +39,33 @@ void WriteLocks() {
 }
 
 // Its lock kept under its key. False: it has no key yet.
-bool Remember(int i, bool on) {
+bool Remember(int i, const Screen &s) {
     const auto key = g_lockKey.find(i);
     if (key == g_lockKey.end()) return false;
-    if (!on && g_lockMemory.Get(key->second).empty()) return true;   // (never locked: no line for it)
-    if (g_lockMemory.Set(key->second, on ? kLocked : kUnlocked)) WriteLocks();
+    if (!s.sizeLocked && !s.resolutionLocked && g_lockMemory.Get(key->second).empty()) return true;
+    const char *state = s.resolutionLocked ? (s.sizeLocked ? "both" : "resolution") : (s.sizeLocked ? "locked" : "unlocked");
+    if (g_lockMemory.Set(key->second, state)) WriteLocks();
     return true;
 }
 
 // Locked or unlocked: a resize going on ends where it is, and its handle goes or comes back.
-void Apply(Screen &s, bool on) {
-    if (s.sizeLocked == on) return;
-    s.sizeLocked = on;
-    if (on && s.drag == Drag::Resize) EndDrag(s);
-    if (on) return QuietResizeHandle(s), ApplyAlpha(s);
+void Apply(Screen &s, bool size, bool resolution) {
+    if (s.sizeLocked == size && s.resolutionLocked == resolution) return;
+    if (s.drag == Drag::Resize) EndDrag(s);
+    s.sizeLocked = size;
+    s.resolutionLocked = resolution;
+    if (resolution) {
+        // Drop an old resize preview and any lingering edge target before the next corner grab.
+        if (s.stretchW > 0) Stretch(s, 0, 0);
+        if (!s.cornerX || !s.cornerY) {
+            QuietResizeHandle(s);
+            s.cornerX = 1, s.cornerY = -1;
+        }
+    }
+    if (size) return QuietResizeHandle(s), ApplyAlpha(s);
     s.resizePaintedVersion = 0;   // (PaintResizeMask: its hit area again, and the pointer helper told)
-    if (s.handle != vr::k_ulOverlayHandleInvalid && s.controlsUp) PinShow(s.handle);
+    if (s.handle == vr::k_ulOverlayHandleInvalid) return;   // LendChrome will paint it when the controls appear
+    if (s.controlsUp) PinShow(s.handle);
     PlaceChrome(s);
     ApplyAlpha(s);
 }
@@ -94,31 +104,36 @@ void SizeLockKnown(int i, const std::string &key) {
     const auto it = g_screens.find(i);
     if (it == g_screens.end()) return;
     Screen &s = it->second;
-    if (g_lockMemory.Get(key) != kLocked) {
-        if (keyed) Apply(s, false);
-        else if (s.sizeLocked) Remember(i, true);   // locked before its key came: its key's now
-        return;
-    }
-    g_lockMemory.Used(key);
-    if (!s.sizeLocked) std::printf("screen %d: its size is locked (remembered for %s)\n", i + 1, key.c_str());
-    Apply(s, true);
+    const std::string state = g_lockMemory.Get(key);
+    const bool size = state == "locked" || state == "both";
+    const bool resolution = state == "resolution" || state == "both";
+    if (size || resolution) g_lockMemory.Used(key);
+    Apply(s, size || (!keyed && s.sizeLocked), resolution || (!keyed && s.resolutionLocked));
+    if (!keyed && (s.sizeLocked != size || s.resolutionLocked != resolution)) Remember(i, s);
 }
 
 // Its app or display went: the next one on the panel isn't locked (unless it's remembered so).
 void SizeLockGone(int i) {
     g_lockKey.erase(i);
     const auto it = g_screens.find(i);
-    if (it != g_screens.end()) Apply(it->second, false);
+    if (it != g_screens.end()) Apply(it->second, false, false);
 }
 
 bool SetSizeLock(int i, bool on, const char *by) {
     const auto it = g_screens.find(i);
     if (it == g_screens.end()) return false;
-    const bool kept = Remember(i, on);
+    Apply(it->second, on, it->second.resolutionLocked);
+    const bool kept = Remember(i, it->second);
     std::printf("screen %d: its size %s (%s)%s\n", i + 1, on ? "locked" : "unlocked", by, kept ? "" : "; not remembered: it has no key yet");
     std::fflush(stdout);
-    Apply(it->second, on);
     return true;
+}
+
+void ToggleResolutionLock(int i) {
+    Screen &s = g_screens.at(i);
+    Apply(s, s.sizeLocked, !s.resolutionLocked);
+    Remember(i, s);
+    std::printf("screen %d: resolution lock %s (its bar's menu)\n", i + 1, s.resolutionLocked ? "on" : "off");
 }
 
 }  // namespace ftvr

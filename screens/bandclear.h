@@ -69,11 +69,14 @@ inline Depths Even(double edge, double corner) {
     return d;
 }
 // The band's depths: `edge` and `corner` deep, no deeper than the room there is.
-inline Depths Capped(const Depths &room, double edge, double corner) {
+inline Depths Capped(const Depths &room, double edge, double corner, bool cornersOnly = false) {
     Depths d;
     for (int a = 0; a < 2; ++a)
-        for (int e = 0; e < 2; ++e)
-            d.side[a][e] = std::min(edge, room.side[a][e]), d.corner[a][e] = std::min(corner, room.corner[a][e]), d.in[a][e] = room.in[a][e];
+        for (int e = 0; e < 2; ++e) {
+            d.corner[a][e] = std::min(corner, room.corner[a][e]);
+            d.side[a][e] = cornersOnly ? 0 : std::min(edge, room.side[a][e]);
+            d.in[a][e] = cornersOnly ? 0 : room.in[a][e];
+        }
     return d;
 }
 

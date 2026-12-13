@@ -39,6 +39,7 @@ enum class Item {
     Outside,       // the bar past the panel's edge
     Scale,         // a PC app window's scale page (its value: the scale)
     ScaleStep,     // that scale (Row::percent)
+    ResolutionLock, // corner drags scale the same pixels, no edge drags
     LockSize,      // its size locked: no resize handle, corner or edge (checked when on; vrsizelock.cpp)
     CurveRadius,   // a curved display's radius: a slider, dragged or tapped along (not a click: it stays open)
     CurveAuto,     // ...automatic, its distance from the head each time it's moved (checked when it is)
@@ -70,7 +71,7 @@ struct Kind {
 inline bool LayoutRows(const Kind &k) { return !k.floating && !k.gsapp; }
 
 // The pages (user, 2026-11-19: the Option C design): Main's quick tiles on top, then its list (Placement,
-// View in Theater, Move All Windows, Bar Position, Lock Size, Reset Layout); Placement's and the edges' choices;
+// View in Theater, Move All Windows, Bar Position, Lock Size, Resolution Lock, Reset Layout); Placement's and the edges' choices;
 // a PC app window's scales.
 enum class Page { Main, Placement, Edges, Scale };
 
@@ -96,6 +97,7 @@ inline std::vector<Row> Main(const Kind &k) {
     r.push_back({Item::BarPosition});
     // (user, 2026-11-29: "an option to disable the window resizing ui ... so they can't be accidentally resized")
     r.push_back({Item::LockSize});
+    r.push_back({Item::ResolutionLock});
     if (LayoutRows(k)) r.push_back({Item::Reset});
     return r;
 }
@@ -162,6 +164,7 @@ inline std::string Label(const Row &r) {
         case Item::Scale: return "Scale";
         case Item::ScaleStep: return appscale::Label(r.percent);
         case Item::LockSize: return "Lock Size";
+        case Item::ResolutionLock: return "Resolution Lock";
         case Item::CurveRadius: return "Curve Radius";
         case Item::CurveAuto: return "Automatic Radius";
     }
@@ -176,7 +179,8 @@ inline bool Choice(Item i) {
 // On or off (Curved's tile blue, Stay Shown, Main Display and Lock Size checked; Main Display once
 // on is turned off only by choosing another).
 inline bool Toggle(Item i) {
-    return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay || i == Item::LockSize || i == Item::CurveAuto;
+    return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay || i == Item::LockSize ||
+           i == Item::ResolutionLock || i == Item::CurveAuto;
 }
 // It opens a page (a chevron at its right).
 inline bool Opens(Item i) { return i == Item::Placement || i == Item::BarPosition || i == Item::Scale; }

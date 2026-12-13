@@ -103,6 +103,7 @@ struct Screen {
     double curve = 0;             // cylinder radius in metres; 0 = flat
     double curveSet = 0;          // the radius it's curved at, set by hand (`curveset`); 0 = automatic, its distance
     bool sizeLocked = false;      // nothing resizes it by hand: no resize handle, corner or edge (vrsizelock.cpp)
+    bool resolutionLocked = false; // only corners resize it, at the same pixels and aspect
     double tileCurve = 0;         // its own curve while it's tiled flat (tiling::FlatWhileTiled)
     const void *shown = nullptr;  // a frame arrived
     bool visible = false;         // shown in VR right now
@@ -486,6 +487,7 @@ bool SetBarInset(int i, barside::Inset inset, const char *by);   // inside its e
 
 // Each panel's size lock, remembered by its key (TileKnown's) in ~/.config/frametop-sizelock.txt.
 void LoadSizeLocks();
+void ToggleResolutionLock(int i);
 void SizeLockKnown(int i, const std::string &key);   // its key now: locked, if it's remembered so
 void SizeLockGone(int i);
 bool SetSizeLock(int i, bool on, const char *by);   // false: no such panel

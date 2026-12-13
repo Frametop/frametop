@@ -305,7 +305,7 @@ void RetileDash() {
         const double share = OwnShare(p.id, s), flat = p.widthM * tilecurve::Fit(wall, p);
         const double width = arc ? centreglow::ArcWidth(p.widthM, p.distM, dist) : flat * share;
         if (!waits && std::fabs(s.metres - width) > 0.002) {
-            if (s.floating && PictureW(s) > 0) s.mpp = width / PictureW(s);
+            if ((s.floating || (s.gsapp && s.resolutionLocked)) && PictureW(s) > 0) s.mpp = width / PictureW(s);
             SetWidth(s, width);
         }
         double m[3][4];
@@ -701,7 +701,7 @@ void TileDrop(Screen &s, int i) {
     RememberTiles();
 }
 // Resized by its corner on the grid: that size from now on (the wall puts it back to its shape).
-// A floating window or a PC window's panel gets new pixels instead (SendStretch), and a tile is as
+// With Resolution Lock off a floating window or PC window gets new pixels (SendStretch), and a tile is as
 // big as its pixels (TileInfo): its cell keeps its scale, or the size let go at counts twice (user,
 // 2026-11-20: "it will resize either too large or too small and then not properly fit into the tiled
 // scheme until you move the display"). The others make room for the stretch now, and the tile takes
@@ -709,7 +709,7 @@ void TileDrop(Screen &s, int i) {
 void TileResized(Screen &s, int i) {
     const tiling::Placed *p = g_tiles.PlacedOf(i);
     if (!p || p->widthM <= 0 || p->heightM <= 0) return;
-    if (s.floating || IsWindowPanel(s))
+    if (!s.resolutionLocked && (s.floating || IsWindowPanel(s)))
         std::printf("%s: resized to %dx%d px on the grid, its scale kept\n", TileLabel(i).c_str(), TilePxW(s), TilePxH(s));
     else if (ArcTile(i)) {   // (round the arc it's wider than its cell: RetileDash's ArcWidth, the picture's shape kept)
         const double k = centreglow::FlatWidth(s.metres, p->distM, g_tiles.params.radius) / p->widthM;

@@ -22,7 +22,7 @@ constexpr int kMinW = 640, kMinH = 400, kMaxW = 7680, kMaxH = 4320;
 }  // namespace
 
 bool DesktopEdge(const Screen &s, int sx, int sy) {
-    return s.Desktop() && s.glueTo < 0 && (sx == 0) != (sy == 0);
+    return s.Desktop() && !s.resolutionLocked && s.glueTo < 0 && (sx == 0) != (sy == 0);
 }
 
 void ResizeDesktopEdge(Screen &s, double hx, double hy, double grabX, double grabY, int sx, int sy) {

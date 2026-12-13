@@ -424,7 +424,13 @@ Mat CarryPose(const Mat &start, const double startHead[3], const double grabLoca
 }
 
 double ResizeFromCorner(double width, double aspect, int sx, int sy, double cu, double cv, double minW, double maxW,
-                        double *u, double *v) {
+                        double *u, double *v, int cropW) {
+    // Clamp before moving the centre, so the opposite corner stays put at either limit.
+    // "float" accepts (0.00001, 0.01) metres per pixel, sent to seven decimal places.
+    if (cropW > 0) {
+        maxW = std::min(maxW, cropW * 0.0099999);
+        minW = std::min(maxW, std::max(minW, cropW * 0.0000101));
+    }
     // the opposite corner, and the wanted corner projected on the diagonal from it
     const double ou = -sx * width / 2, ov = -sy * aspect * width / 2;
     const double w = std::clamp((sx * (cu - ou) + sy * aspect * (cv - ov)) / (1 + aspect * aspect), minW, maxW);
@@ -2266,20 +2272,21 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
             }
             Carry c;
             c.panel = sd.panel, c.sides = 3, c.kind = Carry::Stretch;
+            const bool canStretch = !P->fixed && !P->cornersOnly;
             if (p_.fistResizeOnly && (side_[0].byGrip || side_[1].byGrip)) {
                 // a fist among them: scale only, about the panel's centre where it was (Params::fistResizeOnly)
                 StretchPose(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, p_.stretchDead, p_.minWidth,
-                            p_.maxWidth, !P->fixed, &c.width);
+                            p_.maxWidth, canStretch, &c.width);
                 c.pose = stretch_.start;
             } else if (p_.stretchTurn) {
                 const double v[3] = {r[0] - l[0], r[1] - l[1], r[2] - l[2]}, n = std::sqrt(Dot(v, v));
                 const double u[3] = {n > 1e-6 ? v[0] / n : 1, n > 1e-6 ? v[1] / n : 0, n > 1e-6 ? v[2] / n : 0};
                 const double twist = p_.grabRotate ? StretchTwist(in, u) : 0;
                 c.pose = StretchTurn(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, twist, p_.stretchDead,
-                                     p_.minWidth, p_.maxWidth, !P->floating && !P->fixed, p_.grabRotate ? p_.rollSnap : 0, &c.width);
+                                     p_.minWidth, p_.maxWidth, !P->floating && canStretch, p_.grabRotate ? p_.rollSnap : 0, &c.width);
             } else {
                 c.pose = StretchPose(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, p_.stretchDead,
-                                     p_.minWidth, p_.maxWidth, !P->floating && !P->fixed, &c.width);
+                                     p_.minWidth, p_.maxWidth, !P->floating && canStretch, &c.width);
             }
             if (p_.maxTurn > 0 && stretch_.haveLast) {   // (about the hands' midpoint)
                 const double mid[3] = {(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2};
@@ -2324,12 +2331,13 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
             c.kind = Carry::Resize;
             const Hit n = Locate(*P, p);
             c.hx = n.u, c.hy = n.v, c.grabX = sd.grabX, c.grabY = sd.grabY, c.sx = sd.sx, c.sy = sd.sy;
-            if (!P->floating) {
+            if (!P->floating || P->cornersOnly) {
                 // the corner follows the pinch along the diagonal, the opposite one staying put (vr.cpp's
                 // laser resize likewise)
                 double u, v;
                 const double a = P->height / std::max(1e-6, P->width);
-                c.width = ResizeFromCorner(P->width, a, sd.sx, sd.sy, n.u - sd.grabX, n.v - sd.grabY, p_.minWidth, p_.maxWidth, &u, &v);
+                c.width = ResizeFromCorner(P->width, a, sd.sx, sd.sy, n.u - sd.grabX, n.v - sd.grabY,
+                                           p_.minWidth, p_.maxWidth, &u, &v, P->floating ? P->cropW : 0);
                 c.pose = SurfacePose(P->pose, P->curve, u, v);
             }
         } else if (sd.zone == Zone::Card) {

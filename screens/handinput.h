@@ -90,6 +90,7 @@ struct Panel {
     int cropX = 0, cropY = 0, cropW = 0, cropH = 0, titleH = 0;
     bool glows = false;       // its cutout buffer can show glows (screens, not floating windows)
     bool held = false;        // a laser is carrying it: hands don't grab it
+    bool cornersOnly = false; // Resolution Lock: corners scale the picture, two hands only move and turn it
     bool fixed = false;       // its size is locked (vrsizelock.cpp): no resize tab or corners, two hands don't stretch it
     // One of SteamVR's own panels (vr.cpp's SteamPanels: the dashboard, the Steam menu, Steam's keyboard,
     // other apps' overlays), clicked and carried through the pointer helper's laser: pokes, pinch clicks,
@@ -550,11 +551,11 @@ struct Carry {
     int panel = -1;
     int sides = 0;              // bit 0: the left hand holds it, bit 1: the right
     enum Kind { Move, Resize, Stretch } kind = Move;
-    Mat pose{};                 // Move, Stretch, Resize (not floating): where it goes now
-    double width = -1;          // Stretch, Resize (not floating): its width now (m); -1: as it is
+    Mat pose{};                 // Move, Stretch, Resize (fixed aspect): where it goes now
+    double width = -1;          // Stretch, Resize (fixed aspect): its width now (m); -1: as it is
     // Resize: the pinch point on the panel (x right, y up, m from its centre), the corner held
     // (+1 right or top), and the pinch point's offset from that corner at the start. A screen keeps
-    // its aspect and the opposite corner stays put (ResizeFromCorner); a floating window takes the
+    // its aspect and the opposite corner stays put (ResizeFromCorner); an unlocked floating window takes the
     // pixels (vr.cpp's ResizeFloat, the opposite corner kept likewise).
     double hx = 0, hy = 0, grabX = 0, grabY = 0;
     int sx = 1, sy = -1;
@@ -593,9 +594,10 @@ bool HandAtPanel(const handcut::Hands &hands, int side, const std::vector<Panel>
 // Resizing a panel from one corner, the opposite corner staying put, keeping its aspect (height over
 // width): the corner (sx, sy: +1 right, top) wanted at cu, cv (m from the centre, on the surface),
 // the panel `width` wide now. Its new width (clamped to minW..maxW) and its centre's new place (u, v
-// from the old centre, on the surface).
+// from the old centre, on the surface). For a locked floating window, cropW also bounds the
+// width to a density the "float" command can represent.
 double ResizeFromCorner(double width, double aspect, int sx, int sy, double cu, double cv, double minW, double maxW,
-                        double *u, double *v);
+                        double *u, double *v, int cropW = 0);
 // The pose of the point u, v on the panel's surface (turned with a curved one's surface there).
 Mat SurfacePose(const Mat &pose, double curve, double u, double v);
 

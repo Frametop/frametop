@@ -28,6 +28,7 @@ command-line side). Replies go to the sender:
   profile NAME   (open a profile's apps: move the matching windows, launch the missing ones)
   ("float pointer" is the float key: the window under the pointer, else the active one,
   floated or docked; the input relay sends it for float_toggle, and "dock all" for dock_all)
+  density-nm N NM   remember a corner drag at fixed resolution, in nanometres per pixel
   dock N | close N | resize N W H | scale N STEPS                      (ft-screens, N = its screen)
             (while a resize or scale changes the window, ft-screens holds its panel's picture:
             "hold N MS" to it, see hold)
@@ -1527,7 +1528,7 @@ class Daemon:
                 return f"error no floating window on screen {rest[0]}"
             self.dock_at(f, int(rest[1]) - 1, *(int(w) for w in rest[2:]))  # (screen N: output WL-<N - 1>)
             return "ok"
-        if cmd in ("dock", "close", "resize", "scale", "density") and rest and rest[0].isdigit():
+        if cmd in ("dock", "close", "resize", "scale", "density", "density-nm") and rest and rest[0].isdigit():
             f = self.by_panel(int(rest[0]))
             if not f:
                 return f"error no floating window on screen {rest[0]}"
@@ -1539,6 +1540,13 @@ class Daemon:
                 self.scale_soon(f, int(rest[1]))
             elif cmd == "density" and len(rest) == 2 and rest[1].lstrip("+-").isdigit():
                 self.redensity(f, int(rest[1]))
+            elif cmd == "density-nm":
+                # ft-screens has already scaled the panel. Keep its next crop at that density,
+                # without configuring the output or changing the window's geometry or scale.
+                if len(rest) != 2 or not re.fullmatch(r"[0-9]{5,7}", rest[1]) or not 10100 <= int(rest[1]) <= 9999900:
+                    return "error bad density"
+                f.mpp = int(rest[1]) / 1e9
+                self.keep_soon(f)
             elif cmd == "resize" and len(rest) == 3 and f.frame:
                 w, h = max(320, int(rest[1])), max(200, int(rest[2]))
                 f.placed = None   # (a size of the user's now, not the one it was put on its spare at)

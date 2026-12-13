@@ -170,6 +170,7 @@ bool On(const panelmenu::Row &r, const Screen &s, int i) {
         case panelmenu::Item::Outside: return !BarInside(s);
         case panelmenu::Item::ScaleStep: return appscale::Same(AppScale(i), r.percent / 100.0);
         case panelmenu::Item::LockSize: return s.sizeLocked;
+        case panelmenu::Item::ResolutionLock: return s.resolutionLocked;
         case panelmenu::Item::CurveAuto: return s.curveSet <= 0;
         default: return false;
     }
@@ -217,6 +218,7 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
         case Item::Scale: l.icon = Icon::Scale, l.value = appscale::Label(appscale::Percent(AppScale(i))); break;
         case Item::ScaleStep: break;
         case Item::LockSize: l.icon = Icon::Lock; break;
+        case Item::ResolutionLock: l.icon = Icon::Scale; break;
         case Item::CurveRadius:
             l.icon = Icon::Curved, l.value = panelmenu::RadiusLabel(s.curve), l.slider = panelmenu::RadiusShare(s.curve);
             l.valueBlue = s.curveSet > 0;   // (one set by hand, as a placement that isn't the room's)
@@ -340,6 +342,7 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
         case Item::ScaleStep: SetAppScale(i, r.percent / 100.0); break;
         case Item::Edge: SetBarSide(i, r.side, "its bar's menu"); break;
         case Item::LockSize: SetSizeLock(i, !s.sizeLocked, "its bar's menu"); break;
+        case Item::ResolutionLock: ToggleResolutionLock(i); break;
         case Item::Inside: SetBarInset(i, barside::Inset::Inside, "its bar's menu"); break;
         case Item::Outside: SetBarInset(i, barside::Inset::Outside, "its bar's menu"); break;
         default: break;

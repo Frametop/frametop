@@ -94,9 +94,10 @@ Install apps separately. Apps with desktop shortcuts appear in the Frametop menu
 | --- | --- |
 | Point near a panel's edge or corner | Grab bar and resize corner/edge indicators appear |
 | Drag the grab bar | Move the panel (scroll to push/pull; right-drag with mouse to tilt) |
-| Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
+| Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Resolution Lock**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
 | Right-click the grab bar | Jump directly to **Bar Position** (bottom, top, left, right; inside or outside) |
-| Drag a corner / desktop edge | Corners scale any panel; dragging a desktop screen's edge changes its pixel resolution. Dragging the gap between two adjacent panels resizes both together |
+| Drag a corner / desktop edge | Drag a corner to resize a panel. Drag a desktop edge to change its resolution, or the gap between two panels to resize both |
+| Turn on **Resolution Lock** in the grab bar menu | Only corner drags resize this display. Text grows and shrinks with it while the app keeps the same resolution and scale |
 | Sweep grab-bar laser across other controller's ring | Pin or unpin the panel to that wrist |
 | `Meta+Shift+R` | 3-second countdown, then recenter all room panels around your current pose |
 | `Meta+Space` | Open **frunner** to search and launch apps, profiles, remote displays, and custom commands ([docs/frunner.md](docs/frunner.md)) |

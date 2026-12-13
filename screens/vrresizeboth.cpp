@@ -52,7 +52,7 @@ void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev) {
     for (auto &[j, b] : g_screens) {
         Mat pb;
         double ub, vb, db;
-        if (&b == &a || !b.visible || b.drag != Drag::None || b.sizeLocked || b.glueTo >= 0 || b.layoutHeld || b.barPressMs >= 0) continue;
+        if (&b == &a || !b.visible || b.drag != Drag::None || b.sizeLocked || b.resolutionLocked || b.glueTo >= 0 || b.layoutHeld || b.barPressMs >= 0) continue;
         if (!ScreenPose(b, &pb) || !RayOnSurface(b, pb, l, &ub, &vb, &db) || std::fabs(db - da) > bandclear::kLevel) continue;
         int bx, by;
         const double past = bandclear::PastEdge(b.metres, b.heightMetres(), ub, vb, &bx, &by);

@@ -1386,12 +1386,16 @@ void TestGrabTurn() {
 // Each corner, pulled 10 cm out along the diagonal (the panel following what the carries say, as
 // vr.cpp applies them): 1.1 m wide, the opposite corner where it was (2026-10-10: it stayed centred
 // before, and only the bottom right corner worked by laser).
-void TestGrabResizeCorners() {
+void TestGrabResizeCorners(bool lockedWindow = false) {
     for (int sx : {1, -1})
         for (int sy : {-1, 1}) {
             Rig r;
             r.panels[0].controls.clear();
             Panel &P = r.panels[0];
+            if (lockedWindow) {
+                P.floating = P.cornersOnly = true;
+                P.cropW = 1600, P.cropH = 900, P.pxW = 2048, P.pxH = 1536;
+            }
             const double a = P.height / P.width;
             double opp0[3];
             FromSurface(P, -sx * P.width / 2, -sy * P.height / 2, 0, opp0);
@@ -1419,6 +1423,15 @@ void TestGrabResizeCorners() {
             // the handle there shows held
             CHECK(r.in.corners().count(0) && r.in.corners().at(0).held && r.in.corners().at(0).sx == sx && r.in.corners().at(0).sy == sy);
         }
+    if (lockedWindow) {
+        // Pulling a small crop well past its maximum still leaves the far corner in place.
+        double u, v;
+        const double w = ResizeFromCorner(1, 0.75, 1, -1, 14, -10, 0.15, 12, &u, &v, 400);
+        CHECK(w < 4 && w > 3.99);
+        NEAR(u - w / 2, -0.5, 1e-9);
+        NEAR(v + 0.75 * w / 2, 0.375, 1e-9);
+        return;
+    }
     {
         // the same math vr.cpp's laser resize uses, on a curved screen (2 m radius): from the top left
         // corner, the bottom right stays on the cylinder where it was; clamped at the smallest width
@@ -1475,8 +1488,9 @@ void TestGrabResize() {
     if (!r.carries.empty()) NEAR(r.carries[0].width, 1.1, 0.03);
 }
 
-void TestStretchHands() {
+void TestStretchHands(bool cornersOnly = false) {
     Rig r;
+    r.panels[0].cornersOnly = cornersOnly;
     // both hands on the left and right edges, pinch
     for (int k = 0; k < 5; ++k) r.Frame({KnucklesAt(-0.5, 0, 0.01, false, 1), KnucklesAt(0.5, 0, 0.01, true, 2)});
     const double l[3] = {-0.5, 0, -0.49}, rr[3] = {0.5, 0, -0.49};
@@ -1490,6 +1504,10 @@ void TestStretchHands() {
     }
     CHECK(r.carries.size() == 1 && r.carries[0].kind == Carry::Stretch && r.carries[0].sides == 3);
     if (r.carries.size() != 1) return;
+    if (cornersOnly) {
+        CHECK(r.carries[0].width < 0);   // no change of size
+        return;
+    }
     NEAR(r.carries[0].width, 1.19, 0.01);
     r.panels[0].pose = r.carries[0].pose, r.panels[0].width = r.carries[0].width;
     // the left hand lets go: the right one carries on alone, from where the panel is
@@ -5795,7 +5813,9 @@ int main(int argc, char **argv) {
     TestGrabTurn();
     TestGrabResize();
     TestGrabResizeCorners();
+    TestGrabResizeCorners(true);
     TestStretchHands();
+    TestStretchHands(true);
     TestLetGoStill();
     TestHoldThroughLoss();
     TestForgivingZones();

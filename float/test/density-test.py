@@ -85,6 +85,19 @@ check("not a number", d.request("density 2 x"), "ok")
 check("...changes nothing", round(f.mpp / BASE, 6), 0.5)
 check("no such panel", d.request("density 7 1"), "error no floating window on screen 7")
 
+# A locked corner drag already scaled this panel in VR. Its next crop keeps the
+# new density with no output, window or app scale change.
+f.scale = 1.5
+d.screens.sent.clear()
+check("a locked corner drag", d.request("density-nm 2 1234567"), "ok")
+check("no echo to ft-screens", d.screens.sent, [])
+check("keeps the same app scale and crop", (f.scale, f.crop), (1.5, (10, 10, 1200, 800)))
+check("keeps the new density", f.mpp, 0.001234567)
+for bad in ("-1", "nan", "0", "10000", "9999999", "1e20"):
+    check("rejects invalid density " + bad, d.request("density-nm 2 " + bad), "error bad density")
+d.set_panel(f, f.crop, f.title)
+check("next crop keeps the drag", d.screens.sent[-1], "float 2 0.0012346 10 10 1200 800 30")
+
 d.places = {"org.kde.dolphin": {"mpp": BASE * 1.5}, "odd": {"mpp": BASE * 9}}
 check("an app's remembered density", round(d.app_mpp("org.kde.dolphin", "WL-0") / BASE, 6), 1.5)
 check("...kept to the range", round(d.app_mpp("odd", "WL-0") / BASE, 6), 2.0)

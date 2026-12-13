@@ -1649,7 +1649,7 @@ int main(int argc, char **argv) {
     handrobot::Bones robot;
     handcamera::Feed camHands;
     camHands.params = ReadCameraLook();
-    if (const std::string v = handcut::Setting("HANDS_VIEW_CAMERA_LENSFIT", "measure"); !lensfit::ParseMode(v, &camHands.lenses.mode))
+    if (const std::string v = handcut::Setting("HANDS_VIEW_CAMERA_LENSFIT", "measure"); !lensfit::ParseMode(v, &camHands.lensFit.lenses.mode))
         std::fprintf(stderr, "handview: HANDS_VIEW_CAMERA_LENSFIT=%s (ignored: off, measure or apply)\n", v.c_str());
     handcamera::Calibration calibration;
     calibration.automatic = handcut::Setting("HANDS_VIEW_CAMERA_GUIDE", "1") != "0";
@@ -2052,7 +2052,7 @@ int main(int argc, char **argv) {
                 if (camHands.inColour)
                     k += std::snprintf(line + k, sizeof line - k, ", %d repeated colour frames, %d lens changes, %.1f ms mean absolute dequeue skew",
                                        camHands.repeats, camHands.lensChanges, camHands.sumSkewMs / camHands.inColour);
-                if (camHands.inColour) k += std::snprintf(line + k, sizeof line - k, ", %s", camHands.LensLine().c_str());
+                if (camHands.inColour) k += std::snprintf(line + k, sizeof line - k, ", %s", camHands.lensFit.Line(camHands.cams).c_str());
                 if (!camHands.params.glide) k += std::snprintf(line + k, sizeof line - k, ", not glided");
                 else
                     k += std::snprintf(line + k, sizeof line - k, ", glided %.1f mm avg to %.0f ms after the cameras",

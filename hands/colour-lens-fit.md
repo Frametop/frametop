@@ -1,6 +1,6 @@
 # Colour lens offsets
 
-How the camera hands keep each Arcturus colour lens lined up with the tracked hand (2026-12-12, `screens/handlensfit.h`, `screens/handlensfitfile.h`, wired in `screens/handcamerafeed.h`). [rendered-hands.md](rendered-hands.md) has the camera hands themselves.
+How the camera hands keep each Arcturus colour lens lined up with the tracked hand (2026-12-12, `screens/handlensfit.h`, `screens/handlensfitfile.h`, its command and saving in `screens/handlensfitsession.h`, sampled from `screens/handcamerafeed.h`). [rendered-hands.md](rendered-hands.md) has the camera hands themselves.
 
 ## Across lens changes
 

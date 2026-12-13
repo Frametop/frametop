@@ -14,7 +14,7 @@
 #include "handcamerafit.h"
 #include "handcamerachroma.h"
 #include "handcameraarm.h"
-#include "handlensfitfile.h"
+#include "handlensfitsession.h"
 
 namespace handcamera {
 
@@ -43,11 +43,9 @@ struct Feed {
     // Retain the two primary uploads for matching without copying them.
     std::vector<uint8_t> rows, colourRows, spare;
     ColourAlignmentHistory history[2];
-    // Each colour lens's offset, kept across lens changes, and the slow fit (handlensfit.h).
-    lensfit::Lenses lenses;
-    std::string lensFile = lensfit::FilePath();
+    // Each colour lens's offset, kept across lens changes, and the slow fit (handlensfitsession.h).
+    LensFit lensFit;
     std::vector<uint8_t> sampleRows;   // the second colour lens's rows on a sampled frame
-    int64_t fitLoggedAt = INT64_MIN / 2;
     const char *why = "no camera ring (ft-camd)";
     // the colour pair: the size its calibration was read for, and the ask
     int colourW = 0, colourH = 0;
@@ -152,7 +150,7 @@ struct Feed {
                 }
                 colourW = w, colourH = h;
                 std::printf("handview: camera hands: the colour cameras too, %d x %d, placed by %s\n", w, h, how.c_str());
-                LoadLensFit();
+                lensFit.Load(cams, alignment.serial);
             }
         }
         // (another size than they were calibrated for: ft-camd restarted with another --color-scale)
@@ -224,7 +222,7 @@ struct Feed {
             }
             // One new exposure in fifteen measures both lenses (handlensfit.h). The second lens's
             // rows are in `spare` until the tracking frame is read into it: keep them.
-            const bool due = lenses.Due(side, a.dequeuedNs);
+            const bool due = lensFit.lenses.Due(side, a.dequeuedNs);
             const bool second = due && use[1].ok && use[1].colour;
             if (second) sampleRows = spare;
             if (From(gpu, false, side, h, head, captureNs, rawOff, use + 2)) {
@@ -234,8 +232,8 @@ struct Feed {
                 const LumaPlane irPlane{cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])};
                 const auto measured = RegisterColour({lens, colourRows, first, last}, irPlane, head, h);
                 const V2 shift = previous.Update(measured, a, ir.camera, head, h, captureNs, lens, params.lagMs,
-                                                 lenses.For(a.camera, ir.camera, captureNs));
-                lenses.Learn(a.camera, ir.camera, previous.bias, measured.strength, captureNs);
+                                                 lensFit.lenses.For(a.camera, ir.camera, captureNs));
+                lensFit.lenses.Learn(a.camera, ir.camera, previous.bias, measured.strength, captureNs);
                 // Both eyes use the same exposure. Move its lookup only,
                 // never the tracked hand or the underlying calibration.
                 a.f[2] += float(shift[0]);
@@ -244,11 +242,11 @@ struct Feed {
                 // Measured against the uncorrected calibration, from a still hand two cameras see,
                 // so neither the correction nor the motion between exposures is learned back.
                 if (due && h.stereo && norm(previous.velocity) < kStillMps) {
-                    Measure(a.camera, ir.camera, measured, head, h, captureNs);
+                    lensFit.Measure(a.camera, ir.camera, measured, head, h, captureNs, cams, alignment.serial);
                     if (second)
-                        Measure(use[1].camera, ir.camera,
-                               RegisterColour({cams[use[1].camera], sampleRows, int(use[1].rows[0]), int(use[1].rows[1])}, irPlane, head, h),
-                               head, h, captureNs);
+                        lensFit.Measure(use[1].camera, ir.camera,
+                                        RegisterColour({cams[use[1].camera], sampleRows, int(use[1].rows[0]), int(use[1].rows[1])}, irPlane, head, h),
+                                        head, h, captureNs, cams, alignment.serial);
                 }
             } else history[side] = {};
             use[0].vivid = use[1].vivid = Vivid(side, true, captureNs);
@@ -268,25 +266,13 @@ struct Feed {
         return ArmHull(h, head, {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, &ir.armLight);
     }
 
-    // `camera lensfit off|measure|apply|reset|state` (handlensfit.h). False: not one of those.
+    // `camera lensfit ...` (handlensfitsession.h): reset also drops what each side holds of a lens.
     bool LensCommand(const char *word, std::string &reply) {
-        lensfit::Mode m;
-        if (!std::strcmp(word, "state")) return reply = "ok " + LensLine(), true;
-        if (!std::strcmp(word, "reset")) {
-            lenses.Reset();
+        bool forgot = false;
+        if (!lensFit.Command(word, cams, alignment.serial, reply, &forgot)) return false;
+        if (forgot)
             for (auto &h : history) h = {};
-            reply = lensfit::WriteFile(lensFile, alignment.serial, {}) ? "ok" : "error can't remove " + lensFile;
-            return true;
-        }
-        if (!lensfit::ParseMode(word, &m)) return false;
-        lenses.mode = m;
-        return reply = "ok", true;
-    }
-
-    std::string LensLine() const {
-        std::vector<std::string> names;
-        for (const Cam &c : cams) names.push_back(c.name);
-        return lensfit::Line(lenses, names);
+        return true;
     }
 
 private:
@@ -303,25 +289,6 @@ private:
     // two cameras' moments apart then move it a fraction of a pixel.
     static constexpr double kStillMps = 0.1;
 
-    // A sampled frame's measurement of colour lens rgb against tracking camera ir.
-    void Measure(int rgb, int ir, const ColourMatch &m, const Mat &head, const handcut::Hand &h, int64_t now) {
-        if (!(m.strength > 0) || rgb < 0) return;
-        const Cam &lens = cams[rgb];
-        const Spot palm = See(lens, head, h.p[9]);
-        if (!palm.ok) return;
-        lensfit::Sample s;
-        s.offset = m.offset, s.strength = m.strength;
-        s.u = palm.x / lens.cal.width, s.v = palm.y / lens.cal.height;
-        s.depth = norm(RoomToHead(head, h.p[9]));
-        const double t = std::tan(lensfit::kMaxDeg * M_PI / 180);
-        const int did = lenses.Add(rgb, ir, s, {lens.cal.fx * t, lens.cal.fy * t});
-        if (did & lensfit::Lenses::kChanged) SaveLensFit();
-        if (did && (did & lensfit::Lenses::kChanged || now - fitLoggedAt >= 60'000'000'000)) {
-            fitLoggedAt = now;
-            std::printf("handview: %s\n", LensLine().c_str());
-        }
-    }
-
     // XRService moved a colour lens from `was` to `now`: what was learned about it moves by what that
     // does to a point 40 cm along its axis, so it still points at the same picture.
     void Rebase(const Camera &was, const Camera &now) {
@@ -334,45 +301,9 @@ private:
         const V2 a = was.project(p, &d0), b = now.project(p, &d1);
         if (!(d0 > .04 && d1 > .04)) return;
         const V2 delta = a - b;
-        lenses.Rebase(rgb, delta);
+        lensFit.lenses.Rebase(rgb, delta);
         for (auto &h : history)
             if (h.rgb == rgb) h.bias = h.bias + delta, h.shift = h.shift + delta, h.home = h.home + delta;
-    }
-
-    int Index(const std::string &name) const {
-        for (size_t i = 0; i < cams.size(); ++i)
-            if (cams[i].name == name) return int(i);
-        return -1;
-    }
-
-    // The applied corrections from the file, once the colour lenses are known.
-    void LoadLensFit() {
-        int n = 0;
-        for (const lensfit::Saved &s : lensfit::ReadFile(lensFile, alignment.serial)) {
-            const int rgb = Index(s.rgb), ir = Index(s.ir);
-            if (rgb < 0 || ir < 0 || !cams[rgb].colour || cams[ir].colour) continue;
-            const Camera &c = cams[rgb].cal;
-            lenses.Restore(rgb, ir, {s.angle[0] * c.fx, s.angle[1] * c.fy}, s.hasPrevious,
-                           {s.previous[0] * c.fx, s.previous[1] * c.fy});
-            ++n;
-        }
-        if (n) std::printf("handview: camera hands: %d colour lens corrections from %s (used with lensfit apply)\n", n, lensFile.c_str());
-    }
-
-    void SaveLensFit() {
-        std::vector<lensfit::Saved> out;
-        for (const auto &[key, p] : lenses.pairs()) {
-            if (!p.hasApplied) continue;
-            const Camera &c = cams[key.first].cal;
-            lensfit::Saved s;
-            s.rgb = cams[key.first].name, s.ir = cams[key.second].name;
-            s.angle = {p.applied[0] / c.fx, p.applied[1] / c.fy};
-            s.hasPrevious = p.hasPrevious;
-            s.previous = {p.previous[0] / c.fx, p.previous[1] / c.fy};
-            out.push_back(s);
-        }
-        if (!lensfit::WriteFile(lensFile, alignment.serial, out))
-            std::fprintf(stderr, "handview: camera hands: couldn't write %s\n", lensFile.c_str());
     }
 
     // A side's colour (0 to 1) for a picture taken at `at`, from the colour cameras or not: over a quarter second
@@ -423,7 +354,7 @@ private:
             if (ci == primary[colour][side]) sc += 2;   // stay with the camera it had unless another is clearly better
             // ...and a colour lens nothing is known about yet has to be better still: its picture's
             // offset starts from one match there.
-            else if (colour && primary[1][side] >= 0 && lenses.For(ci, history[side].ir, captureNs).confidence < .3) sc -= 1;
+            else if (colour && primary[1][side] >= 0 && lensFit.lenses.For(ci, history[side].ir, captureNs).confidence < .3) sc -= 1;
             if (sc > score[0]) best[1] = best[0], score[1] = score[0], best[0] = ci, score[0] = sc;
             else if (sc > score[1]) best[1] = ci, score[1] = sc;
         }
@@ -440,7 +371,7 @@ private:
             auto &pixels = !first ? spare : (colour ? colourRows : rows);
             // The second colour lens is drawn with its pair's own offset (handlensfit.h); it had none,
             // so where the shader turned to it near the first one's edge the hand stepped.
-            const V2 own = colour && !first ? lenses.For(best[k], history[side].ir, captureNs).offset : V2{};
+            const V2 own = colour && !first ? lensFit.lenses.For(best[k], history[side].ir, captureNs).offset : V2{};
             if (colour) {
                 // Include the offset too. The search radius can shrink between frames while the
                 // correction settles. The second lens gets the same room: the sampler measures it.

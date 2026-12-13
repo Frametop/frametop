@@ -81,6 +81,24 @@ typedef struct {
 
 /* Scan XRService's descriptors and the media graph. Needs root. */
 bool     xr_discover(xr_state_t *st, const char *process, char *err, size_t errn);
+/* The same for a process already known. */
+bool     xr_discover_pid(xr_state_t *st, pid_t pid, char *err, size_t errn);
+/*
+ * Another process than skip (and this one) streaming the Arcturus colour cameras into buffers
+ * VIDIOC_QUERYBUF names: Arcturus Vision Camera's Camera Control, which takes them from XRService
+ * for its own colour Room View. Its pid, with st discovered as xr_discover would; 0 (st cleared)
+ * if none. Works without privileges for a process of the same user (its /proc fd table and the
+ * camera nodes are the user's to read); borrowing its buffers needs them (pidfd_getfd).
+ */
+pid_t    xr_color_holder(xr_state_t *st, pid_t skip);
+/*
+ * Whether a discovered process's camera is an Arcturus colour camera ft-camd could borrow from it:
+ * one of the module's sensors (XR_FMT_NV12_WIDE), every buffer VIDIOC_QUERYBUF names a different
+ * DMA-BUF in that process's own fd table, each holding the picture. Any handle can query a queue,
+ * so a process that only has the node open names buffers it doesn't hold. The one test for both
+ * xr_color_holder and a colour camera that starts streaming later (camd.c).
+ */
+bool     xr_color_borrowable(const xr_camera_t *cam);
 unsigned xr_camera_stride(const xr_camera_t *c);
 /*
  * A camera's own queues are the ones bound to it whose planes hold `need` bytes of image.

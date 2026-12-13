@@ -5,7 +5,8 @@
  * MIT License, Copyright (c) 2026 Curtis English. See LICENSE.FrameEyeCameraFeed.
  *
  * Everything is discovered rather than hardcoded:
- *   - XRService is found by scanning /proc for its cmdline.
+ *   - XRService is found by scanning /proc for its cmdline. Another app that has taken the colour
+ *     cameras (xr_color_holder) by the /dev/videoN it holds: it is discovered the same way.
  *   - The V4L2 nodes and sensor subdevs it holds open come from /proc/<pid>/fd.
  *   - Each node's geometry comes from VIDIOC_G_FMT on our own handle.
  *   - Each node is traced back to its sensor through MEDIA_IOC_G_TOPOLOGY.
@@ -1001,14 +1002,96 @@ bool xr_group_serves(const xr_state_t *st, const xr_group_t *g, const xr_camera_
 
 bool xr_discover(xr_state_t *st, const char *process, char *err, size_t errn)
 {
-    memset(st, 0, sizeof(*st));
+    pid_t pid = find_process(process);
 
-    st->pid = find_process(process);
-
-    if (!st->pid) {
+    if (!pid) {
+        memset(st, 0, sizeof(*st));
         set_err(err, errn, "%s is not running; start SteamVR on the headset first", process);
         return false;
     }
+
+    return xr_discover_pid(st, pid, err, errn);
+}
+
+/* Whether pid has a /dev/videoN open: a quick look before the whole discovery. */
+static bool holds_video(pid_t pid)
+{
+    char dirpath[64];
+    snprintf(dirpath, sizeof(dirpath), "/proc/%d/fd", pid);
+
+    DIR *d = opendir(dirpath);
+
+    if (!d)
+        return false;
+
+    bool found = false;
+    struct dirent *e;
+
+    while (!found && (e = readdir(d))) {
+
+        if (e->d_name[0] < '0' || e->d_name[0] > '9')
+            continue;
+
+        char link[352], target[64];
+        snprintf(link, sizeof(link), "%s/%.255s", dirpath, e->d_name);
+
+        ssize_t n = readlink(link, target, sizeof(target) - 1);
+
+        found = n > 10 && !strncmp(target, "/dev/video", 10);
+    }
+
+    closedir(d);
+
+    return found;
+}
+
+pid_t xr_color_holder(xr_state_t *st, pid_t skip)
+{
+    DIR *d = opendir("/proc");
+    pid_t found = 0;
+
+    if (!d)
+        return 0;
+
+    struct dirent *e;
+
+    while (!found && (e = readdir(d))) {
+
+        if (e->d_name[0] < '0' || e->d_name[0] > '9')
+            continue;
+
+        pid_t pid = (pid_t)atoi(e->d_name);
+        char err[256];
+
+        if (pid == skip || pid == getpid() || !holds_video(pid) || !xr_discover_pid(st, pid, err, sizeof(err)))
+            continue;
+
+        for (int i = 0; i < st->ncameras && !found; i++)
+            if (xr_color_borrowable(&st->cameras[i]))
+                found = pid;
+    }
+
+    closedir(d);
+
+    if (!found)
+        memset(st, 0, sizeof(*st));
+
+    return found;
+}
+
+bool xr_color_borrowable(const xr_camera_t *cam)
+{
+    xr_layout_t l;
+    xr_camera_layout(cam, &l);
+
+    return l.fmt == XR_FMT_NV12_WIDE && xr_camera_queried(cam, (size_t)l.pitch * l.rows);
+}
+
+bool xr_discover_pid(xr_state_t *st, pid_t pid, char *err, size_t errn)
+{
+    memset(st, 0, sizeof(*st));
+
+    st->pid = pid;
 
     topo_load_all();
 
@@ -1027,7 +1110,7 @@ bool xr_discover(xr_state_t *st, const char *process, char *err, size_t errn)
 
 void xr_print(const xr_state_t *st, FILE *f)
 {
-    fprintf(f, "XRService pid %d\n", st->pid);
+    fprintf(f, "pid %d\n", st->pid);
 
     for (int i = 0; i < st->ncameras; i++) {
 

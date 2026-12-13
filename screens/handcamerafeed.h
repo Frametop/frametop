@@ -14,6 +14,7 @@
 #include "handcamerafit.h"
 #include "handcamerachroma.h"
 #include "handcameraarm.h"
+#include "handlensfitsession.h"
 
 namespace handcamera {
 
@@ -42,6 +43,9 @@ struct Feed {
     // Retain the two primary uploads for matching without copying them.
     std::vector<uint8_t> rows, colourRows, spare;
     ColourAlignmentHistory history[2];
+    // Each colour lens's offset, kept across lens changes, and the slow fit (handlensfitsession.h).
+    LensFit lensFit;
+    std::vector<uint8_t> sampleRows;   // the second colour lens's rows on a sampled frame
     const char *why = "no camera ring (ft-camd)";
     // the colour pair: the size its calibration was read for, and the ask
     int colourW = 0, colourH = 0;
@@ -146,6 +150,7 @@ struct Feed {
                 }
                 colourW = w, colourH = h;
                 std::printf("handview: camera hands: the colour cameras too, %d x %d, placed by %s\n", w, h, how.c_str());
+                lensFit.Load(cams, alignment.serial);
             }
         }
         // (another size than they were calibrated for: ft-camd restarted with another --color-scale)
@@ -158,10 +163,16 @@ struct Feed {
             c.ring = !fits ? -1 : isLeft ? left : right;
             (isLeft ? cl : cr) = &c.cal;
         }
-        // On the existing two-second discovery tick, before sampling either hand.
-        if (fits && params.colour && sr && cl && cr && alignment.refresh(*sr, *cl, *cr)) {
-            for (auto &h : history) h = {};
-            std::printf("handview: refreshed both colour camera poses from XRService\n");
+        // On the existing two-second discovery tick, before sampling either hand. What was learned
+        // about each lens moves with it (Rebase): clearing it made each refresh a step.
+        if (fits && params.colour && sr && cl && cr) {
+            const Camera was[2] = {*cl, *cr};
+            if (alignment.refresh(*sr, *cl, *cr)) {
+                Rebase(was[0], *cl);
+                Rebase(was[1], *cr);
+                lensFit.Rebased(cams, alignment.serial);
+                std::printf("handview: refreshed both colour camera poses from XRService\n");
+            }
         }
     }
 
@@ -210,18 +221,35 @@ struct Feed {
                 if (previous.rgb != a.camera) ++lensChanges;
                 else if (previous.exposure == a.dequeuedNs) ++repeats;
             }
+            // One new exposure in fifteen measures both lenses (handlensfit.h). The second lens's
+            // rows are in `spare` until the tracking frame is read into it: keep them.
+            const bool due = lensFit.lenses.Due(side, a.dequeuedNs);
+            const bool second = due && use[1].ok && use[1].colour;
+            if (second) sampleRows = spare;
             if (From(gpu, false, side, h, head, captureNs, rawOff, use + 2)) {
                 const Use &ir = use[2];
                 const Cam &lens = cams[a.camera];
                 const int first = int(a.rows[0]), last = int(a.rows[1]);
-                const auto measured = RegisterColour({lens, colourRows, first, last},
-                                                     {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, head, h);
-                const V2 shift = previous.Update(measured, a, ir.camera, head, h, captureNs, lens, params.lagMs);
+                const LumaPlane irPlane{cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])};
+                const auto measured = RegisterColour({lens, colourRows, first, last}, irPlane, head, h);
+                const V2 shift = previous.Update(measured, a, ir.camera, head, h, captureNs, lens, params.lagMs,
+                                                 lensFit.lenses.For(a.camera, ir.camera, captureNs));
+                lensFit.lenses.Learn(a.camera, ir.camera, previous.bias, measured.strength, captureNs);
                 // Both eyes use the same exposure. Move its lookup only,
                 // never the tracked hand or the underlying calibration.
                 a.f[2] += float(shift[0]);
                 a.f[3] += float(shift[1]);
                 if (params.key) a.edge = ColourEdge(lens, head, h, colourRows, first, last, shift);
+                // Measured against the uncorrected calibration, from a still hand two cameras see,
+                // so neither the correction nor the motion between exposures is learned back (still
+                // as measured: a lens change starts the velocity at zero whatever the hand does).
+                if (due && h.stereo && previous.velocityKnown && norm(previous.velocity) < kStillMps) {
+                    lensFit.Measure(a.camera, ir.camera, measured, head, h, captureNs, cams, alignment.serial);
+                    if (second)
+                        lensFit.Measure(use[1].camera, ir.camera,
+                                        RegisterColour({cams[use[1].camera], sampleRows, int(use[1].rows[0]), int(use[1].rows[1])}, irPlane, head, h),
+                                        head, h, captureNs, cams, alignment.serial);
+                }
             } else history[side] = {};
             use[0].vivid = use[1].vivid = Vivid(side, true, captureNs);
             return ++inColour, true;
@@ -240,6 +268,15 @@ struct Feed {
         return ArmHull(h, head, {cams[ir.camera], rows, int(ir.rows[0]), int(ir.rows[1])}, &ir.armLight);
     }
 
+    // `camera lensfit ...` (handlensfitsession.h): reset also drops what each side holds of a lens.
+    bool LensCommand(const char *word, std::string &reply) {
+        bool forgot = false;
+        if (!lensFit.Command(word, cams, alignment.serial, reply, &forgot)) return false;
+        if (forgot)
+            for (auto &h : history) h = {};
+        return true;
+    }
+
 private:
     // How long the colour cameras' frames are asked for after the last hand drawn.
     static constexpr int64_t kColourIdle = 60'000'000'000;
@@ -250,6 +287,26 @@ private:
     // A hand counts as in the colour picture with this many of its points there (the rest of it is drawn grey).
     static constexpr int kColourPoints = 1;
     bool outOfColour = false;   // From's last colour try: no colour camera saw the hand
+    // Below this (m/s, the palm against the head) a hand counts as still for the lens fit: the
+    // two cameras' moments apart then move it a fraction of a pixel.
+    static constexpr double kStillMps = 0.1;
+
+    // XRService moved a colour lens from `was` to `now`: what was learned about it moves by what that
+    // does to a point 40 cm along its axis, so it still points at the same picture.
+    void Rebase(const Camera &was, const Camera &now) {
+        int rgb = -1;
+        for (size_t i = 0; i < cams.size(); ++i)
+            if (&cams[i].cal == &now) rgb = int(i);
+        if (rgb < 0) return;
+        const V3 p = was.origin + V3{was.R[0][2], was.R[1][2], was.R[2][2]} * .4;
+        double d0 = 0, d1 = 0;
+        const V2 a = was.project(p, &d0), b = now.project(p, &d1);
+        if (!(d0 > .04 && d1 > .04)) return;
+        const V2 delta = a - b;
+        lensFit.lenses.Rebase(rgb, delta);
+        for (auto &h : history)
+            if (h.rgb == rgb) h.bias = h.bias + delta, h.shift = h.shift + delta, h.home = h.home + delta;
+    }
 
     // A side's colour (0 to 1) for a picture taken at `at`, from the colour cameras or not: over a quarter second
     // in after grey ones and out while they last. A side not drawn for 0.3 s starts as its first picture is.
@@ -297,6 +354,9 @@ private:
                               params.arm && h.hasElbow ? h.elbow : nullptr);
             if (sc < 0) continue;
             if (ci == primary[colour][side]) sc += 2;   // stay with the camera it had unless another is clearly better
+            // ...and a colour lens nothing is known about yet has to be better still: its picture's
+            // offset starts from one match there.
+            else if (colour && primary[1][side] >= 0 && lensFit.lenses.For(ci, history[side].ir, captureNs).confidence < .3) sc -= 1;
             if (sc > score[0]) best[1] = best[0], score[1] = score[0], best[0] = ci, score[0] = sc;
             else if (sc > score[1]) best[1] = ci, score[1] = sc;
         }
@@ -311,15 +371,16 @@ private:
             int64_t at = 0;
             const bool first = k == 0 || !use[0].ok;
             auto &pixels = !first ? spare : (colour ? colourRows : rows);
+            // The second colour lens is drawn with its pair's own offset (handlensfit.h); it had none,
+            // so where the shader turned to it near the first one's edge the hand stepped.
+            const V2 own = colour && !first ? lensFit.lenses.For(best[k], history[side].ir, captureNs).offset : V2{};
             if (colour) {
-                if (first) {
-                    // Include the previous offset too. The search radius can
-                    // shrink between frames while the correction settles.
-                    const int reachPx = kSearchSteps * SearchStep(See(c, head, h.p[9]).perM);
-                    const int pad = std::max(reachPx, int(std::ceil(std::abs(history[side].shift[1]))));
-                    y0 = std::max(0, y0 - pad);
-                    y1 = std::min(c.cal.height, y1 + pad);
-                }
+                // Include the offset too. The search radius can shrink between frames while the
+                // correction settles. The second lens gets the same room: the sampler measures it.
+                const int reachPx = kSearchSteps * SearchStep(See(c, head, h.p[9]).perM);
+                const int pad = std::max(reachPx, int(std::ceil(std::abs(first ? history[side].shift[1] : own[1]))));
+                y0 = std::max(0, y0 - pad);
+                y1 = std::min(c.cal.height, y1 + pad);
                 // whole pairs of rows: a row of Cb,Cr goes with two of Y
                 y0 &= ~1, y1 = std::min(y1 + 1, c.cal.height) & ~1;
                 if (!ring.ReadColour(c.ring, dequeued + int64_t(params.lagMs * 1e6), y0, y1, pixels, &at, kColourWithin)) continue;
@@ -335,10 +396,10 @@ private:
             if (colour) {
                 u.dequeuedNs = at;
                 u.dequeueDeltaNs = at - dequeued;
-                if (!first && params.key) u.edge = ColourEdge(c, head, h, pixels, y0, y1);
+                if (!first && params.key) u.edge = ColourEdge(c, head, h, pixels, y0, y1, own);
             }
             RoomToCamera(c.cal, head, u.to);
-            u.f[0] = float(c.cal.fx), u.f[1] = float(c.cal.fy), u.f[2] = float(c.cal.cx), u.f[3] = float(c.cal.cy);
+            u.f[0] = float(c.cal.fx), u.f[1] = float(c.cal.fy), u.f[2] = float(c.cal.cx + own[0]), u.f[3] = float(c.cal.cy + own[1]);
             for (int i = 0; i < 4; ++i) u.k[i] = float(c.cal.k[i]);
             u.s[0] = float(c.cal.width), u.s[1] = float(c.cal.height), u.s[2] = float(c.usable);
             u.rows[0] = float(y0), u.rows[1] = float(y1);

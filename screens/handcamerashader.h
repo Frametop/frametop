@@ -15,7 +15,22 @@ namespace handcamera {
 // What's fading out at the wrist is put behind the rest of the hand in depth (up to halfway to
 // the far plane, the same place on screen): part clear, it still won the depth test in front of the
 // palm with the wrist toward you, and the screen showed through the heel of the hand.
-inline const char *kCameraVs = R"(
+//
+// Matched to Room View (handroom.h), `mvp` puts each point where Room View shows it, nearer and
+// bigger than it is. Its depth stays the physical point's (`depthMvp`, the same eye without the
+// match; `physical` 1): the shared space's things are drawn where they are (Gpu::Hide), so what
+// hides what is decided at the hand's real distance. Turning the match off near them instead made
+// the hand a tenth smaller at 40 cm every time a thing came near. Both vertex shaders below take
+// these lines (GLSL ES 1.00 links one shader a stage, so they're the shaders' own text).
+#define FT_PHYSICAL_DEPTH \
+    "uniform mat4 depthMvp;\n" \
+    "uniform float physical;\n" \
+    "void physicalDepth(vec3 p) {\n" \
+    "    if (physical < 0.5) return;\n" \
+    "    vec4 d = depthMvp * vec4(p, 1.0);\n" \
+    "    if (d.w > 1e-4) gl_Position.z = d.z / d.w * gl_Position.w;\n" \
+    "}\n"
+inline const char *kCameraVs = FT_PHYSICAL_DEPTH R"(
 attribute vec3 pos;
 attribute vec3 nrm;
 attribute float back;
@@ -33,16 +48,21 @@ void main() {
     wp = p + normalize(p - eye) * grow;
     vback = back;
     gl_Position = mvp * vec4(p, 1.0);
+    physicalDepth(p);
     gl_Position.z += (gl_Position.w - gl_Position.z) * 0.5 * smoothstep(fade.x, fade.y, back);
 })";
 // The same surface's depth, true at the wrist too: what's of the shared space is in front of it or not
 // (Gpu::Hide).
-inline const char *kCameraDepthVs = R"(
+inline const char *kCameraDepthVs = FT_PHYSICAL_DEPTH R"(
 attribute vec3 pos;
 attribute vec3 nrm;
 uniform mat4 mvp;
 uniform float grow;
-void main() { gl_Position = mvp * vec4(pos + nrm * grow, 1.0); })";
+void main() {
+    vec3 p = pos + nrm * grow;
+    gl_Position = mvp * vec4(p, 1.0);
+    physicalDepth(p);
+})";
 // Each fragment: the surface point (room) into each camera's image through its fisheye
 // (Kannala-Brandt) model; the first of the two cameras that sees it colours it. The key: pixels
 // about as bright as the IR-lit palm show. At the hand's edge a camera pixel mixes the hand with

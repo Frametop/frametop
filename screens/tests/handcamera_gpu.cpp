@@ -451,6 +451,70 @@ int main() {
             }
         }
     }
+    // Matched to Room View near the shared space's things: the hand shows where Room View shows it
+    // (nearer than it is: lenses 57 mm ahead of the eyes put a hand at 40 cm at about 35 cm), and a
+    // thing hides it by where it physically is. A box over the right half, its face between the two
+    // depths, is in front of the real hand: it hides that half. Behind the real hand it hides nothing.
+    // (Drawn at the shown depth, the hand was in front of the first box too.)
+    {
+        handsolids::Demo box;
+        check(box.Make(), "no room for the box's mesh", 0);
+        const double d = .40;
+        handmesh::Mesh flat;
+        for (float y : {-.03f, .03f})
+            for (float x : {-.03f, .03f}) flat.v.push_back({{x, y, float(-d)}, {0, 0, 1}, 0});
+        flat.idx = patch.idx;
+        handmesh::Quad at{};
+        at.pose.m[0][0] = at.pose.m[1][1] = at.pose.m[2][2] = 1;
+        at.pose.m[2][3] = float(-d);
+        at.distance = d;
+        at.size = res * .0005;
+        std::vector<handcamera::Cam> lenses(2, lens);
+        for (int e : {0, 1}) {
+            lenses[e].colour = true, lenses[e].ring = e;
+            lenses[e].name = e ? "passthrough_right" : "passthrough_left";
+            lenses[e].cal.origin = V3{eyes[e][0], 0, -.057};
+        }
+        handmesh::Reprojection room;
+        check(handcamera::RoomProjection(lenses, head, eyes, room), "no Room View projection", 0);
+        std::fill(frame.begin(), frame.end(), 158);
+        gpu.Upload(grey.use[0].tex, w, 0, h, frame.data());
+        handcamera::Params plain;
+        plain.solid = -1;
+        plain.soft = 0;
+        // where the hand's left edge is in each eye: the same with things near it as without
+        auto leftEdge = [&](int e) {
+            int x = -res / 2 + 1;
+            while (x < 0 && alpha(e, x) < 128) ++x;
+            return x;
+        };
+        gpu.DrawCamera(out, flat, at, eyes, grey.use, plain, at, nullptr, &room);
+        gpu.Read(out, pixels);
+        const int alone[2] = {leftEdge(0), leftEdge(1)};
+        for (int e : {0, 1}) check(alone[e] > -res / 2 + 1 && alone[e] < -30, "matched hand's edge not found", e);
+        for (double face : {.375, .43}) {
+            handsolids::Thing t;
+            t.mesh = 1, t.count = 36, t.flags = handsolids::kSolid;
+            t.world[0] = t.world[5] = .3f, t.world[10] = .1f;
+            t.world[3] = .15f, t.world[11] = float(-face - .05);
+            for (int k = 0; k < 3; ++k) t.mid[k] = t.world[k * 4 + 3];
+            t.radius = .3f;
+            handsolids::List things;
+            const std::string msg = handsolids::Encode(1, {t});
+            things.Take(msg.data(), msg.size(), 0);
+            gpu.Among(&things, kSlackM, 0, box.dir);
+            gpu.DrawCamera(out, flat, at, eyes, grey.use, plain, at, nullptr, &room);
+            gpu.Read(out, pixels);
+            const bool before = face < d;
+            for (int e : {0, 1}) {
+                check(alpha(e, -30) > 220, "matched hand missing beside the thing", e);
+                check(leftEdge(e) == alone[e], "the hand changed size with a thing near it", e);
+                check(before ? alpha(e, 30) < 32 : alpha(e, 30) > 220,
+                      before ? "a thing in front of the real hand didn't hide it" : "a thing behind the real hand hid it", e);
+            }
+            gpu.Among(nullptr, kSlackM, 0, box.dir);
+        }
+    }
     gpu.FreeOutput(out);
     gpu.Done();
     return failed != 0;

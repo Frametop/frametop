@@ -107,11 +107,23 @@ inline double WeightedMedian(std::vector<std::pair<double, double>> v) {
     return v.back().first;
 }
 
-template <class It>
-double Spread(It first, It last, V2 about) {
-    std::vector<double> d;
-    for (It i = first; i != last; ++i) d.push_back(norm(i->offset - about));
-    return Median(std::move(d));
+// Which of the nine places in the picture and three distance bands a sample is from.
+template <class S>
+int Group(const S &e) {
+    const int cx = std::clamp(int(e.u * 3), 0, 2), cy = std::clamp(int(e.v * 3), 0, 2);
+    return (cy * 3 + cx) * 3 + (e.depth < .35 ? 0 : e.depth < .5 ? 1 : 2);
+}
+
+// How far the samples sit from `about` (px): the median, each place and distance counting alike
+// (a sample weighs 1 / how many share its group), so a hand resting in one spot for a minute is
+// one word, not hundreds.
+template <class S>
+double Spread(const std::vector<S> &s, V2 about) {
+    int count[27] = {};
+    for (const S &e : s) ++count[Group(e)];
+    std::vector<std::pair<double, double>> d;
+    for (const S &e : s) d.emplace_back(norm(e.offset - about), 1. / count[Group(e)]);
+    return WeightedMedian(std::move(d));
 }
 
 }  // namespace detail
@@ -134,21 +146,23 @@ inline bool Spread(const std::deque<Sample> &s, std::string *why) {
 }
 
 // A fit of `s` (oldest first): the strength-weighted median of every other sample, checked on the
-// rest against `current`, the correction in use. limit: the largest correction (px) each way.
+// rest against `current`, the correction in use. limit: the largest correction (px) each way. Each
+// place and distance counts alike in both (detail::Group): one pose's own tracking error, however
+// long the hand rests there, mustn't pass for the lens's.
 inline Fit Evaluate(const std::deque<Sample> &s, V2 current, V2 limit) {
     Fit f;
     if (s.size() < kMinFit) return f.why = std::to_string(s.size()) + "/" + std::to_string(kMinFit) + " samples", f;
     if (!Spread(s, &f.why)) return f;
     f.tried = true;
+    std::vector<Sample> fit, held;
+    for (size_t i = 0; i < s.size(); ++i) (i % 2 ? held : fit).push_back(s[i]);
+    int count[27] = {};
+    for (const Sample &e : fit) ++count[detail::Group(e)];
     std::vector<std::pair<double, double>> x, y;
-    std::deque<Sample> held;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (i % 2) {
-            held.push_back(s[i]);
-            continue;
-        }
-        x.emplace_back(s[i].offset[0], s[i].strength);
-        y.emplace_back(s[i].offset[1], s[i].strength);
+    for (const Sample &e : fit) {
+        const double w = e.strength / count[detail::Group(e)];
+        x.emplace_back(e.offset[0], w);
+        y.emplace_back(e.offset[1], w);
     }
     f.offset = {detail::WeightedMedian(x), detail::WeightedMedian(y)};
     for (int k = 0; k < 2; ++k) {
@@ -156,8 +170,8 @@ inline Fit Evaluate(const std::deque<Sample> &s, V2 current, V2 limit) {
         f.clamped = f.clamped || c != f.offset[k];
         f.offset[k] = c;
     }
-    f.before = detail::Spread(held.begin(), held.end(), current);
-    f.after = detail::Spread(held.begin(), held.end(), f.offset);
+    f.before = detail::Spread(held, current);
+    f.after = detail::Spread(held, f.offset);
     f.better = f.after <= kBetter * f.before;
     char line[160];
     std::snprintf(line, sizeof line, "%+.1f,%+.1f px%s: held out %.1f -> %.1f px", f.offset[0], f.offset[1],
@@ -203,7 +217,8 @@ public:
         else {
             const double k = (1 - std::exp(-dt / kLiveTau)) * strength;
             p.live = p.live + (offset - p.live) * k;
-            p.weight = std::min(5., p.weight * std::exp(-dt / kLiveStale) + strength * dt / kLiveTau);
+            // a frame's worth of evidence at most: time between matches isn't more of them
+            p.weight = std::min(5., p.weight * std::exp(-dt / kLiveStale) + strength * std::min(dt, .05) / kLiveTau);
         }
         p.liveAt = ns;
     }
@@ -287,10 +302,10 @@ private:
     // An applied correction that brings the newest samples further than none (or than the one
     // before it) goes back to the better of those.
     bool Check(Pair &p) {
-        const auto from = p.samples.end() - kCheck;
-        const double now = detail::Spread(from, p.samples.end(), p.applied);
-        const double none = detail::Spread(from, p.samples.end(), V2{});
-        const double before = p.hasPrevious ? detail::Spread(from, p.samples.end(), p.previous) : none;
+        const std::vector<Sample> newest(p.samples.end() - kCheck, p.samples.end());
+        const double now = detail::Spread(newest, p.applied);
+        const double none = detail::Spread(newest, V2{});
+        const double before = p.hasPrevious ? detail::Spread(newest, p.previous) : none;
         if (now <= 1.1 * std::min(none, before)) return false;
         p.applied = p.hasPrevious && before < none ? p.previous : V2{};
         p.hasApplied = p.hasPrevious && before < none;

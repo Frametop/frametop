@@ -170,6 +170,7 @@ struct Feed {
             if (alignment.refresh(*sr, *cl, *cr)) {
                 Rebase(was[0], *cl);
                 Rebase(was[1], *cr);
+                lensFit.Rebased(cams, alignment.serial);
                 std::printf("handview: refreshed both colour camera poses from XRService\n");
             }
         }

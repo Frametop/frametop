@@ -648,8 +648,8 @@ static void requery_or_exit(cam_t *c, const char *why)
     if (same)
         return;
 
-    fprintf(stderr, "%s: %s, and VIDIOC_QUERYBUF names other buffers now: XRService has new ones; exiting\n",
-            c->slug, why);
+    fprintf(stderr, "%s: %s, and VIDIOC_QUERYBUF names other buffers now: %s has new ones; exiting\n",
+            c->slug, why, c->other ? "the app holding it" : "XRService");
     exit(3);
 }
 
@@ -1559,6 +1559,9 @@ int main(int argc, char **argv)
     if (nheld && xrclose_open(&holder_closes, holder.pid, held, nheld, NULL)) {
         struct epoll_event wake = { .events = EPOLLIN };
         epoll_ctl(tp.epfd, EPOLL_CTL_ADD, holder_closes.fd, &wake);
+    } else if (nheld) {
+        fprintf(stderr, "inotify: %s (the colour cameras' holder letting go is caught by its exit only)\n",
+                strerror(errno));
     }
     if (xrclose_open(&closes, xr.pid, nodes, nnodes, NULL)) {
         for (int i = 0; i < ncams; i++)

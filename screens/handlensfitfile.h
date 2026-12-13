@@ -40,6 +40,15 @@ struct Saved {
     bool hasPrevious = false;
 };
 
+// The module `path` is for ("": no file, or not one of these).
+inline std::string ModuleOf(const std::string &path) {
+    std::ifstream in(path);
+    std::string line, tag, module;
+    if (!std::getline(in, line) || line != "colour-lens-fit-1" || !std::getline(in, line)) return {};
+    std::istringstream head(line);
+    return head >> tag >> module && tag == "module" ? module : std::string();
+}
+
 // The pairs in `path` for module `serial`; empty when it's missing, another module's or unreadable.
 inline std::vector<Saved> ReadFile(const std::string &path, const std::string &serial) {
     std::ifstream in(path);

@@ -31,7 +31,9 @@ struct LensFit {
         if (!std::strcmp(word, "reset")) {
             lenses.Reset();
             if (forgot) *forgot = true;
-            reply = lensfit::WriteFile(file, serial, {}) ? "ok" : "error can't remove " + file;
+            // (another module's corrections stay: they aren't this one's to forget)
+            const bool ours = lensfit::ModuleOf(file) == serial;
+            reply = !ours || lensfit::WriteFile(file, serial, {}) ? "ok" : "error can't remove " + file;
             return true;
         }
         if (!lensfit::ParseMode(word, &m)) return false;
@@ -79,6 +81,13 @@ struct LensFit {
             ++n;
         }
         if (n) std::printf("handview: camera hands: %d colour lens corrections from %s (used with lensfit apply)\n", n, file.c_str());
+    }
+
+    // XRService moved a lens and what was learned moved with it (Lenses::Rebase): the applied
+    // corrections, kept as angles against the calibration, are written again for the new one.
+    void Rebased(const std::vector<Cam> &cams, const std::string &serial) const {
+        for (const auto &[key, p] : lenses.pairs())
+            if (p.hasApplied) return Save(cams, serial);
     }
 
 private:

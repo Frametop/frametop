@@ -75,6 +75,33 @@ static void TestLive() {
     l.Rebase(4, {1, 1});
     NEAR(l.For(4, 0, t).offset[0], 4, .05);
     NEAR(l.For(4, 0, t).offset[1], -1, .05);
+    // two weak matches 20 s apart are two matches' word, not twenty seconds' of them
+    Lenses sparse;
+    sparse.Learn(5, 0, {3, 0}, .2, kS);
+    sparse.Learn(5, 0, {3, 0}, .2, 21 * kS);
+    CHECK(sparse.For(5, 0, 21 * kS).confidence < .3);
+}
+
+// A hand resting in one spot for a minute, tracked 4 px off there, and a few samples elsewhere
+// that show the lens is right: the resting pose is one place's word, not the fit.
+static void TestRestingPose() {
+    std::mt19937 rng(3);
+    std::normal_distribution<double> n(0, .5);
+    std::deque<Sample> s;
+    auto at = [&](double u, double v, double depth, V2 truth) {
+        Sample e;
+        e.offset = {truth[0] + n(rng), truth[1] + n(rng)}, e.strength = .8, e.u = u, e.v = v, e.depth = depth;
+        s.push_back(e);
+    };
+    for (int i = 0; i < 300; ++i) {
+        if (i % 15 == 7) at(.5, .5, .42, {0, 0});
+        else if (i % 15 == 11) at(.85, .85, .6, {0, 0});
+        else at(.15, .15, .3, {4, 0});
+    }
+    const Fit f = Evaluate(s, {}, kLimit);
+    CHECK(f.tried);
+    CHECK(!f.better);
+    CHECK(norm(f.offset) < 1);
 }
 
 static void TestEvaluate() {
@@ -213,6 +240,7 @@ int main() {
     TestDue();
     TestLive();
     TestEvaluate();
+    TestRestingPose();
     TestApplyAndRollback();
     TestTwoLensRollback();
     TestFile();

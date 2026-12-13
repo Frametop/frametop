@@ -63,6 +63,7 @@ constexpr double kBetter = 0.8;      // a fit must bring held-out samples this m
 constexpr double kLiveTau = 1.0;     // s, the live offset's easing
 constexpr double kLiveStale = 60.0;  // s, after which the live offset no longer counts
 constexpr double kStrong = 0.2;      // RegisterColour's strength a measurement needs
+constexpr double kFrameS = 0.05;     // s, the most evidence one match is (a frame, and a slow one)
 
 // What a lens's correction is worth to a hand that starts drawing from it.
 struct Prior {
@@ -107,7 +108,7 @@ inline double WeightedMedian(std::vector<std::pair<double, double>> v) {
     return v.back().first;
 }
 
-// Which of the nine places in the picture and three distance bands a sample is from.
+// Which of the nine places in the picture and three distance bands a sample is from: place * 3 + band.
 template <class S>
 int Group(const S &e) {
     const int cx = std::clamp(int(e.u * 3), 0, 2), cy = std::clamp(int(e.v * 3), 0, 2);
@@ -145,9 +146,8 @@ double Spread(const std::vector<S> &s, V2 about) {
 inline bool Spread(const std::deque<Sample> &s, std::string *why) {
     int cells[9] = {}, bands[3] = {};
     for (const Sample &e : s) {
-        const int cx = std::clamp(int(e.u * 3), 0, 2), cy = std::clamp(int(e.v * 3), 0, 2);
-        ++cells[cy * 3 + cx];
-        ++bands[e.depth < .35 ? 0 : e.depth < .5 ? 1 : 2];
+        const int g = detail::Group(e);
+        ++cells[g / 3], ++bands[g % 3];
     }
     const int places = int(std::count_if(cells, cells + 9, [](int n) { return n >= 8; }));
     const int depths = int(std::count_if(bands, bands + 3, [](int n) { return n >= 8; }));
@@ -223,12 +223,13 @@ public:
         if (strength < kStrong || rgb < 0 || ir < 0) return;
         Pair &p = pairs_[{rgb, ir}];
         const double dt = (ns - p.liveAt) * 1e-9;
-        if (!p.liveAt || dt < 0 || dt > kLiveStale) p.live = offset, p.weight = strength;
+        // a first match (or one after a minute without) is a frame's word, as each one after it is
+        if (!p.liveAt || dt < 0 || dt > kLiveStale) p.live = offset, p.weight = strength * kFrameS / kLiveTau;
         else {
             const double k = (1 - std::exp(-dt / kLiveTau)) * strength;
             p.live = p.live + (offset - p.live) * k;
             // a frame's worth of evidence at most: time between matches isn't more of them
-            p.weight = std::min(5., p.weight * std::exp(-dt / kLiveStale) + strength * std::min(dt, .05) / kLiveTau);
+            p.weight = std::min(5., p.weight * std::exp(-dt / kLiveStale) + strength * std::min(dt, kFrameS) / kLiveTau);
         }
         p.liveAt = ns;
     }

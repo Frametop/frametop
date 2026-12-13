@@ -80,6 +80,12 @@ static void TestLive() {
     sparse.Learn(5, 0, {3, 0}, .2, kS);
     sparse.Learn(5, 0, {3, 0}, .2, 21 * kS);
     CHECK(sparse.For(5, 0, 21 * kS).confidence < .3);
+    // ...and one match, the first or after a minute away, doesn't outweigh an applied fit
+    Lenses fitted;
+    fitted.mode = Mode::Apply;
+    fitted.Restore(6, 0, {4, 0}, false, {});
+    fitted.Learn(6, 0, {-3, 0}, .9, kS);
+    NEAR(fitted.For(6, 0, kS).offset[0], 4, 1e-9);
 }
 
 // A hand resting in one spot for a minute, tracked 4 px off there, and a few samples elsewhere

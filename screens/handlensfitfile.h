@@ -8,7 +8,8 @@
 // A pair's correction is kept as angles (its pixels over the lens's focal lengths), so it holds
 // at another picture size; [PX PY] is the one before it, for a rollback. The file belongs to one
 // colour module (its serial, as XRService's calibration history names it): another module's is
-// left alone. Only Apply writes it; `camera lensfit reset` removes it.
+// left alone. Apply writes it when a correction changes, and so does a refreshed lens place
+// (LensFit::Rebased) when one is applied; `camera lensfit reset` removes this module's.
 #pragma once
 
 #include "handlensfit.h"

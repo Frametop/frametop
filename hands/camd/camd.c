@@ -4,7 +4,9 @@
  * Privileged only while it sets up:
  *   1. finds the mono tracking cameras and XRService's buffer queues (xrcams.c), once
  *      XRService has opened all four (camstart.c: it opens them one after another),
- *   2. borrows those buffers read-only with pidfd_getfd,
+ *   2. borrows those buffers read-only with pidfd_getfd (the colour cameras' from whichever
+ *      process has them: XRService, or an app that took them from it, such as Arcturus Camera
+ *      Control for its own colour Room View; xr_color_holder),
  *   3. opens the v4l2_dqbuf tracepoint (tp.c).
  * Then it gives up its privileges for good, creates the frame ring in the
  * user's runtime folder (/run/user/UID/frametop-hands/cam-ring, fhring.h), learns
@@ -137,6 +139,7 @@ typedef struct {
     uint64_t        frame_no;
     fh_ring_cam_t  *rc_dark;            /* --with-dark: its near-black frames */
     bool            color;              /* Arcturus color: NV12, downscaled, published */
+    bool            other;              /* ... borrowed from the app that took them from XRService (holder) */
     colorpic_t      pic;                /* ... what its buffers hold (colorpic.h)     */
     unsigned        out_w, out_h;       /* image size in the ring                     */
     uint64_t        last_pub_ns;        /* --color-fps pacing                         */
@@ -156,6 +159,7 @@ static uint64_t    filled[XR_MAX_GROUPS][XR_MAX_RUNBUFS];   /* when each buffer 
 static uint64_t    nfilled;
 static int         ncams;
 static xr_state_t  xr;
+static xr_state_t  holder;          /* another app streaming the colour cameras (xr_color_holder): pid 0 if none */
 
 static tp_event_t  ev_dqbuf;
 static int         f_dq_minor, f_dq_index, f_dq_ts, f_dq_seq;
@@ -923,7 +927,7 @@ static void on_sample(void *ctx, const tp_sample_t *s)
     cam_t *c = cam_by_minor(tp_get(s->ev, f_dq_minor, s->raw, s->rawlen));
 
     if (!c) {
-        colorlate_frame(&late, tp_get(s->ev, f_dq_minor, s->raw, s->rawlen), (int)s->pid == xr.pid);
+        colorlate_frame(&late, tp_get(s->ev, f_dq_minor, s->raw, s->rawlen), (int32_t)s->pid);
     } else {
         c->last_event_ns = mono_ns();
         on_frame(c, tp_get(s->ev, f_dq_index, s->raw, s->rawlen),
@@ -1053,6 +1057,24 @@ static bool has_new_buffers(const char *path)
  */
 static void setting(const char *key, char *out, size_t n);
 
+/*
+ * Whether another process (pid) streams the colour camera at minor into buffers ft-camd could
+ * borrow: VIDIOC_QUERYBUF names them in its fd table (xr_color_holder's test). Frames it can't
+ * borrow mustn't start ft-camd again: that looped (colorlate.h).
+ */
+static bool other_named(pid_t pid, int minor)
+{
+    static xr_state_t st;
+    char err[256];
+
+    if (pid <= 0 || !xr_discover_pid(&st, pid, err, sizeof(err)))
+        return false;
+    for (int i = 0; i < st.ncameras; i++)
+        if ((int)st.cameras[i].minor == minor && st.cameras[i].nqbuf > 0)
+            return true;
+    return false;
+}
+
 static bool color_came(void)
 {
     if (!late.allowed || late.attached)
@@ -1070,6 +1092,8 @@ static bool color_came(void)
         if (base && snprintf(path, sizeof(path), "/dev%s", base) < (int)sizeof(path) &&
             node_format(path, &w, &h, &pix, &bpl) == 0)
             color = colorlate_is_color(pix, w);
+        if (color && late.pid[minor] != (int32_t)xr.pid)
+            color = other_named(late.pid[minor], minor);
         colorlate_answer(&late, minor, color);
         if (color && has_new_buffers(path))
             late.changed = true;
@@ -1481,6 +1505,32 @@ int main(int argc, char **argv)
     if (!nmono)
         die("no mono camera matches '%s'", opt_sensor);
 
+    /* XRService hasn't the colour cameras: another app may have taken them (Camera Control's own
+     * colour Room View). Its buffers are borrowed the same way, read-only: nothing is taken from it. */
+    int holder_pidfd = -1;
+    if (opt_with_color && !late.xr_had_color && xr_color_holder(&holder, xr.pid)) {
+        char comm[32] = "?", path[48];
+        snprintf(path, sizeof(path), "/proc/%d/comm", holder.pid);
+        FILE *f = fopen(path, "r");
+        if (f) {
+            if (fgets(comm, sizeof(comm), f))
+                comm[strcspn(comm, "\n")] = 0;
+            fclose(f);
+        }
+        late.other_had_color = true;
+        holder_pidfd = (int)syscall(SYS_pidfd_open, holder.pid, 0u);
+        if (holder_pidfd < 0)
+            fprintf(stderr, "pidfd_open(%d, %s): %s: no colour cameras\n", holder.pid, comm, strerror(errno));
+        else
+            printf("%s pid %d has the colour cameras:\n", comm, holder.pid);
+        for (int i = 0; holder_pidfd >= 0 && i < holder.ncameras && ncams < MAX_CAMS; i++) {
+            xr_layout_t lay;
+            xr_camera_layout(&holder.cameras[i], &lay);
+            if (lay.fmt == XR_FMT_NV12_WIDE && setup_camera(&cams[ncams], &holder.cameras[i], holder_pidfd))
+                cams[ncams++].other = true, late.attached = true;
+        }
+    }
+
     int cam_of[FH_RING_MAX_CAMS];
     bool dark_of[FH_RING_MAX_CAMS];
     int nring = ring_layout(cam_of, dark_of, FH_RING_MAX_CAMS);
@@ -1496,13 +1546,23 @@ int main(int argc, char **argv)
         die("%s", err);
 
     /* XRService closing a camera: let go of its buffers at once (xrclose.h) */
-    static xrclose_t closes;
-    const char *nodes[MAX_CAMS];
+    static xrclose_t closes, holder_closes = { .fd = -1 };
+    const char *nodes[MAX_CAMS], *held[MAX_CAMS];
+    int nnodes = 0, nheld = 0;
     for (int i = 0; i < ncams; i++)
-        nodes[i] = cams[i].cam->path;
-    if (xrclose_open(&closes, xr.pid, nodes, ncams, NULL)) {
+        if (cams[i].other)
+            held[nheld++] = cams[i].cam->path;
+        else
+            nodes[nnodes++] = cams[i].cam->path;
+    /* the app holding the colour cameras letting go of them (giving them back, or switching its
+     * Room View): their buffers go at once too */
+    if (nheld && xrclose_open(&holder_closes, holder.pid, held, nheld, NULL)) {
+        struct epoll_event wake = { .events = EPOLLIN };
+        epoll_ctl(tp.epfd, EPOLL_CTL_ADD, holder_closes.fd, &wake);
+    }
+    if (xrclose_open(&closes, xr.pid, nodes, nnodes, NULL)) {
         for (int i = 0; i < ncams; i++)
-            if (cams[i].color)      /* another app may keep them: wait for the mono ones only */
+            if (cams[i].color && !cams[i].other)  /* another app may keep them: wait for the mono ones only */
                 xrclose_spare(&closes, cams[i].cam->path);
         struct epoll_event wake = { .events = EPOLLIN };
         epoll_ctl(tp.epfd, EPOLL_CTL_ADD, closes.fd, &wake);   /* wakes tp_poll, read below */
@@ -1532,6 +1592,15 @@ int main(int argc, char **argv)
 
         if (tp_poll(&tp, 100, on_sample, NULL) < 0) {
             rc = 1;
+            break;
+        }
+
+        const char *let_go = holder_closes.fd >= 0 ? xrclose_check(&holder_closes) : NULL;
+        if (let_go) {
+            fprintf(stderr, "the app with the colour cameras closed %s: letting go of its buffers at once; "
+                    "exiting so ft-camd starts on whoever has them next\n", let_go);
+            rc = 4;
+            xr_closed = true;   /* giving them back restarts XRService's cameras: wait that out too */
             break;
         }
 
@@ -1594,6 +1663,16 @@ int main(int argc, char **argv)
             break;
         }
 
+        struct pollfd hf = { .fd = holder_pidfd, .events = POLLIN };   /* (-1: ignored) */
+
+        if (poll(&hf, 1, 0) > 0) {
+            fprintf(stderr, "the app with the colour cameras exited: exiting so ft-camd starts on whoever "
+                    "has them next\n");
+            rc = 4;
+            xr_closed = true;
+            break;
+        }
+
         if (opt_status > 0 && (double)(now - last_status) / 1e9 >= opt_status) {
             status((double)(now - start) / 1e9);
             last_status = now;
@@ -1616,6 +1695,8 @@ int main(int argc, char **argv)
             rc = 5;
     }
     xrclose_close(&closes);
+    if (holder_closes.fd >= 0)
+        xrclose_close(&holder_closes);
     tp_close(&tp);
     ring->heartbeat_ns = 0;     /* tells readers the writer is gone */
 

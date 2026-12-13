@@ -1711,9 +1711,14 @@ int main(int argc, char **argv) {
     // a side's overlay where its shown buffer goes; a camera hand's moved along to where the hand is a
     // steady time before the photons at PHOTON_NS (handglide.h)
     // a camera hand's square, moved along to these photons (`d`: by how much)
+    // Not near the shared space's things: what they hide of the hand, and where it meets Room View
+    // round them, is cut into the picture and would slide with it past things that stay put, then
+    // snap back at the next camera frame (user, 2026-12-12: jitter at FrameSpace's Blocks table, gone
+    // with `camera glide off`).
+    bool amongThings = false;
     auto Glided = [&](handmesh::Quad q, const Side &s, int64_t captureNs, int64_t photonNs, double *d = nullptr) {
         double by[3] = {};
-        if (captureNs > 0 && camHands.params.glide) s.glide.Shift(captureNs, photonNs, by);
+        if (captureNs > 0 && camHands.params.glide && !amongThings) s.glide.Shift(captureNs, photonNs, by);
         for (int i = 0; i < 3; ++i) q.pose.m[i][3] += float(by[i] * q.nearer);
         if (d) std::copy(by, by + 3, d);
         return q;
@@ -1889,6 +1894,7 @@ int main(int argc, char **argv) {
         const bool heard = now - g_word.atNs < 3'000'000'000;
         const bool among = solids.fresh(now) && !solids.things().empty();
         gpu.Among(among ? &solids : nullptr, slack, now);
+        amongThings = among;
         // the colour cameras' frames, while the camera hands show (or just did)
         camHands.Ask(now, camera, sides[0].show || sides[1].show);
 

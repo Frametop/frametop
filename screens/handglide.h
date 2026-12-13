@@ -8,6 +8,10 @@
 // that on the glass, however its frame fell between vsyncs. Only the whole picture moves, by the palm's
 // speed: the fingers still change once a camera frame, and a hand that stops overshoots by at most
 // kSteadyLeadS of its speed (user, 2026-12-08: "Smoother, latency is almost perfect as is").
+//
+// Not near the shared space's things (ft-handview's `amongThings`): what they hide of the hand, and where it
+// gives way to Room View round them, is cut into the same picture, and slid past things that stay put
+// then snapped back at the next camera frame it jittered (user, 2026-12-12, at FrameSpace's Blocks table).
 #pragma once
 
 #include <algorithm>

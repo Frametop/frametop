@@ -181,7 +181,7 @@ HANDS_VIEW_COLOR=1         # ... 1 (the default since 2026-12-09) = in colour wh
 #HANDS_VIEW_CAMERA_ARM=1   # include a tapered forearm in the real-hand picture
 #HANDS_VIEW_CAMERA_GUIDE=1   # offer the two-pose fit on a missing or mismatched camera profile
 #HANDS_VIEW_CAMERA_ROOM=0   # ... with Room View on, only where a panel is behind the hand (the room's own picture shows your hands everywhere else). 1 = over the room too, on top of the real hand
-#HANDS_VIEW_CAMERA_GLIDE=1  # ... between camera frames, the picture moves along with your hand every display frame (screens/handglide.h), so it doesn't step at 60 fps on a 90 Hz display. 0 = it moves only when the cameras take another picture
+#HANDS_VIEW_CAMERA_GLIDE=1  # ... between camera frames, the picture moves along with your hand every display frame (screens/handglide.h), so it doesn't step at 60 fps on a 90 Hz display. 0 = it moves only when the cameras take another picture. It never moves near the shared space's things (FrameSpace): what they hide of the hand would slide with it
 #HANDS_VIEW_CAMERA_LENSFIT=measure   # ... each colour lens's offset from the tracked hand, sampled from 1 in 15 colour frames of a still hand (screens/handlensfit.h): measure = report it in ft-handview's status line | apply = also use it, kept across restarts | off. The jump between the two lenses is fixed either way
 #HANDS_VIEW_MODEL_DRAWN=ultraleap   # the model drawn before Real-hand passthrough was switched on: its switch goes back to it
 AVATAR_MODEL=              # the avatar you wear: NAME = one of your models that is a whole avatar (a VRM, or a glTF or FBX with a humanoid skeleton, imported in Frametop Settings, Appearance), which the mirror there shows you (ft-avatars) | empty = none

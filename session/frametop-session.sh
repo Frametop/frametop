@@ -304,14 +304,20 @@ Exec=/bin/sh -c 'exec "$here/ft-gtksettings" > /tmp/frametop-gtksettings.log 2>&
 EOF
 # A kde-portals.conf of the user's own (xdg-desktop-portal's user folder, which it skips with
 # XDG_DESKTOP_PORTAL_DIR set) is the base instead of the system's: this desktop's, then the usual one.
-kde_portals=/usr/share/xdg-desktop-portal/kde-portals.conf
-for f in "$XDG_CONFIG_HOME/xdg-desktop-portal/kde-portals.conf" "$HOME/.config/xdg-desktop-portal/kde-portals.conf"; do
-  [ -r "$f" ] && { kde_portals=$f; break; }
-done
-{ [ -r "$kde_portals" ] && sed '/^org\.freedesktop\.impl\.portal\.Settings=/d' "$kde_portals" ||
-  printf '[preferred]\ndefault=kde\n'; } |
-  sed '/^\[preferred\]/a org.freedesktop.impl.portal.Settings=kde;frametop;' \
-  > "$portals/kde-portals.conf"
+write_portals() {
+  local f
+  for f in "$XDG_CONFIG_HOME/xdg-desktop-portal/kde-portals.conf" \
+           "$HOME/.config/xdg-desktop-portal/kde-portals.conf" /usr/share/xdg-desktop-portal/kde-portals.conf; do
+    [ -f "$f" ] && [ -r "$f" ] || continue
+    # GLib accepts indentation and spaces around '='. A second Settings entry would win.
+    grep -q '^[[:space:]]*\[preferred\][[:space:]]*$' "$f" || continue
+    sed '/^[[:space:]]*org\.freedesktop\.impl\.portal\.Settings[[:space:]]*=/d
+         /^[[:space:]]*\[preferred\][[:space:]]*$/a org.freedesktop.impl.portal.Settings=kde;frametop;' "$f"
+    return
+  done
+  printf '[preferred]\ndefault=kde\norg.freedesktop.impl.portal.Settings=kde;frametop;\n'
+}
+write_portals > "$portals/kde-portals.conf"
 export XDG_DESKTOP_PORTAL_DIR=$portals
 export XDG_DATA_DIRS=$runtime/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 # Firefox (and other Gecko browsers) draw their own title bar by default, without Frametop's

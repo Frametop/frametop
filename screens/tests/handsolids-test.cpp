@@ -54,7 +54,7 @@ void TestList() {
     CHECK(got.things().size() == 2);
     // more than a list holds: the first of them
     const std::string big = handsolids::Encode(7, std::vector<Thing>(handsolids::kMost + 9, A(3, 3)));
-    CHECK(big.size() == handsolids::kMaxBytes && got.Take(big.data(), big.size(), 0) && got.things().size() == handsolids::kMost);
+    CHECK(big.size() + (handsolids::kMostPlanes - 1) * sizeof(handfront::Plane) == handsolids::kMaxBytes && got.Take(big.data(), big.size(), 0) && got.things().size() == handsolids::kMost);
     // where the space's picture stands: the last one too, for a moment
     handfront::Plane one{{0, 1, -1}, {0, 0, 1}}, two{{0, 1, -2}, {0, 0, 1}};
     handsolids::List stood;
@@ -70,6 +70,23 @@ void TestList() {
     CHECK(say(&two, 400'000'000) && stood.planes(400'000'000).size() == 1 && stood.planes(1'000'000'000).empty());
     one.out[1] = NAN;
     CHECK(!say(&one, 0));
+    // the space's detail window stands in a plane of its own, after the sheet's; a list with the
+    // sheet alone is as it was, so an older space is still heard
+    one.out[1] = 0;
+    const handfront::Plane window{{.2f, 1, -.5f}, {0, .6f, .8f}};
+    const std::string alone = handsolids::Encode(7, list, &one), both = handsolids::Encode(7, list, {one, window});
+    CHECK(alone == handsolids::Encode(7, list, std::vector<handfront::Plane>{one}) && both.size() == alone.size() + sizeof(handfront::Plane));
+    handsolids::List stands;
+    CHECK(stands.Take(both.data(), both.size(), 0) && stands.planes(0).size() == 2 && stands.planes(0)[1].at[2] == -.5f && stands.stands() == 1);
+    CHECK(stands.Take(both.data(), both.size(), 1000) && stands.stands() == 1);
+    CHECK(stands.Take(alone.data(), alone.size(), 10'000'000) && stands.stands() == 2 && stands.planes(20'000'000).size() == 2 &&
+          stands.planes(200'000'000).size() == 1);
+    const std::string many = handsolids::Encode(7, list, {one, window, window, window, window});
+    CHECK(handsolids::List().Take(many.data(), many.size(), 0) &&
+          many.size() == alone.size() + (handsolids::kMostPlanes - 1) * sizeof(handfront::Plane));
+    std::string cut = both;
+    cut.pop_back();
+    CHECK(!handsolids::List().Take(cut.data(), cut.size(), 0));
     // ft-handview's other words aren't it
     CHECK(!handsolids::Is("backing 0", 9) && !handsolids::Is("solids", 6));
 }

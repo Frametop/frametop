@@ -302,7 +302,12 @@ cat > "$services/org.freedesktop.impl.portal.desktop.frametop.service" <<EOF
 Name=org.freedesktop.impl.portal.desktop.frametop
 Exec=/bin/sh -c 'exec "$here/ft-gtksettings" > /tmp/frametop-gtksettings.log 2>&1'
 EOF
+# A kde-portals.conf of the user's own (xdg-desktop-portal's user folder, which it skips with
+# XDG_DESKTOP_PORTAL_DIR set) is the base instead of the system's: this desktop's, then the usual one.
 kde_portals=/usr/share/xdg-desktop-portal/kde-portals.conf
+for f in "$XDG_CONFIG_HOME/xdg-desktop-portal/kde-portals.conf" "$HOME/.config/xdg-desktop-portal/kde-portals.conf"; do
+  [ -r "$f" ] && { kde_portals=$f; break; }
+done
 { [ -r "$kde_portals" ] && sed '/^org\.freedesktop\.impl\.portal\.Settings=/d' "$kde_portals" ||
   printf '[preferred]\ndefault=kde\n'; } |
   sed '/^\[preferred\]/a org.freedesktop.impl.portal.Settings=kde;frametop;' \

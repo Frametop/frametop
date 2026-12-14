@@ -263,6 +263,25 @@ void TestOffLeavesAtOnce() {
     CHECK(v.o.Side() == -1 && !v.changes.back().off && v.changes.back().why == "near a panel", "near: leaves at once");
 }
 
+void TestPanelClaimDuringGrace() {
+    World w;
+    w.shown[1] = true;
+    w.Step();
+    w.shown[1] = false;
+    w.Step();
+    CHECK(w.o.Waiting(), "ray down for palm orientation");
+    w.o.Drop("near a panel");
+    w.Step();
+    CHECK(w.o.Side() == -1 && !w.o.Waiting(), "a touch ends the grace");
+    w.shown[1] = true;
+    w.take = MayTake(1, false, false, 1, true);
+    w.Step();
+    CHECK(w.o.Side() == -1, "a stale raised pose cannot reclaim the pointer");
+    w.take = MayTake(1, false, false, 1, false);
+    w.Step();
+    CHECK(w.o.Side() == 1, "the ray can come back after the touch");
+}
+
 // Guarded: the other hand's pinch is checked (its ray on a panel) only while the owner's ray is up.
 void TestGuarded() {
     World w;
@@ -477,6 +496,7 @@ int main() {
     TestGraceRunsOut();
     TestFreshRaiseTakesAtOnce();
     TestOffLeavesAtOnce();
+    TestPanelClaimDuringGrace();
     TestPinches();
     TestGuarded();
     TestSlots();

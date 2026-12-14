@@ -3809,8 +3809,9 @@ void Pointer::PickRayOwner(const bool typingSide[2]) {
     // pinch (lastUsed: not the relay's releases or pulses), only a pinch takes it; with the hands used
     // last, only the hand that pinched last takes it back by raising (rayown::MayTake).
     const bool otherLast = lastUsed > lastRayPinch;
-    const bool take[2] = {rayown::MayTake(0, otherLast, active, lastPinchSide),
-                          rayown::MayTake(1, otherLast, active, lastPinchSide)};
+    const bool fresh = fr.tnow - nearAt < std::chrono::milliseconds(200);
+    const bool take[2] = {rayown::MayTake(0, otherLast, active, lastPinchSide, fresh && nearClaim[0]),
+                          rayown::MayTake(1, otherLast, active, lastPinchSide, fresh && nearClaim[1])};
     rayOwner.Update(secsOf(fr.tnow), shown, may, rayHid, take);
     ownerChanges(true);
     if (raySide >= 0 && !active && !headsetOff) {  // a wake that was held off (just released): again

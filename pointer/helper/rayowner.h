@@ -77,8 +77,9 @@ struct Params {
 // the side whose ray pinched last (-1: none yet). After a ray pinch only that hand takes it by raising,
 // awake or asleep: the pointer falling asleep (or a poke letting it go) mustn't hand it to the other
 // hand resting with its ray up (council, 2026-11-21). Before any, raising takes it while it's asleep.
-inline bool MayTake(int s, bool otherUsedLast, bool awake, int pinchedLast) {
-    if (otherUsedLast) return false;
+inline bool MayTake(int s, bool otherUsedLast, bool awake, int pinchedLast, bool nearClaim = false) {
+    // A panel claim can arrive between camera frames. The last raised pose is stale.
+    if (nearClaim || otherUsedLast) return false;
     return pinchedLast < 0 ? !awake : pinchedLast == s;
 }
 

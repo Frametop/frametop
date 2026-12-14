@@ -12,6 +12,8 @@ import stat
 import zipfile
 import zlib
 
+import questota
+
 MAX_BYTES = 64 << 20     # neither file is near it (5 MB and 0.2 MB): an entry bigger than this isn't one of them
 MAX_ENTRIES = 100_000    # files looked at in a folder before giving up (a home folder picked by mistake)
 CHUNK = 1 << 20
@@ -84,7 +86,6 @@ def _folder_files(root):
 
 
 def _update(archive, payload, dest):
-    import questota
     try:
         for name, data in questota.files(archive, payload):
             _copy(io.BytesIO(data), os.path.join(dest, name), name)

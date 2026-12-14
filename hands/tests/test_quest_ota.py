@@ -2,8 +2,11 @@
 import bz2
 import hashlib
 import lzma
+import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -76,6 +79,26 @@ class FirmwareTest(unittest.TestCase):
     def test_older_firmware_names_the_missing_model(self):
         with self.assertRaisesRegex(extract.Stop, 'DPEV32MG.*v2.4'):
             self.read(payload(self.chunks[:2]))
+
+    def test_installer_uses_its_own_reader_with_a_runtime_only_release(self):
+        # The release's build and convert put their own directory first on sys.path.
+        bundled, old = self.root / 'bundle', self.root / 'release'
+        bundled.mkdir()
+        old.mkdir()
+        source = Path(extract.__file__).parent
+        for name in ('extract.py', 'fwexport.py', 'questota.py'):
+            shutil.copy(source / name, bundled)
+        for name in ('build.py', 'convert.py'):
+            shutil.copy(source / name, old)
+        (old / 'fwexport.py').write_text('raise RuntimeError("loaded the old reader")')
+        with zipfile.ZipFile(self.src, 'w') as z:
+            z.writestr('payload.bin', payload(self.chunks))
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (old, source))))
+        result = subprocess.run([sys.executable, str(bundled / 'extract.py'), '--out', str(self.out),
+                                 '--export', str(self.src)], env=env, capture_output=True, text=True, timeout=30)
+        # Synthetic model bytes must reach the new reader and stop before the decoder download.
+        self.assertIn('no matching DPEV32MG.ptez', result.stdout, result.stderr)
+        self.assertFalse(list(self.out.iterdir()))
 
     def test_rejects_duplicate_payload(self):
         with self.assertRaisesRegex(extract.Stop, 'more than one payload'):

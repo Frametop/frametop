@@ -34,11 +34,12 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conf'))
+sys.path.insert(0, HERE)
+# Load the bundled reader before build and convert put the older release first on sys.path.
+import fwexport  # noqa: E402
 import build  # noqa: E402
 import convert  # noqa: E402
-import fwexport  # noqa: E402
 import umeframe  # noqa: E402
 
 DEFAULT_OUT = '~/.local/share/frametop-research/quest3'   # ft-hands' (main.cpp) and Frametop Settings'

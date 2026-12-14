@@ -565,6 +565,20 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     }
     std::stable_sort(chosen.begin(), chosen.end(), [](View *a, View *b) { return a->has_lm > b->has_lm; });
     if (int(chosen.size()) > hand_budget_) {
+        // Two older tracks on one hand can spend the whole budget before the
+        // newly found other hand gets a turn. Keep stereo ahead of a mono twin.
+        if (by_hand.size() > 2) {
+            std::set<int> spare;
+            for (const auto &[id, h] : hands_) {
+                if (!h.has_pts || !by_hand.count(id)) continue;
+                for (const auto &[other, o] : hands_) {
+                    if (other >= id) break;
+                    if (o.has_pts && by_hand.count(other) && same_hand_twice(h, o))
+                        spare.insert(h.nviews > o.nviews ? other : id);
+                }
+            }
+            std::stable_partition(chosen.begin(), chosen.end(), [&](View *v) { return v->has_lm && !spare.count(v->hand); });
+        }
         for (size_t k = hand_budget_; k < chosen.size(); ++k) note("over-budget %d %s", chosen[k]->hand, chosen[k]->cam->name.c_str());
         chosen.resize(hand_budget_);
     }

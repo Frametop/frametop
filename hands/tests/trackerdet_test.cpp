@@ -22,6 +22,7 @@ namespace {
 // covers every camera; one palm per request, in the middle of the image
 struct FakeDetector : PalmDetector {
     bool twins = false;
+    bool left = false;
     std::vector<std::string> posted;
     std::string camera;
     bool covers(const std::string &) const override { return true; }
@@ -39,6 +40,10 @@ struct FakeDetector : PalmDetector {
         out = {p};
         if (twins) {
             p.center[0] += 60;
+            out.push_back(p);
+        }
+        if (left) {
+            p.center[0] = 180;
             out.push_back(p);
         }
         return true;
@@ -62,9 +67,9 @@ struct FakeBatch : LandmarkBatch {
                 for (int k = 0; k < 21; ++k)
                     lm.world[k][0] = (lm.pts[k][0] - 320) / 1000, lm.world[k][1] = (lm.pts[k][1] - 300) / 1000;
                 if (twins) {
-                    lm.right = 0.98;
-                    if (rois[&lm - out.data()].center[0] > 350)
-                        for (auto &p : lm.pts) p[0] += 60;
+                    const double x = rois[&lm - out.data()].center[0];
+                    lm.right = x < 250 ? 0.02 : 0.98;
+                    for (auto &p : lm.pts) p[0] += x < 250 ? -140 : x > 350 ? 60 : 0;
                 }
             }
         return true;
@@ -159,6 +164,14 @@ int main() {
         }
         CHECK(palms.posted.size() >= 2);
         CHECK(twins.stats.twins == 6);
+        // A view per track, room for two. The new left must stay after the search
+        // frame even though both older tracks on the right have first pick by id.
+        twins.set_hand_budget(2);
+        palms.left = true;
+        for (int i = 7; i <= 15; ++i) {
+            const auto visible = twins.published(twins.step({{"a", ia}}, t0 + i * step_ns));
+            if (i >= 10) CHECK(visible.size() == 2 && visible[0]->right() != visible[1]->right());
+        }
     }
     std::printf(failures ? "trackerdet: %d failures\n" : "trackerdet: ok\n", failures);
     return failures != 0;

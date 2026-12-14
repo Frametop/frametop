@@ -89,6 +89,7 @@ struct Stats {
     int lost = 0;         // a tracked view's landmarks fell below min presence
     int handoff_miss = 0; // a view projected from the hand's 3D (new camera or retry) found no hand
     int dups = 0;         // the same hand twice in one camera
+    int twins = 0;        // hand frames not published: another track on the same real hand was (track/twins.h)
     int stacked = 0;      // hands forgotten for sitting on another (track/stacked.h)
     int held_back = 0;    // hand frames not published: the Quest model leads and didn't have them (publish_hand)
     int splits = 0;       // a hand's views disagreed in 3D and were split

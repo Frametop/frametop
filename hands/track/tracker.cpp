@@ -2,6 +2,7 @@
 #include "handsmooth.h"
 #include "pointsfit.h"
 #include "questhands.h"
+#include "twins.h"
 
 #include <pthread.h>
 #include <sched.h>
@@ -925,6 +926,20 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         out.push_back(&h);
     }
     for (auto &[id, h] : hands_) h.side = -1;
+    // two tracks on one real hand (track/twins.h): only one is published, unpaired. Each hand's own side here is
+    // its running right_score (right() with the sides reset above), not last step's pairing
+    if (out.size() == 2) {
+        const auto twin = [&](const Hand &h) {
+            return TwinHand{h.id, h.frames, h.right(), h.side_evidence, h.pts[0],
+                            publish_hand(quest_lead_, led.count(h.id) > 0, quest_fallback_)};
+        };
+        if (const int drop = unpublished_twin(twin(*out[0]), twin(*out[1]))) {
+            const size_t gone = out[0]->id == drop ? 0 : 1;
+            ++stats.twins;
+            note("twin %d on %d", drop, out[1 - gone]->id);
+            out.erase(out.begin() + gone);
+        }
+    }
     if (pair_sides_ && out.size() == 2) {
         Hand &a = hands_[out[0]->id], &b = hands_[out[1]->id];
         // > 0: a is the right hand. Evidence first; which wrist is further right only tips a close call.

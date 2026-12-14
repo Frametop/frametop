@@ -62,7 +62,8 @@
 // camera's frame may be and still join a set, track/frameset.h).
 // Research only: HANDS_QUEST (a folder with Meta's Quest hand model, track/questhands.h) sets each hand's points
 // with that model after Frametop's own models find the hand; HANDS_QUEST_INT8 (1, or 0 for the float files),
-// HANDS_QUEST_THREADS (2), HANDS_QUEST_ORT (libonnxruntime.so; the image's own unless set), HANDS_QUEST_FILTER (1:
+// HANDS_QUEST_THREADS (2), HANDS_QUEST_ORT (libonnxruntime.so; unless set, the image's or a source tree's Voice's,
+// QuestHands::source_runtime), HANDS_QUEST_FILTER (1:
 // the hands it leads smoothed in its own terms, track/questfilter.h; 0: as the landmark model's), HANDS_QUEST_ONE_VIEW
 // (0; 1: each hand one view a step, its two best cameras in turn, QuestSettings::one_view). HANDS_ENGINE=quest:
 // that model also leads the hands it's sure of (Tracker::set_quest), its folder ~/.local/share/frametop-research/

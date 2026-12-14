@@ -3,6 +3,8 @@
 #include "questfeatures.h"
 
 #include <glob.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -40,16 +42,27 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
+std::string last_match(const std::string &pattern) {
+    glob_t g{};
+    std::string found;
+    if (glob(pattern.c_str(), 0, nullptr, &g) == 0 && g.gl_pathc > 0) found = g.gl_pathv[g.gl_pathc - 1];
+    globfree(&g);
+    return found;
+}
+
 }  // namespace
 
 std::string QuestHands::image_runtime() {
-    glob_t g{};
-    std::string found;
-    if (glob("/opt/frametop/venv/lib/python3*/site-packages/sherpa_onnx/lib/libonnxruntime.so", 0, nullptr, &g) == 0 &&
-        g.gl_pathc > 0)
-        found = g.gl_pathv[g.gl_pathc - 1];
-    globfree(&g);
-    return found;
+    return last_match("/opt/frametop/venv/lib/python3*/site-packages/sherpa_onnx/lib/libonnxruntime.so");
+}
+
+std::string QuestHands::source_runtime(const std::string &exe) {
+    char real[PATH_MAX];
+    if (!realpath(exe.c_str(), real)) return "";
+    const std::string tail = "/hands/build/ft-hands", path = real;
+    if (path.size() <= tail.size() || path.compare(path.size() - tail.size(), tail.size(), tail) != 0) return "";
+    return last_match(path.substr(0, path.size() - tail.size()) +
+                      "/voice/build/venv/lib/python3*/site-packages/sherpa_onnx/lib/libonnxruntime.so");
 }
 
 bool QuestHands::load(const QuestSettings &s, std::string &err) {
@@ -389,11 +402,14 @@ void QuestHands::log_stats(int64_t t_ns) {
 
 std::unique_ptr<QuestHands> make_quest_hands(const std::string &dir, const std::string &ort, bool int8, int threads) {
     QuestSettings s;
-    s.dir = dir, s.ort_lib = ort.empty() ? QuestHands::image_runtime() : ort, s.int8 = int8;
+    s.dir = dir, s.ort_lib = ort, s.int8 = int8;
+    if (s.ort_lib.empty()) s.ort_lib = QuestHands::image_runtime();
+    if (s.ort_lib.empty()) s.ort_lib = QuestHands::source_runtime();
     s.threads = std::clamp(threads, 1, 4);
     auto q = std::make_unique<QuestHands>();
     std::string err;
-    if (s.ort_lib.empty()) err = "no ONNX Runtime in the image (HANDS_QUEST_ORT names one)";
+    if (s.ort_lib.empty())
+        err = "no ONNX Runtime: none in the image, and Frametop Voice isn't built in this tree (HANDS_QUEST_ORT names one)";
     if (!err.empty() || !q->load(s, err)) {
         std::fprintf(stderr, "ft-hands: Quest hand model not used: %s\n", err.c_str());
         return nullptr;

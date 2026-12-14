@@ -29,6 +29,7 @@ from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 APP = QGuiApplication.instance() or QGuiApplication([])
 MAIN = (ROOT / "hands" / "track" / "main.cpp").read_text()
 CONVERT = (ROOT / "hands" / "quest" / "convert.py").read_text()
+EXTRACT_SH = (ROOT / "hands" / "quest" / "extract.sh").read_text()
 
 
 def touch(path, names, when=None):
@@ -50,6 +51,43 @@ class Agrees(unittest.TestCase):
         self.assertIn("quest_backbone.id", CONVERT)
         self.assertIn("fwdpe_{name}_head.onnx", CONVERT)
         self.assertIn("MODELS = ('1view', '2view', 'scale')", CONVERT)
+
+
+class NumpyPython(unittest.TestCase):
+    """A source install has no image venv: convert.py runs with a Python its builds made, or the page says why."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.venv = os.path.join(self.root, "no-image-venv", "python3")
+
+    def make(self, rel):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Path(path).write_text("")
+        os.chmod(path, 0o755)
+        return path
+
+    def test_image_venv_first(self):
+        self.make(qe.SOURCE_PYTHONS[0])
+        venv = self.make("opt/venv/bin/python3")
+        self.assertEqual(qe.numpy_python(self.root, venv), venv)
+
+    def test_source_pythons_in_order(self):
+        self.assertIsNone(qe.numpy_python(self.root, self.venv))
+        for rel in reversed(qe.SOURCE_PYTHONS):   # each one made comes before the ones after it in the list
+            made = self.make(rel)
+            self.assertEqual(qe.numpy_python(self.root, self.venv), made)
+
+    def test_none_says_how(self):
+        real = qe.numpy_python
+        qe.numpy_python = lambda: None
+        try:
+            self.assertEqual(qe.convert(self.root), qe.NO_NUMPY)
+        finally:
+            qe.numpy_python = real
+
+    def test_extract_sh_picks_from_the_same_list(self):
+        self.assertIn("for p in " + " ".join(qe.SOURCE_PYTHONS) + "; do", EXTRACT_SH)
 
 
 class Folder(unittest.TestCase):

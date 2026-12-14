@@ -62,6 +62,9 @@ class QuestHands {
 public:
     // The ONNX Runtime the release's image already has (Frametop's voice, through sherpa-onnx), or "".
     static std::string image_runtime();
+    // A source install's (no image venv): Frametop Voice's build/venv in the tree EXE (ft-hands,
+    // TREE/hands/build/ft-hands) was built in, or "" when Voice isn't built there.
+    static std::string source_runtime(const std::string &exe = "/proc/self/exe");
     bool load(const QuestSettings &s, std::string &err);
     // The backbone on the NPU (null: the whole model on the CPU). Used only when the folder has the heads and the
     // backbone's id (has_heads).

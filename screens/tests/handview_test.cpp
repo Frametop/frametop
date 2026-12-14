@@ -1909,6 +1909,14 @@ void TestCameraColour() {
         CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 0 && feed.greyLate == pass && feed.greyOut == 0 && use[0].ok && !use[1].ok && !use[0].colour && !use[2].ok);
         CHECK(gpu.ups.size() == 1 && !gpu.ups[0].pairs && gpu.ups[0].tex == feed.tex[0]);
     }
+    // the status line: grey for want of a colour frame, none in colour, says the colour cameras sent nothing
+    CHECK(!std::strcmp(feed.ColourState(false), "the colour cameras sent nothing: Room View is off"));
+    CHECK(!std::strcmp(feed.ColourState(true), "the colour cameras sent nothing"));
+    feed.inColour = 1;
+    CHECK(!std::strcmp(feed.ColourState(false), "the colour cameras run"));
+    feed.params.colour = false;
+    CHECK(!std::strcmp(feed.ColourState(false), "off"));
+    feed.params.colour = true, feed.inColour = 0;
     // one a little late (41 ms off) is better than a grey flash
     feed.params.lagMs = 50, feed.vividAt[0] = INT64_MIN / 2;
     CHECK(feed.Take(gpu, 0, h, head, T, rawOff, use) && feed.inColour == 1 && use[0].colour && use[0].vivid == 1);

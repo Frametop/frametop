@@ -2048,7 +2048,7 @@ int main(int argc, char **argv) {
                 k += std::snprintf(line + k, sizeof line - k, "; camera hands: drawn %.0f mm past the hand, the last %.0f fading, "
                                    "%d frames without a picture, %d in colour (%s; grey beside them %d out of its picture, %d with no frame), %s", handcamera::Grow(camHands.params) * 1000,
                                    (handcamera::Grow(camHands.params) - handcamera::Core(camHands.params)) * 1000, camHands.missed, camHands.inColour,
-                                   !camHands.params.colour ? "off" : camHands.HasColour() ? "the colour cameras run" : "no colour cameras", camHands.greyOut, camHands.greyLate,
+                                   camHands.ColourState(roomOn), camHands.greyOut, camHands.greyLate,
                                    !roomOn ? "whole (Room View off)" : camHands.params.room ? "over the room too"
                                    : !behind.fresh(now / 1000000) ? "whole (no panels from ft-screens)"
                                    : ("only over " + std::to_string(behind.panels()) + " panels" +

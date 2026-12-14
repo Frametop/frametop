@@ -116,6 +116,8 @@ class Object(unittest.TestCase):
                                read_ring=lambda: ring)
         hands.refresh()
         self.assertIn("Colour cameras available", hands.colourNote)
+        # Camera Control stops the colour cameras with Room View off: the note says colour needs it
+        self.assertIn("while Room View is on", hands.colourNote)
         ring["alive"] = False
         hands.refresh()
         self.assertIn("Waiting", hands.colourNote)

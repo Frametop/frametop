@@ -18,8 +18,9 @@ setting ft-handview reads as it starts and a `camera` command it takes at once:
 HANDS_VIEW_COLOR (on unless "0") uses the Arcturus feed when available. Off keeps the hands
 black and white using the tracking cameras. ft-handview applies `camera colour on|off` live.
 
-Camera Control can switch Room View to the tracking cameras for night vision. The Hands page
-reports which cameras the broker has without changing the saved colour preference.
+Camera Control can switch Room View to the tracking cameras for night vision, and it stops the
+colour cameras while Room View is off. The Hands page reports which cameras the broker has without
+changing the saved colour preference, and says colour needs Room View on.
 
 Plain functions for the settings, and CameraHands, the page's object ("backend.cameraHands"),
 which reads and writes frametop.conf and talks to ft-handview and ft-screens only through what
@@ -107,7 +108,7 @@ def colour_note(conf, ring):
         return "Waiting for the headset cameras."
     if not ring["colour"]:
         return "Hands are black and white for now. Colour will return automatically when available."
-    return "Colour cameras available."
+    return "Colour cameras available. Hands are in colour while Room View is on."
 
 
 class CameraHands(QObject):

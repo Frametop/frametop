@@ -184,6 +184,16 @@ struct Feed {
         return false;
     }
 
+    // The colour cameras, for the status line. Arcturus Camera Control stops them while Room View is off
+    // (a 2026-12-14 report: hands over panels in the void stayed black and white; ft-camd had no colour
+    // frame all the while), so hands grey with no frame and none in colour say so.
+    const char *ColourState(bool roomOn) const {
+        if (!params.colour) return "off";
+        if (!HasColour()) return "no colour cameras";
+        if (inColour || !greyLate) return "the colour cameras run";
+        return roomOn ? "the colour cameras sent nothing" : "the colour cameras sent nothing: Room View is off";
+    }
+
     // Match the tracking cadence while drawing. After a brief loss keep the
     // cameras warm at half rate for the rest of the minute, since starting
     // them again takes about half a second. Refresh the request once a second.

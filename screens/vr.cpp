@@ -5765,14 +5765,10 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
         SteamInputPanels(panels);
     }
     SendHandBacking();
-    // KWin's button, let go of by someone else (ReleaseStuck: its screen hid, or paused). Not a press on one
-    // of SteamVR's panels, which goes to the laser or Full Keyboard and never holds KWin's button: it was
-    // forgotten the tick after it pressed, so its release never came, the poke still in pressed again 150 ms
-    // on (user, 2026-12-06: Full Keyboard pressed 6 of 12 keys twice, "poke pressed screen 1020 at 457,293
-    // ... 5 frame(s) past" without crossing again), and Full Keyboard's key stayed down, repeating.
+    // ReleaseStuck can end KWin's press when a screen hides. SteamVR and Full Keyboard
+    // get their own release when the finger lifts, even though g_press was never set.
     for (int k = 0; k < 2; ++k)
-        if (g_handInput.pressingKwin(k) && g_handInput.pressPanel(k) < kSteamIndex && !(g_press.buttons && g_press.device == kHandHolder[k]))
-            g_handInput.ForgetPress(k);
+        if (g_handInput.pressingKwin(k) && !(g_press.buttons && g_press.device == kHandHolder[k])) g_handInput.ForgetPress(k);
     UpdatePalmMenu(in, panels);
     for (int k = 0; k < 2; ++k) in.allowed[k] = in.allowed[k] && !g_palm.shown(k) && !QuickAccessHasHand(k);   // the palm menu has that hand
     // a fist or pinch waits on "grab that" only while it aims at a panel it would take (one at arm's

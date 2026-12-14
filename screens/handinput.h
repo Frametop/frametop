@@ -719,8 +719,10 @@ public:
     // The caller ended this side's press in KWin itself (vr.cpp's ReleaseStuck): forget it.
     void ForgetPress(int side);
     bool pressing(int side) const { return side_[side].state == State::Press; }
-    // ...holding KWin's button (not a poked control)
-    bool pressingKwin(int side) const { return pressing(side) && side_[side].control == Control::None; }
+    // SteamVR panels (including Full Keyboard) and our own controls never hold KWin's button.
+    bool pressingKwin(int side) const {
+        return pressing(side) && side_[side].control == Control::None && !foreign_.count(side_[side].panel);
+    }
     bool grabbing(int side) const { return side_[side].state == State::Grab; }
     // ...and turning it with the wrist (past the dead zone)
     bool turning(int side) const { return grabbing(side) && side_[side].turning; }

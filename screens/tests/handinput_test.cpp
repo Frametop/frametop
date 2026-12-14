@@ -607,7 +607,7 @@ void TestPoke() {
     CHECK(r.Count(Event::Press) == 1);
     const auto p = r.Last(Event::Press);
     CHECK(p && std::fabs(p->x - 1152) < 3 && std::fabs(p->y - (0.5 - 0.05 / 0.5625) * 1080) < 3);
-    CHECK(r.in.pressing(1));
+    CHECK(r.in.pressingKwin(1));
     for (int mm = -15; mm <= 50; mm += 10) { const double d = mm / 1000.0; r.Frame({TipAt(0.1, 0.05, d)}); }
     CHECK(r.Count(Event::Release) == 1);
     const auto u = r.Last(Event::Release);
@@ -5607,6 +5607,12 @@ void TestForeignPanel() {
         for (int mm = 100; mm >= -15; mm -= 10) r.Frame({TipAt(0.1, 0.05, mm / 1000.0)});
         CHECK(r.Count(Event::Press) == 1);
         if (const auto p = r.Last(Event::Press)) CHECK(p->panel == 1000), NEAR(p->x, 600, 3), NEAR(p->y, 563 * (0.5 - 0.05 / 0.5625), 3);
+        // Hold past the re-tap interval. KWin never owns this press, even between hand frames.
+        for (int i = 0; i < 15; ++i) {
+            CHECK(r.in.pressing(1) && !r.in.pressingKwin(1));
+            r.Frame({TipAt(0.1, 0.05, -0.015)});
+        }
+        CHECK(r.Count(Event::Press) == 1 && r.Count(Event::Release) == 0);
         for (int mm = -15; mm <= 50; mm += 10) r.Frame({TipAt(0.1, 0.05, mm / 1000.0)});
         CHECK(r.Count(Event::Release) == 1);
     }

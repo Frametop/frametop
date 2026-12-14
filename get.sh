@@ -29,7 +29,7 @@
 #   --yes, --no-voice, --no-hands, --no-npu, --no-hand-recorder, --hand-recorder, --no-gaze,
 #   --no-eye-tracker,
 #   --no-eye-recorder, --no-keyboard, --no-together, --together, --no-bluetooth, --bluetooth,
-#   --no-camera
+#   --no-camera, --no-framespace-demo, --framespace-demo
 #                   passed to install.sh (--yes also answers this script's questions: the version
 #                   already there, or stable)
 set -euo pipefail
@@ -39,11 +39,12 @@ usage() {
 usage: get.sh [--stable | --experimental | --branch NAME] [--dir DIR] [--clone-only] [--yes]
               [--no-voice] [--no-hands] [--no-npu] [--no-gaze] [--no-eye-tracker] [--no-keyboard]
               [--no-together | --together] [--no-bluetooth | --bluetooth] [--no-camera]
+              [--no-framespace-demo | --framespace-demo]
        get.sh --release [--stable | --experimental | --version V | --zip FILE|URL]
               [--any-steamos] [--dir DIR] [--clone-only] [--yes] [--no-voice] [--no-hands] [--no-npu]
               [--no-hand-recorder | --hand-recorder] [--no-gaze] [--no-eye-tracker] [--no-eye-recorder]
               [--no-keyboard] [--no-together | --together] [--no-bluetooth | --bluetooth]
-              [--no-camera]
+              [--no-camera] [--no-framespace-demo | --framespace-demo]
 piped: curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- [options]
 EOF
 }
@@ -173,7 +174,7 @@ main() {
       --version) want=${2:?--version needs a version}; shift ;;
       --any-steamos) any=1 ;;
       --yes) yes=1; pass+=("$1") ;;
-      --no-bluetooth|--bluetooth|--no-camera|--no-gaze|--no-eye-tracker|--no-voice|--no-hands|--no-npu|--no-keyboard|--no-together|--together) pass+=("$1") ;;
+      --no-bluetooth|--bluetooth|--no-camera|--no-gaze|--no-eye-tracker|--no-voice|--no-hands|--no-npu|--no-keyboard|--no-together|--together|--no-framespace-demo|--framespace-demo) pass+=("$1") ;;
       --no-hand-recorder|--hand-recorder|--no-eye-recorder) pass+=("$1") ;;  # install.sh takes them; only a release offers the recorders
       -h|--help) usage; return 0 ;;
       *) echo "unknown option: $1" >&2; usage >&2; return 2 ;;

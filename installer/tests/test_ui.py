@@ -327,7 +327,8 @@ class Updates(unittest.TestCase):
                    label=lambda text="", **k: text)
         self.patch(ui.releases, lookup_both=lambda build, get: gets.append(get) or {})
         self.patch(ui.host, installed=lambda: ("", ""), has_camera_module=lambda: True,
-                   has_hand_recorder=lambda: False, has_quest_extract=lambda: False)
+                   has_hand_recorder=lambda: False, has_framespace_demo=lambda: False,
+                   has_quest_extract=lambda: False)
         win = types.SimpleNamespace(osr={}, dry_run=True, page=lambda *a, **k: None, get="the opening look's",
                                     versions_found=None, went_wrong=None)
         ui.Window.show_versions(win)

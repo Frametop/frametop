@@ -170,14 +170,16 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         build, get, self.get = self.osr.get("BUILD_ID", ""), self.get, releases.memo()
         def work():
             self.has_quest_extract = host.has_quest_extract()
-            return releases.lookup_both(build, get), host.installed(), host.has_camera_module(), host.has_hand_recorder()
+            opted = {key for key, have in (("hand_recorder", host.has_hand_recorder),
+                                           ("framespace_demo", host.has_framespace_demo)) if have()}
+            return releases.lookup_both(build, get), host.installed(), host.has_camera_module(), opted
         in_thread(work, self.versions_found, self.went_wrong)
 
     def versions_found(self, found):
         if len(found) == 4:   # a fresh look
-            self.releases, (inst_version, inst_channel), self.has_camera_module, has_recorder = found
-            if has_recorder:   # an opt-in, but one you have stays ticked, so an update renews it
-                self.picked["hand_recorder"] = True
+            self.releases, (inst_version, inst_channel), self.has_camera_module, opted = found
+            for key in opted:   # opt-ins, but one you have stays ticked, so an update renews it
+                self.picked[key] = True
         elif len(found) == 3:
             self.releases, (inst_version, inst_channel), self.has_camera_module = found
         else:

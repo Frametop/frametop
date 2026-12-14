@@ -60,7 +60,7 @@ See [installer/README.md](installer/README.md) for architecture, sandbox permiss
   ```bash
   curl -fsSL https://frametop.github.io/frametop/get.sh | bash -s -- --release
   ```
-  Add `--experimental` for the latest experimental release, or pass flags such as `--no-npu`, `--no-camera`, `--no-voice`, `--no-hands`, `--hand-recorder`, `--no-gaze`, `--no-keyboard`, `--together`, or `--bluetooth` (`bash -s -- --release ...`).
+  Add `--experimental` for the latest experimental release, or pass flags such as `--no-npu`, `--no-camera`, `--no-voice`, `--no-hands`, `--hand-recorder`, `--no-gaze`, `--no-keyboard`, `--together`, `--bluetooth`, or `--framespace-demo` (`bash -s -- --release ...`).
 - **Build from source via terminal**:
   ```bash
   curl -fsSL https://frametop.github.io/frametop/get.sh | bash
@@ -83,7 +83,7 @@ Restart SteamVR (or reboot the headset). Then open **Launch a program → Deskto
 
 If Frametop Installer shows **FrameSpace runtime…**, choose it, then **Get FrameSpace Installer** or **Open installer**. In the separate window, choose **Install runtime**. If the shortcut is missing, open `FrameSpaceInstaller.flatpak` directly in Discover.
 
-Install apps separately. Apps with desktop shortcuts appear in the Frametop menu. FrameSpace works with controllers and can also use Frametop hand tracking. See [FrameSpace setup and updates](installer/README.md#framespace-runtime) for details.
+To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes when `install.sh` offers them (`--framespace-demo` installs them without asking). That installs the newest FrameSpace release's demo pack: the runtime with Blocks, Dicer and FishSlop AR, which you open from the Frametop menu or FRunner. Install other apps separately. Apps with desktop shortcuts appear in the Frametop menu. FrameSpace works with controllers and can also use Frametop hand tracking. See [FrameSpace setup and updates](installer/README.md#framespace-runtime) for details.
 
 ---
 

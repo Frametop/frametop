@@ -147,6 +147,13 @@ def has_hand_recorder():
     return code == 0
 
 
+def has_framespace_demo():
+    """Is a FrameSpace pack installed with its menu entries (scripts/framespace-demo.py's place)?
+    The demo apps' box starts ticked then, so an update brings the newest pack."""
+    code, _, _ = run(["test", "-e", str(HOME / ".local/share/framespace/menu-entries")], timeout=10)
+    return code == 0
+
+
 def has_quest_extract():
     """Does the installed release take the Quest 3 hand model off a Quest (hands/quest/extract.sh)?"""
     code, _, _ = run(["test", "-f", str(QUEST_EXTRACT)], timeout=10)

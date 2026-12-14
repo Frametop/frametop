@@ -131,7 +131,8 @@ class KeyboardChoice(unittest.TestCase):
         self.assertIn("--no-keyboard", r.stdout)
         self.assertIn("--bluetooth     install the Bluetooth fixes", r.stdout)
         self.assertIn("--no-camera     don't offer camera recording", r.stdout)
-        self.assertTrue(r.stdout.rstrip().endswith("colour cameras at full size, without its camera app)"))
+        self.assertIn("--no-framespace-demo  don't offer FrameSpace's demo apps", r.stdout)
+        self.assertTrue(r.stdout.rstrip().endswith("release without asking (scripts/framespace-demo.py)"))
 
 
 if __name__ == "__main__":

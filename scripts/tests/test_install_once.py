@@ -112,7 +112,10 @@ class InstallOnce(unittest.TestCase):
     def release(self):
         (self.root / ".frametop-release").write_text("VERSION=0.0.0-test\nCOMMIT=0\n")
 
-    def run_install(self, answers="", args=(), tty=True, during=None, **env):
+    def run_install(self, answers="", args=(), tty=True, during=None, offer_fsdemo=False, **env):
+        # FrameSpace's demo apps are the last question; the tests of the others leave it out
+        if not offer_fsdemo and not any("framespace-demo" in a for a in args):
+            args = (*args, "--no-framespace-demo")
         e = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "FRAME_LOCAL": "1",
              "FAKE_ROOT": str(self.root), "FAKE_LOG": str(self.log), "FAKE_STATE": str(self.state),
              "FAKE_FAIL": "", "FRAMETOP_SUDO_REFRESH": "50", "LANG": "C.UTF-8"}
@@ -363,6 +366,43 @@ class InstallOnce(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn("together/run.sh", self.steps())
         self.assertIn("skipped (--no-together)", out)
+
+    def test_framespace_demo_is_asked_after_together_and_installed_last(self):
+        # voice, hands, gaze, Together, FrameSpace demo, Bluetooth, restart
+        code, out = self.run_install(["n", "n", "n", "n", "y", "n", "n"], offer_fsdemo=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(PROMPT.findall(out)), 7, out)
+        self.assertLess(out.index("Install Frametop Together?"), out.index("Install FrameSpace's demo apps?"))
+        self.assertLess(out.index("Install FrameSpace's demo apps?"), out.index("Install the Bluetooth fixes?"))
+        self.assertEqual(self.steps()[-1], "scripts/framespace-demo.py")
+        self.assertIn("== 15/15 FrameSpace demo apps", out)
+        self.assertNotIn("SUDO-ASKED", self.log.read_text())
+
+    def test_framespace_demo_stays_out_unless_picked_and_yes_keeps_one_that_is_there(self):
+        code, out = self.run_install(args=["--yes"], offer_fsdemo=True)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("scripts/framespace-demo.py", self.steps())
+        entries = self.home / ".local/share/framespace/menu-entries"
+        entries.parent.mkdir(parents=True)
+        entries.write_text("")
+        self.log.write_text("")
+        code, out = self.run_install(args=["--yes"], offer_fsdemo=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn("scripts/framespace-demo.py", self.steps())
+        self.log.write_text("")
+        code, out = self.run_install(args=["--yes", "--no-framespace-demo"])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("scripts/framespace-demo.py", self.steps())
+        self.assertIn("skipped (--no-framespace-demo)", out)
+        entries.unlink()
+        code, out = self.run_install(args=["--yes", "--framespace-demo"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("scripts/framespace-demo.py", self.steps())
+
+    def test_a_failed_framespace_demo_doesnt_stop_the_install(self):
+        code, out = self.run_install(args=["--yes", "--framespace-demo"], FAKE_FAIL="scripts/framespace-demo.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("FrameSpace demo apps: not installed (above)", out)
 
     def test_restart_is_asked_first_and_done_last(self):
         code, out = self.run_install(["n", "n", "n", "n", "y", "y"])   # ..., Together, Bluetooth, restart

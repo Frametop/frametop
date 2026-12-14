@@ -1,11 +1,12 @@
 """The parts the Frametop Installer offers as checkboxes, and the get.sh options they turn into.
 
-Every part is ticked by default but the Hand Recorder, an opt-in (ticked when it's installed
-already: ui.py). The install runs get.sh --release --yes, so a part that --yes installs by itself
-is left out with its --no- option, and a part --yes leaves out (Frametop Together, the Bluetooth
-fixes, the Hand Recorder) is put in with its own option. A release takes only the options
-its install-release.sh knows: frametop-release.json lists them (install_options, from
-pack/release-info.py); older releases don't, and supported_options() works them out instead.
+Every part is ticked by default but the Hand Recorder and FrameSpace's demo apps, opt-ins (ticked
+when they're installed already: ui.py). The install runs get.sh --release --yes, so a part that
+--yes installs by itself is left out with its --no- option, and a part --yes leaves out (Frametop
+Together, the Bluetooth fixes, the Hand Recorder, FrameSpace's demo apps) is put in with its own
+option. A release takes only the options its install-release.sh knows: frametop-release.json lists
+them (install_options, from pack/release-info.py); older releases don't, and supported_options()
+works them out instead.
 installer/tests/test_options.py checks this table against install.sh, get.sh and
 install-release.sh, so it can't drift from them.
 """
@@ -67,6 +68,10 @@ PARTS = (
          "Adds Start/Stop Camera Recording to the Frametop menu to capture both Arcturus colour cameras "
          "at full 2464x2464 / 60 fps without opening the camera app.",
          off="--no-camera", sudo=True, added=True),
+    Part("framespace_demo", "FrameSpace demo apps (experimental)",
+         "Blocks, Dicer and FishSlop AR: apps in a 3D space shared with your screens, from FrameSpace's newest "
+         "release (about 60 MB). Open them from the menu or FRunner; FrameSpace's own uninstall.sh removes them.",
+         on="--framespace-demo", off="--no-framespace-demo", added=True, default=False),
 )
 BY_KEY = {p.key: p for p in PARTS}
 

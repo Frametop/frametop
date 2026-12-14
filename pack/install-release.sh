@@ -25,7 +25,7 @@
 #                           [--no-hand-recorder | --hand-recorder] [--no-gaze]
 #                           [--no-eye-tracker] [--no-eye-recorder] [--no-keyboard]
 #                           [--no-together | --together] [--no-bluetooth | --bluetooth]
-#                           [--no-camera]
+#                           [--no-camera] [--no-framespace-demo | --framespace-demo]
 #        install-release.sh --list-options
 #   --unpack-only  stop after step 2 and the copy: don't run install.sh
 #   --dir DIR      where the releases go (default ~/.local/share/frametop/releases)
@@ -38,7 +38,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 # The options that go on to install.sh: the one list both the parsing and --list-options use.
 INSTALL_OPTIONS=(--no-voice --no-hands --no-npu --no-hand-recorder --hand-recorder --no-gaze --no-eye-tracker --no-eye-recorder
-  --no-keyboard --no-together --together --no-bluetooth --bluetooth --no-camera)
+  --no-keyboard --no-together --together --no-bluetooth --bluetooth --no-camera
+  --no-framespace-demo --framespace-demo)
 TABLE_URL=${FRAMETOP_STEAMOS_TABLE:-https://raw.githubusercontent.com/Frametop/frametop/main/pack/steamos.json}
 
 # check_release RELEASE_JSON TABLE_JSON BUILD_ID: is the release usable, and is it for this
@@ -193,7 +194,7 @@ main() {
     return 1
   fi
 
-  printf '\n\033[1m== 0/14 loading Frametop %s (a minute or two)\033[0m\n' "$version"
+  printf '\n\033[1m== 0/15 loading Frametop %s (a minute or two)\033[0m\n' "$version"
   if [ "$tty" = 1 ] && [ "$unpack_only" = 0 ] && [ "$yes" = 0 ]; then
     echo "Then it asks what to install, all at once, and your password once if a part needs it."
   fi

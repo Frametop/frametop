@@ -27,7 +27,9 @@ FrameSpace is optional. Its installer manages the native server and launcher. Ap
 
 **Uninstall Frametop** leaves FrameSpace alone. Removing the runtime keeps independent apps and saved hand permissions. Demo pack users should run the pack's installed `uninstall.sh` instead. See the [FrameSpace removal guide](https://github.com/Frametop/framespace#remove-framespace).
 
-On request, Frametop downloads `FrameSpaceInstaller.flatpak` from the latest public stable release of `Frametop/framespace`. It verifies the SHA-256 against that release's `SHA256SUMS` and installs the Flatpak for the current user. The tag must follow `vMAJOR.MINOR.PATCH` and both assets must be present. Frametop's release channel, component choices and automatic updates have no effect on FrameSpace.
+On request, Frametop downloads `FrameSpaceInstaller.flatpak` from the latest public stable release of `Frametop/framespace`. It verifies the SHA-256 against that release's `SHA256SUMS` and installs the Flatpak for the current user. The tag must follow `vMAJOR.MINOR.PATCH` and both assets must be present. Frametop's release channel and automatic updates have no effect on FrameSpace.
+
+**Demo apps.** The **FrameSpace demo apps** box (off unless a FrameSpace pack is installed already), `install.sh`'s question and `--framespace-demo` run `scripts/framespace-demo.py install`. It takes the same kind of release, downloads `FrameSpaceDemo-<tag>.tar.gz`, checks it against the release's `FrameSpaceDemo-<tag>.tar.gz.sha256` and GitHub's digest, and runs the pack's own `install.sh` into `~/.local/share/framespace`, with a menu entry for each app. No password is needed, and the download is deleted afterwards. The same release is left as it is, and so is a FrameSpace installed from a checkout (`--force` replaces either). The pack's `uninstall.sh` removes it; **Uninstall Frametop** does not.
 
 ### Verify the shortcut before a release
 

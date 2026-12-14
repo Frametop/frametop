@@ -4,17 +4,20 @@
 // "implement interpolation for the rendered hands so that they feel smoother", and "if the hand is
 // lost it's preferable the rendered hand display freeze instead of make impossible movements, spaz
 // out, or vanish until a few seconds have passed". Per side, so:
-// - Interpolation: a new frame's jump, from the pose drawn (carried on by the hand's velocity to now,
-//   as handcut::Hands carries a frame) to the new frame's, fades out joint by joint, by
-//   exp(-elapsed / fadeMs), counted in display ticks from the tick before the frame was taken. What
-//   fades is the jump laid over the new frame, not the pose drawn: the new frame moves on as it is
-//   predicted (handcut::Hands moves it ahead to when it's shown), with the jump shrinking on top.
+// - Interpolation: the newest frame is drawn with its fingers carried on about the palm (handflow.h:
+//   handcut::Hands already moves the palm ahead to when it's shown), and the jump each new frame makes
+//   from the pose drawn (carried on by the hand's velocity to now, as handcut::Hands carries a frame)
+//   fades out on top of it: the palm's centre's part by exp(-elapsed / palmFadeMs), the rest (each
+//   joint about the palm) by exp(-elapsed / fadeMs), counted in display ticks from the tick before the
+//   frame was taken. What fades is the jump laid over the new frame, not the pose drawn: the hand moves
+//   on with the new frame from the tick it's taken, with the jump shrinking on top.
 //   Until 2026-12-13 the jump faded linearly over the time since the frame before, starting from
-//   nothing on the tick the frame was taken. 60 Hz frames are read on 90 Hz ticks 11 and 22 ms apart,
-//   so the tick a frame came showed none of it, two frames in a row piled their jumps up, and the tick
-//   after let most of it go at once: the fingers and a turning wrist moved on one tick in three, and a
-//   palm speeding up crawled then leapt (user, 2026-12-13: the drawn hands "run at a lower framerate
-//   than the actual tracking frames"). screens/tools/hand-smoothness.cpp measures it on a recording.
+//   nothing on the tick the frame was taken, and the fingers weren't carried on. 60 Hz frames are read
+//   on 90 Hz ticks 11 and 22 ms apart, so the tick a frame came showed none of it, two frames in a row
+//   piled their jumps up, and the tick after let most of it go at once: the fingers and a turning
+//   wrist moved on one tick in three (never, with frames as fast as the display), and a palm speeding
+//   up crawled then leapt (user, 2026-12-13: the drawn hands "run at a lower framerate than the actual
+//   tracking frames"). screens/tools/hand-smoothness.cpp measures it on a recording.
 // - Freezing: a hand that stops being tracked stays where it was last drawn for holdS, then goes.
 // - Impossible movements: a frame whose palm is further from the last one taken than the hand could have
 //   moved (jumpM, or jumpSpeed m/s over the time since), or turned over (flipDeg) in one frame, isn't
@@ -24,6 +27,7 @@
 #pragma once
 
 #include "handcut.h"
+#include "handflow.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,7 +37,10 @@ namespace handhold {
 
 struct Params {
     double holdS = 3.0;           // a lost hand stays, frozen, this long
-    double fadeMs = 16;           // a new frame's jump fades with this time constant
+    // a new frame's jump fades with these time constants: the palm's centre's, and the rest's (the
+    // fingers and the wrist's turn about the palm, carried on between frames by handflow already)
+    double palmFadeMs = 12, fadeMs = 8;
+    handflow::Params flow;        // the fingers carried on between frames (handflow.h)
     // the palm's farthest plausible move: jumpM, or jumpSpeed m/s (the lazy susan's strokes peak at 4.5)
     double jumpM = 0.15, jumpSpeed = 6.0;
     double flipDeg = 100;         // the palm turning more than this within 0.2 s is a misreading too
@@ -66,20 +73,27 @@ inline bool Plausible(const handcut::Hand &a, const handcut::Hand &b, double gap
     return c >= std::cos(k.flipDeg * M_PI / 180);
 }
 
-// h + (from - to) k, joint by joint: H with K of the jump from TO back to FROM still on it (the side, the ids
-// and the flags are h's)
-inline handcut::Hand Offset(const handcut::Hand &h, const handcut::Hand &from, const handcut::Hand &to, double k) {
+// H with some of the jump from TO back to FROM still on it: PALM_K of how far the palm's centre jumped
+// (the whole hand moved alike), and SHAPE_K of the rest (each joint about the palm, the radii and the bones'
+// lengths). The side, the ids and the flags are h's.
+inline handcut::Hand Offset(const handcut::Hand &h, const handcut::Hand &from, const handcut::Hand &to, double palmK, double shapeK) {
     handcut::Hand o = h;
-    const float u = float(std::clamp(k, 0.0, 1.0));
-    auto add = [u](const float *x, const float *a, const float *b, float *out, int n) {
-        for (int i = 0; i < n; ++i) out[i] = x[i] + (a[i] - b[i]) * u;
+    const float up = float(std::clamp(palmK, 0.0, 1.0)), us = float(std::clamp(shapeK, 0.0, 1.0));
+    double pf[3], pt[3];
+    from.Palm(pf), to.Palm(pt);
+    const float d[3] = {float(pf[0] - pt[0]), float(pf[1] - pt[1]), float(pf[2] - pt[2])};
+    auto point = [&](const float *x, const float *a, const float *b, float *out) {
+        for (int i = 0; i < 3; ++i) out[i] = x[i] + d[i] * up + (a[i] - b[i] - d[i]) * us;
     };
-    for (int j = 0; j < 21; ++j) add(h.p[j], from.p[j], to.p[j], o.p[j], 3);
+    auto add = [us](const float *x, const float *a, const float *b, float *out, int n) {
+        for (int i = 0; i < n; ++i) out[i] = x[i] + (a[i] - b[i]) * us;
+    };
+    for (int j = 0; j < 21; ++j) point(h.p[j], from.p[j], to.p[j], o.p[j]);
     add(h.radius, from.radius, to.radius, o.radius, 21);
     add(h.bone, from.bone, to.bone, o.bone, 20);
-    add(h.elbow, from.elbow, to.elbow, o.elbow, 3);
-    add(h.pinchPoint, from.pinchPoint, to.pinchPoint, o.pinchPoint, 3);
-    add(h.contact, from.contact, to.contact, o.contact, 3);
+    point(h.elbow, from.elbow, to.elbow, o.elbow);
+    point(h.pinchPoint, from.pinchPoint, to.pinchPoint, o.pinchPoint);
+    point(h.contact, from.contact, to.contact, o.contact);
     return o;
 }
 
@@ -103,32 +117,36 @@ public:
         if (!have_) {   // first seen, or back after the hold: no pose to blend from
             if (!Confirmed(*hand, newFrame, nowNs, k)) return nullptr;
             took = true;
-            Accept(*hand, nowNs, true, k);
+            Accept(*hand, nowNs, true, false, k);
         } else if (newFrame) {
             const bool back = lostNs_ != 0;
             took = true;
             if (!back && Plausible(last_, *hand, (nowNs - acceptNs_) / 1e9, k)) {
-                Accept(*hand, nowNs, false, k);   // (a misread frame before it is let go)
+                Accept(*hand, nowNs, false, true, k);   // (a misread frame before it is let go)
             } else {
                 if (!back && !pending_) ++jumps;
                 if (!Confirmed(*hand, true, nowNs, k)) return &shown_;   // held still meanwhile
-                Accept(*hand, nowNs, PalmDistance(shown_, *hand) > k.snapM, k);
+                Accept(*hand, nowNs, PalmDistance(shown_, *hand) > k.snapM, false, k);
             }
         } else if (pending_) {
             return &shown_;
         }
-        if (!took) fade_ *= Decay(sinceS_, k);
-        shown_ = fade_ * Jump(from_, to_) < 1e-6 ? *hand : Offset(*hand, from_, to_, fade_);
+        // the newest frame, its fingers carried on to now, with what's left of its jump laid over it
+        const handcut::Hand target = flow_.At(*hand, nowNs, k.flow);
+        if (took) to_ = target;
+        else palmFade_ *= Decay(sinceS_, k.palmFadeMs), fade_ *= Decay(sinceS_, k.fadeMs);
+        shown_ = std::max(palmFade_, fade_) * Jump(from_, to_) < 1e-6 ? target : Offset(target, from_, to_, palmFade_, fade_);
         return &shown_;
     }
     // Drop the hand now (Room View, a controller in it, no head pose).
-    void Reset() { have_ = false, pending_ = 0, lostNs_ = 0; }
+    void Reset() { have_ = false, pending_ = 0, lostNs_ = 0, flow_.Reset(); }
     bool frozen() const { return have_ && (lostNs_ != 0 || pending_ > 0); }
-    // A frame blending in: a jump of half a millimetre or more at some joint still shrinking (a hand
-    // held still blends nothing, so it isn't drawn again for it).
+    // A frame blending in: a jump of half a millimetre or more at some joint still shrinking, or the
+    // fingers carried on between frames (a hand held still does neither, so it isn't drawn again for it).
     bool blending(int64_t nowNs) const {
-        const double left = fade_ * Decay(std::max(0.0, (nowNs - tickNs_) / 1e9), k_);
-        return have_ && !frozen() && left * Jump(from_, to_) >= 0.0005;
+        const double s = std::max(0.0, (nowNs - tickNs_) / 1e9);
+        const double left = std::max(palmFade_ * Decay(s, k_.palmFadeMs), fade_ * Decay(s, k_.fadeMs));
+        return have_ && !frozen() && (left * Jump(from_, to_) >= 0.0005 || flow_.Moving(nowNs, k_.flow));
     }
     int holds = 0, jumps = 0;   // losses held, frames refused as jumps (counters for the status line)
 
@@ -142,9 +160,11 @@ private:
         candidate_ = h, candidateNs_ = nowNs;
         return pending_ >= k.confirmFrames || nowNs - pendingNs_ > int64_t(k.confirmMaxS * 1e9);
     }
-    void Accept(const handcut::Hand &h, int64_t nowNs, bool snap, const Params &k) {
+    // CONTINUES: the hand moving on from the frame taken before (the fingers' rates come from the two)
+    void Accept(const handcut::Hand &h, int64_t nowNs, bool snap, bool continues, const Params &k) {
+        flow_.Take(h, nowNs, continues && !snap, k.flow);
         from_ = snap ? h : Carried(shown_, sinceS_), to_ = h;
-        fade_ = snap ? 0 : Decay(sinceS_, k);
+        palmFade_ = snap ? 0 : Decay(sinceS_, k.palmFadeMs), fade_ = snap ? 0 : Decay(sinceS_, k.fadeMs);
         k_ = k;
         acceptNs_ = nowNs;
         last_ = h;
@@ -152,7 +172,7 @@ private:
         have_ = true, pending_ = 0, lostNs_ = 0;
     }
     // How much of a jump is left after s seconds.
-    static double Decay(double s, const Params &k) { return k.fadeMs > 0 ? std::exp(-s * 1000 / k.fadeMs) : 0; }
+    static double Decay(double s, double ms) { return ms > 0 ? std::exp(-s * 1000 / ms) : 0; }
     // The farthest any joint is between two poses.
     static double Jump(const handcut::Hand &a, const handcut::Hand &b) {
         double m = 0;
@@ -181,7 +201,8 @@ private:
     uint64_t frame_ = ~uint64_t(0);
     int pending_ = 0;
     int64_t lostNs_ = 0, acceptNs_ = 0, candidateNs_ = 0, pendingNs_ = 0;
-    double fade_ = 0;      // how much of the jump from_ - to_ is still laid over the hand
+    double palmFade_ = 0, fade_ = 0;   // how much of the jump from_ - to_ is still laid over the hand
+    handflow::Flow flow_;
     Params k_;             // the fade's time constant, for blending()
 };
 

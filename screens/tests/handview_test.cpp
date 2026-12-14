@@ -1,7 +1,7 @@
 // Offline tests for ft-handview's CPU side: Room View's detector (roomview.h) against a fake
 // shared state, the rendered hand's mesh and square (handmesh.cpp), the hand model's posing
 // (handskin.cpp) for the bundled models and a person's own (handmodels.cpp), the robot hand's
-// (handrobot.cpp), the drawn hand between and past the tracking's frames (handhold.h), and when it
+// (handrobot.cpp), the drawn hand between and past the tracking's frames (handhold.h, handflow.h), and when it
 // reaches the eyes (handtiming.h), the looks' fingertip glow (handstyle.h), and the glove looks'
 // hand frame and fist (handgloves.h). No
 // OpenVR, GPU or headset.
@@ -15,6 +15,7 @@
 #include "../handroom.h"
 #include "../../avatar/modelfile.h"
 #include "../handmodels.h"
+#include "../handflow.h"
 #include "../handhold.h"
 #include "../handrobot.h"
 #include "../handskin.h"
@@ -805,6 +806,7 @@ void TestHoldFingers() {
             const uint64_t frame = 1 + uint64_t((now - start) / 1e9 * r.trackHz + 1e-6);
             handcut::Hand h = HeldHand(0.0);
             h.v[0] = h.v[1] = h.v[2] = 0;
+            h.captureNs = start + int64_t((frame - 1) * 1e9 / r.trackHz);
             h.p[8][2] += float(rate * (frame - 1) / r.trackHz);   // where it was when the frame was taken
             const handcut::Hand *d = s.Update(&h, frame, now, k);
             if (!d) continue;
@@ -816,6 +818,48 @@ void TestHoldFingers() {
         for (double st : steps) stalls += st < 0.2 * perTick;
         if (stalls) std::printf("  fingers, %.0f Hz tracking, %.0f Hz display: %d of %zu ticks stood still\n", r.trackHz, r.displayHz, stalls, steps.size());
         CHECK(!steps.empty() && stalls == 0);
+    }
+}
+
+// handflow: the fingers carried on about the palm between frames.
+void TestFlow() {
+    const int64_t ms = 1'000'000;
+    handflow::Params k;
+    auto hand = [](double tipZ, int64_t captureNs) {
+        handcut::Hand h = HeldHand(0.0);
+        h.v[0] = h.v[1] = h.v[2] = 0;
+        h.id = 7, h.captureNs = captureNs;
+        h.p[8][2] += float(tipZ);
+        return h;
+    };
+    // two frames 16.7 ms apart, the fingertip 0.2 m/s: carried on at that rate from the frame's usual age
+    {
+        handflow::Flow f;
+        const int64_t c0 = 1000 * ms, c1 = c0 + 16'700'000, age = 10 * ms;
+        f.Take(hand(0, c0), c0 + age, false, k);
+        f.Take(hand(0.2 * 0.0167, c1), c1 + age, true, k);
+        const handcut::Hand h1 = hand(0.2 * 0.0167, c1);
+        NEAR(f.At(h1, c1 + age, k).p[8][2], h1.p[8][2], 1e-6);   // as it was, when it's taken
+        NEAR(f.At(h1, c1 + age + 11 * ms, k).p[8][2] - h1.p[8][2], 0.2 * 0.011, 1e-5);   // a tick on
+        NEAR(f.At(h1, c1 + age + 80 * ms, k).p[8][2] - h1.p[8][2], 0.2 * k.maxLeadMs / 1e3, 1e-5);   // no further than maxLeadMs
+        NEAR(f.At(h1, c1 + age + 11 * ms, k).p[0][2], h1.p[0][2], 1e-7);   // the palm's joints not moved
+        CHECK(f.Moving(c1 + age + 11 * ms, k));
+        CHECK(!f.Moving(c1 + age + 30 * ms, k));
+    }
+    // a still finger's jitter (1 mm a second) isn't carried on; a jump taken, or another hand, gives no rate
+    {
+        handflow::Flow f;
+        const int64_t c0 = 1000 * ms, c1 = c0 + 16'700'000;
+        f.Take(hand(0, c0), c0, false, k);
+        f.Take(hand(0.001 * 0.0167, c1), c1, true, k);
+        NEAR(f.At(hand(0.001 * 0.0167, c1), c1 + 11 * ms, k).p[8][2], hand(0.001 * 0.0167, c1).p[8][2], 1e-9);
+        CHECK(!f.Moving(c1 + 5 * ms, k));
+        f.Take(hand(0.01, c1 + 16'700'000), c1 + 16'700'000, false, k);
+        CHECK(!f.Moving(c1 + 20 * ms, k));
+        handcut::Hand other = hand(0.02, c1 + 33'400'000);
+        other.id = 8;
+        f.Take(other, c1 + 33'400'000, true, k);
+        CHECK(!f.Moving(c1 + 40 * ms, k));
     }
 }
 
@@ -831,9 +875,9 @@ void TestHold() {
     a = HeldHand(0.01), t += 33 * ms, ++frame;
     const handcut::Hand *d = s.Update(&a, frame, t, k);
     CHECK(d && std::fabs(PalmX(d) - PalmX(&a)) < 1e-6);
-    // a new frame 3 cm on: the jump to it fades by exp(-elapsed / fadeMs), counted from the tick before,
+    // a new frame 3 cm on: the jump to it fades by exp(-elapsed / palmFadeMs), counted from the tick before,
     // so the tick it's taken on already shows some of it
-    const auto left = [&](double s) { return std::exp(-s * 1000 / k.fadeMs); };
+    const auto left = [&](double s) { return std::exp(-s * 1000 / k.palmFadeMs); };   // (the palm's part)
     handcut::Hand b = HeldHand(0.04);
     t += 33 * ms, ++frame;
     d = s.Update(&b, frame, t, k);
@@ -2180,6 +2224,7 @@ int main() {
     TestHold();
     TestHoldMoving();
     TestHoldFingers();
+    TestFlow();
     TestHandCutHead();
     TestTiming();
     TestReady();

@@ -83,6 +83,9 @@
 //                             is drawn over too, and which hide what of it is behind them (handsolids.h); no reply
 //   slack <mm>                how far into one of those a hand goes before it's hidden -> "ok"
 //   cut tint on|off           paints what those cut out of a hand red instead, the hand left whole -> "ok"
+//   hpose ...                 ft-space's word: how a drawn hand's to bend where it meets those (handpose.h,
+//                             handbend.h); no reply
+//   bend on|off               whether model hands bend so (on) -> "ok"
 //   flash                     both drawn hands pulse cyan for half a second: a flag was taken
 //                             (`ft-handsctl flag`, hands/README.md) -> "ok <hands shown>"
 //   poses <S>                 the head's poses over the last S seconds (at most 20; kept 30 times a
@@ -101,6 +104,7 @@
 #include "handfitguide.h"
 #include "handfitsample.h"
 #include "handgloves.h"
+#include "handbend.h"
 #include "handhold.h"
 #include "handmesh.h"
 #include "handroom.h"
@@ -1669,6 +1673,7 @@ int main(int argc, char **argv) {
     int64_t nextWear = 0;
     handbacking::Behind behind;   // ft-screens' panels: where a camera hand is drawn with Room View on
     handsolids::List solids;      // ...and what of the shared space is round the hands
+    handbend::Bends bends;        // ...and how a model hand bends where it meets them
     float slack = kSlackM;
     std::printf("ft-handview: %dx%d per eye per hand%s; %s, %s; Room View %s, %s with it on; camera mask %dx\n", res, res,
                 demo ? ", demo hands" : "", ModelName(look.model), look.style->name,
@@ -1780,6 +1785,13 @@ int main(int argc, char **argv) {
                 fromLen = sizeof from;
                 continue;
             }
+            if (handpose::Is(buf, size_t(n))) {
+                handpose::Head head;
+                std::vector<handpose::Hand> list;
+                if (handpose::Decode(buf, size_t(n), &head, &list)) bends.Take(list, now);
+                fromLen = sizeof from;
+                continue;
+            }
             while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == ' ')) buf[--n] = 0;
             char l[16], r[16], word[16], name[handmodels::kMaxName + 1];
             int allowed;
@@ -1811,6 +1823,8 @@ int main(int argc, char **argv) {
                 slack = float(mm / 1000), reply = "ok";
             } else if (std::sscanf(buf, "cut tint %15s", word) == 1 && (!std::strcmp(word, "on") || !std::strcmp(word, "off"))) {
                 gpu.Tint(word[1] == 'n'), reply = "ok";
+            } else if (std::sscanf(buf, "bend %15s", word) == 1 && (!std::strcmp(word, "on") || !std::strcmp(word, "off"))) {
+                bends.SetOn(word[1] == 'n'), reply = "ok";
             } else if (!std::strcmp(buf, "state")) {
                 reply = "ok " + statusLine;
             } else if (!std::strcmp(buf, "flash")) {
@@ -1965,7 +1979,7 @@ int main(int argc, char **argv) {
             const bool held = s.hold.frozen();
             const bool again = now - s.lastDraw >= 5'000'000;   // (not twice for one display frame)
             const bool want = (frame != s.lastFrame && !held) || (moved > 0.0005 && again) || (s.hold.blending(now) && again) ||
-                              !s.visible || flashing || s.stands != solids.stands();
+                              !s.visible || flashing || s.stands != solids.stands() || (bends.easing(si) && again);
             if (!want) continue;
             if (s.drawing >= 0) {   // the GPU is still on the last one
                 s.busy += s.visible;
@@ -2021,7 +2035,10 @@ int main(int argc, char **argv) {
                 std::memcpy(s.lastPalm, palm, sizeof palm);
                 continue;
             }
-            if (!Prepare(look, *h, headPos, eyes, mesh, bones, robot, q)) continue;
+            // bent where it meets the shared space's things (handbend.h)
+            handcut::Hand bent = *h;
+            const bool bending = bends.Lay(si, bent.p, now);
+            if (!Prepare(look, bending ? bent : *h, headPos, eyes, mesh, bones, robot, q)) continue;
             handfront::Apply(q, eyes, s.front.Next(handfront::Need(q, eyes, solids.planes(now)), now));
             s.meshMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             int pick = 0;
@@ -2059,8 +2076,9 @@ int main(int argc, char **argv) {
             // whatever the look: whether the shared space's things can hide a hand (before 2026-12-14 this
             // showed only with camera hands, so model hands left with nothing hiding them said nothing)
             if (solids.fresh(now))
-                k += std::snprintf(line + k, sizeof line - k, "; the shared space: %zu things round the hands, %zu planes, %s%s",
-                                   solids.things().size(), solids.planes(now).size(), gpu.SolidsStatus().c_str(),
+                k += std::snprintf(line + k, sizeof line - k, "; the shared space: %zu things round the hands, %zu planes, %d joints bent%s, %s%s",
+                                   solids.things().size(), solids.planes(now).size(), bends.contacts(now), bends.on() ? "" : " (off)",
+                                   gpu.SolidsStatus().c_str(),
                                    std::fabs(slack - kSlackM) > 1e-6f ? (", slack " + std::to_string(int(std::lround(slack * 1000))) + " mm").c_str() : "");
             if (look.model == kCamera)
                 k += std::snprintf(line + k, sizeof line - k, "; camera hands: drawn %.0f mm past the hand, the last %.0f fading, "

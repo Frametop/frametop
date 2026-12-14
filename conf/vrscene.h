@@ -89,6 +89,10 @@ inline bool PcGame() {
 // Link that the relay says to give way to. Never to an app that isn't a game.
 inline bool GivesWay(Kind k, bool pcGame) { return k == Kind::Game || (k == Kind::Link && pcGame); }
 
+// Even a video player needs controller input while no one is aiming at the desktop.
+// Steam Link without a PC game keeps its usual desktop lasers.
+inline bool KeepLasersOn(Kind k, bool givingWay) { return !givingWay && k != Kind::App; }
+
 // Whether appKey matches one of patterns (NOT_GAMES' value: comma-separated, spaces around each
 // one ignored, * and ? wildcards); an empty key matches none.
 inline bool NotGameIn(const std::string &patterns, const char *appKey) {
@@ -110,6 +114,11 @@ inline bool NotGame(const char *appKey) {
     return appKey && *appKey && NotGameIn(ft_conf::Setting("NOT_GAMES", ""), appKey);
 }
 
+inline Kind SceneKind(const char *key, const char *comm) {
+    const Kind k = IsLink(key, comm) ? Kind::Link : Kind::Game;
+    return k == Kind::Game && NotGame(key) ? Kind::App : k;
+}
+
 }  // namespace ftscene
 
 // Include after <openvr.h> to get Classify().
@@ -125,10 +134,7 @@ inline Kind Classify(std::string *appKey = nullptr) {
     if (vr::VRApplications()->GetApplicationKeyByProcessId(pid, key, sizeof key) != vr::VRApplicationError_None)
         key[0] = 0;
     if (appKey) *appKey = key;
-    // The IsLink test stays one expression, as before NOT_GAMES: as an `if` of its own, GCC 16 inlined it into
-    // ft-handspcvr with an empty comm and warned (-Wstring-compare).
-    const Kind k = IsLink(key, ProcComm(pid).c_str()) ? Kind::Link : Kind::Game;
-    return k == Kind::Game && NotGame(key) ? Kind::App : k;
+    return SceneKind(key, ProcComm(pid).c_str());
 }
 
 // An app's name as SteamVR shows it ("" when it has none).

@@ -1505,7 +1505,8 @@ bool SteamVRGamepad() {
 }
 bool LasersByMode() {
     if (PadHoldsLasers() || (SteamVRGamepad() && !PadLaserGrace())) return false;
-    return g_lasers == Lasers::Always || (g_lasers == Lasers::OutsideGames && !g_gameRunning && !TheaterGame());
+    return g_lasers == Lasers::Always ||
+           (g_lasers == Lasers::OutsideGames && ftscene::KeepLasersOn(g_scene, g_gameRunning) && !TheaterGame());
 }
 
 void UpdateLasers() {

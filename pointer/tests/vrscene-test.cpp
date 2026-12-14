@@ -37,6 +37,18 @@ int main() {
     setenv("FT_NOT_GAMES", "system.generated.openxr.frameplayerx.*", 1);
     Check("NotGame reads FT_NOT_GAMES first", ftscene::NotGame(fpx.c_str()), true);
     Check("...a game isn't in it", ftscene::NotGame("steam.app.620980"), false);
+    auto lasers = [](Kind k, bool pcGame = false) { return ftscene::KeepLasersOn(k, ftscene::GivesWay(k, pcGame)); };
+    const Kind player = ftscene::SceneKind(fpx.c_str(), "player");
+    Check("player keeps the desktop", player == Kind::App && !ftscene::GivesWay(player, false), true);
+    Check("player keeps controllers away from panels", lasers(player), false);
+    Check("desktop keeps lasers", lasers(Kind::None), true);
+    Check("unlisted game keeps controllers", lasers(ftscene::SceneKind("steam.app.42", "game")), false);
+    setenv("FT_NOT_GAMES", "*", 1);
+    const Kind link = ftscene::SceneKind("vrlink.client", "client");
+    Check("a wildcard still lets Steam Link follow the PC", link == Kind::Link && lasers(link) && !lasers(link, true), true);
+    Check("unknown app keys still give way", ftscene::SceneKind("", "unknown") == Kind::Game, true);
+    setenv("FT_NOT_GAMES", "", 1);
+    Check("no exemptions by default", ftscene::SceneKind(fpx.c_str(), "player") == Kind::Game, true);
     unsetenv("FT_NOT_GAMES");
 
     char dir[] = "/tmp/vrscene-test-XXXXXX";

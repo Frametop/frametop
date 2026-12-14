@@ -994,8 +994,8 @@ int main(int argc, char **argv) {
         std::printf("stacked hands test: %d stacked; two hands again after: median %.2f s, 75%% %.2f s, 90%% %.2f s, max %.2f s\n",
                     stacks, q(0.5), q(0.75), q(0.9), q(1.0));
     }
-    std::printf("views lost %d, handoff misses %d, dups %d, stacked %d, splits %d;  hands new %d, merged %d, forgotten %d\n", s.lost,
-                s.handoff_miss, s.dups, s.stacked, s.splits, s.created, s.merged, s.forgotten);
+    std::printf("views lost %d, handoff misses %d, dups %d, twins %d, stacked %d, splits %d;  hands new %d, merged %d, forgotten %d\n",
+                s.lost, s.handoff_miss, s.dups, s.twins, s.stacked, s.splits, s.created, s.merged, s.forgotten);
     std::printf("model calls: palm %d (%.1f/s), hand %d (%.1f/s)\n", s.palm_calls, s.palm_calls / std::max(secs, 1e-9),
                 s.hand_calls, s.hand_calls / std::max(secs, 1e-9));
     if (npu)

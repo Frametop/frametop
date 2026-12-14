@@ -40,7 +40,7 @@ ColumnLayout {
         onToggled: box.hands.setColour(checked)
     }
     Ft.Hint {
-        text: "Hands switch to black and white during night vision and back to colour when the Arcturus feed returns. Turn this off to keep hands black and white. Room View is unchanged."
+        text: "Colour needs Room View on: Arcturus Camera Control stops the colour cameras while it's off, so hands over your screens in the void are black and white. They also turn black and white during night vision. Turn this off to keep hands black and white. Room View is unchanged."
     }
     Ft.Hint {
         objectName: "cameraHandsColourNote"

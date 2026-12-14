@@ -27,6 +27,8 @@ FrameSpace is optional. Its installer manages the native server and launcher. Ap
 
 **Uninstall Frametop** leaves FrameSpace alone. Removing the runtime keeps independent apps and saved hand permissions. Demo pack users should run the pack's installed `uninstall.sh` instead. See the [FrameSpace removal guide](https://github.com/Frametop/framespace#remove-framespace).
 
+On request, Frametop downloads `FrameSpaceInstaller.flatpak` from the latest public stable release of `Frametop/framespace`. It verifies the SHA-256 against that release's `SHA256SUMS` and installs the Flatpak for the current user. The tag must follow `vMAJOR.MINOR.PATCH` and both assets must be present. Frametop's release channel, component choices and automatic updates have no effect on FrameSpace.
+
 ### Verify the shortcut before a release
 
 - Check the latest public stable release in `Frametop/framespace`. The shortcut requires a `vMAJOR.MINOR.PATCH` tag, `FrameSpaceInstaller.flatpak` and `SHA256SUMS`. It skips drafts and prereleases.
@@ -109,7 +111,7 @@ Flatpak permissions (`installer/flatpak/build.sh`):
 
 ## Files
 
-- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `quest.py`, `quest_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
+- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `framespace.py`, `quest.py`, `quest_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
 - `host/`: Host-side scripts (`helper.py`, `askpass`, `run-install.sh`, `debug-report.sh`, `debug-features.sh`, `debug-lib.sh`, `debug-mask.py`, `fake-install.sh`, `fake-quest.sh`); `get.sh` and `uninstall.sh` are bundled from the repo root.
 - `flatpak/`: Launcher, desktop file, AppStream metainfo, SVG icon, and `build.sh`.
 - `tests/`: Offline test suite (included in `just test`).

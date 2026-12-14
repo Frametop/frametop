@@ -38,6 +38,7 @@ You need a Steam Frame running **SteamOS 0.5** (tested on **0.5.11 Stable**), an
 What the installer does:
 - **Auto-updates itself** on launch whenever a newer `FrametopInstaller.flatpak` is published (verified against `SHA256SUMS`).
 - Lets you choose **Latest stable** or **Latest experimental** (both prebuilt—nothing compiles on the headset) and checks SteamOS compatibility before downloading.
+- Offers **FrameSpace runtime…** for apps ported from Vision Pro. This opens the separate FrameSpace Installer or offers to download it when a stable release is available. Frametop leaves the runtime, apps and developer SDK separate.
 - Lets you toggle optional components:
   - **Voice dictation** (~870 MB of local speech models)
   - **Hand tracking** (`sudo`) and **NPU hand tracking** (`sudo`, recommended)

@@ -249,6 +249,8 @@ class ProgressPage:
             self.step.set_label("Done. " + ("SteamVR restarts now." if state.get("restart") and not state.get("dry_run")
                                             else "Restart SteamVR once, or reboot the headset, so it loads "
                                                  "Frametop. Then open Launch a program, then Desktop."))
+            if not state.get("dry_run"):
+                self.done_buttons.append(button("FrameSpace runtime…", self.show_framespace))
             self.done_buttons.append(button("Close", self.close, css=("suggested-action",)))
         else:
             self.status.set_label("The install stopped before it finished")

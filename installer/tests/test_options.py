@@ -167,6 +167,21 @@ class Picks(unittest.TestCase):
         self.assertNotIn("--hand-recorder", options.install_flags(self.ALL, EXP24))
         self.assertFalse(options.effective(picks, EXP24)["hand_recorder"])
 
+    def test_framespace_demo_is_an_opt_in_without_a_password(self):
+        now = subprocess.run(["bash", str(REPO / "pack/install-release.sh"), "--list-options"],
+                             capture_output=True, text=True, check=True).stdout.split()
+        part = options.BY_KEY["framespace_demo"]
+        self.assertEqual(options.availability(part, now), "choice")
+        self.assertFalse(options.effective({}, now)["framespace_demo"])
+        self.assertIn("--no-framespace-demo", options.install_flags({}, now))
+        flags = options.install_flags({"framespace_demo": True}, now)
+        self.assertIn("--framespace-demo", flags)
+        self.assertNotIn("--no-framespace-demo", flags)
+        self.assertFalse(options.needs_password({k: k == "framespace_demo" for k in self.ALL}, now))
+        # a release before it: no box, and no option it would refuse
+        self.assertEqual(options.availability(part, EXP24), "absent")
+        self.assertFalse(any("framespace" in f for f in options.install_flags({"framespace_demo": True}, EXP24)))
+
     def test_only_sudo_parts_need_the_password(self):
         picks = {k: False for k in self.ALL}
         picks.update(voice=True, gaze=True, eye_recorder=True, keyboard=True, together=True)

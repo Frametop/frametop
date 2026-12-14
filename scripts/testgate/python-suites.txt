@@ -43,4 +43,5 @@ scripts/tests/test_install_interrupt.py
 scripts/tests/test_install_keyboard.py
 scripts/tests/test_install_once.py
 scripts/tests/test_update_check.py
+scripts/tests/test_framespace_demo.py
 docs/tests/*.py

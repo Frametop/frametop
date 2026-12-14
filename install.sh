@@ -13,12 +13,13 @@
 #                    [--no-hand-recorder | --hand-recorder] [--no-gaze]
 #                    [--no-eye-tracker] [--no-eye-recorder] [--no-keyboard]
 #                    [--no-together | --together] [--no-bluetooth | --bluetooth] [--no-camera]
+#                    [--no-framespace-demo | --framespace-demo]
 #   --yes           don't ask; installs voice dictation, gaze mode and the Eye Recorder, and hand
 #                   tracking, NPU hand tracking, our eye tracker and (on a headset with the
 #                   Arcturus camera module) camera recording if sudo can run without a password
 #                   prompt; skips the Bluetooth fixes, the SteamVR restart, Frametop Together
-#                   unless it's installed already, and the Hand Recorder unless it's installed
-#                   already or --hand-recorder adds it
+#                   and FrameSpace's demo apps unless they're installed already, and the Hand
+#                   Recorder unless it's installed already or --hand-recorder adds it
 #   --no-voice      don't offer voice dictation (Frametop Voice: it downloads about 870 MB)
 #   --no-hands      don't offer hand tracking or NPU hand tracking (the Hand Recorder is its own
 #                   choice: it doesn't need hand tracking)
@@ -41,12 +42,15 @@
 #                   without a password prompt)
 #   --no-camera     don't offer camera recording (ft-camrec: the Arcturus camera module's two
 #                   colour cameras at full size, without its camera app)
+#   --no-framespace-demo  don't offer FrameSpace's demo apps
+#   --framespace-demo  install FrameSpace's demo apps (Blocks, Dicer, FishSlop AR) from its newest
+#                   release without asking (scripts/framespace-demo.py)
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$root/scripts/_env.sh"
 
-assume_yes=0 bluetooth=1 camera=1 eye_tracker=1 eye_recorder=1 gaze=1 hands=1 hand_recorder=1 keyboard=1 npu=1 together=1 voice=1
+assume_yes=0 bluetooth=1 camera=1 eye_tracker=1 eye_recorder=1 gaze=1 hands=1 hand_recorder=1 keyboard=1 npu=1 together=1 voice=1 fsdemo=1
 for arg in "$@"; do
   case $arg in
     --yes) assume_yes=1 ;;
@@ -64,7 +68,9 @@ for arg in "$@"; do
     --no-keyboard) keyboard=0 ;;
     --no-together) together=0 ;;
     --together) together=2 ;;
-    -h|--help) sed -n '2,43p' "$0"; exit 0 ;;
+    --no-framespace-demo) fsdemo=0 ;;
+    --framespace-demo) fsdemo=2 ;;
+    -h|--help) sed -n '2,47p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -381,6 +387,18 @@ elif [ "$together" = 2 ] || ask "Install Frametop Together? See each other, talk
   do_together=1
 fi
 
+# FrameSpace's demo apps (scripts/framespace-demo.py): its newest release's demo pack, Blocks,
+# Dicer and FishSlop AR in the shared space, each in the menu and FRunner. No password; uninstalling
+# Frametop leaves it (its own uninstall.sh does that). An install that has a pack keeps it up to date.
+do_fsdemo=0 fsdemo_skip="skipped. Install later with: scripts/framespace-demo.py install"
+fsdemo_default=n
+on_frame '[ -f "${XDG_DATA_HOME:-$HOME/.local/share}/framespace/menu-entries" ]' && fsdemo_default=y
+if [ "$fsdemo" = 0 ]; then
+  fsdemo_skip="skipped (--no-framespace-demo). Install later with: scripts/framespace-demo.py install"
+elif [ "$fsdemo" = 2 ] || ask "Install FrameSpace's demo apps? Blocks, Dicer and FishSlop AR, apps in a 3D space shared with your screens, from FrameSpace's newest release (about 60 MB download). Experimental; open them from the menu or FRunner." $fsdemo_default; then
+  do_fsdemo=1
+fi
+
 do_bt=0 bt_skip="skipped. Install later with: setup/bluetooth/install.sh install"
 if [ "$bluetooth" = 2 ] && [ "$assume_yes" = 1 ] && ! sudo_quiet; then
   bt_skip="skipped: they need your password (sudo), and --yes doesn't ask. Install later with: setup/bluetooth/install.sh install"
@@ -439,7 +457,7 @@ if [ "${#sudo_parts[@]}" -gt 0 ]; then
   sudo_once
 fi
 
-step "1/14 distrobox (container tool, installed in your home folder)"
+step "1/15 distrobox (container tool, installed in your home folder)"
 if on_frame 'test -x ~/.local/bin/distrobox'; then
   echo "already installed: $(on_frame '~/.local/bin/distrobox version | head -1')"
 elif [ "$FRAME_RELEASE" = 1 ]; then
@@ -460,30 +478,30 @@ cd ~/dev/src/distrobox && ./install --prefix ~/.local'
 fi
 
 if [ "$FRAME_RELEASE" = 1 ]; then
-  step "2/14 Frametop's container (from this release's image)"
+  step "2/15 Frametop's container (from this release's image)"
   "$root/pack/release-box.sh"
 else
-  step "2/14 build container (Fedora 44 'dev', about 1-2 GB the first time)"
+  step "2/15 build container (Fedora 44 'dev', about 1-2 GB the first time)"
   "$root/setup/dev-container.sh"
 fi
 
-step "3/14 input relay (keeps Bluetooth mice working in SteamVR, device roles, button maps)"
+step "3/15 input relay (keeps Bluetooth mice working in SteamVR, device roles, button maps)"
 "$root/desktops.sh" relay install
 
-step "4/14 3D mouse: SteamVR driver"
+step "4/15 3D mouse: SteamVR driver"
 build "$root/pointer/driver/build.sh"
 "$root/pointer/driver/install.sh" install
 
-step "5/14 3D mouse: pointer helper service, and the dashboard patch that lets it move SteamVR's windows"
+step "5/15 3D mouse: pointer helper service, and the dashboard patch that lets it move SteamVR's windows"
 build "$root/pointer/helper/build.sh"
 "$root/pointer/helper/run.sh" install
 "$root/pointer/dashpatch/run.sh" install
 
-step "6/14 power service (turns the displays off while the headset isn't used, even on a stand)"
+step "6/15 power service (turns the displays off while the headset isn't used, even on a stand)"
 build "$root/power/build.sh"
 "$root/power/run.sh" install
 
-step "7/14 multi-screen desktop (ft-screens), its keyboard (Full Keyboard), Frametop Settings, and the Tour"
+step "7/15 multi-screen desktop (ft-screens), its keyboard (Full Keyboard), Frametop Settings, and the Tour"
 build "$root/screens/build.sh"
 build "$root/layout/countdown/build.sh"  # visible three-second reset countdown
 build "$root/stream/build.sh"  # ft-stream: remote displays (Frametop Settings > Remote displays)
@@ -522,7 +540,7 @@ on_frame "sed -i 's/^POINTER=0/POINTER=1/' ~/.config/frametop.conf; grep -q '^PO
 echo "the launcher's Desktop entry now opens the multi-screen desktop; 3D mouse on (POINTER=1 in ~/.config/frametop.conf)"
 "$root/scripts/conf-migrate.sh"
 
-step "8/14 voice dictation (optional: speak, and it's typed where you type; nothing leaves the headset)"
+step "8/15 voice dictation (optional: speak, and it's typed where you type; nothing leaves the headset)"
 voice_units="frametop-voice.service frametop-voice-whisper.service"
 if [ "$do_voice" = 1 ]; then
   build "$root/voice/build.sh"
@@ -537,7 +555,7 @@ fi
 
 # Installed, hand tracking runs with the Frametop desktop (HANDS_MODE=frametop), unless the
 # settings already pick always.
-step "9/14 hand tracking (optional, experimental: your hands work the screens; it uses a lot of the headset's CPU)"
+step "9/15 hand tracking (optional, experimental: your hands work the screens; it uses a lot of the headset's CPU)"
 hand_units="frametop-camd.service frametop-hands.service frametop-handview.service frametop-quickaccess.service"
 hands_done=0
 if [ "$do_hands" = 1 ]; then
@@ -612,14 +630,14 @@ elif [ -n "$rec_hands_skip" ]; then
 rm -f \$f; echo 'the Hand Recorder from another Frametop folder: its menu entry is removed'" || true
 fi
 
-step "10/14 gaze mode (optional, experimental: the pointer goes where you look)"
+step "10/15 gaze mode (optional, experimental: the pointer goes where you look)"
 if [ "$do_gaze" = 1 ]; then
   "$root/gaze/run.sh" install
 else
   echo "skipped. Install later with: gaze/run.sh install"
 fi
 
-step "11/14 our own eye tracker for gaze mode (recommended: more accurate than SteamVR's)"
+step "11/15 our own eye tracker for gaze mode (recommended: more accurate than SteamVR's)"
 if [ "$do_tracker" = 1 ]; then
   if "$root/gaze/tracker/install.sh" install; then
     if [ "$tracker_ours" = 1 ]; then
@@ -649,7 +667,7 @@ elif [ -n "$rec_eyes_skip" ]; then
   echo "$rec_eyes_skip"
 fi
 
-step "12/14 Frametop Together (optional, experimental: a room shared with other Steam Frames on your tailnet)"
+step "12/15 Frametop Together (optional, experimental: a room shared with other Steam Frames on your tailnet)"
 together_units="frametop-together.service frametop-room-people.service frametop-room-panels.service frametop-room-voice.service frametop-room-away.service frametop-room-input.service frametop-room-points.service frametop-room-move.service frametop-room-gaze.service"
 if [ "$do_together" = 1 ]; then
   if ! "$root/together/run.sh" install; then
@@ -661,7 +679,7 @@ else
   drop_other_folder "Frametop Together" "together/run.sh install" $together_units
 fi
 
-step "13/14 Bluetooth fixes (optional; they let LE mice and keyboards like the Swiftpoint Z3 reconnect)"
+step "13/15 Bluetooth fixes (optional; they let LE mice and keyboards like the Swiftpoint Z3 reconnect)"
 if [ "$do_bt" = 1 ]; then
   "$root/setup/bluetooth/install.sh" install ||
     echo "Bluetooth fixes: not installed (above). Try again later with: setup/bluetooth/install.sh install"
@@ -669,7 +687,7 @@ else
   echo "$bt_skip"
 fi
 
-step "14/14 camera recording (optional, with the Arcturus camera module: both colour cameras at full size, without its app)"
+step "14/15 camera recording (optional, with the Arcturus camera module: both colour cameras at full size, without its app)"
 if [ "$do_camera" = 1 ]; then
   build "$root/camrec/build.sh"
   "$root/camrec/install.sh" install ||
@@ -681,6 +699,15 @@ else
   on_frame "f=~/.local/share/applications/frametop-camrec.desktop
 [ -f \$f ] && ! grep -qF -- $(printf %q "$FRAME_REPO/") \$f || exit 0
 rm -f \$f; echo 'camera recording from another Frametop folder: its menu entry is removed'" || true
+fi
+
+step "15/15 FrameSpace demo apps (optional, experimental: Blocks, Dicer and FishSlop AR in a space shared with your screens)"
+if [ "$do_fsdemo" = 1 ]; then
+  if [ "$FRAME_LOCAL" = 1 ]; then "$root/scripts/framespace-demo.py" install
+  else on_frame 'python3 -I scripts/framespace-demo.py install'; fi ||
+    echo "FrameSpace demo apps: not installed (above). Try again later with: scripts/framespace-demo.py install"
+else
+  echo "$fsdemo_skip"
 fi
 
 # A release's install.sh is also how you go back to it (pack/README.md), so it makes its own

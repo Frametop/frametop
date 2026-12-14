@@ -3834,10 +3834,14 @@ void Pointer::NearClaims() {
     // laser, the resting left hand's claim released it 49 times in a row and a pinch lost its click).
     // A hand that typing holds back doesn't claim (ft-screens hears so a moment later): a hand lifted off the keys
     // and put on the mouse touched a panel on the way and released the pointer (2026-10-28, 11 times in an hour).
+    // That hand's ray leaves with it, as it does when the ray hides for "near" (rayowner.h): one already down
+    // for something else (the palm turned) kept the pointer through its grace, and PickRayOwner woke it again
+    // every tick for this to let go again (user, 2026-12-06: 54 releases in 0.4 s after a keyboard drag).
     const auto claims = [&](int s) { return nearClaim[s] && !typist.Blocked(s, secsOf(fr.tnow)); };
     const bool claimed = raySide >= 0 ? claims(raySide) : claims(0) || claims(1);
     if (active && hold.src == Src::None && !leftHeld && touch.side < 0 && fr.tnow - nearAt < std::chrono::milliseconds(200) &&
         claimed && fr.tnow - lastMouse > std::chrono::seconds(1)) {
+        if (raySide >= 0) rayOwner.Drop("near a panel"), ownerChanges(true);
         releasePointer("a hand touches a panel");
     }
     if (fr.tnow - nearAt < std::chrono::milliseconds(200) && (nearClaim[0] || nearClaim[1])) nearBusyAt = fr.tnow;

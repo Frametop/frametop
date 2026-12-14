@@ -64,7 +64,8 @@
 // (handhold.h: each frame blended in, a lost hand held still S seconds (3), a misread jump held off),
 // HANDS_VIEW_COLOR 1|0 (the camera hands in colour while the colour module's cameras run: handcamera.h),
 // HANDS_VIEW_CAMERA_ROOM 1|0 (the camera hands over the room's picture too with Room View on, not only
-// where a panel is behind them: handbacking.h; default 0).
+// where a panel is behind them: handbacking.h; default 0), HANDS_VIEW_BEND 1|0 (a model hand stops at
+// the shared space's things instead of going through them: handbend.h; default 1).
 // Commands (datagrams on @ft_handview, replies to the sender):
 //   hands <L> <R> <allowed>   the pointer helper's word: each side hand|controller|off
 //   roomview auto|on|off      force Room View's state (auto: detect it) -> "ok <on|off> (<why>)"
@@ -85,7 +86,7 @@
 //   cut tint on|off           paints what those cut out of a hand red instead, the hand left whole -> "ok"
 //   hpose ...                 ft-space's word: how a drawn hand's to bend where it meets those (handpose.h,
 //                             handbend.h); no reply
-//   bend on|off               whether model hands bend so (on) -> "ok"
+//   bend on|off               whether model hands bend so (HANDS_VIEW_BEND; live, until a restart) -> "ok"
 //   flash                     both drawn hands pulse cyan for half a second: a flag was taken
 //                             (`ft-handsctl flag`, hands/README.md) -> "ok <hands shown>"
 //   poses <S>                 the head's poses over the last S seconds (at most 20; kept 30 times a
@@ -1674,6 +1675,7 @@ int main(int argc, char **argv) {
     handbacking::Behind behind;   // ft-screens' panels: where a camera hand is drawn with Room View on
     handsolids::List solids;      // ...and what of the shared space is round the hands
     handbend::Bends bends;        // ...and how a model hand bends where it meets them
+    bends.SetOn(handcut::Setting("HANDS_VIEW_BEND", "1") != "0");
     float slack = kSlackM;
     std::printf("ft-handview: %dx%d per eye per hand%s; %s, %s; Room View %s, %s with it on; camera mask %dx\n", res, res,
                 demo ? ", demo hands" : "", ModelName(look.model), look.style->name,
@@ -1860,7 +1862,7 @@ int main(int argc, char **argv) {
                         for (int c = 0; c < 4; ++c) len += std::snprintf(line + len, sizeof line - len, " %.5f", p.m.m[r][c]);
                     reply += line;
                 }
-            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style " + handstyle::Names() + "|inroom 1|0|girth 0.7-1.6|camera ...|slack <mm>|state|flash|poses <S>";
+            } else reply = "error hands <L> <R> <allowed>|roomview auto|on|off|models|model " + ModelNames() + "|style " + handstyle::Names() + "|inroom 1|0|girth 0.7-1.6|camera ...|slack <mm>|cut tint on|off|bend on|off|state|flash|poses <S>";
             if (reply == "ok")
                 for (Side &s : sides) s.lastFrame = ~uint64_t(0);   // a new look shows at once
             if (!reply.empty() && fromLen > offsetof(sockaddr_un, sun_path))

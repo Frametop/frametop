@@ -41,7 +41,8 @@ constexpr char kMeshMagic[8] = {'F', 'T', 'S', 'O', 'L', 'I', 'D', '1'};
 enum Flags : uint32_t {
     kSolid = 1,   // it hides a hand it's in front of
     kCut = 2,     // only what's between `lo` and `hi`, in its scene's space, is there
-    kClosed = 4,  // its triangles face out (drawn one-sided): what's behind them is inside it (handpose.h)
+    kStops = 4,   // a drawn hand stops at it (handpose.h): drawn one-sided, so what's behind its
+                  // triangles is inside it, and its app lets hands stop there (FT_HANDS_STOP)
 };
 
 struct Head {

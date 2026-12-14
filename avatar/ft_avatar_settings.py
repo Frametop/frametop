@@ -3,7 +3,8 @@ importing a model of your own (a VRM, glTF or FBX: ft-model-import, avatar/impor
 model that is a whole avatar, wearing it and seeing yourself in the mirror (ft-avatars).
 
 The page's backend (AvatarPages.qml; settings/ft_settings.py makes it). A choice is written to
-~/.config/frametop.conf (HANDS_VIEW_MODEL, HANDS_VIEW_STYLE, HANDS_VIEW_ROOMVIEW, AVATAR_MODEL)
+~/.config/frametop.conf (HANDS_VIEW_MODEL, HANDS_VIEW_STYLE, HANDS_VIEW_ROOMVIEW, HANDS_VIEW_BEND,
+AVATAR_MODEL)
 and sent to ft-handview now, when it runs (@ft_handview), and to the mirror while it stands
 (@ft_avatars). The models, their pictures and an import are each a program of their own
 (hand_models.py, avatar_models.py), one at a time, never on the UI's thread; the mirror is a
@@ -183,6 +184,11 @@ class Backend(QObject):
     def inRoom(self):
         return self._setting("HANDS_VIEW_ROOMVIEW", "1") != "0"
 
+    @Property(bool, notify=changed)
+    def bend(self):
+        """A model hand stops at what it touches in a FrameSpace app (screens/handbend.h)."""
+        return self._setting("HANDS_VIEW_BEND", "1") != "0"
+
     @Property(str, notify=changed)
     def busy(self):
         return self._busy
@@ -236,6 +242,11 @@ class Backend(QObject):
     def setInRoom(self, on):
         if on != self.inRoom:
             self._put("HANDS_VIEW_ROOMVIEW", "1" if on else "0", f"inroom {1 if on else 0}")
+
+    @Slot(bool)
+    def setBend(self, on):
+        if on != self.bend:
+            self._put("HANDS_VIEW_BEND", "1" if on else "0", "bend on" if on else "bend off")
 
     @Slot(str, bool)
     def importFile(self, url, may_share):

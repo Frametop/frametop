@@ -362,6 +362,25 @@ Item {
                         font: Kirigami.Theme.smallFont
                         text: "When off, virtual hands only appear in VR environments and games, leaving your real hands unobstructed in passthrough."
                     }
+
+                    Kirigami.Separator {
+                        Kirigami.FormData.isSection: true
+                        Kirigami.FormData.label: "FrameSpace apps"
+                    }
+                    Controls.Switch {
+                        objectName: "bendSwitch"
+                        Kirigami.FormData.label: "Touching things:"
+                        text: "Virtual hands stop at what they touch"
+                        checked: backend.bend
+                        onToggled: backend.setBend(checked)
+                    }
+                    Controls.Label {
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                        text: "A fingertip rests on a block and a fist wraps round a handle, instead of going through them. When off, virtual hands follow your real hands exactly. Apps can turn this off for their own things."
+                    }
                 }
             }
         }

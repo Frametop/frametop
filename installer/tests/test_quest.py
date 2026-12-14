@@ -6,6 +6,7 @@ import pathlib
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "installer"))
@@ -56,7 +57,7 @@ class Start(Temp):
         self.assertEqual(cmd[-1], "/home/a/Quest $${HOME} $$x.zip")
 
     def test_an_export_on_a_release_that_cant_read_one(self):
-        # the installer's own extract.sh, extract.py and fwexport.py, staged in BIN/quest, on the installed release
+        # the installer's own firmware reader, staged in BIN/quest, on the installed release
         self.assertEqual(job.start_quest(False, export="/e.zip", bundled=True), "")
         cmd = next(c for c in self.calls if c[0] == "systemd-run")
         self.assertEqual(cmd[-6:], ["/usr/bin/env", f"FRAMETOP_RELEASE={host.CURRENT}", "/usr/bin/bash",
@@ -76,9 +77,14 @@ class Start(Temp):
         cmd = next(c for c in self.calls if c[0] == "systemd-run")
         self.assertEqual(cmd[-4:], ["/usr/bin/bash", str(host.BIN / "fake-quest.sh"), "--export", "/x.zip"])
 
-    def test_the_release_script_takes_an_export(self):
-        # (host.quest_extract_reads_exports greps the installed extract.sh for this case label)
-        self.assertIn("--export)", (REPO / host.QUEST_EXTRACT.relative_to(host.CURRENT)).read_text())
+    def test_runtime_only_releases_need_the_bundled_reader(self):
+        script = self.cache / "extract.sh"
+        script.parent.mkdir(exist_ok=True)
+        script.write_text("--export) from_export")
+        with patch.object(host, "QUEST_EXTRACT", script), patch.object(host, "exists", pathlib.Path.exists):
+            self.assertFalse(host.quest_extract_reads_firmware())
+            script.with_name("questota.py").touch()
+            self.assertTrue(host.quest_extract_reads_firmware())
 
     def test_a_test_run(self):
         job.start_quest(True, dry_run=True)

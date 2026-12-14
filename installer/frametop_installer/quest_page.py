@@ -25,9 +25,9 @@ SETUP = (
 )
 FROM_USB = ("From my Quest 3, over USB", "Plug your Quest 3 into the Frame. It needs Developer mode and USB "
             "debugging, below.")
-FROM_EXPORT = ("From a firmware export",
-               "A copy of a Quest 3's hand tracking runtime folder (/odm/etc/handtracking/runtime): a .zip of it, "
-               "or the folder unpacked. No Quest, cable or Developer mode needed.")
+FROM_EXPORT = ("From a firmware ZIP or runtime export",
+               "Choose a full Quest 3 update ZIP (v2.4 through v2.10.0) without unpacking it, or choose the "
+               "hand tracking runtime as a ZIP or folder. No headset or Developer mode needed.")
 WHAT_IT_DOES = (
     "Frametop copies two files off your Quest 3: its hand pose model and its generic hand. Nothing on the Quest "
     "changes. It checks them against the Quest 3 firmware Frametop was tested with, builds the model files for "
@@ -35,15 +35,15 @@ WHAT_IT_DOES = (
     "~/.local/share/frametop-research/quest3, readable by you alone. The copies, the decoders and the USB rule "
     "it needs are removed at the end. Nothing is sent anywhere.")
 WHAT_IT_DOES_EXPORT = (
-    "Frametop reads two files from the export: the hand pose model (dpe/DPEV32MG.ptez) and the generic hand "
-    "(common/defaultProfile.msgpack). The export itself isn't changed. It checks them against the Quest 3 firmware "
+    "Frametop reads two files from the firmware: the hand pose model (dpe/DPEV32MG.ptez) and the generic hand "
+    "(common/defaultProfile.msgpack). The original files stay unchanged. It checks them against the Quest 3 firmware "
     "Frametop was tested with, builds the model files for the Frame with UmeFrame's decoders (downloaded from "
     "GitHub at a fixed version), and puts them in ~/.local/share/frametop-research/quest3, readable by you alone. "
     "The copies and the decoders are removed at the end. Nothing is sent anywhere.")
 BACK = "To go back to Frametop's own model: Frametop Settings, Hands, Hand tracking engine."
 DONE = ("Hand tracking uses Meta's Quest 3 model now. You can unplug the Quest 3, and turn Developer mode off "
         f"again if you like. {BACK}")
-DONE_EXPORT = f"Hand tracking uses Meta's Quest 3 model now. You can delete the export if you like. {BACK}"
+DONE_EXPORT = f"Hand tracking uses Meta's Quest 3 model now. You can delete the firmware copy if you like. {BACK}"
 
 
 class QuestPages:
@@ -54,7 +54,7 @@ class QuestPages:
     def show_quest(self):
         self.quest_usb = Gtk.CheckButton(active=True)
         self.quest_export = Gtk.CheckButton(group=self.quest_usb)
-        self.quest_path = Gtk.Entry(placeholder_text="~/Downloads/runtime.zip", hexpand=True)
+        self.quest_path = Gtk.Entry(placeholder_text="~/Downloads/q3_53145330037100520.zip", hexpand=True)
         pick = Gtk.Box(spacing=8, margin_top=6)
         pick.append(self.quest_path)
         pick.append(button("Choose .zip", lambda: self.quest_choose(folder=False)))
@@ -95,7 +95,7 @@ class QuestPages:
         self.page("quest", label("Quest 3 hand model", css=("title-1",)),
                   label("Research. Experimental Frametop only.", css=("warning",)),
                   label("Use Meta's Quest 3 hand tracking model on your Frame, taken from your own Quest 3 or "
-                        "from a firmware export of one. Frametop doesn't include it."),
+                        "from its firmware. Frametop doesn't include it."),
                   sources, steps, what, ack_list, self.quest_pick_error,
                   buttons=[button("Back", self.show_versions), go])
 
@@ -111,7 +111,7 @@ class QuestPages:
 
     def quest_choose(self, folder):
         """The file chooser (the portal's, in the Flatpak: its path is one the host can read too)."""
-        dialog = Gtk.FileDialog(title="The firmware export's folder" if folder else "The firmware export (.zip)",
+        dialog = Gtk.FileDialog(title="Quest 3 runtime folder" if folder else "Quest 3 firmware or runtime ZIP",
                                 modal=True)
         downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
         if downloads:
@@ -149,11 +149,11 @@ class QuestPages:
             return self.quest_password()
         export = self.quest_from
         self.busy = True
-        self.quest_exports = False
+        self.quest_reads_firmware = False
 
         def checked(found):   # from an export, sudo is only for moving ft-npud to the model (when it's there)
             self.busy = False
-            there, npud, self.quest_exports = found
+            there, npud, self.quest_reads_firmware = found
             if not there and not self.dry_run:
                 self.quest_pick_error.set_label(f"{export} isn't there, or Frametop can't see it. Pick it with "
                                                 "Choose .zip or Choose folder.")
@@ -161,9 +161,9 @@ class QuestPages:
             if npud or self.dry_run:
                 return self.quest_password()
             self.quest_begin(None)
-        # (and whether the installed extract.sh reads exports itself, else the installer's copy does: asked
+        # (and whether the installed release reads full ZIPs, else the installer's copy does: asked
         # here, on every way to this page, the reopened window's Try again too)
-        in_thread(lambda: (host.exists(export), host.has_npud(), host.quest_extract_reads_exports()), checked,
+        in_thread(lambda: (host.exists(export), host.has_npud(), host.quest_extract_reads_firmware()), checked,
                   lambda _: checked((True, True, False)))
 
     def quest_password(self):
@@ -209,7 +209,7 @@ class QuestPages:
         """Start extract.sh; PW None: with no password helper (an export, with no ft-npud to move)."""
         dry_run, export = self.dry_run, self.quest_from
         # (the release's extract.sh can't read it: the installer's own copy does)
-        bundled = bool(export) and not getattr(self, "quest_exports", False)
+        bundled = bool(export) and not getattr(self, "quest_reads_firmware", False)
         self.launch(pw, lambda: job.start_quest(pw is not None, dry_run=dry_run, export=export, bundled=bundled),
                     "Starting...", "Taking the Quest 3 hand model didn't start")
 

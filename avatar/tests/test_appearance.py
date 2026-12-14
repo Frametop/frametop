@@ -201,6 +201,17 @@ class Page(unittest.TestCase):
         self.assertEqual((self.sent[-1], self.b.style), ("style quest", "quest"))
         self.assertIn("HANDS_VIEW_STYLE=quest", self.conf.read_text())
 
+    def test_hands_stopping_at_things_is_saved_and_sent(self):
+        self.assertTrue(self.b.bend)   # on until turned off
+        self.b.setBend(True)           # no change: nothing sent
+        self.assertEqual(self.sent, [])
+        self.b.setBend(False)
+        self.assertEqual((self.sent, self.b.bend), (["bend off"], False))
+        self.assertIn("HANDS_VIEW_BEND=0", self.conf.read_text())
+        self.b.setBend(True)
+        self.assertEqual((self.sent[-1], self.b.bend), ("bend on", True))
+        self.assertIn("HANDS_VIEW_BEND=1", self.conf.read_text())
+
     def looks(self):
         return self.b.looks.property("items")
 

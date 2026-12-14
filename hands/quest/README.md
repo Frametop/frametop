@@ -1,21 +1,37 @@
 # Meta's Quest hand model in ft-hands (research)
 
-Research only, and off unless you set it up. ft-hands can track your hands with the hand pose model from your own Quest 3, in place of Frametop's landmark model, for the hands that model is sure of. Nothing of Meta's is in this repo or in a release: you bring the model files from your own headset, and they stay on your Frame.
+Research only, and off unless you set it up. ft-hands can track your hands with the hand pose model from your own Quest 3, in place of Frametop's landmark model, for the hands that model is sure of. Nothing of Meta's is in this repo or in a release: you supply the firmware or connect your headset. The model files stay on your Frame.
 
 ## The model files
 
-The easy way is the Frametop Installer's Quest 3 hand model page (the **Quest 3 model setup** button), offered with an experimental Frametop installed. Download the newest `FrametopInstaller.flatpak` from the [releases page](https://github.com/Frametop/frametop/releases) (the latest stable release may be too old) and open it on the headset; the page takes the model from a Quest 3 plugged in or from firmware files you got elsewhere. You turn on Developer mode on your Quest 3 (a Meta developer account, then the Meta Horizon app: your Quest 3, Headset settings, Developer mode), plug it into the Frame with a USB-C data cable, tick that you understand Meta's terms may not allow this, and allow USB debugging on the Quest when the page asks. The page runs [extract.sh](extract.sh), which:
+With experimental Frametop installed, open **Quest 3 model setup** in the newest `FrametopInstaller.flatpak` from the [releases page](https://github.com/Frametop/frametop/releases). The latest stable installer may be too old. Choose a firmware file or connect your Quest 3 over USB. Both options ask you to acknowledge that Meta's terms may restrict this use.
+
+### From a firmware ZIP or runtime export
+
+Select **From a firmware ZIP or runtime export**, then **Choose .zip**. Pick the original Quest 3 update ZIP, for example `q3_53145330037100520.zip`. Leave it zipped. This needs no headset, USB access or Developer mode.
+
+All 49 builds listed on the [Quest 3 Firmware Archive](https://cocaine.trade/Quest_3_firmware) under v2.4, v2.5, v2.6.0, v2.7.0, v2.9.0 and v2.10.0 as of 2026-12-14 contain both files with the expected SHA-256 hashes. The oldest match was `q3_52168470022300520.zip`. The six v2.3 builds have V31 and lack the required V32 model. Compatibility depends on the files inside each update, so a new build can work if the layout and files still match.
+
+[questota.py](questota.py) reads the full update's `payload.bin` in bounded chunks. It finds the two files in the Android `odm` partition by the hash of their first 4 KiB. It never mounts or flashes the image. [extract.py](extract.py) checks both complete files before the model build starts. These checks cover the model inputs. They do not authenticate the whole update.
+
+You can also select a ZIP of the Quest 3's `/odm/etc/handtracking/runtime` folder or use **Choose folder** for an unpacked copy. [fwexport.py](fwexport.py) looks for `dpe/DPEV32MG.ptez` and `common/defaultProfile.msgpack`. The filenames alone work when each is unique. The installer bundles the reader for [older releases](../../installer/README.md#quest-3-hand-model-research) that have Quest setup.
+
+The installer runs the following command, skipping the USB steps below. It leaves the source file alone.
+
+```
+hands/quest/extract.sh --export ~/Downloads/q3_53145330037100520.zip
+```
+
+### From my Quest 3, over USB
+
+Turn on Developer mode on your Quest 3 (a Meta developer account, then the Meta Horizon app, your Quest 3, Headset settings, Developer mode). Connect it to the Frame with a USB-C data cable and allow USB debugging on the Quest when prompted. The page runs [extract.sh](extract.sh), which:
 
 1. lets your user's adb reach a Quest while it's plugged in, with a udev rule for Meta's USB vendor (`2833`), [usb-access.sh](usb-access.sh) `on` (sudo);
 2. runs [extract.py](extract.py) in the release's container. It waits for the Quest and says what to do (plug it in, allow USB debugging), copies two files off it with adb (the hand pose model `DPEV32MG.ptez` and the generic hand `defaultProfile.msgpack`), and stops unless both match, by sha256, the Quest 3 firmware Frametop was checked with. When the Frame came up as the USB device on the cable, `usb-access.sh host` makes it the host and it tries once more;
 3. builds the model files (below), checks them by sha256 too, splits them with convert.py, and moves them into the model folder;
 4. sets `HANDS_ENGINE=quest`, moves ft-npud to the Quest backbone if it's installed (`npu/install.sh install --quest`), restarts hand tracking and waits for ft-hands to say `Quest hand model:`.
 
-The page can take the files from a firmware export instead: a copy of a Quest 3's hand tracking runtime folder (`/odm/etc/handtracking/runtime`), as a `.zip` (its entries under `runtime/dpe/`, `runtime/common/` and so on) or the folder unpacked. Pick **From a firmware export** and choose the `.zip` or folder. It runs `extract.sh --export PATH`, which skips the USB steps: no Quest, no Developer mode, no udev rule. [fwexport.py](fwexport.py) copies the same two files out of the export (`dpe/DPEV32MG.ptez` and `common/defaultProfile.msgpack`, or those names alone when only one of each is there) into the private work folder, and the same sha256 check stops an export of other firmware. From there it's the same build, check and engine steps. The export itself is only read. The Frametop Installer carries its own copy of extract.sh, extract.py and fwexport.py, so it reads exports on a release older than this too: it runs its copy with `FRAMETOP_RELEASE` set to that release (installer/README.md). By hand, in the Frametop folder:
-
-```
-hands/quest/extract.sh --export ~/Downloads/runtime.zip
-```
+### Cleanup and model build
 
 However it ends, the udev rule comes out again (`usb-access.sh off`; `uninstall.sh` takes it out too if a run was cut short), and so does everything in between: the copied firmware files, the decoders and adb's key all live in one private folder beside the model folder, deleted at the end, and adb's server, on a port of its own, is stopped. adb's key is new each time, so the Quest asks to allow USB debugging on every run. Nothing goes anywhere but the model folder.
 

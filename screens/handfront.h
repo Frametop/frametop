@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace handfront {
@@ -31,12 +32,12 @@ inline double Before(const Plane &s, const double p[3]) {
     return d;
 }
 
-// Draws the square nearer, in front of every one of the planes the eyes are in front of. What part
-// of its distance it's at then (1: all of it, as it was).
+// How far to bring the square nearer, in front of every one of the planes the eyes are in front of:
+// what part of its distance it's to be at (1: all of it, as it is).
 //
 // At a part `k` of its distance from between the eyes, each eye sees the hand on it as far over as
 // that eye is to its side, 1 - k of that: so it's the hand's own size there, and that much more.
-inline double Bring(handmesh::Quad &q, const double eyes[2][3], const std::vector<Plane> &planes) {
+inline double Need(const handmesh::Quad &q, const double eyes[2][3], const std::vector<Plane> &planes) {
     double mid[3], apart = 0, k = 1;
     for (int i = 0; i < 3; ++i) mid[i] = (eyes[0][i] + eyes[1][i]) / 2, apart += (eyes[0][i] - eyes[1][i]) * (eyes[0][i] - eyes[1][i]);
     apart = std::sqrt(apart);
@@ -53,11 +54,43 @@ inline double Bring(handmesh::Quad &q, const double eyes[2][3], const std::vecto
         }
     }
     if (k >= 1 || q.distance <= kNearest) return 1;
+    return std::max(k, kNearest / q.distance);
+}
+
+// Draws the square at part `k` of its distance (Need's). What part it's at then.
+inline double Apply(handmesh::Quad &q, const double eyes[2][3], double k) {
+    if (k >= 1 || q.distance <= kNearest) return 1;
     k = std::max(k, kNearest / q.distance);
+    double mid[3], apart = 0;
+    for (int i = 0; i < 3; ++i) mid[i] = (eyes[0][i] + eyes[1][i]) / 2, apart += (eyes[0][i] - eyes[1][i]) * (eyes[0][i] - eyes[1][i]);
+    apart = std::sqrt(apart);
     for (int i = 0; i < 3; ++i) q.pose.m[i][3] = float(mid[i] + (q.pose.m[i][3] - mid[i]) * k);
     q.size = q.size * k + apart * (1 - k), q.distance *= k;
     q.nearer *= k;
     return k;
 }
+
+inline double Bring(handmesh::Quad &q, const double eyes[2][3], const std::vector<Plane> &planes) {
+    return Apply(q, eyes, Need(q, eyes, planes));
+}
+
+// A hand's part, held steady. The space's detail window stands where the eyes look and moves several
+// times a second, and the plane it left stays a moment (handsolids::List): brought in front of each in
+// turn, a hand's square stepped nearer and back with it, and the hand was seen to jitter (2026-12-14,
+// FishSlopAR). So a hand comes nearer at once, as far as it must, and goes back only once it hasn't
+// needed to be that near for kHoldNs, kEasePerS of its distance a second.
+struct Steady {
+    static constexpr int64_t kHoldNs = 500'000'000;
+    static constexpr double kEasePerS = 0.5;
+    double k = 1;
+    int64_t neededNs = INT64_MIN / 2, lastNs = INT64_MIN / 2;
+    double Next(double need, int64_t nowNs) {
+        const double dt = std::clamp((nowNs - lastNs) / 1e9, 0.0, 0.1);
+        lastNs = nowNs;
+        if (need <= k) return neededNs = nowNs, k = need;
+        if (nowNs - neededNs >= kHoldNs) k = std::min(need, k + kEasePerS * dt);
+        return k;
+    }
+};
 
 }  // namespace handfront

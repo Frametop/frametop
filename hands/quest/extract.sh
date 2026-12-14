@@ -9,11 +9,11 @@
 # 4. restarts hand tracking and waits for ft-hands to say it loaded the model
 # usb-access.sh off takes the udev rule out at the end, however it ends. Each step prints a `quest: {json}` line
 # (extract.py's): the installer's progress page reads them.
-# --export PATH reads the files out of a Quest 3 firmware export instead (a .zip or folder of the Quest's hand
-# tracking runtime folder; fwexport.py): no Quest, no udev rule and no USB, so steps 1 and 2's retry are skipped.
+# --export PATH reads the files out of a full Quest 3 firmware ZIP or a hand tracking runtime export
+# (ZIP or folder, fwexport.py): no Quest, no udev rule and no USB, so steps 1 and 2's retry are skipped.
 #
-# The Frametop Installer carries its own copy of this script, extract.py and fwexport.py, for releases whose own
-# extract.sh doesn't take --export yet: it runs that copy with FRAMETOP_RELEASE set to the installed release, and
+# The Frametop Installer carries its own copy of the export reader for releases without questota.py.
+# For those releases it runs that copy with FRAMETOP_RELEASE set to the installed release, and
 # everything else (the container, build.py, convert.py, ft_conf, npu/install.sh) is the release's.
 set -uo pipefail
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)

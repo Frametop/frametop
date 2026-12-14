@@ -1,4 +1,4 @@
-// Offline tests for handfront.h: a hand's square brought in front of the shared space's sheet.
+// Offline tests for handfront.h: a hand's square brought in front of the shared space's sheet, and held there steadily.
 //
 // Build and run: the justfile's test-c.
 #include "../handfront.h"
@@ -99,10 +99,46 @@ void TestBring() {
     CHECK(std::fabs(q.distance - handfront::kNearest) < 1e-6);
 }
 
+// Held steady: nearer at once, back only after it's stayed unneeded a while, and slowly.
+void TestSteady() {
+    const Plane sheet{{0, 1.5f, -0.4f}, {0, 0, 1}};
+    // Need and Apply are Bring in two
+    handmesh::Quad a = Square(0.1, 1.1, -0.6, 0.2), b = a;
+    const double need = handfront::Need(a, kEyes, {sheet});
+    CHECK(need < 1 && handfront::Apply(a, kEyes, need) == Bring(b, kEyes, {sheet}) && a.size == b.size && a.distance == b.distance);
+    CHECK(handfront::Need(Square(0.1, 1.4, -0.3, 0.1), kEyes, {sheet}) == 1);
+
+    handfront::Steady st;
+    const int64_t ms = 1000000;
+    CHECK(st.Next(1, 0) == 1);
+    CHECK(st.Next(0.6, 10 * ms) == 0.6);                // a plane comes: nearer at once
+    CHECK(st.Next(1, 20 * ms) == 0.6);                  // it goes: held
+    CHECK(st.Next(0.8, 30 * ms) == 0.6);                // a farther one: still held
+    CHECK(st.Next(0.5, 40 * ms) == 0.5);                // a nearer one: at once again, and the wait starts over
+    CHECK(st.Next(1, 40 * ms + st.kHoldNs - ms) == 0.5);
+    const double back = st.Next(1, 40 * ms + st.kHoldNs + 10 * ms);
+    CHECK(back > 0.5 && back < 0.51);                   // then back, slowly
+    double k = back;
+    for (int64_t t = 40 * ms + st.kHoldNs + 20 * ms; t < 40 * ms + st.kHoldNs + 2000 * ms; t += 10 * ms) {
+        const double next = st.Next(1, t);
+        CHECK(next >= k && next - k < 0.0051);
+        k = next;
+    }
+    CHECK(k == 1);
+    // easing back stops at what's needed
+    st.Next(0.4, 5000 * ms);
+    for (int64_t t = 5000 * ms; t < 8000 * ms; t += 10 * ms) st.Next(0.7, t);
+    CHECK(st.k == 0.7);
+    // a long gap doesn't jump it back
+    st.Next(0.3, 9000 * ms);
+    CHECK(st.Next(1, 60000 * ms) < 0.351);   // at most a tenth of a second's worth a step
+}
+
 }  // namespace
 
 int main() {
     TestBring();
+    TestSteady();
     std::printf("handfront-test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

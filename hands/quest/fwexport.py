@@ -1,20 +1,18 @@
 """The two files extract.py needs, read from a Quest 3 firmware export instead of a Quest (research, README.md).
 
-An export is the Quest 3's hand tracking runtime folder (/odm/etc/handtracking/runtime) as someone copied it off
-their headset: a .zip of it (its entries under runtime/dpe/, runtime/common/ and so on), that folder unpacked, or
-any folder holding it. take() copies each wanted file out of it under its own name, and extract.py checks them by
-sha256 as it checks files pulled off a Quest, so an export of other firmware stops there the same way.
-
-Only the wanted files are read, each at most MAX_BYTES, and written under fixed names: an entry's path in the
-.zip never names a file here. In a folder, only plain files are read (not a symlink, a pipe or a device: a pipe
-would never end), and a .zip made on Windows may name its entries with backslashes.
+questota.py reads full update ZIPs. For a runtime ZIP or folder, look for the files under
+/odm/etc/handtracking/runtime or by name. Only fixed names are written, and extract.py verifies both
+complete files by SHA-256. Folder entries must be plain files. ZIP paths may use Windows backslashes.
 """
 import errno
+import io
 import lzma
 import os
 import stat
 import zipfile
 import zlib
+
+import questota
 
 MAX_BYTES = 64 << 20     # neither file is near it (5 MB and 0.2 MB): an entry bigger than this isn't one of them
 MAX_ENTRIES = 100_000    # files looked at in a folder before giving up (a home folder picked by mistake)
@@ -87,6 +85,16 @@ def _folder_files(root):
     return found
 
 
+def _update(archive, payload, dest):
+    try:
+        for name, data in questota.files(archive, payload):
+            _copy(io.BytesIO(data), os.path.join(dest, name), name)
+    except IndexError:
+        raise ExportError('truncated Quest 3 update manifest') from None
+    except ValueError as e:
+        raise ExportError(f"couldn't read the Quest 3 firmware ZIP: {e}") from None
+
+
 def take(src, dest, wanted):
     """Copies each file of WANTED ({name: suffix}) out of the export SRC (a .zip or a folder) into the folder DEST,
     as DEST/name. Raises ExportError when SRC isn't one, or a file is missing, doubled or too big."""
@@ -109,6 +117,10 @@ def take(src, dest, wanted):
                 raise ExportError(f'{os.path.basename(src)} holds more than {MAX_ENTRIES} files: pick the export itself')
             # every entry by its /-separated name, a name twice kept twice (pick() refuses it)
             paths = [i.filename.replace('\\', '/') for i in infos]
+            if 'payload.bin' in paths:
+                if paths.count('payload.bin') != 1:
+                    raise ExportError('more than one payload.bin in the firmware ZIP')
+                return _update(z, infos[paths.index('payload.bin')], dest)
             for name, suffix in wanted.items():
                 info = infos[paths.index(pick(paths, name, suffix))]
                 if info.file_size > MAX_BYTES:

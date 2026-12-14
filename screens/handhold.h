@@ -4,15 +4,17 @@
 // "implement interpolation for the rendered hands so that they feel smoother", and "if the hand is
 // lost it's preferable the rendered hand display freeze instead of make impossible movements, spaz
 // out, or vanish until a few seconds have passed". Per side, so:
-// - Interpolation: a new frame blends in from the pose drawn now over about the time since the frame
-//   before (Params::blendMinMs to blendMaxMs), joint by joint, and is drawn in between. What blends out
-//   is the jump from the pose drawn to the new frame's, not the pose drawn: the new frame moves on as it
-//   is predicted (handcut::Hands moves it ahead to when it's shown) from the moment it's taken, with
-//   that jump shrinking on top. Blending from the pose drawn held the hand back about a frame's
-//   interval, more the faster it moved. The pose drawn is from the display frame before, so it's
-//   carried on by the hand's velocity to now first (as handcut::Hands carries a frame): otherwise the
-//   jump would hold the whole tick's motion and the hand stand still for a display frame each time
-//   a frame came, and for good when frames come as fast as the display draws.
+// - Interpolation: a new frame's jump, from the pose drawn (carried on by the hand's velocity to now,
+//   as handcut::Hands carries a frame) to the new frame's, fades out joint by joint, by
+//   exp(-elapsed / fadeMs), counted in display ticks from the tick before the frame was taken. What
+//   fades is the jump laid over the new frame, not the pose drawn: the new frame moves on as it is
+//   predicted (handcut::Hands moves it ahead to when it's shown), with the jump shrinking on top.
+//   Until 2026-12-13 the jump faded linearly over the time since the frame before, starting from
+//   nothing on the tick the frame was taken. 60 Hz frames are read on 90 Hz ticks 11 and 22 ms apart,
+//   so the tick a frame came showed none of it, two frames in a row piled their jumps up, and the tick
+//   after let most of it go at once: the fingers and a turning wrist moved on one tick in three, and a
+//   palm speeding up crawled then leapt (user, 2026-12-13: the drawn hands "run at a lower framerate
+//   than the actual tracking frames"). screens/tools/hand-smoothness.cpp measures it on a recording.
 // - Freezing: a hand that stops being tracked stays where it was last drawn for holdS, then goes.
 // - Impossible movements: a frame whose palm is further from the last one taken than the hand could have
 //   moved (jumpM, or jumpSpeed m/s over the time since), or turned over (flipDeg) in one frame, isn't
@@ -31,7 +33,7 @@ namespace handhold {
 
 struct Params {
     double holdS = 3.0;           // a lost hand stays, frozen, this long
-    double blendMinMs = 15, blendMaxMs = 70;
+    double fadeMs = 16;           // a new frame's jump fades with this time constant
     // the palm's farthest plausible move: jumpM, or jumpSpeed m/s (the lazy susan's strokes peak at 4.5)
     double jumpM = 0.15, jumpSpeed = 6.0;
     double flipDeg = 100;         // the palm turning more than this within 0.2 s is a misreading too
@@ -97,11 +99,14 @@ public:
             if (nowNs - lostNs_ > int64_t(k.holdS * 1e9)) return have_ = false, nullptr;
             return &shown_;
         }
+        bool took = false;   // a frame taken this tick (Accept starts its fade, a tick's worth gone)
         if (!have_) {   // first seen, or back after the hold: no pose to blend from
             if (!Confirmed(*hand, newFrame, nowNs, k)) return nullptr;
+            took = true;
             Accept(*hand, nowNs, true, k);
         } else if (newFrame) {
             const bool back = lostNs_ != 0;
+            took = true;
             if (!back && Plausible(last_, *hand, (nowNs - acceptNs_) / 1e9, k)) {
                 Accept(*hand, nowNs, false, k);   // (a misread frame before it is let go)
             } else {
@@ -112,8 +117,8 @@ public:
         } else if (pending_) {
             return &shown_;
         }
-        const double t = blendMs_ > 0 ? (nowNs - blendNs_) / 1e6 / blendMs_ : 1;
-        shown_ = t >= 1 ? *hand : Offset(*hand, from_, to_, 1 - t);
+        if (!took) fade_ *= Decay(sinceS_, k);
+        shown_ = fade_ * Jump(from_, to_) < 1e-6 ? *hand : Offset(*hand, from_, to_, fade_);
         return &shown_;
     }
     // Drop the hand now (Room View, a controller in it, no head pose).
@@ -122,7 +127,8 @@ public:
     // A frame blending in: a jump of half a millimetre or more at some joint still shrinking (a hand
     // held still blends nothing, so it isn't drawn again for it).
     bool blending(int64_t nowNs) const {
-        return have_ && !frozen() && nowNs - blendNs_ < int64_t(blendMs_ * 1e6) && Jump(from_, to_) >= 0.0005;
+        const double left = fade_ * Decay(std::max(0.0, (nowNs - tickNs_) / 1e9), k_);
+        return have_ && !frozen() && left * Jump(from_, to_) >= 0.0005;
     }
     int holds = 0, jumps = 0;   // losses held, frames refused as jumps (counters for the status line)
 
@@ -138,12 +144,15 @@ private:
     }
     void Accept(const handcut::Hand &h, int64_t nowNs, bool snap, const Params &k) {
         from_ = snap ? h : Carried(shown_, sinceS_), to_ = h;
-        blendMs_ = snap ? 0 : std::clamp((nowNs - acceptNs_) / 1e6, k.blendMinMs, k.blendMaxMs);
-        blendNs_ = acceptNs_ = nowNs;
+        fade_ = snap ? 0 : Decay(sinceS_, k);
+        k_ = k;
+        acceptNs_ = nowNs;
         last_ = h;
         if (snap) shown_ = h;
         have_ = true, pending_ = 0, lostNs_ = 0;
     }
+    // How much of a jump is left after s seconds.
+    static double Decay(double s, const Params &k) { return k.fadeMs > 0 ? std::exp(-s * 1000 / k.fadeMs) : 0; }
     // The farthest any joint is between two poses.
     static double Jump(const handcut::Hand &a, const handcut::Hand &b) {
         double m = 0;
@@ -171,8 +180,9 @@ private:
     bool have_ = false;
     uint64_t frame_ = ~uint64_t(0);
     int pending_ = 0;
-    int64_t lostNs_ = 0, acceptNs_ = 0, blendNs_ = 0, candidateNs_ = 0, pendingNs_ = 0;
-    double blendMs_ = 0;
+    int64_t lostNs_ = 0, acceptNs_ = 0, candidateNs_ = 0, pendingNs_ = 0;
+    double fade_ = 0;      // how much of the jump from_ - to_ is still laid over the hand
+    Params k_;             // the fade's time constant, for blending()
 };
 
 }  // namespace handhold

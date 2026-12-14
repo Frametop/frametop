@@ -58,3 +58,7 @@ class FrameSpaceTest(unittest.TestCase):
         self.assertEqual(cmd[:4], ["flatpak", "install", "--user", "--bundle"])
         self.assertEqual(Path(cmd[-1]).name, fs.BUNDLE)
         self.assertEqual(run.call_args.args[0], ["flatpak", "info", fs.APP_ID])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,5 @@
-// Unit tests for track/twins.h: two tracked hands on one real hand. Made-up hands: two tracks on the right hand
-// (the 2026-12-14 flag's 29 and 33) are one, and the younger isn't published, whichever order they come in; two
-// real hands crossing, two the same side further apart, and a real hand misread for a moment beside the other stay
-// two; with Meta's model leading, the one it holds is the one published.
+// Two tracks on one hand. Exercise the same order as ft-hands, including PubGate's stereo history.
+#include "../track/pubgate.h"
 #include "../track/twins.h"
 
 #include <cmath>
@@ -15,73 +13,85 @@ int failures = 0;
         if (!(c)) std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c), ++failures;   \
     } while (0)
 
-// A hand read right (log-odds of a right hand: about 59 after many readings of 0.95, 3 after the first)
-TwinHand right_hand(int id, int frames, double evidence, V3 wrist) { return {id, frames, true, evidence, wrist, true}; }
-TwinHand left_hand(int id, int frames, double evidence, V3 wrist) { return {id, frames, false, -evidence, wrist, true}; }
+struct Hand {
+    int id, frames;
+    double right_score, side_evidence;
+    V3 pts[21]{}, smooth[21]{};
+    int nviews = 2;
+    double scale = 1.0;
+    struct {
+        bool valid = false;
+        V3 pts[21]{};
+    } fit{};
+
+    Hand(int id, int frames, bool right, V3 wrist)
+        : id(id), frames(frames), right_score(right ? 0.98 : 0.02), side_evidence(right ? 41 : -41) {
+        for (int i = 0; i < 21; ++i) pts[i] = smooth[i] = wrist;
+    }
+};
+
+using Hands = std::vector<const Hand *>;
+
+void SameWrist() {
+    // The two tracks in the 2026-12-14 flag, then a real left hand found beside them.
+    Hand a(29, 400, true, {0.002, -0.173, -0.310}), b(33, 40, true, {-0.013, -0.186, -0.353});
+    Hand l(34, 5, false, {-0.01, -0.17, -0.31});
+    Hands out;
+    CHECK(add_distinct_hand(out, &b) == 0);
+    CHECK(add_distinct_hand(out, &l) == 0);
+    CHECK(add_distinct_hand(out, &a) == b.id);
+    CHECK((out == Hands{&a, &l}));
+    CHECK(add_distinct_hand(out, &b) == b.id);
+    b.frames = a.frames;
+    CHECK(add_distinct_hand(out, &b) == b.id);
+    ++b.frames;
+    CHECK(add_distinct_hand(out, &b) == a.id);
+    CHECK((out == Hands{&b, &l}));
+}
+
+void Crossing() {
+    Hand a(1, 20, false, {0, -0.2, -0.35}), b(2, 30, false, {0.079, -0.2, -0.35});
+    CHECK(same_hand_twice(a, b));
+    b.pts[0][0] = 0.081;
+    CHECK(!same_hand_twice(a, b));
+    b.pts[0][0] = std::nan("");
+    CHECK(!same_hand_twice(a, b));
+    b.pts[0][0] = 0.01;
+    b.side_evidence = 0;
+    CHECK(!same_hand_twice(a, b));
+    b.side_evidence = 30;   // a right hand briefly misread left
+    CHECK(!same_hand_twice(a, b));
+    a.side_evidence = 30;   // even two scores that disagree with their evidence
+    CHECK(!same_hand_twice(a, b));
+    a.side_evidence = -30;
+    b.right_score = 0.99;   // two real hands crossing
+    CHECK(!same_hand_twice(a, b));
+}
+
+void Handover() {
+    Hand a(29, 400, true, {0, -0.2, -0.35}), b(33, 40, true, {0.04, -0.2, -0.35});
+    PubGate gate;
+    auto frame = [&](int ms) {
+        Hands out;
+        for (const Hand *h : gate.filter(Hands{&a, &b}, ms * 1'000'000LL)) add_distinct_hand(out, h);
+        return out;
+    };
+    a.nviews = 1;   // the older track has never been seen in stereo
+    CHECK(frame(0).empty());
+    CHECK(frame(120) == Hands{&b});
+    a.nviews = 2;
+    CHECK(frame(140) == Hands{&a});
+    b.nviews = 1;
+    a.scale = 1.6;   // rejected as a bad fit. The other still has its stereo history.
+    CHECK(frame(160) == Hands{&b});
+}
 
 }  // namespace
 
 int main() {
-    {   // the flag: 29 and 33 on the right hand, wrists 1-5 cm apart: 33, the younger, isn't published
-        const TwinHand a = right_hand(29, 400, 59, {0.002, -0.173, -0.310}), b = right_hand(33, 40, 41, {-0.013, -0.186, -0.353});
-        CHECK(unpublished_twin(a, b) == 33);
-        CHECK(unpublished_twin(b, a) == 33);
-        const TwinHand c = right_hand(29, 400, 59, {0.078, -0.157, -0.287}), d = right_hand(33, 40, 58, {0.082, -0.161, -0.290});
-        CHECK(unpublished_twin(c, d) == 33);
-    }
-    {   // the one tracked longer is kept, whatever its id; on a tie, the lower id
-        const TwinHand a = right_hand(29, 30, 20, {0, -0.17, -0.31}), b = right_hand(33, 90, 50, {0.02, -0.17, -0.31});
-        CHECK(unpublished_twin(a, b) == 29);
-        CHECK(unpublished_twin(b, a) == 29);
-        const TwinHand c = right_hand(33, 90, 50, {0, -0.17, -0.31}), d = right_hand(29, 90, 50, {0.02, -0.17, -0.31});
-        CHECK(unpublished_twin(c, d) == 33);
-        CHECK(unpublished_twin(d, c) == 33);
-    }
-    {   // two left hands on one: the same
-        const TwinHand a = left_hand(5, 200, 59, {-0.10, -0.2, -0.35}), b = left_hand(8, 10, 30, {-0.12, -0.2, -0.36});
-        CHECK(unpublished_twin(a, b) == 8);
-    }
-    {   // within 8 cm only
-        const TwinHand a = right_hand(1, 100, 59, {0, -0.2, -0.35});
-        CHECK(unpublished_twin(a, right_hand(2, 10, 30, {0.079, -0.2, -0.35})) == 2);
-        CHECK(unpublished_twin(a, right_hand(2, 10, 30, {0.081, -0.2, -0.35})) == 0);
-        CHECK(unpublished_twin(a, right_hand(2, 10, 30, {0, -0.2, -0.45})) == 0);
-    }
-    {   // two real hands crossing, wrists 2 cm apart: two hands (the pairing keeps their sides)
-        const TwinHand r = right_hand(1, 300, 59, {0.01, -0.2, -0.35}), l = left_hand(2, 300, 59, {-0.01, -0.2, -0.35});
-        CHECK(unpublished_twin(r, l) == 0);
-        CHECK(unpublished_twin(l, r) == 0);
-    }
-    {   // the left hand beside the right, misread right for a few steps: its running right_score turned, its
-        // evidence (still left) didn't, so it stays a hand of its own; and the reverse
-        TwinHand r = right_hand(1, 300, 59, {0.03, -0.2, -0.35}), l = left_hand(2, 300, 28, {-0.02, -0.2, -0.35});
-        l.right = true;
-        CHECK(unpublished_twin(r, l) == 0);
-        l = left_hand(2, 300, 59, {-0.02, -0.2, -0.35});
-        r.evidence = 30;
-        r.right = false;
-        CHECK(unpublished_twin(l, r) == 0);
-    }
-    {   // a hand with no evidence yet either way is no twin
-        const TwinHand a = right_hand(1, 100, 59, {0, -0.2, -0.35}), b = right_hand(2, 1, 0, {0.01, -0.2, -0.35});
-        CHECK(unpublished_twin(a, b) == 0);
-    }
-    {   // a wrist that isn't a number is no twin
-        const TwinHand a = right_hand(1, 100, 59, {0, -0.2, -0.35}), b = right_hand(2, 10, 30, {std::nan(""), -0.2, -0.35});
-        CHECK(unpublished_twin(a, b) == 0);
-    }
-    {   // Meta's model leads (only its hands are published) and holds the younger: the younger is the one kept
-        TwinHand a = right_hand(29, 400, 59, {0, -0.17, -0.31}), b = right_hand(33, 40, 41, {0.02, -0.17, -0.31});
-        a.published = false;
-        CHECK(unpublished_twin(a, b) == 29);
-        CHECK(unpublished_twin(b, a) == 29);
-        b.published = false;
-        CHECK(unpublished_twin(a, b) == 33);
-    }
-    if (failures) {
-        std::printf("twins_test: %d failure(s)\n", failures);
-        return 1;
-    }
-    std::printf("twins_test: ok\n");
-    return 0;
+    SameWrist();
+    Crossing();
+    Handover();
+    std::printf("twins_test: %d failure(s)\n", failures);
+    return failures != 0;
 }

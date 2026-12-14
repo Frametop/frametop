@@ -25,9 +25,9 @@ PKG = Path(__file__).resolve().parent
 DATA = PKG.parent                       # installer/ in the repo, /app/share/frametop-installer in the app
 CURRENT = HOME / ".local/share/frametop/releases/current"   # the installed release
 QUEST_EXTRACT = CURRENT / "hands/quest/extract.sh"
-# The installer's own copy of extract.sh and the two Python files a firmware export needs, staged in BIN/quest:
-# run with FRAMETOP_RELEASE=CURRENT for a release whose extract.sh doesn't read exports (the rest is the release's)
-QUEST_FILES = ("extract.sh", "extract.py", "fwexport.py")
+# The installer's own copy of the Quest firmware reader, staged in BIN/quest:
+# run with FRAMETOP_RELEASE=CURRENT for a release without full ZIP support (the rest is the release's)
+QUEST_FILES = ("extract.sh", "extract.py", "fwexport.py", "questota.py")
 NPUD_UNIT = Path("/etc/systemd/system/ft-npud.service")   # npu/install.sh's (extract.sh's npu_unit)
 HOST_FILES = ("helper.py", "askpass", "run-install.sh", "fake-install.sh", "fake-quest.sh", "debug-report.sh",
               "debug-lib.sh", "debug-features.sh", "debug-mask.py")
@@ -115,8 +115,8 @@ def stage():
 
 
 def stage_quest():
-    """Put the installer's copy of the Quest 3 export reader in BIN/quest (after stage()), for a release whose
-    extract.sh doesn't read exports. Only that run needs it, so installing and uninstalling never wait on it."""
+    """Put the installer's copy of the Quest 3 export reader in BIN/quest (after stage()), for releases without
+    full ZIP support. Only that run needs it, so installing and uninstalling never wait on it."""
     (BIN / "quest").mkdir(exist_ok=True)
     for name in QUEST_FILES:
         _put(_quest_dir() / name, BIN / "quest" / name)
@@ -153,11 +153,9 @@ def has_quest_extract():
     return code == 0
 
 
-def quest_extract_reads_exports():
-    """Does the installed release's extract.sh take a firmware export (--export)? Older ones only read a Quest,
-    and the installer runs its own copy for those (BIN/quest/extract.sh)."""
-    code, _, _ = run(["grep", "-qF", "--", "--export)", str(QUEST_EXTRACT)], timeout=10)
-    return code == 0
+def quest_extract_reads_firmware():
+    """Releases with only USB or runtime export support need the installer's bundled reader."""
+    return exists(QUEST_EXTRACT.with_name("questota.py"))
 
 
 def has_npud():

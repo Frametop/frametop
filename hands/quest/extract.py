@@ -12,8 +12,8 @@ reach the Quest (usb-access.sh). Each step prints one line, `quest: {json}`, for
   {"done": DIR, "quest": MODEL, "build": BUILD}    the model is in DIR (exit 0)
   {"error": TEXT}                                  it stopped (exit 1; 3: firmware it wasn't checked with; 5: no Quest)
 
-With --export there's no Quest and no adb: the "read" step takes the same two files out of PATH, a .zip or folder
-of the Quest 3's hand tracking runtime folder, and the steps after it are the same.
+With --export the "read" step takes the same two files from a full firmware ZIP or a hand tracking runtime
+export (ZIP or folder). No Quest or adb is needed. The steps after that are the same.
 
 Only two files leave the Quest: the hand pose model (DPEV32MG.ptez) and the generic hand (defaultProfile.msgpack),
 both checked by sha256 against the Quest 3 firmware Frametop was checked on. UmeFrame's decoders (umeframe.py)
@@ -68,7 +68,7 @@ NO_DEVICE_ROLE_S = 20  # s with no Quest before checking whether the Frame took 
 BUILD_STEPS = (('fetch', "Downloading UmeFrame's decoders"), ('build', 'Building the model files'),
                ('split', 'Splitting the model for the NPU'), ('install', 'Putting the model in place'))
 STEPS = (('usb', 'Waiting for the Quest 3'), ('pull', 'Copying the hand model off the Quest 3'), *BUILD_STEPS)
-EXPORT_STEPS = (('read', 'Reading the firmware export'), *BUILD_STEPS)
+EXPORT_STEPS = (('read', 'Reading the Quest 3 firmware'), *BUILD_STEPS)
 EXPORT_MODEL = 'Quest 3 firmware export'   # the done line's "quest" for --export (no headset to ask)
 EXIT_FIRMWARE, EXIT_HOST, EXIT_NO_QUEST = 3, 4, 5
 
@@ -304,7 +304,7 @@ def main(argv=None):
     ap.add_argument('--out', help=f'the model folder (default: HANDS_QUEST, else {DEFAULT_OUT})')
     ap.add_argument('--wait', type=float, default=600, help='seconds to wait for the Quest (600)')
     ap.add_argument('--export', metavar='PATH',
-                    help="a Quest 3 firmware export (a .zip or folder of its hand tracking runtime folder) to read "
+                    help="a full Quest 3 firmware ZIP or a hand tracking runtime export (ZIP or folder) to read "
                          'instead of a Quest')
     args = ap.parse_args(argv)
     dest = out_folder(args.out)

@@ -51,7 +51,7 @@ def uninstall_args(flags, dry_run=False):
 def quest_args(dry_run=False, export="", bundled=False):
     """The installed release's hands/quest/extract.sh (it needs that release's image: its adb and Python), reading
     the firmware export EXPORT (a host path) instead of a Quest when it's given. BUNDLED: the installer's own copy
-    (host.BIN/quest/extract.sh, host.stage_quest's), on the installed release, for a release whose extract.sh doesn't read exports."""
+    (host.BIN/quest/extract.sh, host.stage_quest's), on the installed release, for a release without full ZIP support."""
     # ($$: systemd-run's command line expands $NAME and ${NAME}, and a path may hold a $)
     source = ["--export", export.replace("$", "$$")] if export else []
     if dry_run:

@@ -11,7 +11,7 @@ askpass() {
   fi
 }
 if [ "${1:-}" = --export ]; then   # (as extract.sh --export PATH: no Quest, no USB)
-  say step read "Reading the firmware export"
+  say step read "Reading the Quest 3 firmware"
   echo "(test run: not reading ${2:-})"
 else
   say step access "Letting Frametop reach the Quest 3 over USB"

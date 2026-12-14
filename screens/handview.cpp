@@ -1162,6 +1162,7 @@ struct Side {
     const char *why = "not tracked";   // why it's hidden
     handhold::Side hold;               // between frames, a lost hand held, jumps refused (handhold.h)
     int stands = 0;                    // where the space's picture stood when it was drawn (handsolids.h)
+    handfront::Steady front;           // how near it's brought in front of the space's planes, held steady
     handglide::Glide glide;            // a camera hand's picture moved along between frames (handglide.h)
     double glided[3] = {};             // ...by this much, as the overlay was last placed
     // since the last status line
@@ -2002,7 +2003,7 @@ int main(int argc, char **argv) {
                                    handcamera::RoomProjection(camHands.cams, head, eyes, projection);
                 const auto *view = match ? &projection : nullptr;
                 if (!handmesh::Place(mesh, eyes, 0.04, q, handcamera::Reach(picture), view)) continue;
-                handfront::Bring(q, eyes, solids.planes(now));
+                handfront::Apply(q, eyes, s.front.Next(handfront::Need(q, eyes, solids.planes(now)), now));
                 s.meshMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 int pick = 0;
                 while (pick == s.shown || pick == s.before) ++pick;
@@ -2021,7 +2022,7 @@ int main(int argc, char **argv) {
                 continue;
             }
             if (!Prepare(look, *h, headPos, eyes, mesh, bones, robot, q)) continue;
-            handfront::Bring(q, eyes, solids.planes(now));
+            handfront::Apply(q, eyes, s.front.Next(handfront::Need(q, eyes, solids.planes(now)), now));
             s.meshMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             int pick = 0;
             while (pick == s.shown || pick == s.before) ++pick;

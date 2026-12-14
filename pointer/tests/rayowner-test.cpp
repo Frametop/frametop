@@ -277,6 +277,8 @@ void TestPanelClaimDuringGrace() {
     w.take = MayTake(1, false, false, 1, true);
     w.Step();
     CHECK(w.o.Side() == -1, "a stale raised pose cannot reclaim the pointer");
+    CHECK(!MayTake(0, false, false, -1, false, true), "before a pinch the resting hand stays asleep during a poke");
+    CHECK(MayTake(0, false, false, 0, false, true), "a poke on the other side does not block the last pinching hand");
     w.take = MayTake(1, false, false, 1, false);
     w.Step();
     CHECK(w.o.Side() == 1, "the ray can come back after the touch");

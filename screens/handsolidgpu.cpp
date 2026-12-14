@@ -13,6 +13,7 @@ namespace {
 
 constexpr int64_t kKeepNs = 20'000'000'000;   // a mesh out of every list this long is let go
 constexpr int kMostFetched = 24;              // files read in one go
+constexpr int64_t kRetryNs = 1'000'000'000;   // a mesh whose file couldn't be read is tried again this often
 
 const char *kVs = R"(
 precision highp float;
@@ -136,18 +137,12 @@ void Painter::Keep(const List &list, int64_t nowNs, const std::string &dir) {
     for (const Thing &t : list.things()) {
         auto it = held_.find(t.mesh);
         if (it == held_.end()) {
-            if (fetched++ >= kMostFetched) continue;
+            if (fetched >= kMostFetched) continue;
             it = held_.emplace(t.mesh, Held{}).first;
-            Mesh m;
-            if (DecodeMesh(Read(dir + "/" + MeshName(session_, t.mesh)), &m) && !m.idx.empty()) {
-                Held &h = it->second;
-                glGenBuffers(1, &h.vbo), glGenBuffers(1, &h.ibo);
-                glBindBuffer(GL_ARRAY_BUFFER, h.vbo);
-                glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.pos.size() * 4), m.pos.data(), GL_STATIC_DRAW);
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, h.ibo);
-                glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(m.idx.size() * 4), m.idx.data(), GL_STATIC_DRAW);
-                h.indices = uint32_t(m.idx.size());
-            }
+            ++fetched, Fetch(it->second, t.mesh, dir, nowNs);
+        } else if (!it->second.vbo && nowNs - it->second.triedNs >= kRetryNs && fetched < kMostFetched) {
+            // (until 2026-12-14 a mesh read too soon, or half written, stayed unread while it was wanted)
+            ++fetched, Fetch(it->second, t.mesh, dir, nowNs);
         }
         it->second.wantedNs = nowNs;
     }
@@ -158,14 +153,41 @@ void Painter::Keep(const List &list, int64_t nowNs, const std::string &dir) {
     }
 }
 
-void Painter::Draw(const List &list, const View &view, uint32_t flags, float nearer, float alpha) const {
+bool Painter::Fetch(Held &h, uint32_t mesh, const std::string &dir, int64_t nowNs) {
+    h.triedNs = nowNs;
+    Mesh m;
+    if (!DecodeMesh(Read(dir + "/" + MeshName(session_, mesh)), &m) || m.idx.empty()) return ++failed_, false;
+    glGenBuffers(1, &h.vbo), glGenBuffers(1, &h.ibo);
+    glBindBuffer(GL_ARRAY_BUFFER, h.vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.pos.size() * 4), m.pos.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, h.ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(m.idx.size() * 4), m.idx.data(), GL_STATIC_DRAW);
+    h.indices = uint32_t(m.idx.size());
+    return true;
+}
+
+std::string Painter::Status() const {
+    size_t unread = 0;
+    for (const auto &h : held_) unread += !h.second.vbo;
+    char s[160];
+    std::snprintf(s, sizeof s, "%zu meshes held, %zu unread, %llu failed reads, %d things drawn last", held_.size() - unread, unread,
+                  static_cast<unsigned long long>(failed_), drawn_);
+    return prog_ ? s : "no GPU for them";
+}
+
+void Painter::Draw(const List &list, const View &view, uint32_t flags, float nearer, float alpha, bool red) const {
+    drawn_ = 0;
     if (!prog_) return;
     std::vector<const Thing *> seen;
     for (const Thing &t : list.things())
         if ((t.flags & flags) == flags && Through(t, view.quad, view.eyes)) seen.push_back(&t);
     if (seen.empty()) return;
+    for (const Thing *t : seen) {
+        const auto it = held_.find(t->mesh);
+        drawn_ += it != held_.end() && it->second.vbo;
+    }
     glUseProgram(prog_);
-    glUniform1f(uNearer_, nearer), glUniform4f(uColour_, 0, 0, 0, alpha);
+    glUniform1f(uNearer_, nearer), glUniform4f(uColour_, red ? 1.f : 0.f, 0, 0, alpha);
     glEnableVertexAttribArray(0);
     for (int e = 0; e < 2; ++e) {
         float mvp[16];

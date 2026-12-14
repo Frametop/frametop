@@ -82,6 +82,7 @@
 //   solids ...                ft-space's word: the shared space's things round the hands, which a hand
 //                             is drawn over too, and which hide what of it is behind them (handsolids.h); no reply
 //   slack <mm>                how far into one of those a hand goes before it's hidden -> "ok"
+//   cut tint on|off           paints what those cut out of a hand red instead, the hand left whole -> "ok"
 //   flash                     both drawn hands pulse cyan for half a second: a flag was taken
 //                             (`ft-handsctl flag`, hands/README.md) -> "ok <hands shown>"
 //   poses <S>                 the head's poses over the last S seconds (at most 20; kept 30 times a
@@ -532,6 +533,10 @@ public:
         things_ = things, slack_ = slack;
         if (things_) painter_.Keep(*things_, nowNs, dir);
     }
+    // Paint what the shared space's things cut out of a hand red instead (the "cut tint" command):
+    // to see in the headset whether they hide it, and where.
+    void Tint(bool on) { tint_ = on; }
+    std::string SolidsStatus() const { return painter_.Status(); }
     // The output's pixels, RGBA, its first row the top (--snapshot).
     void Read(Output &o, std::vector<uint8_t> &rgba);
     void Done();
@@ -558,6 +563,7 @@ private:
     handbacking::Mask backing_;
     const handsolids::List *things_ = nullptr;
     float slack_ = 0;
+    bool tint_ = false;
     Output traced_;
     int coreSamples_ = 1;
     GLuint resolve_ = 0;
@@ -1055,11 +1061,14 @@ void Gpu::Cap(const handmesh::Quad &q, const double eyes[2][3], const Cut &cut) 
 void Gpu::Hide(const handmesh::Quad &q, const double eyes[2][3], float grow) {
     if (!things_) return;
     // only its alpha, by which the rim pass knows the hand: its colours stay, or they'd darken at the cut
-    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    // (tinted: only its colour, red, as much as there's hand there, and the hand stays whole)
+    if (tint_) glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE), glEnable(GL_BLEND), glBlendFunc(GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA);
+    else glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
-    painter_.Draw(*things_, {q, eyes, eye_, q.distance + 1.0}, handsolids::kSolid, grow - slack_, 0);
+    painter_.Draw(*things_, {q, eyes, eye_, q.distance + 1.0}, handsolids::kSolid, grow - slack_, tint_ ? 1.f : 0.f, tint_);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDisable(GL_BLEND);
 }
 
 // The rim pass, from the scratch buffer into the output; fenced.
@@ -1799,6 +1808,8 @@ int main(int argc, char **argv) {
                 reply = ParseGirth(word, look.girth) ? "ok" : "error girth 0.7-1.6";
             } else if (double mm = 0; std::sscanf(buf, "slack %lf", &mm) == 1 && std::fabs(mm) <= 50) {
                 slack = float(mm / 1000), reply = "ok";
+            } else if (std::sscanf(buf, "cut tint %15s", word) == 1 && (!std::strcmp(word, "on") || !std::strcmp(word, "off"))) {
+                gpu.Tint(word[1] == 'n'), reply = "ok";
             } else if (!std::strcmp(buf, "state")) {
                 reply = "ok " + statusLine;
             } else if (!std::strcmp(buf, "flash")) {
@@ -2044,6 +2055,12 @@ int main(int argc, char **argv) {
                                    s.name, s.why, s.draws / dt, s.draws ? s.cpuMs / s.draws : 0.0,
                                    s.draws ? s.meshMs / s.draws : 0.0, s.worstMs,
                                    s.draws ? s.gpuMs / s.draws : 0.0, s.busy, s.hold.holds, s.hold.jumps);
+            // whatever the look: whether the shared space's things can hide a hand (before 2026-12-14 this
+            // showed only with camera hands, so model hands left with nothing hiding them said nothing)
+            if (solids.fresh(now))
+                k += std::snprintf(line + k, sizeof line - k, "; the shared space: %zu things round the hands, %zu planes, %s%s",
+                                   solids.things().size(), solids.planes(now).size(), gpu.SolidsStatus().c_str(),
+                                   std::fabs(slack - kSlackM) > 1e-6f ? (", slack " + std::to_string(int(std::lround(slack * 1000))) + " mm").c_str() : "");
             if (look.model == kCamera)
                 k += std::snprintf(line + k, sizeof line - k, "; camera hands: drawn %.0f mm past the hand, the last %.0f fading, "
                                    "%d frames without a picture, %d in colour (%s; grey beside them %d out of its picture, %d with no frame), %s", handcamera::Grow(camHands.params) * 1000,

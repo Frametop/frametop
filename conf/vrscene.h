@@ -91,7 +91,7 @@ inline bool GivesWay(Kind k, bool pcGame) { return k == Kind::Game || (k == Kind
 
 // Even a video player needs controller input while no one is aiming at the desktop.
 // Steam Link without a PC game keeps its usual desktop lasers.
-inline bool KeepLasersOn(Kind k, bool givingWay) { return !givingWay && k != Kind::App; }
+inline bool SceneNeedsInput(Kind k, bool givingWay) { return givingWay || k == Kind::App; }
 
 // Whether appKey matches one of patterns (NOT_GAMES' value: comma-separated, spaces around each
 // one ignored, * and ? wildcards); an empty key matches none.

@@ -104,7 +104,8 @@ HANDS_GAME_INWARD=0        # ... + toward the other hand
 HANDS_GAME_UP=0            # ... + toward the thumb. Frametop Settings' Hands page sets them all, with a pose guide on the hands. A game with its own pose (the Hands page's Hand pose per game, or the game keys: Meta+Alt / Meta+Shift + W A S D Q E Z C R F , . in the game; ~/.config/frametop/hand-game-poses.conf) uses that instead
 # SteamVR app keys of VR apps that keep the desktop, palm menu and dashboard hand aim.
 # With the default controller setting, point at a panel to use it. Point away to control the app.
-# Find the key in vrserver.txt ("SetApplicationPid appkey="). Separate keys with commas. * and ? are wildcards.
+# Find the key in vrserver.txt ("SetApplicationPid appkey="). Separate keys with commas and quote lists with spaces.
+# * and ? are wildcards. Steam Link still uses the PC game setting. Controller bindings follow the in-game rules.
 # Example for FramePlayerX: NOT_GAMES=system.generated.openxr.frameplayerx.*
 NOT_GAMES=
 HANDS_SWAP_SIDES=auto      # hand tracking: which side camera is which. auto = ft-hands tells from the hands and fixes ft-camd's names, which some SteamVR restarts swap | 0 = keep ft-camd's | 1 = exchange them

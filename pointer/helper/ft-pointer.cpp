@@ -1528,6 +1528,7 @@ struct Pointer {
     Clock::time_point handOkAt{};  // the gestures file last read whole
     // Gaze mode outside games, and its dot (see the top): lastMove/lastHeld/pulseAt.
     bool inGame = false, gazeAwake = false, gameSent = false;
+    bool sceneNeedsInput = false;   // a game or a NOT_GAMES app keeps the controllers off our panels
     bool inLink = false, linkSent = false;  // Steam Link's client is the scene app (DEE-346)
     // the relay's word that the hands are SteamVR's controllers (handControllers)
     const std::string controllersPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/controllers";
@@ -1998,6 +1999,7 @@ struct Pointer {
     auto borrow() {
         SendTo(out, FT_SOCK_POINTER, "show");
         overlay->ShowOverlay(laserMode);
+        laserModeShown = true;   // after placement, let the next tick return focus to the scene
         cursorDot.Show(false);
         markerDot.Show(false);
         sleepMs(active ? 50 : 400);  // a fresh connect needs SteamVR to bind the device
@@ -2849,6 +2851,7 @@ void Pointer::GazeAwake() {
             gameAppKey = app;
         }
         inGame = ftscene::GivesWay(kind, inLink && ftscene::PcGame());
+        sceneNeedsInput = ftscene::SceneNeedsInput(kind, inGame);
         const bool controllers = access(controllersPath.c_str(), F_OK) == 0;
         if (controllers != handControllers) {
             std::printf("the hands %s SteamVR's controllers (the relay): a hand ray works %s\n",
@@ -3369,7 +3372,8 @@ void Pointer::OverlaysAndRole() {
     // (A game's own OpenXR layers, its menus, are the game's: SteamVR's laser on them took its focus,
     // which hid them, which let it go, five times a second.)
     if (!lastHit.empty() && lastHit.rfind("openxr_", 0) != 0) laserPanelAt = fr.tnow;
-    const bool toGame = inGame && !dashboardUp && fr.tnow - laserPanelAt > kGameLaserHold;
+    // Exempt apps keep input too, without taking a game's controller role or pausing the desktop.
+    const bool toGame = sceneNeedsInput && !dashboardUp && fr.tnow - laserPanelAt > kGameLaserHold;
     rayToGame = active && toGame;
     const bool laserOn = active && (leftHeld ? laserModeShown : !toGame);   // (a held press stays whoever's took it)
     if (laserOn != laserModeShown) {
@@ -4958,7 +4962,7 @@ bool Pointer::Events() {
         [&](const char *button, bool down) {
             SendTo(out, FT_SOCK_RELAY, std::string("vrbtn ") + button + (down ? " 1" : " 0"));
         },
-        inGame);
+        sceneNeedsInput);
 
     vr::VREvent_t ev;
     while (sys->PollNextEvent(&ev, sizeof ev)) {
@@ -4986,7 +4990,7 @@ void Pointer::Idle() {
                       hold.src == Src::None && !chordBtn.On();
     if (idle) {
         pollfd p{in, POLLIN, 0};
-        poll(&p, 1, controllerButtons.Watching(inGame) ? 20 : 250);
+        poll(&p, 1, controllerButtons.Watching(sceneNeedsInput) ? 20 : 250);
     } else {
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
     }

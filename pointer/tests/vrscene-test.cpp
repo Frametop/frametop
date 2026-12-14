@@ -37,7 +37,7 @@ int main() {
     setenv("FT_NOT_GAMES", "system.generated.openxr.frameplayerx.*", 1);
     Check("NotGame reads FT_NOT_GAMES first", ftscene::NotGame(fpx.c_str()), true);
     Check("...a game isn't in it", ftscene::NotGame("steam.app.620980"), false);
-    auto lasers = [](Kind k, bool pcGame = false) { return ftscene::KeepLasersOn(k, ftscene::GivesWay(k, pcGame)); };
+    auto lasers = [](Kind k, bool pcGame = false) { return !ftscene::SceneNeedsInput(k, ftscene::GivesWay(k, pcGame)); };
     const Kind player = ftscene::SceneKind(fpx.c_str(), "player");
     Check("player keeps the desktop", player == Kind::App && !ftscene::GivesWay(player, false), true);
     Check("player keeps controllers away from panels", lasers(player), false);

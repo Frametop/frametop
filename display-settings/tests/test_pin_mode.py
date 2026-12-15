@@ -45,6 +45,15 @@ class PinMode(unittest.TestCase):
 
     def test_default_rides_on_the_headset(self):
         self.assertEqual(self.b.pinMode, 0)
+        self.assertEqual(self.b.pinSmoothMs, 0)
+
+    def test_smoothing_is_live_and_independent_of_pin_mode(self):
+        self.b.setPinMode(2)
+        for ms, want in [(60, 60), (200, 150), (0, 0)]:
+            self.b.setPinSmoothMs(ms)
+            self.assertEqual(self.b.pinSmoothMs, want)
+            self.assertEqual(self.asked[-1], f"handsetting SCREEN_PIN_SMOOTH_MS {want}")
+            self.assertEqual(self.b.pinMode, 2)
 
     def test_each_mode_written_and_sent(self):
         for mode in (2, 1, 0):

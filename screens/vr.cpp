@@ -143,6 +143,7 @@
 #include "label.h"
 #include "roomview.h"
 #include "levelpin.h"
+#include "pinsmooth.h"
 #include "barhit.h"
 #include "chromepool.h"
 #include "panelmenu.h"
@@ -623,14 +624,19 @@ void ApplyCurve(const Screen &s) {
 // Outside ft-screens a floor pin is still a head pin: "get" reports it relative to the headset, and
 // "pin N head REL" takes it so, so profiles keep working with the setting either way.
 levelpin::Mode g_pinMode = levelpin::Rigid;   // SCREEN_PIN_LEVEL: how new head pins follow the head
+double g_pinSmoothMs = 0;
+pinsmooth::Follow g_pinFollow;
+bool FramePin(vr::TrackedDeviceIndex_t dev, levelpin::Mode mode) {
+    return dev == vr::k_unTrackedDeviceIndex_Hmd && (mode || g_pinSmoothMs > 0);
+}
 long g_levelTick = -1;
 Mat g_levelHead{};
 bool g_levelOk = false;
 float g_vsyncToPhotons = -1;
 
-// A floor pin's frame this tick (levelpin.h, for `mode`), from the head pose predicted for when the next
+// A head pin's frame this tick (levelpin.h, for `mode`), from the head pose predicted for when the next
 // frame shows (a floor pin lags otherwise: SteamVR moves device-pinned overlays with its own prediction).
-bool FloorFrame(levelpin::Mode mode, Mat *out) {
+bool HeadPinFrame(levelpin::Mode mode, Mat *out) {
     if (g_levelTick != g_tick) {
         g_levelTick = g_tick;
         g_levelOk = false;
@@ -642,11 +648,14 @@ bool FloorFrame(levelpin::Mode mode, Mat *out) {
         const float ahead = float(std::clamp(1 / hz - since + g_vsyncToPhotons, 0.0, 0.05));
         vr::TrackedDevicePose_t hp;
         vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, ahead, &hp, 1);
-        if (hp.bPoseIsValid) g_levelHead = hp.mDeviceToAbsoluteTracking, g_levelOk = true;
+        if (hp.bPoseIsValid) {
+            g_levelHead = g_pinFollow.Step(hp.mDeviceToAbsoluteTracking, NowMs(), g_pinSmoothMs);
+            g_levelOk = true;
+        } else g_pinFollow.Reset();
     }
-    Mat f;
-    if (!g_levelOk || !levelpin::FloorFrame(mode, g_levelHead.m, f.m)) return false;
-    *out = f;
+    if (!g_levelOk) return false;
+    if (mode) return levelpin::FloorFrame(mode, g_levelHead.m, out->m);
+    *out = g_levelHead;
     return true;
 }
 
@@ -771,12 +780,12 @@ bool PinFrame(const Screen &s, Mat *out) {
         *out = DashFrame();
         return true;
     }
-    return s.pinMode ? FloorFrame(s.pinMode, out) : DevicePose(s.pinned, out);
+    return FramePin(s.pinned, s.pinMode) ? HeadPinFrame(s.pinMode, out) : DevicePose(s.pinned, out);
 }
 
 // An overlay on a pinned screen at `rel` from what it rides on.
 void SetOnPin(const Screen &s, vr::VROverlayHandle_t o, const Mat &rel) {
-    if (!s.pinMode && s.pinned != kDashboard)
+    if (!FramePin(s.pinned, s.pinMode) && s.pinned != kDashboard)
         return (void)vr::VROverlay()->SetOverlayTransformTrackedDeviceRelative(o, s.pinned, &rel);
     Mat f;
     if (!PinFrame(s, &f)) return;
@@ -1112,12 +1121,8 @@ void MoveFramePins(bool dashMoved) {
         if (s.pinned == kDashboard) {
             if (!dashMoved) continue;
         } else {
-            if (!s.pinMode || !s.visible) continue;
-            if (!FloorFrame(s.pinMode, &f)) continue;
-            const auto &a = f.m, &b = s.levelAt.m;
-            if (std::fabs(a[0][3] - b[0][3]) < 2e-4 && std::fabs(a[2][3] - b[2][3]) < 2e-4 &&
-                std::fabs(a[0][0] - b[0][0]) < 5e-5 && std::fabs(a[2][0] - b[2][0]) < 5e-5)
-                continue;
+            if (!s.visible || !FramePin(s.pinned, s.pinMode)) continue;
+            if (!HeadPinFrame(s.pinMode, &f) || !pinsmooth::Moved(f, s.levelAt)) continue;
             s.levelAt = f;
         }
         SetOnPin(s, s.overlay, s.pinRel);
@@ -1154,7 +1159,7 @@ void PinIn(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &rel, levelpin::Mo
     s.pinRel = rel;
     s.pinMode = dev == vr::k_unTrackedDeviceIndex_Hmd ? mode : levelpin::Rigid;
     s.dashWait = s.dashHasRel = false;
-    if (s.pinMode) FloorFrame(s.pinMode, &s.levelAt);
+    if (FramePin(dev, s.pinMode)) HeadPinFrame(s.pinMode, &s.levelAt);
     SetOnPin(s, s.overlay, s.pinRel);
     PlaceChrome(s);
 }
@@ -1180,7 +1185,7 @@ bool PinAt(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &p) {
     }
     const levelpin::Mode mode = dev == vr::k_unTrackedDeviceIndex_Hmd ? g_pinMode : levelpin::Rigid;
     Mat f;
-    if (!(mode ? FloorFrame(mode, &f) : DevicePose(dev, &f))) return false;
+    if (!(FramePin(dev, mode) ? HeadPinFrame(mode, &f) : DevicePose(dev, &f))) return false;
     PinIn(s, dev, Mul(Inverse(f), p), mode);
     return true;
 }
@@ -1189,6 +1194,21 @@ Mat HeadRel(const Screen &s) {
     Mat head, p;
     if (!s.pinMode || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) return s.pinRel;
     return Mul(Inverse(head), p);
+}
+
+// Keep the stored offset. Turning smoothing off returns full head pins to SteamVR.
+void SetPinSmoothing(double ms) {
+    const bool changeFrame = (ms > 0) != (g_pinSmoothMs > 0);
+    g_pinSmoothMs = ms;
+    if (!changeFrame) return;
+    g_pinFollow.Reset();
+    g_levelTick = -1;
+    for (auto &[i, s] : g_screens) {
+        if (s.pinned != vr::k_unTrackedDeviceIndex_Hmd) continue;
+        s.levelAt = {};
+        SetOnPin(s, s.overlay, s.pinRel);
+        PlaceParts(s, ChromeParts(s, ControlOffsets(s)));
+    }
 }
 
 // SCREEN_PIN_LEVEL switched (Display Settings): head pins change over where they are now.
@@ -6130,6 +6150,7 @@ bool ft_vr_init(void) {
     }
     g_susanBring = handcut::Setting("SCREEN_SPIN_BRING", "1") != "0";
     g_pinMode = levelpin::ModeOf(handcut::Setting("SCREEN_PIN_LEVEL", "0").c_str());   // head pins: 1 level, 2 walking   // the lazy susan brings panels (0: the room turns)
+    num("SCREEN_PIN_SMOOTH_MS", g_pinSmoothMs, 0, 150);
     num("FLOAT_DOCK_DISTANCE", g_floatDockDistance, 0, 1);   // a floating window carried this near a screen docks onto it
     // the dashboard tiles (dashtiles.h, tiling.h): where their band and sphere are, and whether a panel
     // anchored stays shown with the dashboard closed
@@ -6823,6 +6844,8 @@ void ft_vr_forget(const void *key) {
 // the 60 fps hand tracking switch) until the dashboard was opened. So does where the screens were
 // arranged from (vrarrangedfrom.cpp), which a save is relative to.
 void FollowUniverse(const universefix::Switch &sw) {
+    g_pinFollow.Reset();
+    g_levelTick = -1;
     const universefix::Kind from = UniverseKind(sw.from), to = UniverseKind(sw.to);
     const auto follows = [&](uint64_t u) { return universefix::Follows(u, sw, from); };
     Mat j;
@@ -7448,6 +7471,14 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
             if (!valid) return (void)std::snprintf(reply, size, "error invalid resize-corner setting");
             ++g_resizeVersion;
             for (auto &[i, screen] : g_screens) PlaceChrome(screen);
+            std::snprintf(reply, size, "ok %s %s", key, word);
+            return;
+        }
+        if (!std::strcmp(key, "SCREEN_PIN_SMOOTH_MS")) {
+            double value;
+            if (!ft_conf_number(word, &value) || value < 0 || value > 150)
+                return (void)std::snprintf(reply, size, "error handsetting SCREEN_PIN_SMOOTH_MS 0-150");
+            SetPinSmoothing(value);
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
         }

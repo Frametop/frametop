@@ -4459,16 +4459,14 @@ std::vector<grabthat::Target> GrabThatTargets(bool tiles = false) {
 }
 
 // Per side: the panel "grab that" under way would take now (-1: none: it's idle, or aims at nothing it
-// would take), and how far along it is (its glow; a fist or pinch at a panel waits on it only then).
+// would take; its glow, and a fist or pinch at a panel waits on it only then).
 int g_grabThatAim[2] = {-1, -1};
-double g_grabThatProgress[2] = {0, 0};
 void UpdateGrabThatAims() {
     const std::vector<grabthat::Target> targets = GrabThatTargets();
     for (int k = 0; k < 2; ++k) {
         grabthat::Fire f;
         double progress = 0;
         g_grabThatAim[k] = g_grabThat.params().on && g_grabThat.Aim(k, &f, &progress) ? grabthat::Pick(targets, f, g_grabThat.params()) : -1;
-        g_grabThatProgress[k] = g_grabThatAim[k] >= 0 ? progress : 0;
     }
 }
 
@@ -4751,10 +4749,10 @@ void UpdateFarStretch(int64_t t) {
 
 void UpdateGrabThat(const handinput::Input &in) {
     if (g_handInput.newFrame()) {
-        bool allowed[2];
+        bool allowed[2], near[2];
         // (not a hand typing holds back: the helper's "typing" word, as for pokes and near grabs)
         for (int k = 0; k < 2; ++k)
-            allowed[k] = in.allowed[k] && !in.typing[k] && !g_handInput.pressing(k) && !g_handInput.grabbing(k);
+            allowed[k] = in.allowed[k] && !in.typing[k] && !g_handInput.pressing(k) && !g_handInput.grabbing(k), near[k] = g_handInput.near(k);
         const int64_t t = g_hands.captureNs();
         // each hand's arming (before this frame: a fist ends it), for the far stretch: at any panel grab
         // that takes, or a dashboard tile
@@ -4765,7 +4763,7 @@ void UpdateGrabThat(const handinput::Input &in) {
             if (g_far.panel < 0 && g_grabThat.params().on && g_grabThat.Aim(k, &f, &progress) && progress >= kFarArmed)
                 g_far.aim[k] = f, g_far.aimPanel[k] = grabthat::Pick(farTargets, f, g_grabThat.params()), g_far.aimNs[k] = t;
         }
-        g_grabThat.Frame(t, g_hands.seen(), g_hands.captureHead(), allowed);
+        g_grabThat.Frame(t, g_hands.seen(), g_hands.captureHead(), allowed, near);
         for (const grabthat::Fire &f : g_grabThat.fired()) g_far.held.push_back(f);
         UpdateFarStretch(t);
         // both hands at a panel: a fire waits on the other fist (a far stretch drops it)
@@ -4985,18 +4983,24 @@ int OurPointer(uint32_t d) {
     }
     return int(ours[d]);
 }
-// One of Frametop's hand controllers (pointer/driver/hands, conf/vrdevices.h). Looked up every 10 s.
-bool FrametopHand(uint32_t d) {
-    if (d >= vr::k_unMaxTrackedDeviceCount || vr::VRSystem()->GetTrackedDeviceClass(d) != vr::TrackedDeviceClass_Controller) return false;
-    static int8_t hand[vr::k_unMaxTrackedDeviceCount] = {};
+// One of Frametop's hand controllers (pointer/driver/hands, conf/vrdevices.h), and whose: -1 not one,
+// else a laserseen::Source (kOther: it doesn't say its side). Looked up every 10 s.
+int FrametopHandSide(uint32_t d) {
+    if (d >= vr::k_unMaxTrackedDeviceCount || vr::VRSystem()->GetTrackedDeviceClass(d) != vr::TrackedDeviceClass_Controller) return -1;
+    static int8_t hand[vr::k_unMaxTrackedDeviceCount] = {};   // (0: not looked up; -1: no; else 1 + its source)
     static int64_t lookedMs[vr::k_unMaxTrackedDeviceCount] = {};
     if (!hand[d] || NowMs() - lookedMs[d] > 10000) {
         char model[64] = "";
         vr::VRSystem()->GetStringTrackedDeviceProperty(d, vr::Prop_ModelNumber_String, model, sizeof model);
-        hand[d] = ftdev::IsFrametopHand(model) ? 1 : -1, lookedMs[d] = NowMs();
+        const int32_t role = vr::VRSystem()->GetInt32TrackedDeviceProperty(d, vr::Prop_ControllerRoleHint_Int32);
+        const int side = role == vr::TrackedControllerRole_LeftHand    ? laserseen::kLeft
+                         : role == vr::TrackedControllerRole_RightHand ? laserseen::kRight
+                                                                       : laserseen::kOther;
+        hand[d] = ftdev::IsFrametopHand(model) ? int8_t(1 + side) : -1, lookedMs[d] = NowMs();
     }
-    return hand[d] > 0;
+    return hand[d] > 0 ? hand[d] - 1 : -1;
 }
+bool FrametopHand(uint32_t d) { return FrametopHandSide(d) >= 0; }
 // A hand's laser: SteamVR's from a hand controller, or ft_pointer while a hand ray is up (the pointer
 // helper's "ray", every second).
 bool HandRay(uint32_t d) {
@@ -5006,6 +5010,15 @@ bool HandRay(uint32_t d) {
 bool FromLaser(const vr::VREvent_t &ev) {
     const int ours = OurPointer(ev.trackedDeviceIndex);
     return ours < 0 || (ours > 0 && HandRay(ev.trackedDeviceIndex));
+}
+void NoteLaser(Screen &s, const vr::VREvent_t &ev) {
+    if (!FromLaser(ev)) return;
+    const uint32_t d = ev.trackedDeviceIndex;
+    const int hand = FrametopHandSide(d);
+    s.laserOn.Note(hand >= 0 ? laserseen::Source(hand)
+                  : OurPointer(d) > 0 ? laserseen::RaySource(g_rayWord.side[0], g_rayWord.side[1])
+                                      : laserseen::kOther,
+                  d, NowMs());
 }
 struct TargetGlow {
     vr::VROverlayHandle_t overlay = vr::k_ulOverlayHandleInvalid;
@@ -5091,14 +5104,19 @@ void UpdateDockAims() {
 void UpdateTargetGlow() {
     int best = -1;
     double want = 0;
+    bool gesturing[2] = {};   // the hands whose gesture lights it
     UpdateDockAims();
     if (g_dockGlow >= 0) {
         best = g_dockGlow, want = 1;   // (the laser's on it, through the window it carries: lit all the same)
     } else if (g_targetGlowOn && g_vr) {
-        // "grab that": the panel it would take now, as far along as the gesture is
+        // "grab that": the panel it would take now, once the hand has been held out long enough to pull
+        // (user, 2026-12-15: "Only once it's ready")
         for (int k = 0; k < 2; ++k)
-            if (g_grabThatAim[k] >= 0 && g_grabThatProgress[k] > want) best = g_grabThatAim[k], want = g_grabThatProgress[k];
-        if (g_far.panel >= 0) best = g_far.panel, want = 1;   // (a far stretch: the one it sizes)
+            if (g_grabThatAim[k] >= 0 && g_grabThat.armed(k)) {
+                if (best < 0) best = g_grabThatAim[k], want = 1;
+                gesturing[k] = g_grabThatAim[k] == best;
+            }
+        if (g_far.panel >= 0) best = g_far.panel, want = 1, gesturing[0] = gesturing[1] = true;   // (a far stretch: the one it sizes)
         // a push or a flick (dimmer; HANDS_PUSH_GLOW, off since 2026-10-11: "a near display that can't be
         // pulled shouldn't have the white overlay when your palm faces it: it makes clicking annoying")
         if (best < 0 && g_pushGlowOn)
@@ -5108,20 +5126,21 @@ void UpdateTargetGlow() {
     const auto it = best >= 0 ? g_screens.find(best) : g_screens.end();
     if (it == g_screens.end() || !it->second.visible) best = -1, want = 0;
     // not over a panel a laser is on (user, 2026-10-11: no pull highlight while the laser points at it; the
-    // gesture still works there), unless it's where a carried window docks. A hand's own ray doesn't count:
-    // the open hand held out raises it, onto the panel it aims at, so with hands the glow never showed
-    else if (best != g_dockGlow && NowMs() - it->second.laserMs < 400 && !HandRay(it->second.laserDevice)) {
+    // gesture still works there), unless it's where a carried window docks. The gesturing hand's own ray
+    // doesn't count (laserseen.h); the other hand's does
+    else if (const int by = laserseen::Holding(it->second.laserOn, gesturing, NowMs()); best != g_dockGlow && by >= 0) {
         static int heldBack = -1;
         if (heldBack != best) {
+            const uint32_t d = it->second.laserOn.device[by];
             char name[64] = "?";
-            if (it->second.laserDevice < vr::k_unMaxTrackedDeviceCount && g_vr)
-                vr::VRSystem()->GetStringTrackedDeviceProperty(it->second.laserDevice, vr::Prop_ControllerType_String, name, sizeof name);
-            std::printf("grab that: no glow on screen %d, a laser is on it (device %u, %s)\n", best + 1, it->second.laserDevice, name);
+            if (d < vr::k_unMaxTrackedDeviceCount && g_vr)
+                vr::VRSystem()->GetStringTrackedDeviceProperty(d, vr::Prop_ControllerType_String, name, sizeof name);
+            std::printf("grab that: no glow on screen %d, a laser is on it (device %u, %s)\n", best + 1, d, name);
             heldBack = best;
         }
         best = -1, want = 0;
     }
-    // fade: in over about 120 ms (on top of grab that's own arming), out over 150
+    // fade: in over about 120 ms, out over 150
     const int64_t now = NowMs();
     const double dt = g_target.lastMs ? std::clamp((now - g_target.lastMs) / 1000.0, 0.0, 0.1) : 0;
     g_target.lastMs = now;
@@ -6131,28 +6150,12 @@ bool ft_vr_init(void) {
     num("HANDS_PALM_MENU_SHOW_DEG", g_palm.params().facing, palmmenu::Params::kFacingMin, palmmenu::Params::kFacingMax);
     num("HANDS_PALM_MENU_HIDE_DEG", g_palm.params().facingLeave, palmmenu::Params::kFacingMin, palmmenu::Params::kFacingLeaveMax);
     std::printf("hands: palm menu %s\n", g_palm.params().on ? "on (palm up: Quick Access; pinch: the Steam menu)" : "off");
-    grabthat::Params &gt = g_grabThat.params();
-    gt.on = handcut::Setting("HANDS_GRAB_THAT", "1") != "0";
-    num("HANDS_GRAB_THAT_DISTANCE", gt.distance, 0.2, 1.5);
-    num("HANDS_GRAB_THAT_WIDTH", gt.maxWidth, 0, 12);
+    grabthat::LoadParams(&g_grabThat.params(), handcut::Setting, num);
     num("HANDS_RELEASE_REWIND_MS", g_handInput.params().rewindMs, 0, 400);   // a slow let-go goes back this far (0: off)
     num("HANDS_LOCK_PUSH", g_handInput.params().lockPushDepth, 0, 0.1);   // pushed this far through at a frozen aim: a tap
     num("HANDS_TAP_MS", g_handInput.params().tapMs, 0, 2000);   // a press doesn't drag this soon: a tap clicks where it went down
     num("HANDS_PRESS_STILL_MS", g_handInput.params().pressStillMs, 0, 60000);   // a still press lets go after this
     num("HANDS_RAY_HIDE_REACH", g_handInput.params().rayReach, 0, 1);   // a hand this near a panel hides its ray
-    gt.aimPalm = handcut::Setting("HANDS_GRAB_THAT_AIM", "palm") != "eyes";   // the line: the palm's normal, or eyes through palm
-    num("HANDS_GRAB_THAT_FROM", gt.nearest, 0, 5);      // panels nearer than this aren't taken (0: any, near ones go back)
-    num("HANDS_GRAB_THAT_MARGIN", gt.aimMargin, 0, 0.5);  // the line through the palm may pass this far off a panel
-    num("HANDS_GRAB_THAT_SMALL", gt.smallDeg, 0, 30);   // small-looking panels: more margin
-    num("HANDS_GRAB_THAT_MARGIN_DEG", gt.aimMarginDeg, 0, 20);   // ...or this far (deg seen from the eyes) when it meets none
-    num("HANDS_GRAB_THAT_FACING", gt.aimFacing, 0, 90);   // the palm along the aim within this (deg; 0: any)
-    num("HANDS_GRAB_THAT_HOLD_MS", gt.armMs, 50, 2000);   // held out open, still and facing, this long: armed
-    // the fist's frame (grabthat.h): the palm turned over away from the panel too, as in the example the
-    // rule came from (0: not needed, the palm may still face it), within this many ms of the hand's last
-    // open frame, pulled back from its farthest in that time
-    if (handcut::Setting("HANDS_GRAB_THAT_TURN", "1") == "0") gt.palmFlip = 1;
-    num("HANDS_GRAB_THAT_PULL_MS", gt.closeMs, 200, 2000);
-    gt.pullMs = std::max(gt.pullMs, gt.closeMs);
     {
         double deg = g_curveMaxArc * 180 / M_PI;
         num("SCREEN_CURVE_MAX_DEG", deg, 20, 300);   // a curved screen bends at most this far round (CapCurve)
@@ -6251,21 +6254,7 @@ bool ft_vr_init(void) {
                 g_frontReading, g_frontRead.ppd, g_frontRead.maxW, g_frontRead.maxH, g_frontRead.maxWideW,
                 g_frontAway ? (", or turned from (kept after " + std::to_string(g_frontKeepMs / 1000).substr(0, 3) + " s of use)").c_str()
                             : "; it stays until you move it (SCREEN_FRONT_AWAY=0)");
-    if (gt.on)
-        std::printf("hands: grab that on (an open hand held out %.0f ms, then a fist pulled back within %.0f ms%s: the panel comes %.2f m ahead%s); "
-                    "it takes a panel %s meets%s, %s, not one held, the palm within %.0f deg of the line from the eyes\n",
-                    gt.armMs, gt.closeMs, gt.palmFlip < 1 ? ", the palm turned over" : "", gt.distance,
-                    gt.maxWidth > 0 ? (", screens at most " + std::to_string(gt.maxWidth).substr(0, 4) + " m wide").c_str() : "",
-                    gt.aimPalm ? "the palm faces: the line out of it along its normal" : "the line from the eyes through the palm",
-                    ((gt.aimMargin > 0 ? " (or passes " + std::to_string(int(std::lround(gt.aimMargin * 100))) + " cm off)" : std::string()) +
-                     (gt.aimMarginDeg > 0 ? " (else the one it passes nearest, within " + std::to_string(int(std::lround(gt.aimMarginDeg))) + " deg)"
-                                          : std::string()))
-                        .c_str(),
-                    gt.nearest > 0 ? ("farther than " + std::to_string(gt.nearest).substr(0, 4) + " m (push, flick or throw near ones away)").c_str()
-                                   : "any distance (at a near one: back where it came from)",
-                    gt.aimFacing > 0 ? gt.aimFacing : 180.0);
-    else
-        std::printf("hands: grab that off\n");
+    std::printf("hands: %s\n", grabthat::Describe(g_grabThat.params()).c_str());
     std::printf("hands: near (touch, no ray) within %.3f m of a panel (%.3f resting low), pokes within %.0f deg of its "
                 "normal (%s), not from a hand %.2f m under the eyes and within %.2f m\n",
                 k.nearFront, std::min(k.nearFront, k.restFront), k.fingerAngle,
@@ -7104,7 +7093,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             e.screen = index;
             if (ev.eventType != vr::VREvent_FocusLeave) {
                 s.inputMs = NowMs();
-                if (FromLaser(ev)) s.laserMs = NowMs(), s.laserDevice = ev.trackedDeviceIndex;
+                NoteLaser(s, ev);
             }
             // Where the 3D mouse's wheel goes (ft_vr_mouse_screen). Another controller's laser
             // leaving doesn't take it away; a leave from no device does.
@@ -7221,7 +7210,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             const bool on = ev.eventType == vr::VREvent_MouseMove || ev.eventType == vr::VREvent_FocusEnter;
             if (on) {
                 s.inputMs = NowMs();
-                if (FromLaser(ev)) s.laserMs = NowMs(), s.laserDevice = ev.trackedDeviceIndex;
+                NoteLaser(s, ev);
             }
             if (!on && ev.eventType != vr::VREvent_FocusLeave) return;
             if (s.hover[k] != on) s.hover[k] = on, ApplyAlpha(s);
@@ -7457,6 +7446,17 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
                 return (void)std::snprintf(reply, size, "error handsetting %s %g-%g", key, K::kFacingMin, most);
             (palmShow ? g_palm.params().facing : g_palm.params().facingLeave) = value;
             std::printf("hands: the palm menu %s %.0f deg (Input Settings)\n", palmShow ? "opens within" : "closes past", value);
+            std::snprintf(reply, size, "ok %s %s", key, word);
+            return;
+        }
+        if (!std::strncmp(key, "HANDS_GRAB_THAT_", 16)) {
+            // "grab that"'s hold, pull time and palm turn (the rows under its switch)
+            double value;
+            if (!ft_conf_number(word, &value) || !grabthat::SetParam(&g_grabThat.params(), key, value))
+                return (void)std::snprintf(reply, size, "error handsetting %s: HOLD_MS %g-%g, PULL_MS %g-%g or TURN 0|1", key,
+                                           grabthat::Params::kArmMsMin, grabthat::Params::kArmMsMax, grabthat::Params::kCloseMsMin,
+                                           grabthat::Params::kCloseMsMax);
+            std::printf("hands: %s=%s (Input Settings)\n", key, word);
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
         }

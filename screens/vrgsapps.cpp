@@ -212,7 +212,7 @@ void GsPanelEvents(Screen &s, int index) {
         const int64_t now = NowMs();
         if (ev.eventType != vr::VREvent_FocusLeave) {
             s.inputMs = now;
-            if (FromLaser(ev)) s.laserMs = now, s.laserDevice = ev.trackedDeviceIndex;
+            NoteLaser(s, ev);
         }
         const int ours = OurPointer(ev.trackedDeviceIndex);
         if (ev.eventType == vr::VREvent_FocusLeave) {

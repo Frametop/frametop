@@ -244,6 +244,13 @@ SWEEP_HEAD_DEFAULT, SWEEP_HEAD_MIN, SWEEP_HEAD_MAX, SWEEP_HEAD_STEP = 40, 10, 12
 # under its switch, sent live to ft-screens ("handsetting KEY N"). Key, default, least, most.
 PALM_ANGLES = {"show": ("HANDS_PALM_MENU_SHOW_DEG", 10, 5, 60),
                "hide": ("HANDS_PALM_MENU_HIDE_DEG", 32, 5, 75)}
+# "Grab that"'s times (ms; grabthat.h Params::armMs and closeMs, within its ranges) and whether the palm
+# has to turn over as it's pulled: the Hands page's rows under its switch, sent live to ft-screens
+# ("handsetting KEY N"). Key, default, least, most.
+GRAB_TIMES = {"hold": ("HANDS_GRAB_THAT_HOLD_MS", 200, 50, 1000),
+              "pull": ("HANDS_GRAB_THAT_PULL_MS", 800, 200, 2000)}
+GRAB_TIME_STEP = 50
+GRAB_TURN = "HANDS_GRAB_THAT_TURN"
 sys.path.insert(0, os.path.join(REPO, "voice"))
 import voice_commands  # noqa: E402  Frametop Voice's commands and settings (standard library)
 import voice_settings  # noqa: E402
@@ -2342,6 +2349,41 @@ class Backend(QObject):
             key = PALM_ANGLES[name][0]
             write_conf_value(key, str(degrees))
             self._send(f"handsetting {key} {degrees}", SCREENS)
+        self.spinChanged.emit()
+
+    @Property("QVariantMap", constant=True)
+    def grabTimeRanges(self):
+        return {which: {"min": least, "max": most, "default": default, "step": GRAB_TIME_STEP}
+                for which, (_key, default, least, most) in GRAB_TIMES.items()}
+
+    @Property("QVariantMap", notify=spinChanged)
+    def grabThat(self):
+        """"Grab that"'s hold and pull times (ms), kept within the sliders' ranges, and its palm turn."""
+        conf = read_conf()
+        out = {"turn": conf.get(GRAB_TURN, "1") != "0"}
+        for which, (key, default, least, most) in GRAB_TIMES.items():
+            try:
+                out[which] = min(max(float(conf.get(key, "")), least), most)
+            except ValueError:
+                out[which] = default
+        return out
+
+    @Slot(str, float)
+    def setGrabTime(self, which, value):
+        """One of "grab that"'s times, to frametop.conf and to ft-screens now."""
+        if which not in GRAB_TIMES:
+            return
+        key, _default, least, most = GRAB_TIMES[which]
+        value = round(min(max(value, least), most))
+        write_conf_value(key, str(value))
+        self._send(f"handsetting {key} {value}", SCREENS)
+        self.spinChanged.emit()
+
+    @Slot(bool)
+    def setGrabTurn(self, on):
+        """HANDS_GRAB_THAT_TURN, and to ft-screens now."""
+        write_conf_value(GRAB_TURN, "1" if on else "0")
+        self._send(f"handsetting {GRAB_TURN} {1 if on else 0}", SCREENS)
         self.spinChanged.emit()
 
     # --- Smoother hands mode, 60 fps hand tracking (hands/handsrate.py) ---

@@ -11,6 +11,7 @@
 #include "../handcut.h"
 #include "../handinput.h"
 #include "../handclear.h"
+#include "../laserseen.h"
 #include "../grabthat.h"
 #include "../palmmenu.h"
 #include "../softglow.h"
@@ -26,6 +27,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -3340,11 +3342,11 @@ struct GrabRig {
     int64_t t0 = 1'000'000'000, t = 1'000'000'000;
     std::vector<grabthat::Fire> fires;
     int claimed[2] = {0, 0};
-    bool allowed[2] = {true, true};
+    bool allowed[2] = {true, true}, near[2] = {false, false};
     void Frame(const std::vector<SynthHand> &h) {
         synth.Write(h, t);
         hands.Feed(&synth.file, sizeof(fh_hands_t), &synth.g, Identity(), t + 30'000'000);
-        det.Frame(hands.captureNs(), hands.seen(), hands.captureHead(), allowed);
+        det.Frame(hands.captureNs(), hands.seen(), hands.captureHead(), allowed, near);
         for (const auto &f : det.fired()) fires.push_back(f);
         for (int s = 0; s < 2; ++s) claimed[s] += det.claims(s, t);
         t += 33'333'333;
@@ -3431,11 +3433,11 @@ void TestGrabThatGesture() {
         for (int k = 1; k <= 6; ++k) r.Frame({StopHand(0.1, -0.15, -0.42 + 0.003 * k, k / 6.0, 2)});
         for (int k = 0; k < 30; ++k) r.Frame({StopHand(0.1, -0.15, -0.40, 1, 2)});
         CHECK(r.fires.empty() && !r.det.claims(1, r.t));
-        // ...nor a fist pulled back slowly, over a second
+        // ...nor a fist pulled back slowly, over two seconds
         GrabRig w;
         for (int k = 0; k < 10; ++k) w.Frame({StopHand(0.1, -0.15, -0.42)});
         for (int k = 1; k <= 3; ++k) w.Frame({StopHand(0.1, -0.15, -0.42, k / 3.0, 2)});
-        for (int k = 1; k <= 30; ++k) w.Frame({StopHand(0.1, -0.15, -0.42 + 0.15 * k / 30.0, 1, 2)});
+        for (int k = 1; k <= 60; ++k) w.Frame({StopHand(0.1, -0.15, -0.42 + 0.15 * k / 60.0, 1, 2)});
         CHECK(w.fires.empty());
     }
     {   // held out, turned over first (palm toward you), then closed and pulled in: not closing on
@@ -3496,12 +3498,51 @@ void TestGrabThatGesture() {
             return r.fires.size();
         };
         grabthat::Params any = grabthat::Params{}, slow = grabthat::Params{};
-        any.palmFlip = 1;
-        slow.palmFlip = 1, slow.closeMs = slow.pullMs = 800;
+        any.turn = slow.turn = false, any.closeMs = 450;
         CHECK(pull(grabthat::Params{}, 6) == 0);   // 15 cm in 0.2 s, the palm never turned over
         CHECK(pull(any, 6) == 1);
         CHECK(pull(any, 30) == 0);    // 15 cm in a second: 8 cm by 0.53 s
         CHECK(pull(slow, 30) == 1);
+    }
+    {   // at a near window (the hand in its zone): 450 ms at most, and with the palm turn off nothing,
+        // so the fist is the near window's
+        auto pull = [](bool turn, bool nearOpen, bool nearClosing, int frames) {
+            GrabRig r;
+            r.det.params().turn = turn;
+            r.near[1] = nearOpen;
+            for (int j = 0; j < 10; ++j) r.Frame({StopHand(0.1, -0.15, -0.42)});
+            const bool armed = r.det.armed(1);
+            for (int j = 1; j <= frames; ++j) {
+                if (j > 2) r.near[1] = nearClosing;
+                r.Frame({StopHand(0.1, -0.15, -0.42 + 0.15 * j / frames, turn ? std::min(1.0, j / 6.0) : 0, j >= 2 ? 2 : 1)});
+            }
+            for (int j = 0; j < 15; ++j) r.Frame({StopHand(0.1, -0.15, -0.27, turn ? 1 : 0, 2)});
+            return std::pair<bool, size_t>(armed, r.fires.size());
+        };
+        using Got = std::pair<bool, size_t>;
+        CHECK(pull(true, true, true, 6) == Got(true, 1));     // the quick one still fires there
+        CHECK(pull(true, true, false, 30) == Got(true, 0));   // the slow one doesn't, pulled out of the zone or not
+        CHECK(pull(true, false, false, 30) == Got(true, 1));  // ...and does anywhere else
+        CHECK(pull(false, true, true, 6) == Got(false, 0));
+        CHECK(pull(false, false, false, 6) == Got(true, 1));
+        CHECK(pull(false, false, true, 6) == Got(true, 1));   // begun away from one, drawn back past it: still this
+    }
+    {   // its settings: from frametop.conf, and live from Frametop Settings
+        grabthat::Params k;
+        const std::map<std::string, std::string> conf = {{"HANDS_GRAB_THAT_TURN", "0"}, {"HANDS_GRAB_THAT_PULL_MS", "600"}};
+        auto get = [&](const char *name, const char *def) { return conf.count(name) ? conf.at(name) : std::string(def); };
+        auto num = [&](const char *name, double &v, double lo, double hi) {
+            if (!conf.count(name)) return;
+            const double x = std::atof(conf.at(name).c_str());
+            if (x >= lo && x <= hi) v = x;
+        };
+        grabthat::LoadParams(&k, get, num);
+        CHECK(k.on && k.aimPalm && !k.turn && k.closeMs == 600 && k.armMs == 200);
+        CHECK(grabthat::SetParam(&k, "HANDS_GRAB_THAT_HOLD_MS", 350) && k.armMs == 350);
+        CHECK(grabthat::SetParam(&k, "HANDS_GRAB_THAT_TURN", 1) && k.turn);
+        CHECK(!grabthat::SetParam(&k, "HANDS_GRAB_THAT_PULL_MS", 100) && k.closeMs == 600);
+        CHECK(!grabthat::SetParam(&k, "HANDS_GRAB_THAT_FROM", 1));
+        CHECK(grabthat::Describe(k).find("within 600 ms, the palm turned over") != std::string::npos);
     }
     {   // twice in a row: the second needs the hand held out again (and againMs after the first)
         GrabRig r;
@@ -5385,6 +5426,25 @@ void TestFlagTwoFists() {
     }
 }
 
+// Whose laser holds "grab that"'s halo back (laserseen.h): any but the gesturing hand's own ray.
+void TestLaserSeen() {
+    using namespace laserseen;
+    const int64_t now = 100000;
+    const bool none[2] = {false, false}, right[2] = {false, true}, both[2] = {true, true};
+    laserseen::Seen s;
+    CHECK(Holding(s, none, now) == -1);
+    s.Note(kRight, 7, now - 100);
+    CHECK(Holding(s, right, now) == -1 && Holding(s, none, now) == kRight);
+    s.Note(kLeft, 6, now - 100);   // the other hand points at it: held back, whichever moved last
+    CHECK(Holding(s, right, now) == kLeft && Holding(s, both, now) == -1);
+    s.Note(kRight, 7, now);
+    CHECK(Holding(s, right, now) == kLeft);
+    CHECK(Holding(s, right, now + 350) == -1);   // gone 400 ms after it last moved there
+    s.Note(kOther, 3, now);   // a controller or the mouse, whoever gestures
+    CHECK(Holding(s, both, now) == kOther && s.device[kOther] == 3);
+    CHECK(RaySource(true, false) == kLeft && RaySource(false, true) == kRight && RaySource(true, true) == kOther && RaySource(false, false) == kOther);
+}
+
 // The soft white glow's textures (softglow.h): clear over the panel, at most half opaque at its edge,
 // gone a halo's width out; a corner's L, an edge's segment, a button's ring.
 void TestSoftGlow() {
@@ -5941,6 +6001,7 @@ int main(int argc, char **argv) {
     TestJoin();
     TestFlagTwoFists();
     TestSoftGlow();
+    TestLaserSeen();
     TestSteamPanels();
     TestForeignPanel();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

@@ -4,6 +4,7 @@ state and warning, and the command it runs on the host), and the page loading wi
 temporary directory; nothing goes to the host. Needs PySide6 and Kirigami (the image's python3).
 Run: python3 input-settings/test/test_hands_page.py"""
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -95,6 +96,31 @@ class Page(unittest.TestCase):
         fis.write_conf_value(show, "nope")
         fis.write_conf_value(hide, "2")
         self.assertEqual(self.b.palmAngles, {"show": 10, "hide": 10})
+
+    def test_grab_that(self):
+        hold, pull, turn = "HANDS_GRAB_THAT_HOLD_MS", "HANDS_GRAB_THAT_PULL_MS", "HANDS_GRAB_THAT_TURN"
+        self.assertEqual(self.b.grabThat, {"hold": 200, "pull": 800, "turn": True})
+        self.b.setGrabTime("hold", 349.6)
+        self.b.setGrabTime("pull", 9000)
+        self.b.setGrabTurn(False)
+        conf = fis.read_conf()
+        self.assertEqual((conf[hold], conf[pull], conf[turn]), ("350", "2000", "0"))
+        self.assertEqual(self.sent, [(f"handsetting {hold} 350", fis.SCREENS), (f"handsetting {pull} 2000", fis.SCREENS),
+                                     (f"handsetting {turn} 0", fis.SCREENS)])
+        self.assertEqual(self.b.grabThat, {"hold": 350, "pull": 2000, "turn": False})
+        self.b.setGrabTime("sideways", 300)
+        self.assertEqual(len(self.sent), 3)
+        # edited by hand: kept in range
+        fis.write_conf_value(hold, "nope")
+        fis.write_conf_value(pull, "20")
+        self.assertEqual((self.b.grabThat["hold"], self.b.grabThat["pull"]), (200, 200))
+        # the defaults and ranges are ft-screens' own (screens/grabthat.h), a slider's maybe narrower
+        header = (ROOT / "screens" / "grabthat.h").read_text()
+        for which, field, least, most in (("hold", "armMs", "kArmMsMin", "kArmMsMax"), ("pull", "closeMs", "kCloseMsMin", "kCloseMsMax")):
+            _key, default, low, high = fis.GRAB_TIMES[which]
+            self.assertEqual(float(re.search(rf"double {field} = (\d+)", header)[1]), default)
+            self.assertGreaterEqual(low, float(re.search(rf"{least} = (\d+)", header)[1]))
+            self.assertLessEqual(high, float(re.search(rf"{most} = (\d+)", header)[1]))
 
     def test_pinch_scroll_switch(self):
         self.assertFalse(self.b.pinchScrollInverted)

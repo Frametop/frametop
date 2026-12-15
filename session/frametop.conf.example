@@ -154,7 +154,7 @@ HANDS_THROW_SPEED=0.45     # ... the hand moving at least this fast (m/s) in the
 HANDS_THROW_DISTANCE=3     # ... and where thrown, flicked and pushed panels go when they have no distance to go back to (taken by a hand or "grab that" and not put down past 1.2 m: as far and as big as they were): this far (m) from the eyes, facing you
 HANDS_PUSH=1               # Frametop panels: push one away: an open hand, palm to it, pushed straight into it fast (or 15 cm in slowly) sends it 3 m out (HANDS_THROW_DISTANCE); an open hand then doesn't poke | 0 = off
 HANDS_PUSH_SPEED=0.5       # ... the palm moving into it this fast (m/s), 5 cm or more in
-HANDS_TARGET_GLOW=1        # Frametop panels: a soft white halo outside the edges of the panel "grab that" would take as the open hand is held out to it (or, dimmer, one a push or flick would throw) | 0 = off
+HANDS_TARGET_GLOW=1        # Frametop panels: a soft white halo outside the edges of the panel "grab that" would take once the open hand has been held out to it long enough to pull (or, dimmer, one a push or flick would throw) | 0 = off
 HANDS_GRAB_THAT=1          # Frametop panels: hold an open hand out to one farther than HANDS_GRAB_THAT_FROM, palm to it, then pull back making a fist: it comes to arm's reach (push, flick or throw it to send it away) | 0 = off
 HANDS_GRAB_THAT_DISTANCE=0.45  # ... to the front slot at arm's reach: this far (m) ahead of the eyes, at the fist's height, facing you, as big as its text needs to read (see SCREEN_SPIN_PPD); the one in the slot goes home first
 HANDS_GRAB_THAT_WIDTH=0.6  # ... (unused since the front slot, 2026-10-11: screens come readable, SCREEN_SPIN_PPD)
@@ -163,9 +163,9 @@ HANDS_GRAB_THAT_AIM=palm   # ... which panel: the one the open palm faces (the l
 HANDS_GRAB_THAT_MARGIN=0   # ... that line has to meet the panel, or pass this close (m) to it
 HANDS_GRAB_THAT_MARGIN_DEG=10  # ... or, meeting none, the panel it passes nearest within this many degrees (0 = it has to meet one)
 HANDS_GRAB_THAT_FACING=80  # ... the palm facing along the line from the eyes through it within this many degrees while it's held out (0 = any way)
-HANDS_GRAB_THAT_HOLD_MS=200  # ... held out open, still and facing it, this many ms before it arms (the glow grows meanwhile), 50-2000
-HANDS_GRAB_THAT_TURN=1     # ... then on the frame the fist comes back, the palm turned over, away from the panel (0 = not needed: the palm may still face it)
-HANDS_GRAB_THAT_PULL_MS=450  # ... the fist pulled back 8 cm within this many ms of the hand last held open, 200-2000
+HANDS_GRAB_THAT_HOLD_MS=200  # ... held out open, still and facing it, this many ms before it arms (the glow shows then), 50-2000
+HANDS_GRAB_THAT_TURN=1     # ... then on the frame the fist comes back, the palm turned over, away from the panel (0 = not needed: the palm may still face it; with your hand at a near panel a fist then always takes that one)
+HANDS_GRAB_THAT_PULL_MS=800  # ... the fist pulled back 8 cm within this many ms of the hand last held open, 200-2000 (at most 450 with the hand at a near panel)
 HANDS_SWEEP=0              # the lazy susan by hand: an open hand on its edge (the palm leading, not flat; the return stroke does nothing), off the screens, swept 22 cm sideways (20 cm with the other hand still) quickly within 0.9 s: the next screen on that side, one per stroke | 0 = off (the default since 2026-12-09)
 HANDS_SWEEP_BACK=0         # ... 1 = a stroke with the back of the hand leading counts too
 HANDS_SWEEP_HEAD_TURN=40   # ... no stroke counts while the head turns faster than this (deg/s), so a glance at another screen doesn't spin | 0 = no check

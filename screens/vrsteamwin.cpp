@@ -365,7 +365,7 @@ void SteamDashEvents(Screen &s, int index) {
         const int64_t now = NowMs();
         if (ev.eventType != vr::VREvent_FocusLeave) {
             s.inputMs = now;
-            if (FromLaser(ev)) s.laserMs = now, s.laserDevice = ev.trackedDeviceIndex;
+            NoteLaser(s, ev);
         }
         if (s.glueTo >= 0) {   // the laser on the menu or off it: its labels open or close (GlueStep asks often)
             const bool on = ev.eventType == vr::VREvent_MouseMove, off = ev.eventType == vr::VREvent_FocusLeave;

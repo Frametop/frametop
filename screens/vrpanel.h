@@ -14,6 +14,7 @@
 #include "handbacking.h"
 #include "handinput.h"
 #include "hoverhaptics.h"
+#include "laserseen.h"
 #include "levelpin.h"
 #include "posemath.h"
 #include "recentre.h"
@@ -262,8 +263,7 @@ struct Screen {
     ft_attention attention = FT_FOCUSED;
     int64_t inputMs = INT64_MIN / 2;  // the last pointer event on it or its controls
     int64_t useMs = INT64_MIN / 2;    // the last click, scroll or drag on it (not a pointer passing over: the front slot's keep)
-    int64_t laserMs = INT64_MIN / 2;  // ...from a laser (SteamVR's: a controller's, the 3D mouse's, a hand ray's; FromLaser)
-    uint32_t laserDevice = vr::k_unTrackedDeviceIndexInvalid;   // ...whose (for the log)
+    laserseen::Seen laserOn;          // ...from a laser, by whose (SteamVR's: a controller's, the 3D mouse's, a hand ray's; NoteLaser)
     // How far out and how big it was before a hand or "grab that" took it (RememberPlace): a throw,
     // flick or push sends it out that far, at that size (SendBack). Forgotten once it's put down out
     // past kPlacedFar (that's its distance now).
@@ -370,6 +370,7 @@ double DashHeight();   // ...its height
 uint32_t ButtonBit(uint32_t linuxButton);
 uint32_t LinuxButton(uint32_t vrButton);
 bool FromLaser(const vr::VREvent_t &ev);
+void NoteLaser(Screen &s, const vr::VREvent_t &ev);   // a laser's event on it: whose, and when (Screen::laserOn)
 int OurPointer(uint32_t d);
 bool ModCarry(Screen &s, int index, vr::TrackedDeviceIndex_t dev, uint32_t button, double x, double y);
 bool CarryScroll(const vr::VREvent_t &ev);

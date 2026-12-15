@@ -3118,21 +3118,28 @@ class Relay:
                 if fd is self.control:
                     self.handle_control(now)
                 elif fd is self.kwin_ei:
+                    was_ready = self.kwin_ei.ready()
                     self.kwin_ei.dispatch()
+                    if self.kwin_ei.ready() != was_ready:
+                        self.tell_wheel_route()
                 elif fd in self.nodes:  # (not dropped earlier in this batch: a host's "hostbye")
                     self.read_node(self.nodes[fd], now)
                 else:
                     self.read_magic(fd, now)
+
+    def tell_wheel_route(self):
+        # Don't wait for the next scan on resume, or the 3 s lease to expire on pause.
+        try:
+            self.screens_sock.sendto(b"kwinei 1" if self.kwin_ei.ready() else b"kwinei 0", SCREENS)
+        except OSError:
+            pass  # ft-screens not running
 
     def scan(self, now):
         """Once a second: hosts gone quiet, keys no device holds, and event nodes come and gone."""
         self.next_scan = now + 1.0
         self.kwin_ei.poll(now)
         if self.kwin_ei.ready():
-            try:
-                self.screens_sock.sendto(b"kwinei 1", SCREENS)  # ft-screens sends its wheel here
-            except OSError:
-                pass  # ft-screens not running
+            self.tell_wheel_route()
         for node in [n for n in self.nodes.values() if n.network and now > n.until]:
             self.drop(node, "its host went quiet")
         self.reconcile_desktop_keys()

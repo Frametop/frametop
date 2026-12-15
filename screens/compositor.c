@@ -1603,10 +1603,11 @@ static int control_readable(int fd, uint32_t mask, void *data) {
             snprintf(reply, sizeof reply, "%s", peer_command(s, buf + 5));
         } else if (strncmp(buf, "vrkeyboard ", 11) == 0) {
             keyboard_command(s, buf + 11, reply, sizeof reply);
-        } else if (strcmp(buf, "kwinei 1") == 0) {
-            // From the input relay (unbound, no reply): its wheel into KWin's EIS is ready.
-            if (!kwin_ei(s)) wlr_log(WLR_INFO, "the desktop's wheel goes through KWin's EIS (the input relay)");
-            s->kwinei_until = (now_ms() + 3000) | 1;
+        } else if (!strcmp(buf, "kwinei 1") || !strcmp(buf, "kwinei 0")) {
+            // The relay renews this every second, and revokes it on pause or disconnect.
+            const bool ready = buf[7] == '1';
+            if (ready && !kwin_ei(s)) wlr_log(WLR_INFO, "the desktop's wheel goes through KWin's EIS (the input relay)");
+            s->kwinei_until = ready ? (now_ms() + 3000) | 1 : 0;
             len = sizeof from;
             continue;
         } else if (strcmp(buf, "fullkb 0") == 0 || strcmp(buf, "fullkb 1") == 0) {

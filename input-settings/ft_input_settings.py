@@ -239,6 +239,11 @@ SPIN_DISTANCE_DEFAULT, SPIN_DISTANCE_MIN, SPIN_DISTANCE_MAX, SPIN_DISTANCE_STEP 
 # ("handsetting HANDS_SWEEP_HEAD_TURN N"). Lower is stricter: a glance at another screen turns the head
 # 100 deg/s or more.
 SWEEP_HEAD_DEFAULT, SWEEP_HEAD_MIN, SWEEP_HEAD_MAX, SWEEP_HEAD_STEP = 40, 10, 120, 5
+# How squarely the palm faces you for the palm menu to open, and how far it turns away before it closes
+# (degrees; palmmenu.h Params::facing and facingLeave, with the same ranges): the Hands page's sliders
+# under its switch, sent live to ft-screens ("handsetting KEY N"). Key, default, least, most.
+PALM_ANGLES = {"show": ("HANDS_PALM_MENU_SHOW_DEG", 10, 5, 60),
+               "hide": ("HANDS_PALM_MENU_HIDE_DEG", 32, 5, 75)}
 sys.path.insert(0, os.path.join(REPO, "voice"))
 import voice_commands  # noqa: E402  Frametop Voice's commands and settings (standard library)
 import voice_settings  # noqa: E402
@@ -2301,6 +2306,42 @@ class Backend(QObject):
         value = format(round(min(max(value, SWEEP_HEAD_MIN), SWEEP_HEAD_MAX)), "g")
         write_conf_value("HANDS_SWEEP_HEAD_TURN", value)
         self._send(f"handsetting HANDS_SWEEP_HEAD_TURN {value}", SCREENS)
+        self.spinChanged.emit()
+
+    @Property("QVariantMap", constant=True)
+    def palmAngleRanges(self):
+        return {which: {"min": least, "max": most, "default": default}
+                for which, (_key, default, least, most) in PALM_ANGLES.items()}
+
+    @Property("QVariantMap", notify=spinChanged)
+    def palmAngles(self):
+        """The palm menu's show and hide angles, as ft-screens takes them: it never hides at an angle
+        that would show it."""
+        conf, out = read_conf(), {}
+        for which, (key, default, least, most) in PALM_ANGLES.items():
+            try:
+                out[which] = min(max(float(conf.get(key, "")), least), most)
+            except ValueError:
+                out[which] = default
+        out["hide"] = max(out["hide"], out["show"])
+        return out
+
+    @Slot(str, float)
+    def setPalmAngle(self, which, value):
+        """One of the palm menu's angles, to frametop.conf and to ft-screens now. The other one moves
+        along when this one would pass it."""
+        if which not in PALM_ANGLES:
+            return
+        _key, _default, least, most = PALM_ANGLES[which]
+        value = round(min(max(value, least), most))
+        other = "hide" if which == "show" else "show"
+        new = {which: value}
+        if (self.palmAngles[other] < value) if which == "show" else (self.palmAngles[other] > value):
+            new[other] = value
+        for name, degrees in new.items():
+            key = PALM_ANGLES[name][0]
+            write_conf_value(key, str(degrees))
+            self._send(f"handsetting {key} {degrees}", SCREENS)
         self.spinChanged.emit()
 
     # --- Smoother hands mode, 60 fps hand tracking (hands/handsrate.py) ---

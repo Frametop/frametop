@@ -1,7 +1,8 @@
 // The Hands page's interaction switches (ft_input_settings.py HAND_INTERACTIONS), one group at a
 // time: each group's heading says how many of its switches are on and opens to show them, each
 // with what it does under it. The lazy susan's distance (SCREEN_SPIN_DISTANCE) sits under its switch,
-// and how still the head must be for a side-sweep (HANDS_SWEEP_HEAD_TURN) under the side-sweep's.
+// how still the head must be for a side-sweep (HANDS_SWEEP_HEAD_TURN) under the side-sweep's, and the
+// angles the palm menu opens and closes at (HANDS_PALM_MENU_SHOW_DEG, _HIDE_DEG) under the palm menu's.
 // Groups and rows are counted, not listed: a new list would rebuild them and close the open groups.
 import QtQuick
 import QtQuick.Controls as Controls
@@ -17,6 +18,7 @@ ColumnLayout {
     readonly property bool usable: !!backend.handMethods.touch
     readonly property var spinRange: backend.spinDistanceRange
     readonly property var headRange: backend.sweepHeadRange
+    readonly property var palmRanges: backend.palmAngleRanges
     // The groups' names, in the list's order: set once, they never change.
     property var groups: []
     Component.onCompleted: groups = all.map(e => e.group).filter((g, i, every) => every.indexOf(g) === i)
@@ -95,6 +97,49 @@ ColumnLayout {
                         tip: "Sweeps only count while your head is steady: turning it faster than this (or within a moment after) "
                              + "ignores the sweep, so glancing at another screen never switches. Lower is stricter."
                         onMoved: list.backend.setSweepHeadTurn(value)
+                    }
+                    // (each is bound again once moved: moving one past the other moves both)
+                    Ft.SliderRow {
+                        objectName: "palmShowRow"
+                        visible: row.entry.key === "HANDS_PALM_MENU"
+                        enabled: list.usable && row.entry.on
+                        Layout.leftMargin: Kirigami.Units.gridUnit * 2.4
+                        from: list.palmRanges.show.min
+                        to: list.palmRanges.show.max
+                        stepSize: 1
+                        snapMode: Controls.Slider.SnapAlways
+                        value: list.backend.palmAngles.show
+                        sliderWidth: Kirigami.Units.gridUnit * 10
+                        shown: "Opens within " + value.toFixed(0) + "°"
+                        reset: list.palmRanges.show.default
+                        resetText: "Default (" + list.palmRanges.show.default + "°)"
+                        tip: "How directly your palm has to face you before the menu opens. 0° is straight at your face. "
+                             + "Higher opens more easily, but also more often by accident."
+                        onMoved: {
+                            list.backend.setPalmAngle("show", value)
+                            value = Qt.binding(() => list.backend.palmAngles.show)
+                        }
+                    }
+                    Ft.SliderRow {
+                        objectName: "palmHideRow"
+                        visible: row.entry.key === "HANDS_PALM_MENU"
+                        enabled: list.usable && row.entry.on
+                        Layout.leftMargin: Kirigami.Units.gridUnit * 2.4
+                        from: list.palmRanges.hide.min
+                        to: list.palmRanges.hide.max
+                        stepSize: 1
+                        snapMode: Controls.Slider.SnapAlways
+                        value: list.backend.palmAngles.hide
+                        sliderWidth: Kirigami.Units.gridUnit * 10
+                        shown: "Closes past " + value.toFixed(0) + "°"
+                        reset: list.palmRanges.hide.default
+                        resetText: "Default (" + list.palmRanges.hide.default + "°)"
+                        tip: "How far your palm can turn away before the menu closes. Higher keeps it open while your hand moves. "
+                             + "It can't be less than the angle it opens at."
+                        onMoved: {
+                            list.backend.setPalmAngle("hide", value)
+                            value = Qt.binding(() => list.backend.palmAngles.hide)
+                        }
                     }
                 }
             }

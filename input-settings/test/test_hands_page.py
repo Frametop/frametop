@@ -73,6 +73,29 @@ class Page(unittest.TestCase):
         fis.write_conf_value("HANDS_SWEEP_HEAD_TURN", "nope")
         self.assertEqual(self.b.sweepHeadTurn, 40)
 
+    def test_palm_menu_angles(self):
+        show, hide = "HANDS_PALM_MENU_SHOW_DEG", "HANDS_PALM_MENU_HIDE_DEG"
+        self.assertEqual(self.b.palmAngles, {"show": 10, "hide": 32})
+        self.b.setPalmAngle("show", 20.4)
+        self.assertEqual(fis.read_conf()[show], "20")
+        self.assertNotIn(hide, fis.read_conf())
+        self.assertEqual(self.sent, [(f"handsetting {show} 20", fis.SCREENS)])
+        # opening wider than it closes takes the closing angle along, and the other way round
+        self.b.setPalmAngle("show", 500)
+        self.assertEqual(self.b.palmAngles, {"show": 60, "hide": 60})
+        self.assertEqual([t for t, _to in self.sent[-2:]], [f"handsetting {show} 60", f"handsetting {hide} 60"])
+        self.b.setPalmAngle("hide", 15)
+        self.assertEqual(self.b.palmAngles, {"show": 15, "hide": 15})
+        self.b.setPalmAngle("hide", 75)
+        self.assertEqual(self.b.palmAngles, {"show": 15, "hide": 75})
+        self.sent.clear()
+        self.b.setPalmAngle("sideways", 30)
+        self.assertEqual(self.sent, [])
+        # edited by hand: kept in range, and never hidden at an angle that shows it
+        fis.write_conf_value(show, "nope")
+        fis.write_conf_value(hide, "2")
+        self.assertEqual(self.b.palmAngles, {"show": 10, "hide": 10})
+
     def test_pinch_scroll_switch(self):
         self.assertFalse(self.b.pinchScrollInverted)
         self.b.setPinchScrollInverted(True)

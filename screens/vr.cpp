@@ -6127,6 +6127,8 @@ bool ft_vr_init(void) {
                     why.c_str());
     }
     g_palm.params().on = handcut::Setting("HANDS_PALM_MENU", "1") != "0";
+    num("HANDS_PALM_MENU_SHOW_DEG", g_palm.params().facing, palmmenu::Params::kFacingMin, palmmenu::Params::kFacingMax);
+    num("HANDS_PALM_MENU_HIDE_DEG", g_palm.params().facingLeave, palmmenu::Params::kFacingMin, palmmenu::Params::kFacingLeaveMax);
     std::printf("hands: palm menu %s\n", g_palm.params().on ? "on (palm up: Quick Access; pinch: the Steam menu)" : "off");
     grabthat::Params &gt = g_grabThat.params();
     gt.on = handcut::Setting("HANDS_GRAB_THAT", "1") != "0";
@@ -7433,6 +7435,19 @@ void HelperWordCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, ch
                 return (void)std::snprintf(reply, size, "error handsetting HANDS_SWEEP_HEAD_TURN 0-360");
             g_handInput.params().sweepHeadTurn = value;
             std::printf("hands: lazy susan strokes only while the head turns under %.0f deg/s (Input Settings)\n", value);
+            std::snprintf(reply, size, "ok %s %s", key, word);
+            return;
+        }
+        const bool palmShow = !std::strcmp(key, "HANDS_PALM_MENU_SHOW_DEG");
+        if (palmShow || !std::strcmp(key, "HANDS_PALM_MENU_HIDE_DEG")) {
+            // how squarely the palm faces you to open the palm menu, and to keep it (the sliders under its switch)
+            using K = palmmenu::Params;
+            const double most = palmShow ? K::kFacingMax : K::kFacingLeaveMax;
+            double value;
+            if (!ft_conf_number(word, &value) || value < K::kFacingMin || value > most)
+                return (void)std::snprintf(reply, size, "error handsetting %s %g-%g", key, K::kFacingMin, most);
+            (palmShow ? g_palm.params().facing : g_palm.params().facingLeave) = value;
+            std::printf("hands: the palm menu %s %.0f deg (Input Settings)\n", palmShow ? "opens within" : "closes past", value);
             std::snprintf(reply, size, "ok %s %s", key, word);
             return;
         }

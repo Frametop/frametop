@@ -41,7 +41,7 @@ bool PalmUp(const Hand &h, const Mat &head, const Params &k, bool was, Pose *pos
     p.lookDeg = Deg(-Dot(forward, to));
     p.open = Openness(h);
     if (pose) *pose = p;
-    return dist >= k.nearest && dist <= k.farthest && p.facingDeg <= (was ? k.facingLeave : k.facing) &&
+    return dist >= k.nearest && dist <= k.farthest && p.facingDeg <= (was ? std::max(k.facing, k.facingLeave) : k.facing) &&
            p.lookDeg <= (was ? k.lookLeave : k.look) && p.open >= (was ? k.openLeave : k.open);
 }
 

@@ -3069,6 +3069,18 @@ void TestPalmUp() {
             NEAR(pose.facingDeg, angle, 0.1);
             CHECK(palmmenu::PalmUp(hand, Identity(), k, true) == (angle < 32));
         }
+        // the user's own angles, and a hide angle under the show one counts as the show one
+        palmmenu::Params wide = k, swapped = k;
+        wide.facing = 25, wide.facingLeave = 45;
+        swapped.facing = 25, swapped.facingLeave = 15;
+        for (double angle : {14.0, 24.0, 26.0, 44.0, 46.0}) {
+            sh.tiltDeg = towardHead - angle;
+            const auto hand = Seen(sh);
+            CHECK(palmmenu::PalmUp(hand, Identity(), wide, false) == (angle < 25));
+            CHECK(palmmenu::PalmUp(hand, Identity(), wide, true) == (angle < 45));
+            CHECK(palmmenu::PalmUp(hand, Identity(), swapped, false) == (angle < 25));
+            CHECK(palmmenu::PalmUp(hand, Identity(), swapped, true) == (angle < 25));
+        }
         // not looked at (out to the side and low), or out of reach: not
         sh.tiltDeg = 20, sh.palmAt[0] = right ? 0.55 : -0.55, sh.palmAt[1] = -0.2, sh.palmAt[2] = -0.15;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, true, &pose) && pose.lookDeg > k.lookLeave);

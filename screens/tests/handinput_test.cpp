@@ -421,11 +421,11 @@ void TestZones() {
     CHECK(GrabZone(f, {0.5, -0.28, 0.0}, k, &sx, &sy, &e) == Zone::Corner && sx == 1 && sy == -1);
     // a panel whose size is locked (vrsizelock.cpp): no resize tab, no corners; a corner is its border's
     Panel fixed = TestPanel();
-    fixed.fixed = true;
+    fixed.fixed = fixed.resolutionLocked = true;
     CHECK(GrabZone(fixed, {-0.5, 0.28, 0.01}, k, &sx, &sy, &e) == Zone::Edge && e <= 0);
     for (const Hit h : {Hit{0.52, -0.30, 0}, Hit{-0.5, 0.28, 0.01}, Hit{0.5, -0.28, 0.0}, Hit{0.53, 0.30, 0.01}}) {
         const Zone z = GrabZone(fixed, h, k, &sx, &sy, &e);
-        CHECK(z != Zone::Tab && z != Zone::Corner);
+        CHECK(!Resizes(z));
     }
     CHECK(GrabZone(fixed, {0.05, barY, 0.01}, k, &sx, &sy, &e) == Zone::Bar && e <= 0);   // (its bar still moves it)
 }
@@ -1383,6 +1383,43 @@ void TestGrabTurn() {
     }
 }
 
+// A pinch on a locked picture's edge scales about the opposite edge. Motion
+// along the edge has no effect, including on a floating window's cropped picture.
+void TestFixedResolutionEdges() {
+    for (bool window : {false, true}) for (int side : {-1, 1}) for (bool horizontal : {false, true}) {
+        Rig r;
+        Panel &p = r.panels[0];
+        p.controls.clear();
+        p.resolutionLocked = true;
+        p.floating = window;
+        if (window) p.cropW = 1600, p.cropH = 900, p.pxW = 2048, p.pxH = 1536;
+        const int sx = horizontal ? 0 : side, sy = horizontal ? side : 0;
+        const double a = p.height / p.width;
+        const double x = sx * 0.5, y = sy * a / 2;
+        for (int k = 0; k < 5; ++k) r.Frame({PinchAt(x, y, 0.01)});
+        const double at[3] = {x, y, -0.49};
+        r.synth.Pinch(1, true, r.t, at, 1);
+        r.Frame({PinchAt(x, y, 0.01)});
+        const auto start = r.Last(Event::GrabStart);
+        CHECK(start && start->zone == Zone::ResizeEdge && start->sx == sx && start->sy == sy);
+        for (int k = 1; k <= 30; ++k) {
+            const double d = 0.01 * std::min(k, 10);
+            r.Frame({PinchAt(x + sx * d + sy * d / 2, y + sy * a * d + sx * d / 2, 0.01)});
+            if (r.carries.empty() || r.carries[0].kind != Carry::Resize) continue;
+            const Carry &c = r.carries[0];
+            p.pose = c.pose, p.width = c.width, p.height = p.width * a;
+        }
+        NEAR(p.width, 1.1, 0.02);
+        NEAR(p.pose.m[0][3] - sx * p.width / 2, -x, 0.005);
+        NEAR(p.pose.m[1][3] - sy * p.height / 2, -y, 0.005);
+        CHECK(r.in.guide(1).kind == Guide::Edge && r.in.guide(1).selected);
+    }
+    double u, v;
+    const double w = ResizePicture(1, 0.75, 0, 1, 0, 12, 0.15, 12, &u, &v, 400);
+    CHECK(w < 4 && w > 3.99);
+    NEAR(v - 0.75 * w / 2, -0.375, 1e-9);
+}
+
 // Each corner, pulled 10 cm out along the diagonal (the panel following what the carries say, as
 // vr.cpp applies them): 1.1 m wide, the opposite corner where it was (2026-10-10: it stayed centred
 // before, and only the bottom right corner worked by laser).
@@ -1393,7 +1430,7 @@ void TestGrabResizeCorners(bool lockedWindow = false) {
             r.panels[0].controls.clear();
             Panel &P = r.panels[0];
             if (lockedWindow) {
-                P.floating = P.cornersOnly = true;
+                P.floating = P.resolutionLocked = true;
                 P.cropW = 1600, P.cropH = 900, P.pxW = 2048, P.pxH = 1536;
             }
             const double a = P.height / P.width;
@@ -1426,7 +1463,7 @@ void TestGrabResizeCorners(bool lockedWindow = false) {
     if (lockedWindow) {
         // Pulling a small crop well past its maximum still leaves the far corner in place.
         double u, v;
-        const double w = ResizeFromCorner(1, 0.75, 1, -1, 14, -10, 0.15, 12, &u, &v, 400);
+        const double w = ResizePicture(1, 0.75, 1, -1, 14, -10, 0.15, 12, &u, &v, 400);
         CHECK(w < 4 && w > 3.99);
         NEAR(u - w / 2, -0.5, 1e-9);
         NEAR(v + 0.75 * w / 2, 0.375, 1e-9);
@@ -1440,13 +1477,13 @@ void TestGrabResizeCorners(bool lockedWindow = false) {
         const double a = P.height / P.width;
         double opp0[3], opp[3], u, v;
         FromSurface(P, P.width / 2, -P.height / 2, 0, opp0);
-        const double w = ResizeFromCorner(P.width, a, -1, 1, -1.2, 0.65, 0.15, 12, &u, &v);
+        const double w = ResizePicture(P.width, a, -1, 1, -1.2, 0.65, 0.15, 12, &u, &v);
         Panel Q = P;
         Q.pose = SurfacePose(P.pose, P.curve, u, v), Q.width = w, Q.height = w * a;
         FromSurface(Q, Q.width / 2, -Q.height / 2, 0, opp);
         NEAR(std::hypot(std::hypot(opp[0] - opp0[0], opp[1] - opp0[1]), opp[2] - opp0[2]), 0, 0.002);
         CHECK(w > 2.1 && w < 2.3);
-        const double small = ResizeFromCorner(P.width, a, -1, 1, 0.9, -0.5, 0.15, 12, &u, &v);
+        const double small = ResizePicture(P.width, a, -1, 1, 0.9, -0.5, 0.15, 12, &u, &v);
         NEAR(small, 0.15, 1e-9);
         NEAR(u, 1.0 - 0.075, 1e-9);   // the bottom right corner kept: the centre half the new width left of it
     }
@@ -1488,9 +1525,9 @@ void TestGrabResize() {
     if (!r.carries.empty()) NEAR(r.carries[0].width, 1.1, 0.03);
 }
 
-void TestStretchHands(bool cornersOnly = false) {
+void TestStretchHands(bool resolutionLocked = false) {
     Rig r;
-    r.panels[0].cornersOnly = cornersOnly;
+    r.panels[0].resolutionLocked = resolutionLocked;
     // both hands on the left and right edges, pinch
     for (int k = 0; k < 5; ++k) r.Frame({KnucklesAt(-0.5, 0, 0.01, false, 1), KnucklesAt(0.5, 0, 0.01, true, 2)});
     const double l[3] = {-0.5, 0, -0.49}, rr[3] = {0.5, 0, -0.49};
@@ -1504,7 +1541,7 @@ void TestStretchHands(bool cornersOnly = false) {
     }
     CHECK(r.carries.size() == 1 && r.carries[0].kind == Carry::Stretch && r.carries[0].sides == 3);
     if (r.carries.size() != 1) return;
-    if (cornersOnly) {
+    if (resolutionLocked) {
         CHECK(r.carries[0].width < 0);   // no change of size
         return;
     }
@@ -5828,6 +5865,7 @@ int main(int argc, char **argv) {
     TestGrabSmooth();
     TestGrabTurn();
     TestGrabResize();
+    TestFixedResolutionEdges();
     TestGrabResizeCorners();
     TestGrabResizeCorners(true);
     TestStretchHands();

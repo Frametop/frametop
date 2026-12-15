@@ -39,7 +39,7 @@ enum class Item {
     Outside,       // the bar past the panel's edge
     Scale,         // a PC app window's scale page (its value: the scale)
     ScaleStep,     // that scale (Row::percent)
-    ResolutionLock, // corner drags scale the same pixels, no edge drags
+    ResolutionLock, // edges and corners scale the same pixels
     LockSize,      // its size locked: no resize handle, corner or edge (checked when on; vrsizelock.cpp)
     CurveRadius,   // a curved display's radius: a slider, dragged or tapped along (not a click: it stays open)
     CurveAuto,     // ...automatic, its distance from the head each time it's moved (checked when it is)

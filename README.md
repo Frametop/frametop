@@ -98,7 +98,7 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Resolution Lock**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
 | Right-click the grab bar | Jump directly to **Bar Position** (bottom, top, left, right; inside or outside) |
 | Drag a corner / desktop edge | Drag a corner to resize a panel. Drag a desktop edge to change its resolution, or the gap between two panels to resize both |
-| Turn on **Resolution Lock** in the grab bar menu | Only corner drags resize this display. Text grows and shrinks with it while the app keeps the same resolution and scale |
+| Turn on **Resolution Lock** in the grab bar menu | Drag any edge or corner to resize the display. Text scales with it while the app keeps the same resolution and layout |
 | Sweep grab-bar laser across other controller's ring | Pin or unpin the panel to that wrist |
 | `Meta+Shift+R` | 3-second countdown, then recenter all room panels around your current pose |
 | `Meta+Space` | Open **frunner** to search and launch apps, profiles, remote displays, and custom commands ([docs/frunner.md](docs/frunner.md)) |
@@ -158,7 +158,7 @@ Runs on the headset's tracking cameras with optional **NPU offload** (`ft-npud`,
 | Card grip (edge between fingers) & flick | Carry, rotate with wrist, or throw |
 | Two hands / both fists on a screen | Resize or stretch |
 | Open hand at a far screen → fist & pull back | Pull screen to arm's reach (*Grab that*) |
-| Turn palm toward face and look at it | **Quick Access** menu (customizable tiles, live CPU/GPU/RAM/temp/battery readouts, and Quick Settings toggles) |
+| Aim your open palm directly at your face and look at it | **Quick Access** menu (customizable tiles, live CPU/GPU/RAM/temp/battery readouts, and Quick Settings toggles) |
 
 Configure tracking mode (*with Frametop*, *always*, *off*), NPU vs. CPU, 3D hand models or your real hands from the cameras, **Smoother hands mode** (60 fps hand tracking, on by default; controllers keep tracking), and individual gestures in **Frametop Settings → Hands** and **Hands & avatar**. See [hands/README.md](hands/README.md) and [npu/README.md](npu/README.md).
 

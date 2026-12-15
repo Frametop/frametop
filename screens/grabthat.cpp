@@ -436,6 +436,12 @@ Mat Blend(const Mat &a, const Mat &b, double k) {
     return m;
 }
 
+double BlendCurve(double w0, double c0, double w1, double c1, double t) {
+    if (t >= 1) return c1;
+    const double from = c0 > 0 ? w0 / c0 : 0, to = c1 > 0 ? w1 / c1 : 0, arc = from + (to - from) * t;
+    return arc > 1e-4 ? (w0 + (w1 - w0) * t) / arc : 0;
+}
+
 double Ease(double t) {
     t = std::clamp(t, 0.0, 1.0);
     return t * t * (3 - 2 * t);

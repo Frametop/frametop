@@ -257,6 +257,9 @@ const char *OutcomeName(Outcome o);
 Mat Blend(const Mat &a, const Mat &b, double k);
 // Slow in, slow out (0..1).
 double Ease(double t);
+// The curve radius (0: flat) t of the way from width w0 at radius c0 to width w1 at c1: how far round it
+// bends (width over radius) goes evenly, so a flat panel pulled in bends on its way and not all at once.
+double BlendCurve(double w0, double c0, double w1, double c1, double t);
 
 // A pose `distance` m straight ahead of the head (level), `drop` m under the eyes, facing them.
 Mat InFront(const Mat &head, double distance, double drop);

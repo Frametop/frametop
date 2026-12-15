@@ -3557,6 +3557,20 @@ void TestGrabThatGesture() {
 
 // The target, where it goes, and the move.
 void TestGrabThatPlace() {
+    {   // a flat 1.6 m screen pulled in to 0.58 m round you: it bends on the way, a little more each step
+        double was = 0, most = 0;
+        for (int k = 0; k <= 20; ++k) {
+            const double t = k / 20.0, c = grabthat::BlendCurve(1.6, 0, 0.58, 0.5, t), w = 1.6 + (0.58 - 1.6) * t;
+            const double arc = c > 0 ? w / c : 0;
+            CHECK(arc >= was);
+            most = std::max(most, arc - was), was = arc;
+        }
+        NEAR(was, 0.58 / 0.5, 1e-9);
+        CHECK(most < 1.01 * 0.58 / 0.5 / 20);
+        CHECK(grabthat::BlendCurve(1.6, 0, 0.58, 0.5, 0) == 0 && grabthat::BlendCurve(0.58, 0.5, 1.6, 0, 1) == 0);   // flat stays flat at its end
+        CHECK(grabthat::BlendCurve(1.6, 0, 0.6, 0, 0.5) == 0);
+        NEAR(grabthat::BlendCurve(1, 2, 1, 2, 0.3), 2, 1e-9);
+    }
     using grabthat::Target;
     std::vector<Target> panels(3);
     panels[0].index = 0, panels[0].pose = At(0, 0, -2), panels[0].width = 1.6, panels[0].height = 0.9;

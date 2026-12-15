@@ -1242,10 +1242,13 @@ void AttachDashWaits() {
 // and a screen curved up close, then thrown 3 m out at full width, wrapped round).
 double g_curveMaxArc = 100 * M_PI / 180;
 double g_wideCurveMaxArc = 150 * M_PI / 180;   // an ultrawide's (grabthat::kWideAspect): SCREEN_SPIN_MAX_WIDE_DEG, so it fits round you
+double CurveCap(const Screen &s) {
+    const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
+    return pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
+}
 void CapCurve(Screen &s) {
     if (s.curveSet > 0) return;   // (a radius set by hand is the user's, however far round it bends)
-    const double pxW = s.floating ? s.cropW : s.width, pxH = s.floating ? s.cropH : s.height;
-    const double cap = pxH > 0 && pxW / pxH >= grabthat::kWideAspect ? std::max(g_curveMaxArc, g_wideCurveMaxArc) : g_curveMaxArc;
+    const double cap = CurveCap(s);
     if (s.curve > 0 && s.metres / s.curve > cap) s.curve = s.metres / cap;
 }
 
@@ -1302,12 +1305,17 @@ void ToggleCurve(Screen &s) {
 // After a curved screen moved (a drag or a carry ended, grab that or a throw put it somewhere): its
 // radius becomes its distance from the head again, so it stays curved round you wherever it went. One
 // with a radius set by hand keeps it.
+double FittedCurve(const Screen &s, double curve, const Mat &p, double width) {   // ...that radius, at p and that wide
+    Mat head;
+    if (curve <= 0 || s.curveSet > 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return curve;
+    const double d = std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3]);
+    return std::max({0.5, d, width / CurveCap(s)});
+}
 void FitCurve(Screen &s) {
-    Mat head, p;
-    if (s.curve <= 0 || s.curveSet > 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) || !ScreenPose(s, &p)) return;
+    Mat p;
+    if (s.curve <= 0 || s.curveSet > 0 || !ScreenPose(s, &p)) return;
     const double was = s.curve;
-    s.curve = std::max(0.5, double(std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3])));
-    CapCurve(s);
+    s.curve = FittedCurve(s, was, p, s.metres);
     if (std::fabs(s.curve - was) < 0.01) return void(s.curve = was);
     ApplyCurve(s);
     PlaceChrome(s);
@@ -2163,7 +2171,8 @@ namespace ftvr {
 // laser feeds back into it (a big panel close up flaps). Not straight above or below the head, where
 // facing it has no level way round (FaceAbout), nor in a universe from before a recentre.
 constexpr double kFaceAfterResizeMs = 250;
-void StartGrabMove(int index, Screen &s, const Mat &to, double width, double ms, bool easeOut, uint64_t universe);
+void StartGrabMove(int index, Screen &s, const Mat &to, double width, double curve, double ms, bool easeOut, uint64_t universe);
+double EndCurve(int index, const Screen &s);
 void FaceAfterResize(Screen &s, int index) {
     const bool want = s.resizeFacing && (s.floating || IsWindowPanel(s)) && s.pinned == kNone && s.universe == g_universe;
     s.resizeFacing = false;
@@ -2175,7 +2184,7 @@ void FaceAfterResize(Screen &s, int index) {
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 4; ++j) off = std::max(off, double(std::fabs(to.m[i][j] - s.pose.m[i][j])));
     if (off < 1e-4) return;   // (it didn't change size, or grew along the sphere)
-    StartGrabMove(index, s, to, s.metres, kFaceAfterResizeMs, false, s.universe);
+    StartGrabMove(index, s, to, s.metres, EndCurve(index, s), kFaceAfterResizeMs, false, s.universe);
 }
 
 // Let go: pin to the armed wrist, as the screen is now (a floating window carried onto a screen: docked there).
@@ -4208,6 +4217,7 @@ void PalmSteamMenu(int side) {
 struct GrabMove {
     Mat from, to, lastSet;
     double w0 = 1, w1 = 1;
+    double c0 = 0, c1 = 0, lastCurve = 0;   // the curve's radius (0: flat), bent on the way (BlendCurve)
     int64_t startMs = 0;
     double ms = 0;          // how long (0: grab that's animMs)
     bool easeOut = false;   // a throw: fast, then slowing (else grab that's smoothstep)
@@ -4218,11 +4228,19 @@ double Apart(const Mat &a, const Mat &b) {
     return std::hypot(a.m[0][3] - b.m[0][3], a.m[1][3] - b.m[1][3], a.m[2][3] - b.m[2][3]);
 }
 
-void StartGrabMove(int index, Screen &s, const Mat &to, double width, double ms = 0, bool easeOut = false,
+// The curve it has once it's there (as it is, when it isn't on its way).
+double EndCurve(int index, const Screen &s) {
+    const auto m = g_grabMoves.find(index);
+    return m != g_grabMoves.end() && s.curve == m->second.lastCurve ? m->second.c1 : s.curve;
+}
+
+// To `to`, `width` wide, its curve's radius `curve` there (0: flat; a curved one's fits its distance from you).
+void StartGrabMove(int index, Screen &s, const Mat &to, double width, double curve, double ms = 0, bool easeOut = false,
                    uint64_t universe = 0) {
     Mat p;
     if (!ScreenPose(s, &p)) return;
-    g_grabMoves[index] = {p, to, p, s.metres, s.floating ? s.metres : width, NowMs(), ms, easeOut,
+    const double w1 = s.floating ? s.metres : width;
+    g_grabMoves[index] = {p, to, p, s.metres, w1, s.curve, FittedCurve(s, curve, to, w1), s.curve, NowMs(), ms, easeOut,
                           universe ? universe : g_universe};
     if (!universe) PlacedFromHere(s);   // (one that goes home has its home's: FrontHome)
 }
@@ -4316,7 +4334,7 @@ grabthat::Readable FrontSize(int i, const Screen &s, double d) {
     if (deg != g_frontDeg.end() && deg->second > 1) k.ppd = pxW / deg->second, k.minW = 1, k.maxW = 170, k.maxH = 170;
     grabthat::Readable r = grabthat::ReadableSize(pxW, pxH, d, k);
     // (floating windows keep their size, and so does a panel whose size is locked)
-    if (r.width <= 0 || s.floating || s.sizeLocked) r.width = s.metres, r.curve = s.curve;
+    if (r.width <= 0 || s.floating || s.sizeLocked) r.width = s.metres, r.curve = EndCurve(i, s);
     return r;
 }
 
@@ -4332,9 +4350,8 @@ void FrontHome(const char *why) {
     const auto it = g_screens.find(g_front.panel);
     if (it != g_screens.end()) {
         std::printf("front: screen %d goes home (%s)\n", g_front.panel + 1, why);
-        it->second.curve = g_front.homeCurve;
         // (home in the universe it was placed in: one in the room stays the room's)
-        StartGrabMove(g_front.panel, it->second, g_front.home, g_front.homeWidth, 0, false, g_front.homeUniverse);
+        StartGrabMove(g_front.panel, it->second, g_front.home, g_front.homeWidth, g_front.homeCurve, 0, false, g_front.homeUniverse);
         it->second.from = g_front.homeFrom;
     }
     g_front = {};
@@ -4359,7 +4376,7 @@ void BringReadable(int i, const Mat &to, bool slot, const char *why) {
         g_front.home = m != g_grabMoves.end() ? m->second.to : now;
         g_front.homeUniverse = m != g_grabMoves.end() ? m->second.universe : s.universe;
         g_front.homeFrom = s.from;
-        g_front.homeWidth = m != g_grabMoves.end() ? m->second.w1 : s.metres, g_front.homeCurve = s.curve;
+        g_front.homeWidth = m != g_grabMoves.end() ? m->second.w1 : s.metres, g_front.homeCurve = EndCurve(i, s);
         g_spin.front = i;   // typing and the active window go to it (ft_vr_poll: FT_FRONT)
         SendPointer("recenter");
     }
@@ -4368,11 +4385,11 @@ void BringReadable(int i, const Mat &to, bool slot, const char *why) {
     if (DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &hp)) head[0] = hp.m[0][3], head[1] = hp.m[1][3], head[2] = hp.m[2][3];
     const double d = std::max(0.2, std::hypot(to.m[0][3] - head[0], to.m[2][3] - head[2]));
     const grabthat::Readable r = FrontSize(i, s, d);
-    if (!s.floating) s.curve = CurveFor(s, r.curve);
+    const double curve = s.floating ? EndCurve(i, s) : CurveFor(s, r.curve);
     if (slot) g_front.to = to, g_front.width = r.width, g_front.awaySinceMs = -1;
-    StartGrabMove(i, s, to, r.width);
+    StartGrabMove(i, s, to, r.width, curve);
     std::printf("%s: screen %d %s (%s), %.2f m out, %.2f m wide%s (%.0fx%.0f deg, %.0f px/deg)\n", slot ? "front" : "grab that", i + 1,
-                slot ? "to the front" : "to arm's reach", why, d, r.width, s.curve > 0 ? ", curved round you" : "", r.degW, r.degH, r.ppd);
+                slot ? "to the front" : "to arm's reach", why, d, r.width, curve > 0 ? ", curved round you" : "", r.degW, r.degH, r.ppd);
     if (slot) ShowCarousel();
 }
 
@@ -4397,7 +4414,7 @@ void RememberPlace(int i, Screen &s) {
     Mat p, head;
     if (s.hasBefore || i == g_front.panel || !HomeOf(i, s, &p) || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
     const auto m = g_grabMoves.find(i);
-    s.beforeDist = Apart(head, p), s.beforeWidth = m != g_grabMoves.end() ? m->second.w1 : s.metres, s.beforeCurve = s.curve;
+    s.beforeDist = Apart(head, p), s.beforeWidth = m != g_grabMoves.end() ? m->second.w1 : s.metres, s.beforeCurve = EndCurve(i, s);
     s.hasBefore = true;
 }
 
@@ -4426,8 +4443,7 @@ bool SendBack(int i, Screen &s, const Mat &to, double ms, const char *why) {
     Mat at = to;
     for (int q = 0; q < 3; ++q) at.m[q][3] = head.m[q][3] + d[q] / n * s.beforeDist;
     std::printf("screen %d: %s, out as far as it was (%.1f m), %.2f m wide\n", i + 1, why, s.beforeDist, s.beforeWidth);
-    if (!s.floating) s.curve = s.beforeCurve;
-    StartGrabMove(i, s, at, s.beforeWidth, ms, true);
+    StartGrabMove(i, s, at, s.beforeWidth, s.floating ? EndCurve(i, s) : s.beforeCurve, ms, true);
     return true;
 }
 
@@ -4496,6 +4512,19 @@ void GrabThat(const grabthat::Fire &f) {
     (void)hand;
 }
 
+// Off its way (something else has it): the curve it was on its way to, unless that was changed meanwhile.
+void EndGrabMove(std::map<int, GrabMove>::iterator it) {
+    const auto sit = g_screens.find(it->first);
+    if (sit != g_screens.end() && sit->second.curve == it->second.lastCurve && it->second.lastCurve != it->second.c1) {
+        Screen &s = sit->second;
+        s.curve = it->second.c1;
+        CapCurve(s);
+        ApplyCurve(s);
+        PlaceChrome(s);
+    }
+    g_grabMoves.erase(it);
+}
+
 // Each tick: the panels on their way. One that something else moved meanwhile (a laser or a hand
 // took it, the layout placed it, it was pinned) stays where that put it.
 void AnimateGrabMoves() {
@@ -4504,18 +4533,21 @@ void AnimateGrabMoves() {
         GrabMove &m = it->second;
         if (sit == g_screens.end() || sit->second.drag != Drag::None || sit->second.pinned != kNone ||
             Apart(sit->second.pose, m.lastSet) > 0.001) {
-            it = g_grabMoves.erase(it);
+            EndGrabMove(it++);
             continue;
         }
         Screen &s = sit->second;
         const double ms = std::max(1.0, m.ms > 0 ? m.ms : g_grabThat.params().animMs);
         const double u = std::clamp((NowMs() - m.startMs) / ms, 0.0, 1.0);
         const double t = m.easeOut ? 1 - (1 - u) * (1 - u) * (1 - u) : grabthat::Ease(u);
-        if (m.w1 != m.w0) {
+        const bool bends = m.c1 != m.c0 && s.curve == m.lastCurve;   // (not one whose curve was changed meanwhile)
+        if (m.w1 != m.w0 || bends) {
             s.metres = std::clamp(m.w0 + (m.w1 - m.w0) * t, kMinWidth, 12.0);
             vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
+            if (bends) s.curve = grabthat::BlendCurve(m.w0, m.c0, m.w1, m.c1, t);
             CapCurve(s);
             ApplyCurve(s);
+            if (bends) m.lastCurve = s.curve;
         }
         m.lastSet = grabthat::Blend(m.from, m.to, t);
         SetAbsolute(s, m.lastSet, m.universe);
@@ -4714,7 +4746,7 @@ void UpdateFarStretch(int64_t t) {
         g_far.panel = i, g_far.sep0 = g_far.sep = sep, g_far.w0 = s->metres;
         g_far.px0 = s->stretchW > 0 ? s->stretchW : PictureW(*s), g_far.py0 = s->stretchW > 0 ? s->stretchH : PictureH(*s);
         g_far.held.clear();
-        g_grabMoves.erase(i);
+        if (const auto m = g_grabMoves.find(i); m != g_grabMoves.end()) EndGrabMove(m);
         std::printf("screen %d: far stretch (both fists, %lld ms apart%s), the fists %.2f m apart, %.2f m wide\n", i + 1,
                     (long long)apart, g_far.aimPanel[0] == g_far.aimPanel[1] ? "" : ", aimed between the hands", sep, s->metres);
     }
@@ -5913,7 +5945,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                 double far = 0;
                 if (DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) far = Apart(head, e.to);
                 std::printf("screen %d: %s, %.1f m out\n", e.panel + 1, e.push ? "pushed away" : e.flick ? "flicked away" : "thrown", far);
-                StartGrabMove(e.panel, s, e.to, s.metres, e.ms, true);
+                StartGrabMove(e.panel, s, e.to, s.metres, EndCurve(e.panel, s), e.ms, true);
                 // (the hand that sent it held out open and pulled back closing isn't "grab that")
                 g_grabThat.Quiet(g_handInput.frameNs() + int64_t(g_grabThat.params().quietAfterSendMs * 1e6));
                 break;

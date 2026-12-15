@@ -552,7 +552,8 @@
 // input escape), gz ... (the gaze, from ft-gazed),
 // reload (re-read the settings below), debug (toggle a twice-a-second state log),
 // overlays (replies with the overlay list as JSON, see OverlayList),
-// vrbind/vrglobal/vrstatus (Frame controller buttons, see vrbuttons.h),
+// vrbind/vrglobal/vrstatus, and handbtn <left|right>/<button> 1|0 from the ft_pointer driver (Frame
+// controller buttons, see vrbuttons.h),
 // ctl ... and paused 0|1 (the relay, see Handoff), near <capture_ns> <L 0|1|2> <R 0|1|2> (ft-screens:
 // which hands are near its panels, for the hand ray and the gestures), touch <left|right> <verb> ...
 // (ft-screens: a hand on a SteamVR panel, see Touch),
@@ -3090,6 +3091,10 @@ bool Pointer::SettingCommand(const char *buf) {
         reply(controllerButtons.Status());
         return true;
     }
+    if (std::strncmp(buf, "handbtn ", 8) == 0) {   // a hand controller's button: not mouse input either
+        controllerButtons.Hand(buf + 8, secsOf(Clock::now()));
+        return true;
+    }
     if (std::strncmp(buf, "region ", 7) == 0) {
         std::string key;
         overlayregion::Region region;
@@ -4964,7 +4969,7 @@ bool Pointer::Events() {
         [&](const char *button, bool down) {
             SendTo(out, FT_SOCK_RELAY, std::string("vrbtn ") + button + (down ? " 1" : " 0"));
         },
-        sceneNeedsInput);
+        sceneNeedsInput, secsOf(Clock::now()));
 
     vr::VREvent_t ev;
     while (sys->PollNextEvent(&ev, sizeof ev)) {

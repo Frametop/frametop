@@ -17,9 +17,6 @@
 
 namespace fthand {
 
-// The Frame controller buttons a hand device has (Btn's, but None and Stick).
-constexpr int kBtnCount = int(Btn::Stick);
-
 // What the device shows this frame.
 struct HandState {
     bool connected = false;   // the hand's controller in SteamVR (else gone, its hand role given back)

@@ -7,7 +7,7 @@
 // and its border still move it. What sets a size on purpose still does: Frametop Settings, a profile,
 // the `width` and `size` commands.
 //   Each panel's lock is remembered by its key (TileKnown's: "screen:2", "app:ID", "remote:HOST/APP")
-// in ~/.config/frametop-sizelock.txt. Resolution Lock is independent: the corners still scale
+// in ~/.config/frametop-sizelock.txt. Resolution Lock is independent: the edges and corners still scale
 // the picture when Lock Size is off. A panel with no key yet keeps both for the session.
 #include "vrpanel.h"
 
@@ -54,14 +54,7 @@ void Apply(Screen &s, bool size, bool resolution) {
     if (s.drag == Drag::Resize) EndDrag(s);
     s.sizeLocked = size;
     s.resolutionLocked = resolution;
-    if (resolution) {
-        // Drop an old resize preview and any lingering edge target before the next corner grab.
-        if (s.stretchW > 0) Stretch(s, 0, 0);
-        if (!s.cornerX || !s.cornerY) {
-            QuietResizeHandle(s);
-            s.cornerX = 1, s.cornerY = -1;
-        }
-    }
+    if (resolution && s.stretchW > 0) Stretch(s, 0, 0);   // drop a pending pixel resize
     if (size) return QuietResizeHandle(s), ApplyAlpha(s);
     s.resizePaintedVersion = 0;   // (PaintResizeMask: its hit area again, and the pointer helper told)
     if (s.handle == vr::k_ulOverlayHandleInvalid) return;   // LendChrome will paint it when the controls appear

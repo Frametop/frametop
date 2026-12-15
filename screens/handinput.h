@@ -90,7 +90,7 @@ struct Panel {
     int cropX = 0, cropY = 0, cropW = 0, cropH = 0, titleH = 0;
     bool glows = false;       // its cutout buffer can show glows (screens, not floating windows)
     bool held = false;        // a laser is carrying it: hands don't grab it
-    bool cornersOnly = false; // Resolution Lock: corners scale the picture, two hands only move and turn it
+    bool resolutionLocked = false; // Resolution Lock: edges and corners scale the picture, two hands only move and turn it
     bool fixed = false;       // its size is locked (vrsizelock.cpp): no resize tab or corners, two hands don't stretch it
     // One of SteamVR's own panels (vr.cpp's SteamPanels: the dashboard, the Steam menu, Steam's keyboard,
     // other apps' overlays), clicked and carried through the pointer helper's laser: pokes, pinch clicks,
@@ -525,7 +525,8 @@ struct Params {
 };
 
 // Card: the card pinch; Fist: the fist grab (both carry it).
-enum class Zone { None, Bar, Tab, Corner, Edge, Title, Card, Fist };
+enum class Zone { None, Bar, Tab, Corner, Edge, Title, Card, Fist, ResizeEdge };
+inline bool Resizes(Zone z) { return z == Zone::Tab || z == Zone::Corner || z == Zone::ResizeEdge; }
 const char *ZoneName(Zone z);
 
 struct Event {
@@ -555,7 +556,7 @@ struct Carry {
     double width = -1;          // Stretch, Resize (fixed aspect): its width now (m); -1: as it is
     // Resize: the pinch point on the panel (x right, y up, m from its centre), the corner held
     // (+1 right or top), and the pinch point's offset from that corner at the start. A screen keeps
-    // its aspect and the opposite corner stays put (ResizeFromCorner); an unlocked floating window takes the
+    // its aspect and the opposite corner stays put (ResizePicture); an unlocked floating window takes the
     // pixels (vr.cpp's ResizeFloat, the opposite corner kept likewise).
     double hx = 0, hy = 0, grabX = 0, grabY = 0;
     int sx = 1, sy = -1;
@@ -570,7 +571,7 @@ struct CornerAim {
 };
 
 // What a hand's soft glow shows (Params::edgeGlow): a corner where a pinch resizes the panel (an L
-// round it: sx, sy), an edge where a pinch moves it (a short segment centred at u, v on that edge: sx
+// round it: sx, sy), an edge where a pinch moves or resizes it (a short segment centred at u, v on that edge: sx
 // (left/right) or sy (bottom/top) nonzero), or a button (centre u, v, half size `size`). strength 0..1:
 // brighter the closer the fingers; selected: the hand holds it (resizing from that corner, pressing
 // the button).
@@ -591,12 +592,12 @@ bool HandAtPanel(const handcut::Hand &h, const std::vector<Panel> &panels, const
 bool HandAtPanel(const handcut::Hands &hands, int side, const std::vector<Panel> &panels, const Params &k,
                  double front = 0.12, double margin = 0.08);
 
-// Resizing a panel from one corner, the opposite corner staying put, keeping its aspect (height over
-// width): the corner (sx, sy: +1 right, top) wanted at cu, cv (m from the centre, on the surface),
+// Resizing from an edge or corner, the opposite one staying put, keeping its aspect (height over
+// width): the handle (sx, sy: +1 right, top, 0 on the free axis) wanted at cu, cv (m from the centre, on the surface),
 // the panel `width` wide now. Its new width (clamped to minW..maxW) and its centre's new place (u, v
 // from the old centre, on the surface). For a locked floating window, cropW also bounds the
 // width to a density the "float" command can represent.
-double ResizeFromCorner(double width, double aspect, int sx, int sy, double cu, double cv, double minW, double maxW,
+double ResizePicture(double width, double aspect, int sx, int sy, double cu, double cv, double minW, double maxW,
                         double *u, double *v, int cropW = 0);
 // The pose of the point u, v on the panel's surface (turned with a curved one's surface there).
 Mat SurfacePose(const Mat &pose, double curve, double u, double v);
@@ -719,8 +720,10 @@ public:
     // The caller ended this side's press in KWin itself (vr.cpp's ReleaseStuck): forget it.
     void ForgetPress(int side);
     bool pressing(int side) const { return side_[side].state == State::Press; }
-    // ...holding KWin's button (not a poked control)
-    bool pressingKwin(int side) const { return pressing(side) && side_[side].control == Control::None; }
+    // SteamVR panels (including Full Keyboard) and our own controls never hold KWin's button.
+    bool pressingKwin(int side) const {
+        return pressing(side) && side_[side].control == Control::None && !foreign_.count(side_[side].panel);
+    }
     bool grabbing(int side) const { return side_[side].state == State::Grab; }
     // ...and turning it with the wrist (past the dead zone)
     bool turning(int side) const { return grabbing(side) && side_[side].turning; }

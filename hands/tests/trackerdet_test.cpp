@@ -21,6 +21,8 @@ namespace {
 
 // covers every camera; one palm per request, in the middle of the image
 struct FakeDetector : PalmDetector {
+    bool twins = false;
+    bool left = false;
     std::vector<std::string> posted;
     std::string camera;
     bool covers(const std::string &) const override { return true; }
@@ -36,12 +38,21 @@ struct FakeDetector : PalmDetector {
         for (V2 &k : p.kp) k = {320, 240};
         p.kp[2] = {320, 200};
         out = {p};
+        if (twins) {
+            p.center[0] += 60;
+            out.push_back(p);
+        }
+        if (left) {
+            p.center[0] = 180;
+            out.push_back(p);
+        }
         return true;
     }
 };
 
 // records the images it was asked about; finds no hand there, or with `hand`, a hand in the middle of each crop
 struct FakeBatch : LandmarkBatch {
+    bool twins = false;
     std::vector<const uint8_t *> seen;   // each image's pixels
     bool hand = false;
     bool run(const std::vector<const Image *> &images, const std::vector<Roi> &rois, const std::vector<int> &,
@@ -55,6 +66,11 @@ struct FakeBatch : LandmarkBatch {
                 for (int k = 1; k < 21; ++k) lm.pts[k] = {280 + 20.0 * ((k - 1) / 4), 280 - 20.0 * ((k - 1) % 4 + 1)};
                 for (int k = 0; k < 21; ++k)
                     lm.world[k][0] = (lm.pts[k][0] - 320) / 1000, lm.world[k][1] = (lm.pts[k][1] - 300) / 1000;
+                if (twins) {
+                    const double x = rois[&lm - out.data()].center[0];
+                    lm.right = x < 250 ? 0.02 : 0.98;
+                    for (auto &p : lm.pts) p[0] += x < 250 ? -140 : x > 350 ? 60 : 0;
+                }
             }
         return true;
     }
@@ -123,6 +139,38 @@ int main() {
         } catch (const std::exception &e) {
             std::printf("FAIL: step threw %s\n", e.what());
             ++failures;
+        }
+    }
+    // Two crops far enough apart to track separately but on the same right wrist.
+    // The gate sees both tracks, readers see one and the detector keeps searching.
+    {
+        const std::map<std::string, Camera> one = {{"a", cam("a")}};
+        Tracker twins(one, nets, pool);
+        FakeDetector palms;
+        FakeBatch marks;
+        marks.hand = marks.twins = palms.twins = true;
+        twins.set_skeleton(false);
+        twins.set_pair_sides(true);
+        twins.set_near(0.15);
+        twins.set_palm_detector(&palms);
+        twins.set_landmark_batch(&marks);
+        twins.step({{"a", ia}}, t0);
+        for (int i = 1; i <= 6; ++i) {
+            const auto tracked = twins.step({{"a", ia}}, t0 + i * step_ns);
+            CHECK(tracked.size() == 2);
+            for (const Hand *h : tracked) CHECK(h->right());
+            CHECK(twins.published(tracked).size() == 1);
+            if (tracked.size() == 2) CHECK(twins.published({tracked[1]}) == std::vector<const Hand *>{tracked[1]});
+        }
+        CHECK(palms.posted.size() >= 2);
+        CHECK(twins.stats.twins == 6);
+        // A view per track, room for two. The new left must stay after the search
+        // frame even though both older tracks on the right have first pick by id.
+        twins.set_hand_budget(2);
+        palms.left = true;
+        for (int i = 7; i <= 15; ++i) {
+            const auto visible = twins.published(twins.step({{"a", ia}}, t0 + i * step_ns));
+            if (i >= 10) CHECK(visible.size() == 2 && visible[0]->right() != visible[1]->right());
         }
     }
     std::printf(failures ? "trackerdet: %d failures\n" : "trackerdet: ok\n", failures);

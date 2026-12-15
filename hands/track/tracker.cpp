@@ -2,6 +2,7 @@
 #include "handsmooth.h"
 #include "pointsfit.h"
 #include "questhands.h"
+#include "twins.h"
 
 #include <pthread.h>
 #include <sched.h>
@@ -564,6 +565,20 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     }
     std::stable_sort(chosen.begin(), chosen.end(), [](View *a, View *b) { return a->has_lm > b->has_lm; });
     if (int(chosen.size()) > hand_budget_) {
+        // Two older tracks on one hand can spend the whole budget before the
+        // newly found other hand gets a turn. Keep stereo ahead of a mono twin.
+        if (by_hand.size() > 2) {
+            std::set<int> spare;
+            for (const auto &[id, h] : hands_) {
+                if (!h.has_pts || !by_hand.count(id)) continue;
+                for (const auto &[other, o] : hands_) {
+                    if (other >= id) break;
+                    if (o.has_pts && by_hand.count(other) && same_hand_twice(h, o))
+                        spare.insert(h.nviews > o.nviews ? other : id);
+                }
+            }
+            std::stable_partition(chosen.begin(), chosen.end(), [&](View *v) { return v->has_lm && !spare.count(v->hand); });
+        }
         for (size_t k = hand_budget_; k < chosen.size(); ++k) note("over-budget %d %s", chosen[k]->hand, chosen[k]->cam->name.c_str());
         chosen.resize(hand_budget_);
     }
@@ -649,15 +664,20 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         if (const auto h = hands_.find(id); h != hands_.end() && h->second.has_pts) seen_now.push_back({id, h->second.pts[9]});
     for (auto &[id, h] : hands_)
         if (!tracked.count(id) && h.has_pts && h.frames >= 3) hidden_.lost(h.pts[9], seen_now, t_ns);
-    const HiddenHand::Seen *cover = look_behind_ && tracked.size() < 2 ? hidden_.around(seen_now, t_ns) : nullptr;
+    // Two tracks following one wrist still leave a hand to find. Keep the views and
+    // histories intact in case the hands separate or the model switches tracks.
+    bool search = tracked.size() < 2;
+    if (tracked.size() == 2 && seen_now.size() == 2)
+        search = same_hand_twice(hands_.at(seen_now[0].id), hands_.at(seen_now[1].id));
+    const HiddenHand::Seen *cover = look_behind_ && search ? hidden_.around(seen_now, t_ns) : nullptr;
     const bool due = (t_ns - search_ns_) / 1e9 >= kSearchInterval - 0.01 || (reacquire_fast_ && !targets.empty());
-    if (tracked.size() >= 2 && due && trace_) {
+    if (!search && due && trace_) {
         std::string ids;
         for (int id : tracked) ids += " " + std::to_string(id);
         note("search-blocked tracked%s", ids.c_str());
     }
     const bool det_ready = rounds_ && !rounds_->ready().empty();
-    if (tracked.size() < 2 && (due || det_ready)) {
+    if (search && (due || det_ready)) {
         const bool rotation_due = (t_ns - search_ns_) / 1e9 >= kSearchInterval - 0.01;
         search_ns_ = rotation_due ? t_ns : search_ns_;
         const int budget = tracked.empty() ? search_budget_ : search_budget1_;
@@ -925,7 +945,9 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         out.push_back(&h);
     }
     for (auto &[id, h] : hands_) h.side = -1;
-    if (pair_sides_ && out.size() == 2) {
+    // Twins must keep their own side through fitting. Both go to PubGate, even the one
+    // that published() will hide, so a handover doesn't reset stereo confirmation.
+    if (pair_sides_ && out.size() == 2 && !same_hand_twice(*out[0], *out[1])) {
         Hand &a = hands_[out[0]->id], &b = hands_[out[1]->id];
         // > 0: a is the right hand. Evidence first; which wrist is further right only tips a close call.
         const double e = a.side_evidence - b.side_evidence + 3.0 * std::clamp((a.pts[0][0] - b.pts[0][0]) / 0.15, -1.0, 1.0);
@@ -972,7 +994,10 @@ std::vector<const Hand *> Tracker::published(const std::vector<const Hand *> &ha
     std::vector<const Hand *> out;
     for (const Hand *h : hands) {
         if (publish_hand(quest_lead_, quest_led_.count(h->id) > 0, quest_fallback_)) {
-            out.push_back(h);
+            if (const int drop = add_distinct_hand(out, h)) {
+                ++stats.twins;
+                note("twin %d", drop);
+            }
         } else {
             ++stats.held_back;
             note("quest-held-back %d", h->id);

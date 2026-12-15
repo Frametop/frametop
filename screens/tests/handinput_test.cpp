@@ -421,11 +421,11 @@ void TestZones() {
     CHECK(GrabZone(f, {0.5, -0.28, 0.0}, k, &sx, &sy, &e) == Zone::Corner && sx == 1 && sy == -1);
     // a panel whose size is locked (vrsizelock.cpp): no resize tab, no corners; a corner is its border's
     Panel fixed = TestPanel();
-    fixed.fixed = true;
+    fixed.fixed = fixed.resolutionLocked = true;
     CHECK(GrabZone(fixed, {-0.5, 0.28, 0.01}, k, &sx, &sy, &e) == Zone::Edge && e <= 0);
     for (const Hit h : {Hit{0.52, -0.30, 0}, Hit{-0.5, 0.28, 0.01}, Hit{0.5, -0.28, 0.0}, Hit{0.53, 0.30, 0.01}}) {
         const Zone z = GrabZone(fixed, h, k, &sx, &sy, &e);
-        CHECK(z != Zone::Tab && z != Zone::Corner);
+        CHECK(!Resizes(z));
     }
     CHECK(GrabZone(fixed, {0.05, barY, 0.01}, k, &sx, &sy, &e) == Zone::Bar && e <= 0);   // (its bar still moves it)
 }
@@ -607,7 +607,7 @@ void TestPoke() {
     CHECK(r.Count(Event::Press) == 1);
     const auto p = r.Last(Event::Press);
     CHECK(p && std::fabs(p->x - 1152) < 3 && std::fabs(p->y - (0.5 - 0.05 / 0.5625) * 1080) < 3);
-    CHECK(r.in.pressing(1));
+    CHECK(r.in.pressingKwin(1));
     for (int mm = -15; mm <= 50; mm += 10) { const double d = mm / 1000.0; r.Frame({TipAt(0.1, 0.05, d)}); }
     CHECK(r.Count(Event::Release) == 1);
     const auto u = r.Last(Event::Release);
@@ -1383,6 +1383,43 @@ void TestGrabTurn() {
     }
 }
 
+// A pinch on a locked picture's edge scales about the opposite edge. Motion
+// along the edge has no effect, including on a floating window's cropped picture.
+void TestFixedResolutionEdges() {
+    for (bool window : {false, true}) for (int side : {-1, 1}) for (bool horizontal : {false, true}) {
+        Rig r;
+        Panel &p = r.panels[0];
+        p.controls.clear();
+        p.resolutionLocked = true;
+        p.floating = window;
+        if (window) p.cropW = 1600, p.cropH = 900, p.pxW = 2048, p.pxH = 1536;
+        const int sx = horizontal ? 0 : side, sy = horizontal ? side : 0;
+        const double a = p.height / p.width;
+        const double x = sx * 0.5, y = sy * a / 2;
+        for (int k = 0; k < 5; ++k) r.Frame({PinchAt(x, y, 0.01)});
+        const double at[3] = {x, y, -0.49};
+        r.synth.Pinch(1, true, r.t, at, 1);
+        r.Frame({PinchAt(x, y, 0.01)});
+        const auto start = r.Last(Event::GrabStart);
+        CHECK(start && start->zone == Zone::ResizeEdge && start->sx == sx && start->sy == sy);
+        for (int k = 1; k <= 30; ++k) {
+            const double d = 0.01 * std::min(k, 10);
+            r.Frame({PinchAt(x + sx * d + sy * d / 2, y + sy * a * d + sx * d / 2, 0.01)});
+            if (r.carries.empty() || r.carries[0].kind != Carry::Resize) continue;
+            const Carry &c = r.carries[0];
+            p.pose = c.pose, p.width = c.width, p.height = p.width * a;
+        }
+        NEAR(p.width, 1.1, 0.02);
+        NEAR(p.pose.m[0][3] - sx * p.width / 2, -x, 0.005);
+        NEAR(p.pose.m[1][3] - sy * p.height / 2, -y, 0.005);
+        CHECK(r.in.guide(1).kind == Guide::Edge && r.in.guide(1).selected);
+    }
+    double u, v;
+    const double w = ResizePicture(1, 0.75, 0, 1, 0, 12, 0.15, 12, &u, &v, 400);
+    CHECK(w < 4 && w > 3.99);
+    NEAR(v - 0.75 * w / 2, -0.375, 1e-9);
+}
+
 // Each corner, pulled 10 cm out along the diagonal (the panel following what the carries say, as
 // vr.cpp applies them): 1.1 m wide, the opposite corner where it was (2026-10-10: it stayed centred
 // before, and only the bottom right corner worked by laser).
@@ -1393,7 +1430,7 @@ void TestGrabResizeCorners(bool lockedWindow = false) {
             r.panels[0].controls.clear();
             Panel &P = r.panels[0];
             if (lockedWindow) {
-                P.floating = P.cornersOnly = true;
+                P.floating = P.resolutionLocked = true;
                 P.cropW = 1600, P.cropH = 900, P.pxW = 2048, P.pxH = 1536;
             }
             const double a = P.height / P.width;
@@ -1426,7 +1463,7 @@ void TestGrabResizeCorners(bool lockedWindow = false) {
     if (lockedWindow) {
         // Pulling a small crop well past its maximum still leaves the far corner in place.
         double u, v;
-        const double w = ResizeFromCorner(1, 0.75, 1, -1, 14, -10, 0.15, 12, &u, &v, 400);
+        const double w = ResizePicture(1, 0.75, 1, -1, 14, -10, 0.15, 12, &u, &v, 400);
         CHECK(w < 4 && w > 3.99);
         NEAR(u - w / 2, -0.5, 1e-9);
         NEAR(v + 0.75 * w / 2, 0.375, 1e-9);
@@ -1440,13 +1477,13 @@ void TestGrabResizeCorners(bool lockedWindow = false) {
         const double a = P.height / P.width;
         double opp0[3], opp[3], u, v;
         FromSurface(P, P.width / 2, -P.height / 2, 0, opp0);
-        const double w = ResizeFromCorner(P.width, a, -1, 1, -1.2, 0.65, 0.15, 12, &u, &v);
+        const double w = ResizePicture(P.width, a, -1, 1, -1.2, 0.65, 0.15, 12, &u, &v);
         Panel Q = P;
         Q.pose = SurfacePose(P.pose, P.curve, u, v), Q.width = w, Q.height = w * a;
         FromSurface(Q, Q.width / 2, -Q.height / 2, 0, opp);
         NEAR(std::hypot(std::hypot(opp[0] - opp0[0], opp[1] - opp0[1]), opp[2] - opp0[2]), 0, 0.002);
         CHECK(w > 2.1 && w < 2.3);
-        const double small = ResizeFromCorner(P.width, a, -1, 1, 0.9, -0.5, 0.15, 12, &u, &v);
+        const double small = ResizePicture(P.width, a, -1, 1, 0.9, -0.5, 0.15, 12, &u, &v);
         NEAR(small, 0.15, 1e-9);
         NEAR(u, 1.0 - 0.075, 1e-9);   // the bottom right corner kept: the centre half the new width left of it
     }
@@ -1488,9 +1525,9 @@ void TestGrabResize() {
     if (!r.carries.empty()) NEAR(r.carries[0].width, 1.1, 0.03);
 }
 
-void TestStretchHands(bool cornersOnly = false) {
+void TestStretchHands(bool resolutionLocked = false) {
     Rig r;
-    r.panels[0].cornersOnly = cornersOnly;
+    r.panels[0].resolutionLocked = resolutionLocked;
     // both hands on the left and right edges, pinch
     for (int k = 0; k < 5; ++k) r.Frame({KnucklesAt(-0.5, 0, 0.01, false, 1), KnucklesAt(0.5, 0, 0.01, true, 2)});
     const double l[3] = {-0.5, 0, -0.49}, rr[3] = {0.5, 0, -0.49};
@@ -1504,7 +1541,7 @@ void TestStretchHands(bool cornersOnly = false) {
     }
     CHECK(r.carries.size() == 1 && r.carries[0].kind == Carry::Stretch && r.carries[0].sides == 3);
     if (r.carries.size() != 1) return;
-    if (cornersOnly) {
+    if (resolutionLocked) {
         CHECK(r.carries[0].width < 0);   // no change of size
         return;
     }
@@ -1884,6 +1921,7 @@ void TestCardPinch() {
 SynthHand FistAt(double u, double v, double palmD, bool right = true, uint32_t id = 1, double tilt = 90) {
     SynthHand h;
     h.palm = true, h.right = right, h.id = id;
+    h.tiltDeg = 54;   // aimed at the head from 25 cm below and 35 cm ahead
     h.palmAt[0] = u, h.palmAt[1] = v, h.palmAt[2] = -0.5 + palmD;
     h.rollDeg = 180, h.tiltDeg = tilt, h.curl = 2, h.curlIndex = 2;
     return h;
@@ -2974,6 +3012,7 @@ int Replay(const char *path) {
 SynthHand PalmUpHand(bool right = true, uint32_t id = 1) {
     SynthHand h;
     h.palm = true, h.right = right, h.id = id;
+    h.tiltDeg = 54;   // aimed at the head from 25 cm below and 35 cm ahead
     return h;
 }
 
@@ -2990,12 +3029,16 @@ void TestPalmUp() {
     for (bool right : {false, true}) {
         SynthHand sh = PalmUpHand(right);
         palmmenu::Pose pose;
-        // palm up at chest height, tilted a little toward the face, looked at: up
+        // palm at chest height, facing the eyes
         CHECK(palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose));
-        CHECK(pose.facingDeg < 45 && pose.lookDeg < 40 && pose.open > 1.8);
+        CHECK(pose.facingDeg < 2 && pose.lookDeg < 40 && pose.open > 1.8);
         double n[3];
         palmmenu::PalmNormal(Seen(sh), n);
-        CHECK(n[1] > 0.9);   // the normal comes out of the palm, up, for either hand
+        CHECK(n[1] > 0.5 && n[2] > 0.75);
+        sh.tiltDeg = 20;   // open and visible but 34 degrees off the head, as when holding an object
+        CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false));
+        CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, true));
+        sh.tiltDeg = 54;
         // palm down (typing, resting): not
         sh.rollDeg = 180;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && pose.facingDeg > 120);
@@ -3015,15 +3058,17 @@ void TestPalmUp() {
         }
         CHECK(pose.open > k.openLeave && pose.open < k.open);
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && palmmenu::PalmUp(Seen(sh), Identity(), k, true));
-        // turned a little away from the face (between facing and facingLeave off it): only once up
+        // Aim just inside and outside each threshold. A relaxed wrist can keep
+        // the card open at angles that must not summon it in FrameSpace.
         sh.curlT = -1;
-        for (double t = 20; t >= -60; t -= 0.5) {
-            sh.tiltDeg = t;
-            palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose);
-            if (pose.facingDeg > k.facing + 1 && pose.facingDeg < k.facingLeave - 1) break;
+        const double towardHead = std::atan2(-sh.palmAt[2], -sh.palmAt[1]) * 180 / M_PI;
+        for (double angle : {9.0, 11.0, 31.0, 33.0}) {
+            sh.tiltDeg = towardHead - angle;
+            const auto hand = Seen(sh);
+            CHECK(palmmenu::PalmUp(hand, Identity(), k, false, &pose) == (angle < 10));
+            NEAR(pose.facingDeg, angle, 0.1);
+            CHECK(palmmenu::PalmUp(hand, Identity(), k, true) == (angle < 32));
         }
-        CHECK(pose.facingDeg > k.facing && pose.facingDeg < k.facingLeave);
-        CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && palmmenu::PalmUp(Seen(sh), Identity(), k, true));
         // not looked at (out to the side and low), or out of reach: not
         sh.tiltDeg = 20, sh.palmAt[0] = right ? 0.55 : -0.55, sh.palmAt[1] = -0.2, sh.palmAt[2] = -0.15;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, true, &pose) && pose.lookDeg > k.lookLeave);
@@ -3032,7 +3077,7 @@ void TestPalmUp() {
         // the head turned to look at it there: up again (the head's pose counts, not the room's axes)
         sh.palmAt[0] = right ? 0.4 : -0.4, sh.palmAt[1] = -0.25, sh.palmAt[2] = 0;
         sh.tiltDeg = 0;
-        sh.rollDeg = right ? 35 : -35;   // the palm turned toward the head
+        sh.rollDeg = right ? 58 : -58;   // the palm turned toward the head
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false));
         CHECK(palmmenu::PalmUp(Seen(sh), RotY(right ? -M_PI / 2 : M_PI / 2, 0, 0, 0), k, false));
     }
@@ -3073,32 +3118,36 @@ void TestPalmMenuShows() {
     const SynthHand up = PalmUpHand();
     SynthHand down = up;
     down.rollDeg = 180;
-    r.Frames(5, {up});   // 167 ms
+    SynthHand angled = up;
+    angled.tiltDeg = 20;
+    r.Frames(30, {angled});   // a long sideways hold must not accumulate time toward activation
     CHECK(!r.menu.shown(1));
-    r.Frames(6, {up});   // 367 ms
+    r.Frames(3, {up});   // 67 ms since the first observation
+    CHECK(!r.menu.shown(1));
+    r.Frame({up});       // 100 ms
     CHECK(r.menu.shown(1) && !r.menu.shown(0) && !r.menu.pinched(1));
     double at[3];
     CHECK(r.menu.Card(1, r.hands.shown(), at));
     const handcut::Hand h = Seen(up);
     double palm[3];
     h.Palm(palm);
-    NEAR(at[1] - palm[1], r.menu.params().lift * std::cos(20 * M_PI / 180), 0.003);   // above the palm, toward the face
+    NEAR(at[1] - palm[1], r.menu.params().lift * std::cos(up.tiltDeg * M_PI / 180), 0.003);   // above the palm, toward the face
     CHECK(!r.menu.Card(0, r.hands.shown(), at));
-    // turned away for one frame: stays; for hideMs (250 ms): goes
+    // one bad frame is ignored, a sustained turn dismisses within 100 ms
     r.Frame({down});
     CHECK(r.menu.shown(1));
     r.Frame({up});
-    r.Frames(9, {down});
+    r.Frames(4, {angled});
     CHECK(!r.menu.shown(1));
     // a palm up for less than showMs, twice: never shows
-    r.Frames(5, {up});
+    r.Frames(3, {up});
     r.Frame({down});
-    r.Frames(5, {up});
+    r.Frames(3, {up});
     CHECK(!r.menu.shown(1));
     // the hand gone: it goes after lostMs
     r.Frames(6, {up});
     CHECK(r.menu.shown(1));
-    r.Frames(14, {});
+    r.Frames(7, {});
     CHECK(!r.menu.shown(1));
     // Quick Access: the other hand (or a laser) on the card keeps it while the palm turns away, or
     // the palm hand comes by a panel; let go, it goes after hideMs
@@ -3185,7 +3234,7 @@ void TestPalmMenuPinch() {
     }
     {   // a pinch that began before the ring showed is the helper's: its release does nothing
         PalmRig r;
-        r.Frames(3, {up});
+        r.Frames(2, {up});
         r.Pinch(1, true);
         r.Frames(10, {up});
         CHECK(r.menu.shown(1) && !r.menu.pinched(1));
@@ -4593,7 +4642,7 @@ void TestPinchSlack() {
     }
 }
 
-// The stricter palm menu (2026-10-10): no ring at a panel or for a second after; nor while the
+// The stricter palm menu (2026-10-10): no ring at a panel or briefly after; nor while the
 // palm moves; a pinch with the middle finger in it (a card, the bunched fingers) on the ring does
 // nothing; a plain one toggles.
 void TestPalmMenuStrict() {
@@ -4613,22 +4662,22 @@ void TestPalmMenuStrict() {
         r.Frames(15, {PalmUpHand()});
         CHECK(!r.menu.shown(1));
         r.atPanel[1] = false;
-        r.Frames(20, {PalmUpHand()});   // 0.67 s: quiet still
+        r.Frames(8, {PalmUpHand()});   // quiet still
         CHECK(!r.menu.shown(1));
-        r.Frames(25, {PalmUpHand()});   // 1.5 s after: up long enough since
+        r.Frames(6, {PalmUpHand()});   // up long enough after the quiet period
         CHECK(r.menu.shown(1));
         r.atPanel[1] = true;            // brought to a panel: gone at once
         r.Frame({PalmUpHand()});
         CHECK(!r.menu.shown(1));
     }
     {
-        PalmRig r;   // busy (a grab with that hand) then free: quiet for a second
+        PalmRig r;   // busy (a grab with that hand) then free: quiet briefly
         r.busy[1] = true;
         r.Frames(10, {PalmUpHand()});
         r.busy[1] = false;
-        r.Frames(20, {PalmUpHand()});
+        r.Frames(8, {PalmUpHand()});
         CHECK(!r.menu.shown(1));
-        r.Frames(25, {PalmUpHand()});
+        r.Frames(6, {PalmUpHand()});
         CHECK(r.menu.shown(1));
     }
     {
@@ -5607,6 +5656,12 @@ void TestForeignPanel() {
         for (int mm = 100; mm >= -15; mm -= 10) r.Frame({TipAt(0.1, 0.05, mm / 1000.0)});
         CHECK(r.Count(Event::Press) == 1);
         if (const auto p = r.Last(Event::Press)) CHECK(p->panel == 1000), NEAR(p->x, 600, 3), NEAR(p->y, 563 * (0.5 - 0.05 / 0.5625), 3);
+        // Hold past the re-tap interval. KWin never owns this press, even between hand frames.
+        for (int i = 0; i < 15; ++i) {
+            CHECK(r.in.pressing(1) && !r.in.pressingKwin(1));
+            r.Frame({TipAt(0.1, 0.05, -0.015)});
+        }
+        CHECK(r.Count(Event::Press) == 1 && r.Count(Event::Release) == 0);
         for (int mm = -15; mm <= 50; mm += 10) r.Frame({TipAt(0.1, 0.05, mm / 1000.0)});
         CHECK(r.Count(Event::Release) == 1);
     }
@@ -5812,6 +5867,7 @@ int main(int argc, char **argv) {
     TestGrabSmooth();
     TestGrabTurn();
     TestGrabResize();
+    TestFixedResolutionEdges();
     TestGrabResizeCorners();
     TestGrabResizeCorners(true);
     TestStretchHands();

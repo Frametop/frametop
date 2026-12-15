@@ -60,6 +60,16 @@ inline double GlowArm(double width, double height) { return std::clamp(0.25 * st
 constexpr double kCornerGrow = 1.3;
 inline double CornerOut(double out) { return out * kCornerGrow; }
 inline double CornerArm(double arm) { return arm * kCornerGrow; }
+// The sharp and native corner styles leave a margin around the picture.
+// Keep that margin on their fixed-resolution edge targets too. A negative
+// inward reach starts the edge mask outside the panel.
+inline bandclear::Depths Bands(const bandclear::Depths &room, double out, const Style &style) {
+    auto d = bandclear::Capped(room, out, CornerOut(out));
+    if (style.sharp)
+        for (int a = 0; a < 2; ++a)
+            for (int e = 0; e < 2; ++e) d.in[a][e] = -std::min(d.side[a][e], style.exclusionCm / 100);
+    return d;
+}
 // cornerOut below: a corner's depth, when not CornerOut(out) (one with a panel near it, which leaves it
 // less room: bandclear.h); negative for CornerOut(out).
 inline double CornerDepth(double out, double cornerOut) { return cornerOut >= 0 ? cornerOut : CornerOut(out); }
@@ -125,7 +135,7 @@ inline double EdgeNear(double width, double height, double out, double x, double
 }
 // A screen resized by one edge (its aspect kept): the edge grabbed goes to cu (sx) or cv (sy), the
 // opposite edge stays, the panel grows evenly about its middle the other way. Its new width, and its
-// centre's move (u, v), as ResizeFromCorner's.
+// centre's move (u, v), as for a corner.
 inline double ResizeFromEdge(double width, double aspect, int sx, int sy, double cu, double cv, double minW, double maxW,
                              double *u, double *v) {
     double w = width;

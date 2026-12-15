@@ -100,12 +100,15 @@ class TouchTest(unittest.TestCase):
     def test_a_press_forwards_then_goes_native_when_idle(self):
         self.touch.poke(0.0, self.centre_words("right", "press"), self.GEOMETRY)
         self.touch.poke(0.1, self.centre_words("right", "up"), self.GEOMETRY)
+        self.touch.tick(0.5)
+        self.assertEqual(self.sent[-1][1]["phase"], "up")
+        self.touch.tick(0.71)
         ops = [(op, f.get("phase")) for op, f in self.sent]
         self.assertEqual(ops, [("pointer_mode", None), ("pointer", "move"), ("pointer", "down"), ("pointer", "up"),
                                ("pointer_mode", None)])
         self.assertEqual(self.sent[0][1], {"mode": "forwarded"})
         self.assertAlmostEqual(self.sent[2][1]["u"], 0.5, places=3)
-        self.assertEqual(self.sent[-1], ("pointer_mode", {"mode": "native"}))   # its X acts now
+        self.assertEqual(self.sent[-1], ("pointer_mode", {"mode": "native"}))
 
     def test_a_hover_forwards_then_goes_native_when_idle(self):
         self.touch.poke(0.0, self.centre_words("right", "hover"), self.GEOMETRY)
@@ -120,9 +123,21 @@ class TouchTest(unittest.TestCase):
         self.touch.poke(0.1, self.centre_words("right", "up"), self.GEOMETRY)
         self.assertNotIn(("pointer_mode", {"mode": "native"}), self.sent)
         self.touch.poke(0.2, self.centre_words("left", "up"), self.GEOMETRY)
-        self.assertEqual(self.sent[-1], ("pointer_mode", {"mode": "native"}))
-        self.touch.poke(0.3, self.centre_words("left", "press"), self.GEOMETRY)   # the next tap forwards again
+        self.touch.poke(0.3, self.centre_words("left", "press"), self.GEOMETRY)
+        self.assertEqual([op for op, _ in self.sent].count("pointer_mode"), 1)
         self.assertIn(("pointer", {"hand": "left", "phase": "down", "u": 0.5, "v": 0.5}), self.sent[-3:])
+
+    def test_a_swipe_and_the_next_hover_keep_one_pointer_session(self):
+        for i, (verb, x) in enumerate([("press", "-0.13"), ("move", "0"), ("move", "0.14"),
+                                       ("up", "0.17"), ("hover", "0.2")]):
+            words = self.centre_words("right", verb)
+            words[2] = x
+            self.touch.poke(i * 0.1, words, self.GEOMETRY)
+        self.assertEqual([f.get("phase", f.get("mode")) for _, f in self.sent],
+                         ["forwarded", "move", "down", "move", "move", "up", "move"])
+        self.assertEqual([round(f["u"], 2) for _, f in self.sent[2:6]], [0.28, 0.5, 0.73, 0.78])
+        self.touch.tick(1.1)
+        self.assertEqual(self.sent[-1], ("pointer_mode", {"mode": "native"}))
 
     def test_a_stuck_press_is_cancelled(self):
         self.touch.poke(0.0, self.centre_words("left", "press"), self.GEOMETRY)

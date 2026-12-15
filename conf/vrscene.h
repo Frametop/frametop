@@ -1,5 +1,5 @@
-// What SteamVR's scene app is: none, a VR game on the Frame, or Steam Link's client streaming a
-// PC's SteamVR (DEE-346).
+// What SteamVR's scene app is: none, a VR game on the Frame, Steam Link's client streaming a
+// PC's SteamVR (DEE-346), or a VR app on the Frame that isn't a game.
 //
 // On the Frame, Steam Link's client (`vrlink`, app key "vrlink.client") is the one scene app while
 // a PC streams, whether or not the PC runs a game. Treating it as a game hid and paused Frametop
@@ -9,6 +9,12 @@
 // whose first byte is '1'. The file is rewritten every few seconds while it holds; one older
 // than kPcGameStale seconds (a relay that stopped) is ignored.
 //
+// A VR app driven by its menus, such as a video player, isn't a game either (user, 2026-12-14:
+// FramePlayerX hid the palm menu, drew no hands, and the hands were held as its controllers, their
+// aim pointing up from the hand). frametop.conf's NOT_GAMES names them: SteamVR app keys,
+// comma-separated, with * and ? wildcards. Frametop doesn't give way to one: nothing pauses or
+// hides, the hands are drawn and keep the dashboard's ray, and the palm menu stays.
+//
 // Header only. ftscene::Classify needs <openvr.h> and an initialized VRApplications();
 // the rest is plain C++ so tests can use it.
 #pragma once
@@ -17,19 +23,24 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fnmatch.h>
 #include <string>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "ft_conf.h"
+
 namespace ftscene {
 
-enum class Kind { None, Game, Link };
+enum class Kind { None, Game, Link, App };
 
 constexpr const char *kLinkKey = "vrlink.client";
 constexpr double kPcGameStale = 15.0;
 
-inline const char *Name(Kind k) { return k == Kind::None ? "none" : k == Kind::Game ? "game" : "link"; }
+inline const char *Name(Kind k) {
+    return k == Kind::None ? "none" : k == Kind::Game ? "game" : k == Kind::Link ? "link" : "app";
+}
 
 // Whether a scene app with this app key, or (when SteamVR doesn't know the key) this process
 // name from /proc/PID/comm, is Steam Link's client.
@@ -75,8 +86,38 @@ inline bool PcGame() {
 }
 
 // Whether Frametop gives way as it does for a game: a game on the Frame, or a PC game over Steam
-// Link that the relay says to give way to.
+// Link that the relay says to give way to. Never to an app that isn't a game.
 inline bool GivesWay(Kind k, bool pcGame) { return k == Kind::Game || (k == Kind::Link && pcGame); }
+
+// Even a video player needs controller input while no one is aiming at the desktop.
+// Steam Link without a PC game keeps its usual desktop lasers.
+inline bool SceneNeedsInput(Kind k, bool givingWay) { return givingWay || k == Kind::App; }
+
+// Whether appKey matches one of patterns (NOT_GAMES' value: comma-separated, spaces around each
+// one ignored, * and ? wildcards); an empty key matches none.
+inline bool NotGameIn(const std::string &patterns, const char *appKey) {
+    if (!appKey || !*appKey) return false;
+    for (size_t start = 0; start <= patterns.size();) {
+        size_t end = patterns.find(',', start);
+        if (end == std::string::npos) end = patterns.size();
+        const size_t a = patterns.find_first_not_of(" \t", start);
+        const size_t b = patterns.find_last_not_of(" \t", end ? end - 1 : 0);
+        if (a != std::string::npos && a < end && b >= a && fnmatch(patterns.substr(a, b - a + 1).c_str(), appKey, 0) == 0)
+            return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+// Whether the app with this key isn't a game, as frametop.conf's NOT_GAMES (or FT_NOT_GAMES) has it now.
+inline bool NotGame(const char *appKey) {
+    return appKey && *appKey && NotGameIn(ft_conf::Setting("NOT_GAMES", ""), appKey);
+}
+
+inline Kind SceneKind(const char *key, const char *comm) {
+    const Kind k = IsLink(key, comm) ? Kind::Link : Kind::Game;
+    return k == Kind::Game && NotGame(key) ? Kind::App : k;
+}
 
 }  // namespace ftscene
 
@@ -93,7 +134,7 @@ inline Kind Classify(std::string *appKey = nullptr) {
     if (vr::VRApplications()->GetApplicationKeyByProcessId(pid, key, sizeof key) != vr::VRApplicationError_None)
         key[0] = 0;
     if (appKey) *appKey = key;
-    return IsLink(key, ProcComm(pid).c_str()) ? Kind::Link : Kind::Game;
+    return SceneKind(key, ProcComm(pid).c_str());
 }
 
 // An app's name as SteamVR shows it ("" when it has none).

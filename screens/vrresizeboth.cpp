@@ -38,7 +38,7 @@ void SetResizeBoth(bool on) {
 }
 
 void StartResizeBoth(Screen &a, vr::TrackedDeviceIndex_t dev) {
-    if (!g_both) return;
+    if (!g_both || a.resolutionLocked) return;   // a fixed-aspect drag scales only the chosen picture
     if (a.drag != Drag::Resize || a.dragDevice != dev || (a.cornerX != 0) == (a.cornerY != 0)) return;
     Mat l, pa;
     double ua, va, da;

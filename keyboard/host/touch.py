@@ -3,8 +3,8 @@ ft-screens' pokes (through the relay, "kb poke SIDE VERB [X Y Z]") and the glass
 
 ft-screens' hand input and SteamVR's lasers decide hovers and presses, as on Frametop's screens;
 this only puts the point on the panel. Forwarding turns the keyboard's own lasers off, so it's on
-only while one is there: from the first poke until both sides' last one is IDLE seconds old, or the
-last press lets go.
+only while one is there. Keep a swipe and its release in the same mode until the pointers go idle:
+switching modes clears Full Keyboard's input, including a swipe it hasn't finished decoding.
 """
 import handle
 import placement
@@ -67,9 +67,7 @@ class Touch:
                 del self.drags[side]
             return
         u, v = placement.touch(point, *geometry[:3])
-        # Its X closes it here: Full Keyboard acts on its X (a hide, in hosted mode) only on its own
-        # pointers' frames, and those get nothing while the glass takes every laser's press (the
-        # dashboard's most of all: user, 2026-12-09).
+        # Full Keyboard acts on its X only on native frames. Close forwarded taps here.
         x = side not in self.pressed and in_x(u, v, geometry)
         if verb == "press":
             self.on_x.discard(side)
@@ -109,10 +107,6 @@ class Touch:
         elif verb == "up":
             self.send("pointer", hand=side, phase="up", **where)
             self.pressed.discard(side)
-            # Each release hands the panel back to the keyboard's own pointers; the next poke
-            # forwards again.
-            if not self.pressed:
-                self.native()
 
     def scroll(self, side, amounts):
         try:

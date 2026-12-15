@@ -115,21 +115,19 @@ int main() {
     // The rule itself: with those depths, no point on another panel is a hit, in any layout of neighbours
     // beside it, above it and off its corners; and in a gap, a point is at most one panel's.
     const double out = 0.108, cornerOut = resizecorner::CornerOut(out), arm = resizecorner::GlowArm(W, H);
-    // Resolution Lock keeps every corner, but neither the outer band nor the strip
-    // over the panel's own content in a tight gap should take clicks.
+    // Resolution Lock uses the same bands as a normal panel, even in a tight gap.
     {
         int x, y;
-        const auto corners = bandclear::Capped({}, out, cornerOut, true);
-        for (int sx : {-1, 1}) for (int sy : {-1, 1}) {
-            assert(resizecorner::GlowHit(W, H, arm, corners, sx * (W / 2 + 0.01), sy * (H / 2 + 0.01), &x, &y));
-            assert(x == sx && y == sy);
-            assert(!resizecorner::GlowHit(W, H, arm, corners, sx * (W / 2 + 0.01), 0, &x, &y));
-            assert(!resizecorner::GlowHit(W, H, arm, corners, 0, sy * (H / 2 + 0.01), &x, &y));
-            assert(!resizecorner::EdgeNear(W, H, corners, sx * (W / 2 - 0.01), 0, &x, &y));
+        const auto bands = bandclear::Capped({}, out, cornerOut);
+        for (int side : {-1, 1}) {
+            assert(resizecorner::GlowHit(W, H, arm, bands, side * (W / 2 + 0.01), 0, &x, &y));
+            assert(x == side && y == 0);
+            assert(resizecorner::GlowHit(W, H, arm, bands, 0, side * (H / 2 + 0.01), &x, &y));
+            assert(x == 0 && y == side);
         }
         const auto tight = bandclear::Room(W, H, {{W / 2, W, -H / 2, H / 2, false}}, thin);
         assert(tight.In(1, 0) > 0);
-        assert(bandclear::Capped(tight, out, cornerOut, true).Reach(1, 0) == 0);
+        assert(Near(bandclear::Capped(tight, out, cornerOut).Reach(1, 0), tight.In(1, 0)));
     }
     for (double gap : {0.0, 0.005, 0.04, 0.12, 0.5}) {
         for (double shift : {-0.5, 0.0, 0.31}) {

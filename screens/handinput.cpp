@@ -4,6 +4,7 @@
 
 #include "handshape.h"
 #include "posemath.h"
+#include "resizecorner.h"
 
 #include <cstdlib>
 #include <algorithm>
@@ -303,6 +304,7 @@ const char *ZoneName(Zone z) {
         case Zone::Tab: return "the resize tab";
         case Zone::Corner: return "a corner";
         case Zone::Edge: return "the border";
+        case Zone::ResizeEdge: return "a resize edge";
         case Zone::Title: return "the title bar";
         case Zone::Card: return "its edge, like a card";
         case Zone::Fist: return "the fist";
@@ -343,7 +345,13 @@ Zone GrabZone(const Panel &p, const Hit &h, const Params &k, int *sx, int *sy, d
     const double ou = std::fabs(h.u) - W, ov = std::fabs(h.v) - H;
     const double e = ou > 0 || ov > 0 ? std::hypot(std::max(ou, 0.0), std::max(ov, 0.0)) - k.bandOut
                                       : std::min(-ou, -ov) - k.bandIn;
-    c.push_back({Zone::Edge, std::max(e, depth), 0, 0});
+    if (p.resolutionLocked && !p.fixed) {
+        const int x = ou > ov ? (h.u >= 0 ? 1 : -1) : 0;
+        const int y = ou > ov ? 0 : (h.v >= 0 ? 1 : -1);
+        c.push_back({Zone::ResizeEdge, std::max(e, depth), x, y});
+    } else {
+        c.push_back({Zone::Edge, std::max(e, depth), 0, 0});
+    }
     const Cand *best = nullptr;
     for (const Cand &x : c)
         if (x.e <= 0) {
@@ -423,7 +431,7 @@ Mat CarryPose(const Mat &start, const double startHead[3], const double grabLoca
     return r;
 }
 
-double ResizeFromCorner(double width, double aspect, int sx, int sy, double cu, double cv, double minW, double maxW,
+double ResizePicture(double width, double aspect, int sx, int sy, double cu, double cv, double minW, double maxW,
                         double *u, double *v, int cropW) {
     // Clamp before moving the centre, so the opposite corner stays put at either limit.
     // "float" accepts (0.00001, 0.01) metres per pixel, sent to seven decimal places.
@@ -431,6 +439,7 @@ double ResizeFromCorner(double width, double aspect, int sx, int sy, double cu, 
         maxW = std::min(maxW, cropW * 0.0099999);
         minW = std::min(maxW, std::max(minW, cropW * 0.0000101));
     }
+    if (!sx || !sy) return resizecorner::ResizeFromEdge(width, aspect, sx, sy, cu, cv, minW, maxW, u, v);
     // the opposite corner, and the wanted corner projected on the diagonal from it
     const double ou = -sx * width / 2, ov = -sy * aspect * width / 2;
     const double w = std::clamp((sx * (cu - ou) + sy * aspect * (cv - ov)) / (1 + aspect * aspect), minW, maxW);
@@ -2125,7 +2134,7 @@ void HandInput::StartGrab(int s, const Input &in, const Panel &P, Zone zone, int
     e.type = Event::GrabStart, e.side = s, e.panel = P.index, e.zone = zone, e.sx = sx, e.sy = sy;
     events_.push_back(e);
     ++stats.grabs;
-    const bool resize = zone == Zone::Tab || zone == Zone::Corner;
+    const bool resize = Resizes(zone);
     Did("grab", "done", s, P.index + 1, "%s %s took screen %d by %s (%s)", SideName(s), byGrip ? "fist" : "pinch", P.index + 1, ZoneName(zone),
         resize ? "resize" : zone == Zone::Card ? "it goes with the hand" : "move, the wrist turns it");
 }
@@ -2272,7 +2281,7 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
             }
             Carry c;
             c.panel = sd.panel, c.sides = 3, c.kind = Carry::Stretch;
-            const bool canStretch = !P->fixed && !P->cornersOnly;
+            const bool canStretch = !P->fixed && !P->resolutionLocked;
             if (p_.fistResizeOnly && (side_[0].byGrip || side_[1].byGrip)) {
                 // a fist among them: scale only, about the panel's centre where it was (Params::fistResizeOnly)
                 StretchPose(stretch_.start, stretch_.width0, stretch_.l0, stretch_.r0, l, r, p_.stretchDead, p_.minWidth,
@@ -2311,7 +2320,7 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
                 for (const auto &[t, m] : sd.poses)
                     if (t <= sd.openNs) sd.last = m;
             }
-            if (sd.zone != Zone::Tab && sd.zone != Zone::Corner) {   // (held there each tick)
+            if (!Resizes(sd.zone)) {   // (held there each tick)
                 Carry c;
                 c.panel = sd.panel, c.sides = 1 << s, c.kind = Carry::Move, c.pose = sd.last;
                 carries_.push_back(c);
@@ -2327,16 +2336,15 @@ void HandInput::Carries(const Input &in, const std::vector<Panel> &panels) {
         }
         Carry c;
         c.panel = sd.panel, c.sides = 1 << s;
-        if (sd.zone == Zone::Tab || sd.zone == Zone::Corner) {
+        if (Resizes(sd.zone)) {
             c.kind = Carry::Resize;
             const Hit n = Locate(*P, p);
             c.hx = n.u, c.hy = n.v, c.grabX = sd.grabX, c.grabY = sd.grabY, c.sx = sd.sx, c.sy = sd.sy;
-            if (!P->floating || P->cornersOnly) {
-                // the corner follows the pinch along the diagonal, the opposite one staying put (vr.cpp's
-                // laser resize likewise)
+            if (!P->floating || P->resolutionLocked) {
+                // The same fixed-aspect scale and opposite anchor as a laser drag.
                 double u, v;
                 const double a = P->height / std::max(1e-6, P->width);
-                c.width = ResizeFromCorner(P->width, a, sd.sx, sd.sy, n.u - sd.grabX, n.v - sd.grabY,
+                c.width = ResizePicture(P->width, a, sd.sx, sd.sy, n.u - sd.grabX, n.v - sd.grabY,
                                            p_.minWidth, p_.maxWidth, &u, &v, P->floating ? P->cropW : 0);
                 c.pose = SurfacePose(P->pose, P->curve, u, v);
             }
@@ -2637,7 +2645,7 @@ void HandInput::Glows(const Input &in, const std::vector<Panel> &panels) {
         const handcut::Gesture &g = in.hands->pinch(s);
         const double strength = g.tracked ? g.strength : std::clamp((0.06 - h->pinchD[0]) / 0.04, 0.0, 1.0);
         if (sd.state == State::Grab) {
-            const float *col = sd.zone == Zone::Corner || sd.zone == Zone::Tab ? kAmber : sd.zone == Zone::Card ? kGreen : kBlue;
+            const float *col = Resizes(sd.zone) ? kAmber : sd.zone == Zone::Card ? kGreen : kBlue;
             double pt[3];
             if (sd.byGrip) h->Palm(pt);
             else Copy3(h->contact, pt);
@@ -2670,6 +2678,7 @@ void HandInput::Glows(const Input &in, const std::vector<Panel> &panels) {
         }
         if (p_.edgeGlow) continue;   // (the soft glow round the corner or along the edge shows it: Guides)
         if (z == Zone::Corner) glow(sx * P->width / 2, sy * P->height / 2, 0.012 + 0.008 * strength, alpha, true, kAmber);
+        else if (z == Zone::ResizeEdge) glow(q.u, q.v, 0.012, alpha, true, kAmber);
         else if (z == Zone::Edge || z == Zone::Title) glow(q.u, q.v, 0.010 + 0.008 * strength, alpha, true, kBlue);
     }
 }
@@ -2710,6 +2719,14 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
         }
         if (sd.state == State::Grab) {    // resizing from a corner: that corner, lit
             if (sd.zone == Zone::Corner || sd.zone == Zone::Tab) corner(sd.sx, sd.sy, 1, true);
+            if (sd.zone == Zone::ResizeEdge) {
+                gd.kind = Guide::Edge, gd.panel = P->index, gd.sx = sd.sx, gd.sy = sd.sy;
+                gd.strength = 1, gd.selected = true;
+                if (const Hand *h = HandFor(s, in.hands->shown(), sd.handId)) {
+                    const Hit q = Locate(*P, h->contact);
+                    gd.u = q.u, gd.v = q.v;
+                }
+            }
             continue;
         }
         const Hand *h = HandFor(s, in.hands->shown(), sd.handId);
@@ -2749,7 +2766,7 @@ void HandInput::Guides(const Input &in, const std::vector<Panel> &panels) {
         if (excess > p_.glowReach || OthersGround(panels, *P, h->contact, p_.bandDepth)) continue;
         if (z == Zone::Corner || z == Zone::Tab) {
             corner(sx, sy, strength(excess, p_.cornerReach), false);
-        } else if (z == Zone::Edge || z == Zone::Title) {
+        } else if (z == Zone::Edge || z == Zone::ResizeEdge || z == Zone::Title) {
             const double W = P->width / 2, H = P->height / 2;
             gd.kind = Guide::Edge, gd.panel = P->index, gd.strength = strength(excess, p_.bandIn);
             if (std::fabs(q.u) - W > std::fabs(q.v) - H) gd.sx = q.u >= 0 ? 1 : -1, gd.u = gd.sx * W, gd.v = std::clamp(q.v, -H, H);

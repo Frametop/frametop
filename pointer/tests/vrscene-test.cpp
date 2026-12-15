@@ -1,5 +1,5 @@
-// conf/vrscene.h without SteamVR: which scene apps are Steam Link's client, and the relay's
-// PC game flag (fresh, stale, "0", missing). pointer/tests/vrscene-test.cpp
+// conf/vrscene.h without SteamVR: which scene apps are Steam Link's client, which aren't games
+// (NOT_GAMES), and the relay's PC game flag (fresh, stale, "0", missing). pointer/tests/vrscene-test.cpp
 #include "conf/vrscene.h"
 
 #include <cstdio>
@@ -23,6 +23,33 @@ int main() {
     Check("Steam Link alone: Frametop stays", ftscene::GivesWay(Kind::Link, false), false);
     Check("Steam Link with a PC game: gives way", ftscene::GivesWay(Kind::Link, true), true);
     Check("no scene app: stays, whatever the flag", ftscene::GivesWay(Kind::None, true), false);
+    Check("an app that isn't a game: stays, whatever the flag", ftscene::GivesWay(Kind::App, true), false);
+
+    const std::string fpx = "system.generated.openxr.frameplayerx.frameplayerx";
+    Check("NOT_GAMES: a pattern with * matches", ftscene::NotGameIn("system.generated.openxr.frameplayerx.*", fpx.c_str()), true);
+    Check("...and a whole key", ftscene::NotGameIn("steam.app.42", "steam.app.42"), true);
+    Check("...not just its start", ftscene::NotGameIn("steam.app.42", "steam.app.421"), false);
+    Check("...? is one character", ftscene::NotGameIn("steam.app.4?", "steam.app.42"), true);
+    Check("...the second of a list, spaces round it", ftscene::NotGameIn(" steam.app.1 , steam.app.42 ", "steam.app.42"), true);
+    Check("...empty entries match nothing", ftscene::NotGameIn(",, ,", "steam.app.42"), false);
+    Check("...an empty list nothing", ftscene::NotGameIn("", "steam.app.42"), false);
+    Check("...nor * an app SteamVR has no key for", ftscene::NotGameIn("*", ""), false);
+    setenv("FT_NOT_GAMES", "system.generated.openxr.frameplayerx.*", 1);
+    Check("NotGame reads FT_NOT_GAMES first", ftscene::NotGame(fpx.c_str()), true);
+    Check("...a game isn't in it", ftscene::NotGame("steam.app.620980"), false);
+    auto lasers = [](Kind k, bool pcGame = false) { return !ftscene::SceneNeedsInput(k, ftscene::GivesWay(k, pcGame)); };
+    const Kind player = ftscene::SceneKind(fpx.c_str(), "player");
+    Check("player keeps the desktop", player == Kind::App && !ftscene::GivesWay(player, false), true);
+    Check("player keeps controllers away from panels", lasers(player), false);
+    Check("desktop keeps lasers", lasers(Kind::None), true);
+    Check("unlisted game keeps controllers", lasers(ftscene::SceneKind("steam.app.42", "game")), false);
+    setenv("FT_NOT_GAMES", "*", 1);
+    const Kind link = ftscene::SceneKind("vrlink.client", "client");
+    Check("a wildcard still lets Steam Link follow the PC", link == Kind::Link && lasers(link) && !lasers(link, true), true);
+    Check("unknown app keys still give way", ftscene::SceneKind("", "unknown") == Kind::Game, true);
+    setenv("FT_NOT_GAMES", "", 1);
+    Check("no exemptions by default", ftscene::SceneKind(fpx.c_str(), "player") == Kind::Game, true);
+    unsetenv("FT_NOT_GAMES");
 
     char dir[] = "/tmp/vrscene-test-XXXXXX";
     if (!mkdtemp(dir)) return std::perror("mkdtemp"), 1;
@@ -47,6 +74,7 @@ int main() {
     Check("path in XDG_RUNTIME_DIR", ftscene::PcGamePath() == "/run/user/1000/frametop-pcgame", true);
     unsetenv("XDG_RUNTIME_DIR");
     Check("path without it: /tmp", ftscene::PcGamePath() == "/tmp/frametop-pcgame", true);
-    Check("names", std::string(ftscene::Name(Kind::Link)) == "link" && std::string(ftscene::Name(Kind::None)) == "none", true);
+    Check("names", std::string(ftscene::Name(Kind::Link)) == "link" && std::string(ftscene::Name(Kind::None)) == "none" &&
+                       std::string(ftscene::Name(Kind::App)) == "app", true);
     return failures ? 1 : 0;
 }

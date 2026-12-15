@@ -221,6 +221,19 @@ int main() {
         assert(resizecorner::EdgeNear(W, H, out, W / 2 - 0.005, 0, &sx, &sy) > 0.29 && sx == 1 && sy == 0);
         assert(resizecorner::EdgeNear(W, H, out, 0, 0, &sx, &sy) == 0);
     }
+    // Sharp edge hits and the actual mask both leave the requested exclusion margin.
+    {
+        resizecorner::Style sharp;
+        sharp.exclusionCm = 2;
+        const auto d = resizecorner::Bands({}, 0.1, sharp);
+        int x, y;
+        assert(!resizecorner::GlowHit(1, 0.6, 0.1, d, 0.51, 0, &x, &y));
+        assert(resizecorner::GlowHit(1, 0.6, 0.1, d, 0.53, 0, &x, &y) && x == 1 && y == 0);
+        const auto mask = resizecorner::GlowRegion(1, 0, 1, 0.6, 0.1, 0.1, 0.1, d.In(1, 0));
+        const auto size = resizecorner::GlowCanvas(1, 0, 1, 0.6, 0.1, 0.1);
+        assert(!overlayregion::Contains(mask, 0.5 + 0.01 / size, 0.5));
+        assert(overlayregion::Contains(mask, 0.5 + 0.03 / size, 0.5));
+    }
     // One edge: that axis alone, the opposite edge kept, the aspect kept.
     double u, v;
     double w = resizecorner::ResizeFromEdge(1.0, 0.5, 1, 0, 0.7, 0, 0.1, 12, &u, &v);   // right edge from 0.5 to 0.7

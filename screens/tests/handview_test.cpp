@@ -1107,6 +1107,25 @@ void TestGlide() {
     const double stop[3] = {sweep.palm[0], 0, -.4};
     sweep.Frame(stop, sweep.captureNs + frameNs, sweep.captureNs + frameNs + latencyNs);
     CHECK(sweep.leadLimitS == handglide::kMaxLeadS);
+    // A smooth sweep with a millimetre of alternating tracking error. Each picture
+    // should pick up close to where the last one was heading, without falling behind.
+    handglide::Glide noisy;
+    double worstStep = 0;
+    for (int n = 0; n < 60; ++n) {
+        const int64_t cap = 1'000'000'000 + n * frameNs;
+        const double x = .4 * n * frameNs / 1e9;
+        const double p[3] = {x + (n % 2 ? .001 : -.001), 0, -.4};
+        noisy.Frame(p, cap, cap + latencyNs);
+        double by[3];
+        noisy.Shift(cap, cap + latencyNs, by);
+        const double error = p[0] + by[0] - x;
+        if (n >= 10) {
+            CHECK(std::abs(error) < .0006);
+            worstStep = std::max(worstStep, std::abs(error - previous));
+        }
+        previous = error;
+    }
+    CHECK(worstStep < .001);
     // still: no move
     handglide::Glide s;
     const double a[3] = {0.1, 1, -0.4}, b[3] = {0.1002, 1, -0.4};

@@ -1689,6 +1689,30 @@ void TestRegistration() {
         if (i >= 10) worst = std::max(worst, std::abs(v[0] - 2));
     }
     CHECK(worst < .55);
+    // Hold the real hand still over a panel. A 60 Hz estimate wandering either
+    // side of it must not shake the overlay or drag colour across the mask,
+    // even when the colour camera repeats a frame.
+    {
+        handglide::Glide glide;
+        ColourAlignmentHistory alignment;
+        Use rgbFrame;
+        rgbFrame.camera = 2;
+        double overlay = 0, lookup = 0;
+        for (int i = 0; i < 60; ++i) {
+            auto pose = hand;
+            for (auto &p : pose.p) p[0] += i % 2 ? .00125f : -.00125f;
+            double palm[3], by[3];
+            pose.Palm(palm);
+            const int64_t cap = 1'000'000'000 + i * 16'666'667LL;
+            glide.Frame(palm, cap, cap + 40'000'000);
+            glide.Shift(cap, cap + 51'000'000, by);
+            overlay = std::max(overlay, std::abs(by[0]));
+            if (i % 19 != 5) rgbFrame.dequeuedNs = cap + 6'000'000;
+            rgbFrame.dequeueDeltaNs = rgbFrame.dequeuedNs - cap;
+            lookup = std::max(lookup, norm(alignment.Update({}, rgbFrame, 0, head, pose, cap, lens, 0)));
+        }
+        CHECK(overlay < .00001 && lookup < .01);
+    }
     // Lost evidence holds the offset even during a sweep. A strong zero
     // pulls it back, and a long absence of evidence lets it expire.
     const auto held = filter.shift;

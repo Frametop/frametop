@@ -28,7 +28,26 @@ constexpr double kSteadyLeadS = 0.030;
 // Faster than this the palm is taken for a tracking jump, slower for tracking noise: no move.
 constexpr double kMaxSpeed = 4.0, kMinSpeed = 0.03;
 
+// A still palm can alternate by a millimetre either side of its centre. At 60 Hz
+// that looks fast enough to move both the overlay and the colour lookup. Count
+// net travel over the last few exposures so these reversals cancel. A deliberate
+// 5 mm move gets full prediction immediately. Each space keeps its own history.
+struct Travel {
+    double delta[3] = {};
+    double Update(const double v[3], double dt) {
+        const double keep = std::exp(-dt / .04);
+        double squared = 0;
+        for (int i = 0; i < 3; ++i) {
+            delta[i] = delta[i] * keep + v[i] * dt;
+            squared += delta[i] * delta[i];
+        }
+        return std::clamp((std::sqrt(squared) - .0025) / .0025, 0., 1.);
+    }
+};
+
 struct Glide {
+    Travel travel;
+    double moving = 0;
     double vel[3] = {};          // the palm's speed (m/s), smoothed over frames
     double leadLimitS = kMaxLeadS;
     double lagS = 0;             // the cameras to the photons, followed (0: no frame yet)
@@ -48,11 +67,14 @@ struct Glide {
         // a new velocity nor a new observation of camera-to-display time.
         if (capNs <= 0 || capNs == captureNs) return;
         leadLimitS = kMaxLeadS;
+        moving = 0;
         const double dt = (capNs - captureNs) / 1e9;
         if (captureNs > 0 && dt > 0.004 && dt < 0.1) {
             double v[3], speed = 0;
             for (int i = 0; i < 3; ++i) v[i] = (p[i] - palm[i]) / dt, speed += v[i] * v[i];
             speed = std::sqrt(speed);
+            if (speed <= kMaxSpeed) moving = travel.Update(v, dt);
+            else travel = {};
             if (speed >= kMinSpeed && speed <= kMaxSpeed) {
                 double change = 0;
                 for (int i = 0; i < 3; ++i) change += (v[i] - vel[i]) * (v[i] - vel[i]);
@@ -76,6 +98,7 @@ struct Glide {
             const double k = speed > kMaxSpeed ? 0 : 0.6;   // a jump: start over from still
             for (int i = 0; i < 3; ++i) vel[i] = speed > kMaxSpeed ? 0 : vel[i] + (v[i] - vel[i]) * k;
         } else {
+            travel = {};
             vel[0] = vel[1] = vel[2] = 0;   // the first frame, or one after a gap
             correction[0] = correction[1] = correction[2] = 0;
         }
@@ -96,7 +119,7 @@ struct Glide {
         const double lead = std::clamp((photonNs - capNs) / 1e9 - lagS, -kMaxBackS, leadLimitS);
         // The previous picture can still be on screen while the new one is drawing.
         const double keep = capNs == captureNs ? Remaining(photonNs) : 0;
-        for (int i = 0; i < 3; ++i) out[i] = vel[i] * lead + correction[i] * keep;
+        for (int i = 0; i < 3; ++i) out[i] = moving * (vel[i] * lead + correction[i] * keep);
     }
 
     void Reset() { *this = Glide{}; }

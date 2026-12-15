@@ -3,6 +3,7 @@
 #pragma once
 
 #include "handcamera.h"
+#include "handglide.h"
 #include "handlensfit.h"
 
 namespace handcamera {
@@ -145,6 +146,7 @@ inline ColourMatch RegisterColour(const LumaPlane &rgb, const LumaPlane &ir, con
 struct ColourAlignmentHistory {
     V2 shift{}, bias{}, home{};
     V3 palm{}, velocity{};
+    handglide::Travel travel;   // relative to the camera, including head turns
     bool velocityKnown = false;   // velocity is measured: two frames of this pair (a lens change starts it at zero)
     int rgb = -1, ir = -1;
     int64_t time = 0, exposure = 0, lastGood = 0;
@@ -161,6 +163,7 @@ struct ColourAlignmentHistory {
         const int reach = kSearchSteps * SearchStep(See(lens, head, h.p[9]).perM);
         home = prior.confidence > 0 ? prior.offset : V2{};
         if (!same) {
+            travel = {};
             velocity = {};
             // One match is a single frame's word; a known lens's own offset outweighs it.
             const double trust = prior.confidence > 0 ? match.strength * (1 - .7 * prior.confidence) : match.strength;
@@ -175,8 +178,9 @@ struct ColourAlignmentHistory {
             const double keep = std::exp(-dt / .016);
             velocity = speed < 4 ? observed + (velocity - observed) * keep : V3{};
             velocityKnown = speed < 4;   // (a tracking jump: its zero isn't a measured one)
-            // A stationary palm still moves a little in the joint estimates.
-            const double moving = std::clamp((norm(velocity) - .03) / .05, 0., 1.);
+            if (!velocityKnown) travel = {};
+            const double weight = velocityKnown ? travel.Update(observed.data(), dt) : 0;
+            const double moving = weight * std::clamp((norm(velocity) - .03) / .05, 0., 1.);
             const double skew = std::clamp(colour.dequeueDeltaNs * 1e-9 - lagMs * .001, -.025, .025);
             double z0, z1;
             const V2 now = lens.cal.project(here, &z0);
@@ -189,7 +193,7 @@ struct ColourAlignmentHistory {
             if (repeat) {
                 const V2 before = lens.cal.project(palm, &z1);
                 if (z0 > .04 && z1 > .04 && speed < 4)
-                    motion = (shift - bias) + (before - now) * std::clamp((speed - .03) / .05, 0., 1.);
+                    motion = (shift - bias) + (before - now) * (weight * std::clamp((speed - .03) / .05, 0., 1.));
             } else if (match.strength > 0) {
                 const V2 error = match.offset - (bias + motion);
                 const double gain = (1 - std::exp(-dt / .15)) * match.strength;

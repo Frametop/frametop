@@ -345,6 +345,23 @@ typing.kb_held = {31: (31, True), 30: (16, False)}  # KeyA went as AZERTY's Ctrl
 check("typing: Full Keyboard goes: its keys to come are dropped, the keys it sent come back to let go",
       (typing.drop_full_keyboard(), list(typing.queue), typing.kb_held), ([(16, False), (31, True)], ["a", ("quiet", "b"), "c"], {}))
 
+# ---------------------------------------------------------------- the mapped buttons, for the controllers and the hands
+
+
+def bound(pause_state, conf, rules):
+    r = start(pause_state, conf, {"controller_buttons": {"right/b": "pause_toggle", "right/a": "dictate"}, **rules})
+    r.vr_bind(0.0)
+    return received(helper)[-1]
+
+
+check("vrbind: by default the hands' words are left out", bound(None, {}, {}), "vrbind right/b right/a")
+check("...their choices go along", bound(None, {"HANDS_MAPPED": "frametop", "HANDS_MAPPED_GAMES": "both"}, {}),
+      "vrbind +hands-only +hands-games right/b right/a")
+check("paused: no dictation from a source that isn't bound in games", bound(PAUSED, {}, {}), "vrbind right/b")
+check("...the hands' alone", bound(PAUSED, {"HANDS_MAPPED_GAMES": "frametop"}, {}),
+      "vrbind +hands-games-only right/b right/a@hands")
+check("...the controllers' alone", bound(PAUSED, {}, {"controller_in_games": True}), "vrbind +games right/b right/a@controllers")
+
 # ---------------------------------------------------------------- reload: all or nothing
 r = start(None, {"POINTER": "1", "POINTER_SENSITIVITY": "0.05"},
           {"pause_sound": False, "controller_buttons": {"right/a": "left"}})

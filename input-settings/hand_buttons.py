@@ -20,6 +20,9 @@ Its Touches meet switch: whether a thumb touching a finger is bent so the two ti
 hand too (HANDS_TOUCH_MEET, on by default; the driver reads it within a second:
 pointer/driver/hands/touch.h).
 
+Its Mapped chords rows: what a chord does when the Controllers page maps its button to a Frametop action,
+outside games and in them (conf/ft_hand_chords.py; the relay tells the pointer helper on its reload).
+
 The page sets chords for both hands at once. Lines for one hand (left. or right.) and comments
 written by hand stay in the file; the page says when there are any.
 """
@@ -28,6 +31,7 @@ import re
 import tempfile
 import time
 
+import ft_hand_chords  # (conf/, on the path from ft_input_settings.py)
 from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
 PATH = os.path.join(os.path.expanduser("~"), ".config", "frametop", "hand-buttons.conf")
@@ -86,6 +90,14 @@ DEFAULTS = {
     "index+middle": STICK,
     "middle+ring": "bumper",
 }
+# The Mapped chords rows: frametop.conf key, label, and what each choice says.
+MAPPED = (
+    (ft_hand_chords.MAPPED, "Mapped chords", {"both": "Run the action and press the button",
+                                              "frametop": "Run the action only"}),
+    (ft_hand_chords.MAPPED_GAMES, "Mapped chords in VR games", {"game": "Leave them to the game",
+                                                                "both": "Run the action and press the game's button",
+                                                                "frametop": "Run the action only"}),
+)
 HEADER = ("# Frametop's hand controllers: which finger chord presses which button in VR games.\n"
           "# Frametop Settings' Hands page writes it; pointer/driver/hands/README.md says how it reads.\n")
 _LINE = re.compile(r"^\s*(?:(left|right)\.)?\s*([a-z+\s]+?)\s*=\s*([a-z_]+)\s*$")
@@ -219,6 +231,21 @@ class HandButtons(QObject):
         self._write_conf(TOUCH_KEY, "1" if on else "0")
         self.changed.emit()
         self._say("Touches meet on an avatar's hand" if on else "Fingers in games: as tracked", False)
+
+    @Property("QVariantList", notify=changed)
+    def mapped(self):
+        """The Mapped chords rows: {key, label, choices: [{value, label}], index (in choices)}."""
+        conf = self._read_conf()
+        return [{"key": key, "label": label, "choices": [{"value": v, "label": choices[v]} for v in ft_hand_chords.CHOICES[key]],
+                 "index": ft_hand_chords.CHOICES[key].index(ft_hand_chords.choice(conf, key))} for key, label, choices in MAPPED]
+
+    @Slot(str, str)
+    def setMapped(self, key, value):
+        if value not in ft_hand_chords.CHOICES.get(key, ()):
+            return
+        self._write_conf(key, value)
+        self._reload()
+        self.changed.emit()
 
     @Property("QVariantList", constant=True)
     def buttons(self):

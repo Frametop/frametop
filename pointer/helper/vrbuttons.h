@@ -17,7 +17,7 @@
 // "vrglobal on|off" sets it, "vrstatus" replies with the state as JSON.
 //
 // Frametop's own hand controllers (pointer/driver/hands) send their buttons here themselves
-// ("handbtn", mappedbuttons.h): while the headset is worn SteamVR delivers these action sets
+// ("handbtn", conf/handbuttons.h): while the headset is worn SteamVR delivers these action sets
 // nothing from them. Their presses that SteamVR does deliver don't count, told by the action's
 // origin (conf/vrdevices.h), so a chord presses once. mappedbuttons.h keeps which buttons are
 // mapped and which are down.
@@ -65,10 +65,9 @@ class ControllerButtons {
         using mappedbuttons::kCount;
         using Steam = mappedbuttons::Steam;
         inGame_ = inGame;
-        const bool take = mapped_.Take(inGame);
         std::vector<vr::VRActiveActionSet_t> sets;
         for (int i = 0; i < kCount; ++i)
-            if (ok_ && mapped_.IsBound(i) && take) {
+            if (ok_ && mapped_.Reads(i, inGame)) {
                 vr::VRActiveActionSet_t s{};
                 s.ulActionSet = set_[i];
                 s.nPriority = kPriority;
@@ -81,7 +80,7 @@ class ControllerButtons {
             const Steam was = steam_[i];
             steam_[i] = Steam::Up;
             active_[i] = false;
-            if (mapped_.IsBound(i) && take && updated) {
+            if (mapped_.Reads(i, inGame) && updated) {
                 vr::InputDigitalActionData_t d{};
                 if (input_->GetDigitalActionData(action_[i], &d, sizeof d, vr::k_ulInvalidInputValueHandle) ==
                     vr::VRInputError_None) {
@@ -97,11 +96,13 @@ class ControllerButtons {
     // Whether Poll reads any button from SteamVR now (the main loop can't sleep long while it
     // does; a hand controller's wakes it with its datagram).
     bool Watching(bool inGame) const {
-        if (!ok_ || !mapped_.Take(inGame)) return false;
-        for (int i = 0; i < mappedbuttons::kCount; ++i)
-            if (mapped_.IsBound(i)) return true;
+        for (int i = 0; ok_ && i < mappedbuttons::kCount; ++i)
+            if (mapped_.Reads(i, inGame)) return true;
         return false;
     }
+
+    // The hands' buttons the driver keeps from SteamVR now (mappedbuttons.h).
+    std::string Taken(bool inGame) const { return mapped_.Taken(inGame); }
 
     // {"manifest":true,"global":false,"bound":[...],"active":[...],"hands":[...]}: active = bound
     // and delivered (a controller that has the button is on, and SteamVR lets us have it); hands =

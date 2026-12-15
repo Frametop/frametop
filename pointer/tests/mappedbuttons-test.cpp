@@ -44,7 +44,7 @@ using Sent = std::vector<std::string>;
 
 void HandPresses() {
     Helper h;
-    CHECK(h.buttons.Bind(" right/b left/dpad_left") == "left/dpad_left right/b (outside games)", "vrbind");
+    CHECK(h.buttons.Bind(" right/b left/dpad_left") == "left/dpad_left right/b (outside games); hands: SteamVR too, in games the game's", "vrbind");
     CHECK(h.Frame(1).empty(), "nothing down");
     CHECK(h.buttons.Hand(" right/b 1", 1.0), "a hand's press parses");
     CHECK(h.Frame(1.0) == Sent{"right/b 1"}, "a hand's press of a mapped button goes to the relay");
@@ -64,10 +64,10 @@ void HandPresses() {
     // A press the hand doesn't say again lets go (its release was lost); one said again stays.
     h.buttons.Hand("right/b 1", 10);
     CHECK(h.Frame(10) == Sent{"right/b 1"}, "pressed");
-    CHECK(h.Frame(12.5).empty(), "held within kHandHoldS");
+    CHECK(h.Frame(12.5).empty(), "held within kLetGoS");
     h.buttons.Hand("right/b 1", 12.5);
     CHECK(h.Frame(15.25).empty(), "said again: held on");
-    CHECK(h.Frame(15.5) == Sent{"right/b 0"}, "not said again for kHandHoldS: let go");
+    CHECK(h.Frame(15.5) == Sent{"right/b 0"}, "not said again for kLetGoS: let go");
 
     // Unmapped while down: let go; mapped again while the hand still holds it: down again.
     h.buttons.Hand("right/b 1", 20);
@@ -90,11 +90,81 @@ void Games() {
     h.buttons.Hand("right/b 0", 1.3);
     CHECK(h.Frame(1.3, true).empty(), "...once");
 
-    CHECK(h.buttons.Bind("+games right/b") == "right/b (in games too)", "vrbind +games");
+    // +games is the real controllers'; the hands have their own words.
+    h.buttons.Bind("+games right/b");
     h.buttons.Hand("right/b 1", 2);
-    CHECK(h.Frame(2, true) == Sent{"right/b 1"}, "+games: in a game too");
+    CHECK(h.Frame(2, true).empty(), "+games: not the hands'");
+    h.Of("right/b") = Steam::Down;
+    CHECK(h.Frame(2.05, true) == Sent{"right/b 1"}, "...a real controller's, in a game too");
+    h.Of("right/b") = Steam::Up;
     h.buttons.Hand("right/b 0", 2.1);
     CHECK(h.Frame(2.1, true) == Sent{"right/b 0"}, "...and its release");
+    for (const char *words : {"+hands-games right/b", "+hands-games-only right/b"}) {
+        h.buttons.Bind(words);
+        h.buttons.Hand("right/b 1", 3);
+        CHECK(h.Frame(3, true) == Sent{"right/b 1"}, "%s: a hand's, in a game", words);
+        h.buttons.Hand("right/b 0", 3.1);
+        CHECK(h.Frame(3.1, true) == Sent{"right/b 0"}, "...and its release");
+        h.Of("right/b") = Steam::Down;
+        CHECK(h.Frame(3.2, true).empty(), "...and not a real controller's");
+        h.Of("right/b") = Steam::Up;
+        h.Frame(3.3, true);
+    }
+}
+
+// A tap whose press and release are read together is still both, in order.
+void QuickTaps() {
+    Helper h;
+    h.buttons.Bind("right/b");
+    h.buttons.Hand("right/b 1", 1), h.buttons.Hand("right/b 0", 1.01);
+    CHECK(h.Frame(1.02) == (Sent{"right/b 1", "right/b 0"}), "a tap in one go");
+    h.buttons.Hand("right/b 1", 2);
+    h.Frame(2);
+    h.buttons.Hand("right/b 0", 2.1), h.buttons.Hand("right/b 1", 2.11);
+    CHECK(h.Frame(2.12) == (Sent{"right/b 0", "right/b 1"}), "let go and pressed again in one go");
+    h.buttons.Hand("right/b 0", 2.2);
+    h.Frame(2.2);
+    h.buttons.Hand("right/b 1", 3), h.buttons.Hand("right/b 0", 3.01);
+    CHECK(h.Frame(3.02, true).empty(), "a tap in a game that keeps its buttons: nothing");
+}
+
+// Bound for the real controllers or the hands alone (dictation, in games for one of them only).
+void OneSource() {
+    Helper h;
+    h.buttons.Bind("right/a@hands right/b@controllers");
+    h.Of("right/a") = h.Of("right/b") = Steam::Down;
+    CHECK(h.Frame(1) == Sent{"right/b 1"}, "a real controller: only the one bound for it");
+    h.Of("right/a") = h.Of("right/b") = Steam::Up;
+    h.buttons.Hand("right/a 1", 2), h.buttons.Hand("right/b 1", 2);
+    CHECK(h.Frame(2) == (Sent{"right/a 1", "right/b 0"}), "a hand: only its own");
+    CHECK(!h.buttons.Reads(mappedbuttons::Find("right/a"), false) && h.buttons.Reads(mappedbuttons::Find("right/b"), false),
+          "SteamVR is asked for the real controllers' only");
+}
+
+// What the driver keeps from SteamVR: the helper's line, read by the driver.
+void Taken() {
+    using fthand::Btn;
+    mappedbuttons::Buttons b;
+    b.Bind("right/b left/dpad_up");
+    CHECK(b.Taken(false) == "taken" && b.Taken(true) == "taken", "by default SteamVR gets them too");
+    b.Bind("+hands-only right/b left/dpad_up right/a@controllers");
+    CHECK(b.Taken(false) == "taken left/dpad_up right/b" && b.Taken(true) == "taken", "Frametop only, outside games: %s",
+          b.Taken(false).c_str());
+    const std::string line = b.Taken(false);
+    fthand::ButtonLink link;
+    link.Taken(line, 0.5);
+    CHECK(!link.ForSteamVR(true, Btn::B) && !link.ForSteamVR(false, Btn::DpadUp), "the driver keeps those");
+    CHECK(link.ForSteamVR(false, Btn::B) && link.ForSteamVR(true, Btn::A) && link.ForSteamVR(true, Btn::Trigger), "...and no others");
+    link.Taken(line, 3);
+    CHECK(link.ForSteamVR(true, Btn::B), "an old file is a helper's that stopped");
+    link.Taken("", -1);
+    CHECK(link.ForSteamVR(true, Btn::B), "no file: nothing kept");
+    b.Bind("+hands-games right/b");
+    CHECK(b.Taken(true) == "taken", "both, in games");
+    b.Bind("+hands-games-only right/b");
+    CHECK(b.Taken(true) == "taken right/b" && b.Taken(false) == "taken", "Frametop only, in games");
+    b.Bind("+hands-only *");
+    CHECK(b.Taken(false) == "taken", "capturing: SteamVR keeps working");
 }
 
 void Capture() {
@@ -203,6 +273,9 @@ void DriverMessages() {
 int main() {
     HandPresses();
     Games();
+    QuickTaps();
+    OneSource();
+    Taken();
     Capture();
     SteamVROrigins();
     DriverMessages();

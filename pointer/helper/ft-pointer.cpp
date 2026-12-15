@@ -552,8 +552,8 @@
 // input escape), gz ... (the gaze, from ft-gazed),
 // reload (re-read the settings below), debug (toggle a twice-a-second state log),
 // overlays (replies with the overlay list as JSON, see OverlayList),
-// vrbind/vrglobal/vrstatus, and handbtn <left|right>/<button> 1|0 from the ft_pointer driver (Frame
-// controller buttons, see vrbuttons.h),
+// vrbind/vrglobal/vrstatus, and handbtn from the ft_pointer driver (Frame controller buttons, see
+// vrbuttons.h and conf/handbuttons.h),
 // ctl ... and paused 0|1 (the relay, see Handoff), near <capture_ns> <L 0|1|2> <R 0|1|2> (ft-screens:
 // which hands are near its panels, for the hand ray and the gestures), touch <left|right> <verb> ...
 // (ft-screens: a hand on a SteamVR panel, see Touch),
@@ -1535,6 +1535,10 @@ struct Pointer {
     const std::string controllersPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/controllers";
     // the hands typing holds back, for the hand controllers' SteamVR laser (pointer/driver/hands/typinggate.h)
     const std::string typingPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/typing";
+    // ... and the chord buttons that are Frametop's alone (conf/handbuttons.h)
+    const std::string takenPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/taken";
+    std::string takenSent = "taken";
+    Clock::time_point takenSentAt;
     // the VR game that runs, for its own hand pose (gameapp.h), as last written
     const std::string gameAppPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/game-app";
     std::string gameAppKey;
@@ -2700,7 +2704,7 @@ struct Pointer {
     std::vector<handoff::Controller> Controllers();
     bool ArbitrateHands(), FingerAtOverlay(const hin::RoomHand &hand), mayPoint(int s, const bool typingSide[2]), mayTake(int s, const bool typingSide[2]);
     void TypingHands(bool newHands, bool live), DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]),
-        SendTypingAndRays(const bool typingSide[2]), QuietHands(bool quiet[2]),
+        SendTypingAndRays(const bool typingSide[2]), SendTakenButtons(), QuietHands(bool quiet[2]),
         HandRays(bool newHands, bool live, const bool typingSide[2]),
         PickRayOwner(const bool typingSide[2]);
     void EndCancelledHolds(), HandFrame(), SteerHolds(), StartPendingBegins(), RayPress(), EndStaleHolds(),
@@ -3692,6 +3696,24 @@ void Pointer::QuietHands(bool quiet[2]) {
         for (int s = 0; s < 2; ++s) quiet[s] = quiet[s] || nearClaim[s];
 }
 
+// A line for the hand controllers' driver, written aside and renamed over, so it never reads half of one.
+static void WriteWhole(const std::string &path, const std::string &line) {
+    const std::string tmp = path + ".new";
+    if (FILE *f = std::fopen(tmp.c_str(), "w")) {
+        std::fprintf(f, "%s\n", line.c_str());
+        if (std::fclose(f) == 0) std::rename(tmp.c_str(), path.c_str());
+    }
+}
+
+// The chord buttons the driver keeps from SteamVR, on a change and every second while there are any.
+void Pointer::SendTakenButtons() {
+    const std::string taken = controllerButtons.Taken(sceneNeedsInput);
+    const auto now = Clock::now();
+    if (taken == takenSent && (taken == "taken" || now - takenSentAt < std::chrono::seconds(1))) return;
+    takenSent = taken, takenSentAt = now;
+    WriteWhole(takenPath, taken);
+}
+
 // Which hands typing holds back and which rays are up, to ft-screens on a change or every second.
 void Pointer::SendTypingAndRays(const bool typingSide[2]) {
     bool quiet[2];
@@ -3705,11 +3727,7 @@ void Pointer::SendTypingAndRays(const bool typingSide[2]) {
         // and to the hand controllers: those hands, and the quiet ones, out of range, so no SteamVR
         // laser (typinggate.h). Its time is its freshness: rewritten every second, whole (written
         // aside, then renamed over).
-        const std::string tmp = typingPath + ".new";
-        if (FILE *f = std::fopen(tmp.c_str(), "w")) {
-            std::fprintf(f, "%s\n", fileMsg.c_str());
-            if (std::fclose(f) == 0) std::rename(tmp.c_str(), typingPath.c_str());
-        }
+        WriteWhole(typingPath, fileMsg);
     }
     // Which hands' rays are up: our laser on a panel is a hand pointing at it only then (else it's
     // the mouse's or the gaze's), for ft-screens' "no grab-that glow under a laser".
@@ -4970,6 +4988,7 @@ bool Pointer::Events() {
             SendTo(out, FT_SOCK_RELAY, std::string("vrbtn ") + button + (down ? " 1" : " 0"));
         },
         sceneNeedsInput, secsOf(Clock::now()));
+    SendTakenButtons();
 
     vr::VREvent_t ev;
     while (sys->PollNextEvent(&ev, sizeof ev)) {

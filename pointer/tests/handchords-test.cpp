@@ -183,6 +183,7 @@ void StickDragsAndTaps() {
     s.Update(true, {0, 1, -0.3}, ahead, 2);
     s.Update(false, {0, 1, -0.3}, ahead, 2.15);
     CHECK(s.Click(), "a short still hold clicks the stick");
+    CHECK(!s.RightClick(), "...the thumbstick chord's own");
     s.Update(false, {0, 1, -0.3}, ahead, 2.2);
     CHECK(!s.Click(), "for one update");
 }
@@ -213,6 +214,7 @@ void RightPinchClicksOrScrolls() {
     s.Update(true, {0, 1.006, -0.3}, ahead, 0.4, true, 1, true);
     s.Update(false, {0, 1.006, -0.3}, ahead, 0.45, true, 1, false);
     CHECK(s.Click() && !s.Scrolling(), "held still and let go: a right click");
+    CHECK(s.RightClick(), "...which no thumbstick chord pressed");
     s.Update(false, {0, 1, -0.3}, ahead, 0.5, true);
     CHECK(!s.Click(), "for one update");
     s.Update(true, {0, 1, -0.3}, ahead, 1, true, 1, true);

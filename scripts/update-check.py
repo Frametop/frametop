@@ -60,7 +60,7 @@ PACKAGES = {
                            "window's grab bar; Steam PIN lock/unlock with STEAM_PIN_LOCK=1, including boot, "
                            "suspend/resume and observer/UI restart (securitystore internal API, not logind); "
                            "locked panels and Full Keyboard stay hidden and ignore input without ending apps; "
-                           "picking up a controller; mapped controller buttons; gaze, "
+                           "picking up a controller; mapped controller buttons, a real controller's and a finger chord's (worn); gaze, "
                            "and a gaze calibration with Track Dominant Eye Only on; the reset countdown stays "
                            "visible while turning, accepts no pointer input, and disappears before reset; "
                            "drag-bar GRAB_BAR_PADDING_X and GRAB_BAR_PADDING_Y add centimetres to laser hit dimensions "

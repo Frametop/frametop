@@ -940,6 +940,14 @@ class Backend(QObject):
         v = ft_layout.read_conf().get("SCREEN_PIN_LEVEL", "0")
         return int(v) if v in ("1", "2") else 0
 
+    @Property(float, notify=changed)
+    def pinSmoothMs(self):
+        return self._barNumber("SCREEN_PIN_SMOOTH_MS", 0, 0, 150)
+
+    @Slot(float)
+    def setPinSmoothMs(self, ms):
+        self._setBarNumber("SCREEN_PIN_SMOOTH_MS", ms, 0, 0, 150)
+
     @Slot(int)
     def setPinMode(self, mode):
         """How screens on your head follow it. Pins already on the head change over where they

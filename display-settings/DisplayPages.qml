@@ -1170,6 +1170,25 @@ Item {
                         Layout.maximumWidth: Kirigami.Units.gridUnit * 26
                     }
                     RowLayout {
+                        Kirigami.FormData.label: "Smooth follow:"
+                        Controls.Slider {
+                            id: pinSmooth
+                            objectName: "pinSmoothSlider"
+                            Accessible.name: "Smooth follow"
+                            from: 0; to: 150; stepSize: 10
+                            value: backend.pinSmoothMs
+                            Layout.preferredWidth: Kirigami.Units.gridUnit * 12
+                            onMoved: backend.setPinSmoothMs(value)
+                        }
+                        Controls.Label { text: pinSmooth.value > 0 ? Math.round(pinSmooth.value) + " ms" : "Off" }
+                    }
+                    Controls.Label {
+                        text: "Reduce vibration on screens pinned to your head. Higher values soften small movements but add delay."
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 26
+                    }
+                    RowLayout {
                         Kirigami.FormData.label: "Wrist screens show within:"
                         Controls.Slider {
                             id: wrist

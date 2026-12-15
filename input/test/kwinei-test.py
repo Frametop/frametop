@@ -154,9 +154,11 @@ check("scroll: discrete steps, then a frame", lib.calls, [("scroll", 55, -120, 2
 lib.events = [(kwin_ei.EV_DEVICE_PAUSED, 55)]
 ei.dispatch()
 check("paused: not ready", ei.ready(), False)
+check("paused: rejects a late wheel", ei.scroll(0, 120), False)
 lib.events = [(kwin_ei.EV_DEVICE_RESUMED, 55)]
 ei.dispatch()
 check("resumed again: a new sequence", (ei.ready(), ("start", 55, 2) in lib.calls), (True, True))
+check("resumed: no stale scroll replay", sum(c[0] == "scroll" for c in lib.calls), 1)
 
 # The desktop ends: everything goes, and the next try waits a little.
 lib.events = [(kwin_ei.EV_DISCONNECT, None)]
@@ -164,6 +166,25 @@ ei.dispatch()
 check("disconnect: closed", (ei.ready(), ei.fileno(), ei.ei, buses[-1].closed), (False, -1, None, True))
 check("disconnect: the device let go", ("devunref", 55) in lib.calls, True)
 check("disconnect: retries soon, not at once", ei.retry_at > 0, True)
+
+# The bus and EIS socket can stay open without a usable scroll device.
+start = ei.retry_at
+ei.poll(start)
+stalled = buses[-1]
+ei.poll(start + kwin_ei.RETRY_S - 1)
+check("waiting for a device: no reconnect storm", stalled.closed, False)
+ei.poll(start + kwin_ei.RETRY_S)
+check("no resume: replaces the stalled connection", (stalled.closed, buses[-1] is stalled), (True, False))
+lib.events = [(kwin_ei.EV_DEVICE_ADDED, 55), (kwin_ei.EV_DEVICE_RESUMED, 55)]
+ei.dispatch()
+working = buses[-1]
+ei.poll(start + 3 * kwin_ei.RETRY_S)
+check("working connection stays and sends one frame per notch",
+      (working.closed, sum(ei.scroll(0, 120) for _ in range(10)), ei.forwarded), (False, 10, 10))
+lib.events = [(kwin_ei.EV_DEVICE_REMOVED, 55)]
+ei.dispatch()
+ei.poll(start + 4 * kwin_ei.RETRY_S)
+check("removed without replacement: reconnects", (working.closed, ei.ready()), (True, False))
 
 # libei refusing the socket: the bus closes too.
 lib2 = Lib()

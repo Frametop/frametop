@@ -13,7 +13,7 @@ closes, so that stays open too.
 While the sender has a scroll device, the relay tells ft-screens "kwinei 1" each second, and
 ft-screens sends a KWin screen's wheel here ("kwinscroll DX DY", 120ths of a notch, positive right
 and down) instead of through its seat. KWin puts it where its pointer is, which ft-screens' seat
-has just moved. Without word for 3 s ft-screens scrolls through its seat again, so a desktop with
+has just moved. On pause or without word for 3 s ft-screens scrolls through its seat again, so a desktop with
 no EIS, or a host without libei, scrolls as before.
 
 libei goes through ctypes (the host's libei.so.1, which KWin's own EIS server comes with), and
@@ -87,6 +87,7 @@ class KwinEi:
         self.fd = -1
         self.emulating = False
         self.sequence = 0
+        self.forwarded = self.missed = 0
         self.retry_at = 0.0
         self.said = None  # the last failure logged, so a missing desktop isn't logged every 10 s
         if self.lib is None:
@@ -100,9 +101,17 @@ class KwinEi:
         return self.emulating
 
     def poll(self, now):
-        """Once a second: connect when there's nothing and it's time to try again."""
-        if self.lib is None or self.ei is not None or now < self.retry_at:
+        """A live socket can lose its scroll device indefinitely. Allow a brief pause
+        or a replacement on the same connection before asking KWin for a new one."""
+        if self.lib is None:
             return
+        if self.emulating:
+            self.retry_at = now + RETRY_S
+            return
+        if now < self.retry_at:
+            return
+        if self.ei is not None:
+            self.close("no resumed scroll device; reconnecting")
         self.retry_at = now + RETRY_S
         address = self.find_bus()
         if not address:
@@ -122,6 +131,7 @@ class KwinEi:
             bus.close()
             return self.fail("libei didn't take KWin's EIS socket")
         self.ei, self.bus, self.fd = ei, bus, self.lib.ei_get_fd(ei)
+        self.forwarded = self.missed = 0
         self.said = None
         self.log("desktop wheel: connected to KWin's EIS")
 
@@ -168,9 +178,15 @@ class KwinEi:
     def scroll(self, dx, dy):
         """A wheel, in 120ths of a notch (positive right and down). False if it can't go this way."""
         if not self.emulating:
+            self.missed += 1
+            if self.missed == 1:
+                self.log("desktop wheel: a scroll arrived without a resumed EIS device")
             return False
         self.lib.ei_device_scroll_discrete(self.device, int(dx), int(dy))
         self.lib.ei_device_frame(self.device, self.lib.ei_now(self.ei))
+        self.forwarded += 1
+        if self.forwarded == 1:
+            self.log("desktop wheel: sent the first discrete scroll frame to KWin")
         return True
 
     def close(self, why):
@@ -186,4 +202,4 @@ class KwinEi:
         self.ei = self.bus = self.device = None
         self.fd, self.emulating = -1, False
         self.retry_at = time.monotonic() + 2.0  # a restarted desktop, soon; not a loop
-        self.log(f"desktop wheel: {why}; scrolling through ft-screens' seat")
+        self.log(f"desktop wheel: {why}; sent {self.forwarded} frames, missed {self.missed}; scrolling through ft-screens' seat")

@@ -405,6 +405,7 @@ class Layout(unittest.TestCase):
         self.m.remotes_running = lambda sock: {}
         self.m.start_remote = lambda sock, n, host, d: events.append(f"start {d['id']}") or "ok"
         self.m.remote_anchor = lambda sock, layout: ((0, 0, 0), 0)
+        self.m.arranged_anchor = lambda sock, layout: ((0, 0, 0), 0)
         self.m.place_remotes = lambda *a, **kw: None
 
     def test_connect_sends_before_the_stream_and_disconnect_after(self):

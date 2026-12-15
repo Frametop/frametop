@@ -1884,6 +1884,7 @@ void TestCardPinch() {
 SynthHand FistAt(double u, double v, double palmD, bool right = true, uint32_t id = 1, double tilt = 90) {
     SynthHand h;
     h.palm = true, h.right = right, h.id = id;
+    h.tiltDeg = 54;   // aimed at the head from 25 cm below and 35 cm ahead
     h.palmAt[0] = u, h.palmAt[1] = v, h.palmAt[2] = -0.5 + palmD;
     h.rollDeg = 180, h.tiltDeg = tilt, h.curl = 2, h.curlIndex = 2;
     return h;
@@ -2974,6 +2975,7 @@ int Replay(const char *path) {
 SynthHand PalmUpHand(bool right = true, uint32_t id = 1) {
     SynthHand h;
     h.palm = true, h.right = right, h.id = id;
+    h.tiltDeg = 54;   // aimed at the head from 25 cm below and 35 cm ahead
     return h;
 }
 
@@ -2990,12 +2992,16 @@ void TestPalmUp() {
     for (bool right : {false, true}) {
         SynthHand sh = PalmUpHand(right);
         palmmenu::Pose pose;
-        // palm up at chest height, tilted a little toward the face, looked at: up
+        // palm at chest height, facing the eyes
         CHECK(palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose));
-        CHECK(pose.facingDeg < 45 && pose.lookDeg < 40 && pose.open > 1.8);
+        CHECK(pose.facingDeg < 2 && pose.lookDeg < 40 && pose.open > 1.8);
         double n[3];
         palmmenu::PalmNormal(Seen(sh), n);
-        CHECK(n[1] > 0.9);   // the normal comes out of the palm, up, for either hand
+        CHECK(n[1] > 0.5 && n[2] > 0.75);
+        sh.tiltDeg = 20;   // open and visible but 34 degrees off the head, as when holding an object
+        CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false));
+        CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, true));
+        sh.tiltDeg = 54;
         // palm down (typing, resting): not
         sh.rollDeg = 180;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && pose.facingDeg > 120);
@@ -3017,7 +3023,7 @@ void TestPalmUp() {
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && palmmenu::PalmUp(Seen(sh), Identity(), k, true));
         // turned a little away from the face (between facing and facingLeave off it): only once up
         sh.curlT = -1;
-        for (double t = 20; t >= -60; t -= 0.5) {
+        for (double t = 54; t >= -60; t -= 0.5) {
             sh.tiltDeg = t;
             palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose);
             if (pose.facingDeg > k.facing + 1 && pose.facingDeg < k.facingLeave - 1) break;
@@ -3032,7 +3038,7 @@ void TestPalmUp() {
         // the head turned to look at it there: up again (the head's pose counts, not the room's axes)
         sh.palmAt[0] = right ? 0.4 : -0.4, sh.palmAt[1] = -0.25, sh.palmAt[2] = 0;
         sh.tiltDeg = 0;
-        sh.rollDeg = right ? 35 : -35;   // the palm turned toward the head
+        sh.rollDeg = right ? 58 : -58;   // the palm turned toward the head
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false));
         CHECK(palmmenu::PalmUp(Seen(sh), RotY(right ? -M_PI / 2 : M_PI / 2, 0, 0, 0), k, false));
     }
@@ -3073,32 +3079,36 @@ void TestPalmMenuShows() {
     const SynthHand up = PalmUpHand();
     SynthHand down = up;
     down.rollDeg = 180;
-    r.Frames(5, {up});   // 167 ms
+    SynthHand angled = up;
+    angled.tiltDeg = 20;
+    r.Frames(30, {angled});   // a long sideways hold must not accumulate time toward activation
     CHECK(!r.menu.shown(1));
-    r.Frames(6, {up});   // 367 ms
+    r.Frames(3, {up});   // 67 ms since the first observation
+    CHECK(!r.menu.shown(1));
+    r.Frame({up});       // 100 ms
     CHECK(r.menu.shown(1) && !r.menu.shown(0) && !r.menu.pinched(1));
     double at[3];
     CHECK(r.menu.Card(1, r.hands.shown(), at));
     const handcut::Hand h = Seen(up);
     double palm[3];
     h.Palm(palm);
-    NEAR(at[1] - palm[1], r.menu.params().lift * std::cos(20 * M_PI / 180), 0.003);   // above the palm, toward the face
+    NEAR(at[1] - palm[1], r.menu.params().lift * std::cos(up.tiltDeg * M_PI / 180), 0.003);   // above the palm, toward the face
     CHECK(!r.menu.Card(0, r.hands.shown(), at));
-    // turned away for one frame: stays; for hideMs (250 ms): goes
+    // one bad frame is ignored, a sustained turn dismisses within 100 ms
     r.Frame({down});
     CHECK(r.menu.shown(1));
     r.Frame({up});
-    r.Frames(9, {down});
+    r.Frames(4, {angled});
     CHECK(!r.menu.shown(1));
     // a palm up for less than showMs, twice: never shows
-    r.Frames(5, {up});
+    r.Frames(3, {up});
     r.Frame({down});
-    r.Frames(5, {up});
+    r.Frames(3, {up});
     CHECK(!r.menu.shown(1));
     // the hand gone: it goes after lostMs
     r.Frames(6, {up});
     CHECK(r.menu.shown(1));
-    r.Frames(14, {});
+    r.Frames(7, {});
     CHECK(!r.menu.shown(1));
     // Quick Access: the other hand (or a laser) on the card keeps it while the palm turns away, or
     // the palm hand comes by a panel; let go, it goes after hideMs
@@ -3185,7 +3195,7 @@ void TestPalmMenuPinch() {
     }
     {   // a pinch that began before the ring showed is the helper's: its release does nothing
         PalmRig r;
-        r.Frames(3, {up});
+        r.Frames(2, {up});
         r.Pinch(1, true);
         r.Frames(10, {up});
         CHECK(r.menu.shown(1) && !r.menu.pinched(1));
@@ -4593,7 +4603,7 @@ void TestPinchSlack() {
     }
 }
 
-// The stricter palm menu (2026-10-10): no ring at a panel or for a second after; nor while the
+// The stricter palm menu (2026-10-10): no ring at a panel or briefly after; nor while the
 // palm moves; a pinch with the middle finger in it (a card, the bunched fingers) on the ring does
 // nothing; a plain one toggles.
 void TestPalmMenuStrict() {
@@ -4613,22 +4623,22 @@ void TestPalmMenuStrict() {
         r.Frames(15, {PalmUpHand()});
         CHECK(!r.menu.shown(1));
         r.atPanel[1] = false;
-        r.Frames(20, {PalmUpHand()});   // 0.67 s: quiet still
+        r.Frames(8, {PalmUpHand()});   // quiet still
         CHECK(!r.menu.shown(1));
-        r.Frames(25, {PalmUpHand()});   // 1.5 s after: up long enough since
+        r.Frames(6, {PalmUpHand()});   // up long enough after the quiet period
         CHECK(r.menu.shown(1));
         r.atPanel[1] = true;            // brought to a panel: gone at once
         r.Frame({PalmUpHand()});
         CHECK(!r.menu.shown(1));
     }
     {
-        PalmRig r;   // busy (a grab with that hand) then free: quiet for a second
+        PalmRig r;   // busy (a grab with that hand) then free: quiet briefly
         r.busy[1] = true;
         r.Frames(10, {PalmUpHand()});
         r.busy[1] = false;
-        r.Frames(20, {PalmUpHand()});
+        r.Frames(8, {PalmUpHand()});
         CHECK(!r.menu.shown(1));
-        r.Frames(25, {PalmUpHand()});
+        r.Frames(6, {PalmUpHand()});
         CHECK(r.menu.shown(1));
     }
     {

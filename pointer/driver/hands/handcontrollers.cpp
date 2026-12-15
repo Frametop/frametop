@@ -88,6 +88,7 @@ void HandControllers::RunFrame() {
         Aim(s, now);
         Connect(s, now);
         s.device.Update(s.state);
+        buttonLink_.Update(&s == &side_[1], s.state.connected, s.state.pressed, now);
     }
 }
 

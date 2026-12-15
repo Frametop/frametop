@@ -19,6 +19,7 @@
 #include "../../../conf/fttaps.h"
 #include "../../../hands/include/fh_hands.h"
 #include "../../../hands/include/fh_shm.hpp"
+#include "buttonlink.h"
 #include "gamepose.h"
 #include "handdevice.h"
 #include "held.h"
@@ -101,6 +102,7 @@ private:
     double scrollRate_ = 1;  // frametop.conf's POINTER_RAY_SCROLL: the three-finger scroll's speed, -1 inverted
     ft_taps::Distances taps_[ft_taps::kFingers];   // frametop.conf's HANDS_TAP_* (conf/fttaps.h), for the chords
     ScrollLink scrollLink_;
+    ButtonLink buttonLink_;   // the hands' buttons, to the pointer helper for Frametop's own mappings
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
     Other others_[vr::k_unMaxTrackedDeviceCount];

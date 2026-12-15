@@ -8,7 +8,7 @@ read-only views: one copy is shared by every importer, so a caller copies before
 """
 from types import MappingProxyType
 
-# Frame controller buttons the pointer helper can read (pointer/helper/vrbuttons.h).
+# Frame controller buttons the pointer helper can read (pointer/helper/mappedbuttons.h).
 VR_BUTTONS = ("left/view", "left/dpad_up", "left/dpad_down", "left/dpad_left", "left/dpad_right", "left/bumper",
               "left/trigger", "left/grip", "left/thumbstick", "right/menu", "right/a", "right/b", "right/x", "right/y",
               "right/bumper", "right/trigger", "right/grip", "right/thumbstick")

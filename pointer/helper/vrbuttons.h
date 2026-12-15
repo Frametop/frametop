@@ -15,22 +15,25 @@
 // buttons (only those) from the game: a mapped button is Frametop's. That needs SteamVR's
 // "Enable global input from overlays (Experimental)" (steamvr/globalActionSetPriority);
 // "vrglobal on|off" sets it, "vrstatus" replies with the state as JSON.
+//
+// Frametop's own hand controllers (pointer/driver/hands) send their buttons here themselves
+// ("handbtn", mappedbuttons.h): while the headset is worn SteamVR delivers these action sets
+// nothing from them. Their presses that SteamVR does deliver don't count, told by the action's
+// origin (conf/vrdevices.h), so a chord presses once. mappedbuttons.h keeps which buttons are
+// mapped and which are down.
 #pragma once
 
 #include <openvr.h>
 
+#include "../../conf/vrdevices.h"
+#include "mappedbuttons.h"
+
 #include <cstdio>
-#include <cstring>
 #include <string>
 #include <vector>
 
 class ControllerButtons {
   public:
-    static constexpr const char *kButtons[] = {
-        "left/view",   "left/dpad_up", "left/dpad_down", "left/dpad_left", "left/dpad_right", "left/bumper",
-        "left/trigger", "left/grip",   "left/thumbstick", "right/menu",    "right/a",         "right/b",
-        "right/x",     "right/y",      "right/bumper",   "right/trigger",  "right/grip",      "right/thumbstick"};
-    static constexpr int kCount = sizeof kButtons / sizeof kButtons[0];
     // Above SteamVR's own overlay input, inside the overlay-global range.
     static constexpr int32_t kPriority = vr::k_nActionSetOverlayGlobalPriorityMin + 0x100;
 
@@ -41,8 +44,8 @@ class ControllerButtons {
         ok_ = e == vr::VRInputError_None;
         std::printf("controller buttons: action manifest %s: %s\n", manifest.c_str(), ok_ ? "ok" : "error");
         if (!ok_) std::printf("controller buttons: SetActionManifestPath error %d\n", int(e));
-        for (int i = 0; i < kCount; ++i) {
-            std::string name = kButtons[i];
+        for (int i = 0; i < mappedbuttons::kCount; ++i) {
+            std::string name = mappedbuttons::kButtons[i];
             name[name.find('/')] = '_';
             input_->GetActionSetHandle(("/actions/" + name).c_str(), &set_[i]);
             input_->GetActionHandle(("/actions/" + name + "/in/press").c_str(), &action_[i]);
@@ -50,41 +53,22 @@ class ControllerButtons {
         std::fflush(stdout);
     }
 
-    // "vrbind" arguments: [+games] then button names, "*" (all) or "-" (none). Returns what's
-    // bound now.
-    std::string Bind(const char *args) {
-        bool want[kCount] = {};
-        char word[64];
-        int used = 0;
-        games_ = capture_ = false;
-        while (std::sscanf(args, " %63s%n", word, &used) == 1) {
-            args += used;
-            if (std::strcmp(word, "+games") == 0) games_ = true;
-            if (std::strcmp(word, "*") == 0) capture_ = true;
-            for (int i = 0; i < kCount; ++i)
-                if (std::strcmp(word, "*") == 0 || std::strcmp(word, kButtons[i]) == 0) want[i] = true;
-        }
-        for (int i = 0; i < kCount; ++i) bound_[i] = want[i];
-        return Bound();
-    }
+    // "vrbind" arguments (mappedbuttons.h). Returns what's bound now.
+    std::string Bind(const char *args) { return mapped_.Bind(args); }
 
-    std::string Bound() const {
-        std::string s;
-        for (int i = 0; i < kCount; ++i)
-            if (bound_[i]) s += (s.empty() ? "" : " ") + std::string(kButtons[i]);
-        return (s.empty() ? "-" : s) + (games_ ? " (in games too)" : " (outside games)");
-    }
+    // "handbtn" arguments at now (s): a hand controller's button (mappedbuttons.h).
+    bool Hand(const char *args, double now) { return mapped_.Hand(args, now); }
 
-    // Every frame. send(button, pressed) for each change; a button that's unbound (or can't
-    // be read any more) while down is released, so no action stays held. inGame: a scene
-    // application is running.
-    template <class Send> void Poll(Send send, bool inGame) {
-        if (!ok_) return;
+    // Every frame, at now (s). send(button, pressed) for each change (mappedbuttons.h). inGame: a
+    // scene application is running.
+    template <class Send> void Poll(Send send, bool inGame, double now) {
+        using mappedbuttons::kCount;
+        using Steam = mappedbuttons::Steam;
         inGame_ = inGame;
-        const bool take = !inGame || games_ || capture_;
+        const bool take = mapped_.Take(inGame);
         std::vector<vr::VRActiveActionSet_t> sets;
         for (int i = 0; i < kCount; ++i)
-            if (bound_[i] && take) {
+            if (ok_ && mapped_.IsBound(i) && take) {
                 vr::VRActiveActionSet_t s{};
                 s.ulActionSet = set_[i];
                 s.nPriority = kPriority;
@@ -94,43 +78,47 @@ class ControllerButtons {
             !sets.empty() && input_->UpdateActionState(sets.data(), sizeof sets[0], uint32_t(sets.size())) ==
                                  vr::VRInputError_None;
         for (int i = 0; i < kCount; ++i) {
-            bool down = false;
+            const Steam was = steam_[i];
+            steam_[i] = Steam::Up;
             active_[i] = false;
-            if (bound_[i] && take && updated) {
+            if (mapped_.IsBound(i) && take && updated) {
                 vr::InputDigitalActionData_t d{};
                 if (input_->GetDigitalActionData(action_[i], &d, sizeof d, vr::k_ulInvalidInputValueHandle) ==
                     vr::VRInputError_None) {
                     active_[i] = d.bActive;
-                    down = d.bActive && d.bState;
+                    // whose press it is, looked up as it begins
+                    if (d.bActive && d.bState) steam_[i] = was != Steam::Up ? was : Origin(d.activeOrigin);
                 }
             }
-            if (down != down_[i]) {
-                down_[i] = down;
-                send(kButtons[i], down);
-            }
         }
+        mapped_.Update(steam_, inGame, now, send);
     }
 
-    // Whether Poll reads any button now (the main loop can't sleep long while it does).
+    // Whether Poll reads any button from SteamVR now (the main loop can't sleep long while it
+    // does; a hand controller's wakes it with its datagram).
     bool Watching(bool inGame) const {
-        if (!ok_ || (inGame && !games_ && !capture_)) return false;
-        for (int i = 0; i < kCount; ++i)
-            if (bound_[i]) return true;
+        if (!ok_ || !mapped_.Take(inGame)) return false;
+        for (int i = 0; i < mappedbuttons::kCount; ++i)
+            if (mapped_.IsBound(i)) return true;
         return false;
     }
 
-    // {"manifest":true,"global":false,"bound":[...],"active":[...]}: active = bound and
-    // delivered (a controller that has the button is on, and SteamVR lets us have it).
+    // {"manifest":true,"global":false,"bound":[...],"active":[...],"hands":[...]}: active = bound
+    // and delivered (a controller that has the button is on, and SteamVR lets us have it); hands =
+    // held down by a hand controller ("handbtn").
     std::string Status() const {
+        using mappedbuttons::kButtons;
         const bool global = vr::VRSettings()->GetBool("steamvr", "globalActionSetPriority", nullptr);
-        std::string bound, active;
-        for (int i = 0; i < kCount; ++i) {
-            if (bound_[i]) bound += std::string(bound.empty() ? "" : ",") + "\"" + kButtons[i] + "\"";
+        std::string bound, active, hands;
+        for (int i = 0; i < mappedbuttons::kCount; ++i) {
+            if (mapped_.IsBound(i)) bound += std::string(bound.empty() ? "" : ",") + "\"" + kButtons[i] + "\"";
             if (active_[i]) active += std::string(active.empty() ? "" : ",") + "\"" + kButtons[i] + "\"";
+            if (mapped_.HandDown(i)) hands += std::string(hands.empty() ? "" : ",") + "\"" + kButtons[i] + "\"";
         }
         return std::string("{\"t\":\"vrstatus\",\"manifest\":") + (ok_ ? "true" : "false") +
                ",\"global\":" + (global ? "true" : "false") + ",\"in_game\":" + (inGame_ ? "true" : "false") +
-               ",\"games\":" + (games_ ? "true" : "false") + ",\"bound\":[" + bound + "],\"active\":[" + active + "]}";
+               ",\"games\":" + (mapped_.Games() ? "true" : "false") + ",\"bound\":[" + bound + "],\"active\":[" +
+               active + "],\"hands\":[" + hands + "]}";
     }
 
     static void SetGlobal(bool on) {
@@ -140,10 +128,24 @@ class ControllerButtons {
     }
 
   private:
+    // A press SteamVR delivers: a real controller's, or one of Frametop's hand controllers', by the
+    // device it came from. One it can't place counts.
+    mappedbuttons::Steam Origin(vr::VRInputValueHandle_t origin) const {
+        vr::InputOriginInfo_t o{};
+        char model[64] = "";
+        if (input_->GetOriginTrackedDeviceInfo(origin, &o, sizeof o) == vr::VRInputError_None &&
+            o.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount)
+            vr::VRSystem()->GetStringTrackedDeviceProperty(o.trackedDeviceIndex, vr::Prop_ModelNumber_String, model,
+                                                           sizeof model);
+        return ftdev::IsFrametopHand(model) ? mappedbuttons::Steam::HandDown : mappedbuttons::Steam::Down;
+    }
+
     vr::IVRInput *input_ = nullptr;
     bool ok_ = false;
-    vr::VRActionSetHandle_t set_[kCount] = {};
-    vr::VRActionHandle_t action_[kCount] = {};
-    bool bound_[kCount] = {}, down_[kCount] = {}, active_[kCount] = {};
-    bool games_ = false, capture_ = false, inGame_ = false;
+    vr::VRActionSetHandle_t set_[mappedbuttons::kCount] = {};
+    vr::VRActionHandle_t action_[mappedbuttons::kCount] = {};
+    mappedbuttons::Steam steam_[mappedbuttons::kCount] = {};   // what SteamVR said of each, last frame
+    bool active_[mappedbuttons::kCount] = {};
+    bool inGame_ = false;
+    mappedbuttons::Buttons mapped_;
 };

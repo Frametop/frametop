@@ -27,6 +27,9 @@ namespace fthand {
 // A Frame controller's buttons (frame_controller_profile.json), and stick for the drag stick.
 enum class Btn { None, Trigger, Grip, A, B, X, Y, DpadUp, DpadDown, DpadLeft, DpadRight, Menu, View, System, Bumper, Thumbstick, Stick };
 
+// The Frame controller buttons a hand device has (Btn's, but None and Stick).
+constexpr int kBtnCount = int(Btn::Stick);
+
 struct BtnName {
     const char *name;
     Btn right, left;   // what it is on each hand (None: not on that hand)

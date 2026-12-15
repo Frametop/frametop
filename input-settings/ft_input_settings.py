@@ -278,7 +278,7 @@ ROLE_HINTS = {
     "ignore": "Frametop leaves it alone: no shortcuts, no VR pointer. Steam and games still read it directly, "
               "but it doesn't type on the Frametop desktop.",
 }
-# Frame controller buttons the pointer helper can read (pointer/helper/vrbuttons.h). The
+# Frame controller buttons the pointer helper can read (pointer/helper/mappedbuttons.h). The
 # system button stays SteamVR's.
 CONTROLLER_BUTTONS = {
     "left/view": "Left View", "left/dpad_up": "Left D-pad up", "left/dpad_down": "Left D-pad down",

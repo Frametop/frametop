@@ -5108,8 +5108,9 @@ void UpdateTargetGlow() {
     const auto it = best >= 0 ? g_screens.find(best) : g_screens.end();
     if (it == g_screens.end() || !it->second.visible) best = -1, want = 0;
     // not over a panel a laser is on (user, 2026-10-11: no pull highlight while the laser points at it; the
-    // gesture still works there), unless it's where a carried window docks
-    else if (best != g_dockGlow && NowMs() - it->second.laserMs < 400) {
+    // gesture still works there), unless it's where a carried window docks. A hand's own ray doesn't count:
+    // the open hand held out raises it, onto the panel it aims at, so with hands the glow never showed
+    else if (best != g_dockGlow && NowMs() - it->second.laserMs < 400 && !HandRay(it->second.laserDevice)) {
         static int heldBack = -1;
         if (heldBack != best) {
             char name[64] = "?";

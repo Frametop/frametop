@@ -155,6 +155,9 @@ HANDS_GRAB_THAT_AIM=palm   # ... which panel: the one the open palm faces (the l
 HANDS_GRAB_THAT_MARGIN=0   # ... that line has to meet the panel, or pass this close (m) to it
 HANDS_GRAB_THAT_MARGIN_DEG=10  # ... or, meeting none, the panel it passes nearest within this many degrees (0 = it has to meet one)
 HANDS_GRAB_THAT_FACING=80  # ... the palm facing along the line from the eyes through it within this many degrees while it's held out (0 = any way)
+HANDS_GRAB_THAT_HOLD_MS=200  # ... held out open, still and facing it, this many ms before it arms (the glow grows meanwhile), 50-2000
+HANDS_GRAB_THAT_TURN=1     # ... then on the frame the fist comes back, the palm turned over, away from the panel (0 = not needed: the palm may still face it)
+HANDS_GRAB_THAT_PULL_MS=450  # ... the fist pulled back 8 cm within this many ms of the hand last held open, 200-2000
 HANDS_SWEEP=0              # the lazy susan by hand: an open hand on its edge (the palm leading, not flat; the return stroke does nothing), off the screens, swept 22 cm sideways (20 cm with the other hand still) quickly within 0.9 s: the next screen on that side, one per stroke | 0 = off (the default since 2026-12-09)
 HANDS_SWEEP_BACK=0         # ... 1 = a stroke with the back of the hand leading counts too
 HANDS_SWEEP_HEAD_TURN=40   # ... no stroke counts while the head turns faster than this (deg/s), so a glance at another screen doesn't spin | 0 = no check

@@ -3424,6 +3424,24 @@ void TestGrabThatGesture() {
         }
         CHECK(r.fires.empty() && r.claimed[0] == 0 && r.claimed[1] == 0);
     }
+    {   // the palm still toward the panel as the fist comes back (HANDS_GRAB_THAT_TURN=0), and a slower
+        // pull (HANDS_GRAB_THAT_PULL_MS), as a user's on the Frame: 8 cm back 0.35-0.62 s after closing
+        auto pull = [](const grabthat::Params &k, int frames) {
+            GrabRig r;
+            r.det.params() = k;
+            for (int j = 0; j < 10; ++j) r.Frame({StopHand(0.1, -0.15, -0.42)});
+            for (int j = 1; j <= frames; ++j) r.Frame({StopHand(0.1, -0.15, -0.42 + 0.15 * j / frames, 0, j >= 2 ? 2 : 1)});
+            for (int j = 0; j < 15; ++j) r.Frame({StopHand(0.1, -0.15, -0.27, 0, 2)});
+            return r.fires.size();
+        };
+        grabthat::Params any = grabthat::Params{}, slow = grabthat::Params{};
+        any.palmFlip = 1;
+        slow.palmFlip = 1, slow.closeMs = slow.pullMs = 800;
+        CHECK(pull(grabthat::Params{}, 6) == 0);   // 15 cm in 0.2 s, the palm never turned over
+        CHECK(pull(any, 6) == 1);
+        CHECK(pull(any, 30) == 0);    // 15 cm in a second: 8 cm by 0.53 s
+        CHECK(pull(slow, 30) == 1);
+    }
     {   // twice in a row: the second needs the hand held out again (and againMs after the first)
         GrabRig r;
         for (int rep = 0; rep < 2; ++rep) {

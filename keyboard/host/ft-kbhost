@@ -139,7 +139,7 @@ def main():
                         selector.unregister(key.fileobj)
                         log("ft-kbglass stopped")
                     for words in said or ():
-                        host.poke(now, words)
+                        host.on_glass(now, words)
                 elif key.data == "relay":
                     for words in relay.receive(now):
                         host.on_relay(now, words)
@@ -158,7 +158,7 @@ def main():
             now = time.monotonic()
             if glass.start(now):
                 selector.register(glass.fileno(), selectors.EVENT_READ, "glass")
-                log("ft-kbglass started: lasers type on it")
+                log("ft-kbglass started: forwarding virtual lasers outside the dashboard")
             keyboard.tick(now)
             host.tick(now)
             if now - hello_at >= HELLO_EVERY:

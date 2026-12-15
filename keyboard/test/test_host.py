@@ -2,6 +2,7 @@
 (its requests), the relay link and the Steam hook."""
 import sys
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
@@ -270,6 +271,34 @@ class HostTest(unittest.TestCase):
         self.ops()
         self.host.on_relay(0.1, ["poke", "right", "press", "0", "1.2", "-0.7"])
         self.assertEqual(self.ops(), ["pointer_mode", "pointer", "pointer"])
+
+    def test_controller_takes_over_from_a_hover_but_does_not_break_a_held_swipe(self):
+        self.shown()
+        self.host.on_keyboard(0, GEOMETRY)
+        self.host.on_glass(0, ["right", "hover", "0", "1.2", "-0.7"])
+        self.host.on_glass(0.01, ["native"])
+        self.assertEqual(self.last("pointer_mode"), {"mode": "native"})
+        self.host.on_glass(0.02, ["left", "press", "0", "1.2", "-0.7"])
+        self.host.on_glass(0.03, ["native"])
+        self.assertEqual(self.last("pointer_mode"), {"mode": "forwarded"})
+        self.host.on_glass(0.04, ["left", "up", "0.1", "1.2", "-0.7"])
+        self.assertEqual(self.last("pointer")["phase"], "up")
+
+    def test_opening_dashboard_cancels_glass_input_without_typing(self):
+        self.host.glass = Mock()
+        self.shown()
+        self.host.on_keyboard(0, dict(GEOMETRY, keys_uv={"v": 0.2, "height": 0.55}))
+        self.host.on_glass(0, ["right", "press", "0", "1.2", "-0.7"])
+        self.host.on_glass(0, ["left", "press", "0", "1.1", "-0.7"])
+        self.host.glass.hold.assert_called_with(True)
+        self.ops()
+        self.host.on_glass(0.1, ["right", "end"])
+        self.host.on_glass(0.1, ["left", "end"])
+        self.host.on_glass(0.1, ["dashboard"])
+        self.assertEqual(self.last("pointer")["phase"], "cancel")
+        self.assertEqual(self.last("pointer_mode"), {"mode": "native"})
+        self.host.glass.hold.assert_called_with(False)
+        self.assertFalse(self.host.touch.drags)
 
     def test_a_new_keyboard_process_gets_its_state_again(self):
         self.host.on_relay(0.0, ["1", "1", "0"])

@@ -1,6 +1,6 @@
 """The glass over Full Keyboard (keyboard/glass/ft-kbglass.cpp), as ft-kbhost runs it: an invisible
-overlay every laser lands on, in the dashboard and out of it. Its words become Touch's pokes
-(touch.py): "SIDE VERB [X Y Z]".
+overlay outside the dashboard. It reports virtual lasers as "SIDE VERB [X Y Z]" and signals
+when a real controller ("native") or the dashboard ("dashboard") takes over.
 
 Runs and talks to the program only; when it shows is host.py's. A glass that won't start, or
 stops, is started again every RETRY seconds; typing with fingertips goes on without it.

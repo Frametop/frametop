@@ -19,8 +19,8 @@ dashboard's) goes as "kbsteam button", which opens it with a keyboard connected 
 shows, closes it here (issue 124). Not while Steam's PIN lock holds, whose screen needs Steam's
 keyboard.
 
-Lasers type on the glass over the panel (glass.py), which shows and moves with it; a fingertip's
-pokes come from the relay. Both are touch.Touch's.
+Outside the dashboard the glass (glass.py) forwards virtual lasers. The relay sends fingertips.
+Full Keyboard reads the Frame controllers itself.
 
 Collaborators come in (DIP): keyboard (hosted.Hosted's send), relay (relaylink.RelayLink),
 steam (steamhook.SteamHook's shut), allowed (ft_pinlock.allowed), glass (glass.Glass), clock.
@@ -173,6 +173,19 @@ class Host:
             self.poke(now, words[1:])
         elif words[:1] == ["turn"] and self.visible:
             self.touch.turn(now, words[1:])
+
+    def on_glass(self, now, words):
+        if words == ["dashboard"]:
+            # The glass has withdrawn mid-gesture. No old press, X or drag may follow it.
+            self.touch.hidden()
+            self.glass.hold(False)
+        elif words == ["native"]:
+            # A controller can take over from a resting hover without waiting for IDLE.
+            # Its arrival mustn't cancel a swipe or a drag in progress.
+            if not self.touch.pressed and not self.touch.drags and not self.touch.on_x:
+                self.touch.native()
+        else:
+            self.poke(now, words)
 
     def poke(self, now, words):
         """A fingertip or a laser on the panel (the glass's words, and the relay's "kb poke")."""

@@ -285,6 +285,10 @@ def items(root, env=os.environ):
           "hands/track/npusession.cpp", "hands/track/npuheads.cpp", flags=f"{CXX2} -Wno-unused-parameter", libs="-lpthread"),
         P("pcvr-test", "hands/pcvr/pcvr-test.cpp", flags=ASAN),
     ]
+    if has("screens/build/include/openvr.h"):
+        out.append(single("keyboard/test/kbglass-test.cpp", CXX2_NUP, cflags="-Iscreens/build/include"))
+    else:
+        out.append(Skip("keyboard/test/kbglass-test.cpp: SKIPPED: needs the OpenVR header from screens/build.sh"))
     # ft-powerd itself has no test (its standby rules do: power/standby-test.cpp); it talks to
     # SteamVR and the display, so it's only compiled, against the pinned OpenVR header
     # power/build.sh fetches (no download in a test)

@@ -3058,15 +3058,17 @@ void TestPalmUp() {
         }
         CHECK(pose.open > k.openLeave && pose.open < k.open);
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && palmmenu::PalmUp(Seen(sh), Identity(), k, true));
-        // turned a little away from the face (between facing and facingLeave off it): only once up
+        // Aim just inside and outside each threshold. A relaxed wrist can keep
+        // the card open at angles that must not summon it in FrameSpace.
         sh.curlT = -1;
-        for (double t = 54; t >= -60; t -= 0.5) {
-            sh.tiltDeg = t;
-            palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose);
-            if (pose.facingDeg > k.facing + 1 && pose.facingDeg < k.facingLeave - 1) break;
+        const double towardHead = std::atan2(-sh.palmAt[2], -sh.palmAt[1]) * 180 / M_PI;
+        for (double angle : {9.0, 11.0, 31.0, 33.0}) {
+            sh.tiltDeg = towardHead - angle;
+            const auto hand = Seen(sh);
+            CHECK(palmmenu::PalmUp(hand, Identity(), k, false, &pose) == (angle < 10));
+            NEAR(pose.facingDeg, angle, 0.1);
+            CHECK(palmmenu::PalmUp(hand, Identity(), k, true) == (angle < 32));
         }
-        CHECK(pose.facingDeg > k.facing && pose.facingDeg < k.facingLeave);
-        CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, false, &pose) && palmmenu::PalmUp(Seen(sh), Identity(), k, true));
         // not looked at (out to the side and low), or out of reach: not
         sh.tiltDeg = 20, sh.palmAt[0] = right ? 0.55 : -0.55, sh.palmAt[1] = -0.2, sh.palmAt[2] = -0.15;
         CHECK(!palmmenu::PalmUp(Seen(sh), Identity(), k, true, &pose) && pose.lookDeg > k.lookLeave);

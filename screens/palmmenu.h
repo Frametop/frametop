@@ -34,7 +34,7 @@ struct Params {
     // the two never meet.
     // A casual palm-up pose while moving objects in FrameSpace must stay out.
     // Give a deliberate presentation a little room to wobble once the card opens.
-    double facing = 22, facingLeave = 32;     // degrees
+    double facing = 10, facingLeave = 32;     // degrees
     // ...and you look at it: the palm within this of the head's forward direction
     double look = 55, lookLeave = 65;         // degrees
     // ...with the hand open: the middle, ring and little fingers' extension (tip-to-wrist over

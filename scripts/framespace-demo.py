@@ -18,7 +18,7 @@ An install of the same release is left as it is, and so is a FrameSpace that isn
 FRAMESPACE_API points it at another releases/latest URL (the tests use file:// ones).
 """
 import argparse
-import hashlib
+import http.client
 import json
 import os
 import re
@@ -29,11 +29,16 @@ import tarfile
 import tempfile
 import urllib.request
 
+sys.path.append(os.path.dirname(os.path.realpath(__file__)))   # (python3 -I)
+import netretry  # noqa: E402
+
 API = os.environ.get("FRAMESPACE_API", "https://api.github.com/repos/Frametop/framespace/releases/latest")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 MAX_JSON = 4 << 20
 MAX_SUM = 4096
 MAX_PACK = 1 << 30  # 1 GiB: v0.1.1's is 57 MB
+WAIT = 180          # seconds without the network before it gives up: it's an optional part
+HEADERS = {"User-Agent": "frametop-installer", "Accept": "*/*"}
 
 
 class Refused(Exception):
@@ -48,23 +53,21 @@ def prefix():
     return os.path.join(data_home(), "framespace")
 
 
+def patience():
+    return netretry.Patience(WAIT, say=lambda e: print(
+        f"The network dropped ({e}). Waiting for it to come back.", flush=True))
+
+
 def get(url, limit, out=None):
-    """The bytes at url (at most limit), or with out, written to that file."""
-    req = urllib.request.Request(url, headers={"User-Agent": "frametop-installer", "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        if out is None:
-            body = r.read(limit + 1)
-            if len(body) > limit:
-                raise Refused(f"{url}: more than {limit} bytes")
-            return body
-        h, n = hashlib.sha256(), 0
-        while chunk := r.read(1 << 20):
-            n += len(chunk)
-            if n > limit:
-                raise Refused(f"{url}: more than {limit} bytes")
-            h.update(chunk)
-            out.write(chunk)
-        return h.hexdigest()
+    """The bytes at url (at most limit), or with out, written to that file (then their sha256). A
+    network that drops is waited for, and a file goes on from where it stopped (netretry.py)."""
+    if out is not None:
+        return netretry.download(url, out, limit, HEADERS, patience())
+
+    def read():
+        with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=30) as r:
+            return netretry.body(r, limit)
+    return patience().call(read)
 
 
 def latest(api=API):
@@ -146,7 +149,7 @@ def main(argv=None):
         return 0 if os.path.isfile(os.path.join(prefix(), "menu-entries")) else 1
     try:
         return install(API, force=a.force)
-    except (Refused, OSError, ValueError, tarfile.TarError) as e:
+    except (Refused, OSError, http.client.HTTPException, ValueError, tarfile.TarError) as e:
         print(f"FrameSpace demo pack: not installed: {e}", file=sys.stderr)
         return 1
 

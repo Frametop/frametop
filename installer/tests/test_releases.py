@@ -167,7 +167,7 @@ class Order(unittest.TestCase):
 
     def test_one_look_asks_github_once(self):
         gh = github()
-        get = releases.memo(gh)
+        get = releases.memo(gh, releases.netretry.Patience(0))   # (its errors stand for GitHub's no)
         releases.lookup_both("B1", get=get)
         releases.pick("experimental", get, having="frametop-release.json")
         self.assertEqual(len(gh.asked), len(set(gh.asked)))
@@ -175,6 +175,38 @@ class Order(unittest.TestCase):
             get("https://nowhere")
         gh.answers["https://nowhere"] = b"now it answers"   # an error isn't kept
         self.assertEqual(get("https://nowhere"), b"now it answers")
+
+
+class NetworkDrops(unittest.TestCase):
+    def patience(self, wait=releases.LOOK_WAIT):
+        self.slept = []
+        return releases.netretry.Patience(wait, sleep=self.slept.append)
+
+    def test_a_look_waits_for_a_network_that_comes_back(self):
+        answers = [ConnectionResetError("reset"), TimeoutError("timed out"), b"{}"]
+
+        def get(url):
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        self.assertEqual(releases.memo(get, self.patience())("https://x"), b"{}")
+
+    def test_offline_the_whole_look_waits_once_and_says_to_look_again(self):
+        def get(url):
+            raise OSError("no network")
+        found = releases.lookup_both("B1", get=releases.memo(get, self.patience()))
+        self.assertLessEqual(sum(self.slept), releases.LOOK_WAIT)   # not once for each file
+        for r in found.values():
+            self.assertIsInstance(r, releases.Unreachable)
+
+    def test_a_no_from_github_isnt_the_network(self):
+        def get(url):
+            raise releases.urllib.request.HTTPError(url, 404, "Not Found", {}, None)
+        found = releases.lookup_both("B1", get=releases.memo(get, self.patience()))
+        self.assertEqual(self.slept, [])
+        self.assertNotIsInstance(found["stable"], releases.Unreachable)
+        self.assertIsInstance(found["stable"], LookupError)
 
 
 class SteamOS(unittest.TestCase):

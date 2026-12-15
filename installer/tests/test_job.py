@@ -125,6 +125,26 @@ class SetPassword(Temp):
         self.assertIn("Authentication token", said)   # stderr, when the helper printed nothing
 
 
+class Stop(Temp):
+    def test_stopping_ends_the_service_and_is_remembered(self):
+        job.start("0.3.0", "stable", ["--yes"], False, False)
+        self.calls.clear()
+        self.assertEqual(job.stop(), "")
+        self.assertEqual(self.calls, [["systemctl", "--user", "stop", "--no-block", f"{job.UNIT}.service"]])
+        state = job.load_state()
+        self.assertTrue(state["stopped"])
+        self.assertEqual(job.where_things_are(state, "deactivating", None), "running")   # until it has ended
+        self.assertEqual(job.where_things_are(state, "inactive", None, now=state["started"] + 60), "unfinished")
+        job.start("0.3.0", "stable", ["--yes"], False, False)   # Install again
+        self.assertNotIn("stopped", job.load_state())
+
+    def test_one_that_doesnt_stop_goes_on(self):
+        job.start("0.3.0", "stable", ["--yes"], False, False)
+        host.run = lambda argv, input=None, timeout=60: (1, b"", b"no bus\n")
+        self.assertEqual(job.stop(), "no bus")
+        self.assertNotIn("stopped", job.load_state())
+
+
 class UnitState(Temp):
     def answer(self, code, out):
         host.run = lambda argv, input=None, timeout=60: (code, out, b"")
@@ -191,6 +211,27 @@ class Progress(unittest.TestCase):
         self.assertEqual(p.step, "Loading Frametop 0.3.0 (a minute or two)")
         p.feed(b"== 7/13 multi-screen desktop\n")
         self.assertEqual(p.step, "Step 7 of 13: multi-screen desktop")
+
+    def test_a_network_that_drops_and_comes_back(self):
+        p = job.Progress()
+        p.feed(b"Downloading https://x/Frametop.zip (about 1.1 GB)\n"
+               b"\r 40 1000M  40  400M   0      0  3.82M      0   00:14   00:03   00:11  3.83M")
+        self.assertFalse(p.waiting)
+        p.feed(b"\ncurl: (28) Operation too slow. Less than 1000 bytes/sec transferred the last 20 seconds\n"
+               b"The network dropped. Waiting for it to come back: the download then goes on by itself.\n"
+               b"curl: (6) Could not resolve host: github.com\n")
+        self.assertTrue(p.waiting)
+        self.assertEqual(p.step, "Downloading Frametop (about 1.2 GB)")
+        p.feed(b"Connected again.\n")
+        self.assertFalse(p.waiting)
+        # curl's meter counts only what's left from there; the page goes on counting the whole zip
+        p.feed(b"** Resuming transfer from byte position 419430400\n"
+               b"\r  0      0   0      0   0      0      0      0                              0")
+        self.assertIn("(40%)", p.download)
+        p.feed(b"\r 50  600M  50  300M   0      0  3.82M      0   00:14   00:03   00:11  3.83M\n")
+        self.assertEqual(p.download, "Downloaded 700MB of 1000MB (70%), 00:11 left")
+        self.assertAlmostEqual(p.fraction, job.DOWNLOAD_SHARE * 0.70)
+        self.assertNotIn("Resuming", "".join(p.lines))
 
     def test_a_read_that_stops_mid_character(self):
         # The log is read as it grows: a read can end inside a colour code or a UTF-8 character.

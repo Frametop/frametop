@@ -12,6 +12,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 "$root/scripts/sync.sh" >/dev/null
 exec "$root/scripts/frame.sh" -C gaze/tracker 'set -e; mkdir -p build
+. ../../scripts/net.sh
 gcc -std=gnu11 -O2 -Wall -Wextra -pthread -o build/ft-eyegrab ft-eyegrab.c
 strip --strip-unneeded build/ft-eyegrab
 max=$(objdump -T build/ft-eyegrab | grep -oE "GLIBC_[0-9.]+" | sort -uV | tail -1)
@@ -29,13 +30,13 @@ if [ "${FRAME_IN_BOX:-0}" = 1 ] && [ -x /opt/frametop/venv/bin/python ]; then
   if ! build/venv/bin/python -c "import ncnn" 2>/dev/null; then
     echo "$(grep -E "^ncnn==" requirements.txt) --hash=sha256:7f25a67921657f4014f37175bd9829a78cb8f58202e034d14941a255c00c0c15" >build/ncnn-req.txt
     build/venv/bin/python -m ensurepip >/dev/null
-    build/venv/bin/python -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r build/ncnn-req.txt
+    net_retry build/venv/bin/python -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r build/ncnn-req.txt
   fi
   build/venv/bin/python -c "import ncnn" || { echo "build/venv: no ncnn (the eye net needs it)" >&2; exit 1; }
 elif ! cmp -s requirements.txt build/venv/requirements.done; then
   rm -rf build/venv
   python3 -m venv build/venv
-  build/venv/bin/pip install -q --disable-pip-version-check -r requirements.txt
+  net_retry build/venv/bin/pip install -q --disable-pip-version-check -r requirements.txt
   cp requirements.txt build/venv/requirements.done
 fi
 v=$(build/venv/bin/python -c "import numpy, cv2; print(\"numpy\", numpy.__version__, \"opencv\", cv2.__version__)")

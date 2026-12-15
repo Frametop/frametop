@@ -29,10 +29,10 @@ if [ ! -f $src/.ft-$mark ]; then
   rm -rf $src build/mlc build/gamestream
   # Only this revision and its pinned submodules are build inputs, not their history.
   git init -q $src
-  git -C $src fetch -q --depth 1 https://github.com/moonlight-stream/moonlight-embedded.git $me
+  net_retry git -C $src fetch -q --depth 1 https://github.com/moonlight-stream/moonlight-embedded.git $me
   git -C $src checkout -q --detach FETCH_HEAD
-  git -C $src submodule update -q --init --depth 1 third_party/moonlight-common-c
-  git -C $mlc submodule update -q --init --depth 1 enet
+  net_retry git -C $src submodule update -q --init --depth 1 third_party/moonlight-common-c
+  net_retry git -C $mlc submodule update -q --init --depth 1 enet
   git -C $mlc apply "$PWD/moonlight-mic.patch"
   git -C $mlc apply "$PWD/moonlight-hostin.patch"
   touch $src/.ft-$mark

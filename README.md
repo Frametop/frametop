@@ -220,6 +220,8 @@ Browse the full documentation on [frametop.github.io/frametop](https://frametop.
 
 If an update is interrupted partway, simply run it again—downloads resume and completed steps are skipped.
 
+You don't need to reboot or start over when the Wi-Fi drops or the headset moves to another network during an install. It waits up to 10 minutes for the connection, then resumes the download where it stopped. **Stop install…** in Frametop Installer ends an install you don't want to wait for, and **Install again** picks it up later.
+
 ---
 
 ## Uninstall

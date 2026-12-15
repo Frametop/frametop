@@ -223,6 +223,8 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
             buttons = [button("Try again", self.show_versions, css=("suggested-action",))]
         else:
             buttons = [button("Next", self.version_picked, css=("suggested-action",))]
+            if any(isinstance(r, releases.Unreachable) for r in self.releases.values()):
+                buttons.insert(0, button("Look again", self.show_versions))
         buttons.insert(0, button("Uninstall Frametop", self.show_uninstall))
         buttons[1:1] = self.quest_button(inst_channel)
         widgets.append(button("FrameSpace runtime…", self.show_framespace))
@@ -236,12 +238,14 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
                 self.page("space", Gtk.Spinner(spinning=True, height_request=48),
                           label("Getting FrameSpace Installer…" if download else "Opening FrameSpace Installer…"))
 
-                def result(message):
+                def result(message, again=()):
                     self.page("space", label("FrameSpace", css=("title-1",)), label(message),
-                              buttons=[button("Back", self.show_versions)])
+                              buttons=[button("Back", self.show_versions), *again])
 
                 in_thread(lambda: framespace.start(download, self.dry_run), result,
-                          lambda error: result(f"Could not open FrameSpace Installer. {error}"))
+                          lambda error: result(f"Could not open FrameSpace Installer. {error}",
+                                               [button("Try again", lambda: start(download),
+                                                       css=("suggested-action",))]))
 
             actions = [button("Back", self.show_versions)]
             if present:
@@ -369,7 +373,8 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
                                    "Desktop."),
                              buttons=[*self.quest_button(), button("Install or update again", self.show_versions),
                                       button("Close", self.close, css=("suggested-action",))])
-        why = (f"It ended with exit status {rc}." if where == "failed" else
+        why = ("You stopped it." if state.get("stopped") else
+               f"It ended with exit status {rc}." if where == "failed" else
                "It stopped without finishing: the headset may have restarted or crashed.")
         log = label(self.log_tail(), css=("monospace", "dim-label"), wrap=True, selectable=True)
         self.page("resume", label("The last install didn't finish", css=("title-1",)),

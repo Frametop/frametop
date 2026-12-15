@@ -14,6 +14,8 @@
 # install-release.sh, which checks this SteamOS build against the releases' SteamOS table and
 # installs without building anything (pack/README.md, Releases). The same zip installs with
 # FrameDrop from a PC, or unpacked by hand on the headset.
+# A network that drops, stalls or changes while it downloads is waited for (up to 10 minutes; or
+# FRAMETOP_NET_WAIT seconds), and the download goes on from where it stopped.
 # Options (piped, they go after "bash -s --"):
 #   --stable        the main branch: tested releases (the default for a new install)
 #   --experimental  the experimental branch: the newest features, less tested
@@ -54,6 +56,93 @@ EOF
 # DeeJanuz/frametop on 2026-10-09; GitHub redirects clones made from the old name.
 SLUG=${FRAMETOP_REPO:-Frametop/frametop}  # FRAMETOP_REPO: another repo's releases, such as a fork's
 
+# Downloads that live through a network that drops, stalls or changes: scripts/net.sh's lines, which
+# say how (this script has no repo around it to source them from; scripts/tests/test_net.py
+# compares the two).
+# net.sh: begin
+NET_WAIT=${FRAMETOP_NET_WAIT:-600}
+# git drops a stalled connection too, when asked
+export GIT_HTTP_LOW_SPEED_LIMIT=${GIT_HTTP_LOW_SPEED_LIMIT:-1000} GIT_HTTP_LOW_SPEED_TIME=${GIT_HTTP_LOW_SPEED_TIME:-60}
+
+net_size() { if [ -f "$1" ]; then wc -c <"$1" | tr -d ' '; else echo 0; fi; }
+
+# net_spent BEGAN: the seconds since BEGAN, at most 60: no try takes longer without a byte, so more
+# is the headset asleep or its clock being set, which isn't time spent waiting for the network.
+net_spent() { local s=$((SECONDS - $1)); if [ "$s" -lt 0 ]; then s=0; elif [ "$s" -gt 60 ]; then s=60; fi; echo "$s"; }
+
+# net_wait URL SECONDS: until URL's server answers anything at all, for at most SECONDS.
+# NET_WAITED is how long it took.
+net_wait() {
+  local began
+  NET_WAITED=0
+  while :; do
+    began=$SECONDS
+    sleep 3
+    if curl -sI --proto '=https' --connect-timeout 10 --max-time 20 -o /dev/null "$1"; then
+      NET_WAITED=$((NET_WAITED + $(net_spent "$began")))
+      return 0
+    fi
+    NET_WAITED=$((NET_WAITED + $(net_spent "$began")))
+    [ "$NET_WAITED" -lt "$2" ] || return 1
+  done
+}
+
+net_fetch() {
+  local file=$1 url=$2 rc code size last began waited=0 said=0 whole=0
+  shift 2
+  last=$(net_size "$file")
+  while :; do
+    began=$SECONDS rc=0
+    code=$(curl -fL --proto '=https' --connect-timeout 15 --speed-limit 1000 --speed-time 20 \
+      -C - -w '%{http_code}' "$@" -o "$file" "$url") || rc=$?
+    case $rc in
+      0) return 0 ;;
+      22) case $code in 408|425|429|5??) ;; *) return 22 ;; esac ;;  # 404 and the like stay so
+      33) [ "$whole" = 0 ] || return 33  # this server can't resume: from the start, once
+          whole=1 last=0; rm -f "$file"; continue ;;
+      # no address, no connection, a stall, a break, or (60) a Wi-Fi sign-in page in the way
+      5|6|7|16|18|28|35|52|55|56|60|92|95|96) ;;
+      *) return "$rc" ;;
+    esac
+    size=$(net_size "$file")
+    if [ "$size" -gt "$last" ]; then waited=0 said=0 last=$size; else waited=$((waited + $(net_spent "$began"))); fi
+    if [ "$waited" -lt "$NET_WAIT" ]; then
+      [ "$said" = 1 ] || echo "The network dropped. Waiting for it to come back: the download then goes on by itself." >&2
+      if net_wait "$url" $((NET_WAIT - waited)); then
+        waited=$((waited + NET_WAITED))
+        [ "$said" = 1 ] || echo "Connected again." >&2
+        said=1
+        continue
+      fi
+    fi
+    [ "$NET_WAIT" = 0 ] || echo "No connection for $((NET_WAIT / 60)) minutes: giving up. What was downloaded is kept." >&2
+    return "$rc"
+  done
+}
+
+net_retry() {
+  local try rc
+  for try in 1 2 3 4; do
+    rc=0
+    "$@" || rc=$?
+    case $rc in 0|129|130|143) return "$rc" ;; esac
+    [ "$try" = 4 ] && break
+    echo "That didn't work (exit $rc). Trying again once the network answers ($try of 3)." >&2
+    net_wait https://github.com "$NET_WAIT" || break
+  done
+  return "$rc"
+}
+# net.sh: end
+
+# net_text URL [CURL OPTION...]: what a small URL answers, on stdout.
+net_text() {
+  local tmp rc=0
+  tmp=$(mktemp) || return
+  net_fetch "$tmp" "$@" -sS && cat "$tmp" || rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+
 # release_zip CHANNEL VERSION: the URL of a release's Frametop.zip on GitHub.
 release_zip() {
   if [ -n "$2" ]; then
@@ -61,7 +150,7 @@ release_zip() {
   elif [ "$1" = stable ]; then
     echo "https://github.com/$SLUG/releases/latest/download/Frametop.zip"  # newest non-prerelease
   else
-    curl -fsSL "https://api.github.com/repos/$SLUG/releases?per_page=30" | python3 -c '
+    net_text "https://api.github.com/repos/$SLUG/releases?per_page=30" | python3 -c '
 import json, sys
 for r in json.load(sys.stdin):  # newest first
     for a in r.get("assets", []):
@@ -72,12 +161,28 @@ sys.exit(1)'
   fi
 }
 
+# latest_url URL: where a releases/latest URL goes now.
+latest_url() {
+  local head rc try
+  for try in 1 2 3 4; do
+    rc=0
+    head=$(curl -fsSI --proto '=https' --connect-timeout 15 --max-time 30 "$1") || rc=$?
+    [ "$rc" = 22 ] && return 22
+    if [ "$rc" = 0 ]; then
+      printf '%s\n' "$head" | tr -d '\r' | sed -n 's/^[Ll]ocation: //p' | head -1
+      return 0
+    fi
+    net_wait "$1" "$NET_WAIT" || break
+  done
+  return "$rc"
+}
+
 # check_sums SUMS_URL FILE: FILE has to match the Frametop.zip line of the release's
 # SHA256SUMS (CI publishes one with every zip). A zip that doesn't is removed, so the next run
 # downloads it again.
 check_sums() {
   local sums want
-  sums=$(curl -fsSL --proto '=https' "$1") ||
+  sums=$(net_text "$1") ||
     { echo "couldn't fetch the release's checksums ($1): run this again" >&2; return 1; }
   want=$(printf '%s\n' "$sums" | awk '$2 == "Frametop.zip" || $2 == "*Frametop.zip" { print $1; exit }')
   [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "the release's SHA256SUMS ($1) doesn't list Frametop.zip" >&2; return 1; }
@@ -107,8 +212,10 @@ install_release() {
           { echo "couldn't find a Frametop release on GitHub (or GitHub can't be reached)" >&2; return 1; }
       fi
       # "latest" names a different file after each release: resume only the same release's.
+      # Not knowing which would name the download anew, and delete the part that's here.
       if [[ $url == */releases/latest/download/* ]]; then
-        loc=$(curl -fsSI --proto '=https' "$url" | tr -d '\r' | sed -n 's/^[Ll]ocation: //p' | head -1)
+        loc=$(latest_url "$url") ||
+          { echo "couldn't reach GitHub to find the newest release: run this again" >&2; return 1; }
         [[ $loc == https://github.com/* ]] && url=$loc
       fi
       key=$(printf %s "$url" | sha256sum | cut -c1-16)
@@ -116,7 +223,7 @@ install_release() {
       find "$cache" -maxdepth 1 -name 'Frametop-*.zip*' ! -name "Frametop-$key.zip*" -delete
       if [ ! -f "$file" ]; then
         echo "Downloading $url (about 1.1 GB; if it stops, run this again to resume)"
-        curl -fL --proto '=https' -C - -o "$file.part" "$url" ||
+        net_fetch "$file.part" "$url" ||
           { echo "the download didn't finish: run this again to resume it" >&2; return 1; }
         mv "$file.part" "$file"
       fi
@@ -149,6 +256,15 @@ clone_repo() {  # clone_repo REPO BRANCH DIR
   [ -e "$3" ] && return 1
   echo "Trying again without --filter, in case this git doesn't take it" >&2
   git clone --single-branch --branch "$2" "$1" "$3"
+}
+
+# has_branch REPO BRANCH: fails when REPO can't be reached. NO_BRANCH=1 when it can, and has none.
+has_branch() {
+  local rc=0
+  NO_BRANCH=0
+  git ls-remote --exit-code --heads "$1" "$2" >/dev/null || rc=$?
+  [ "$rc" = 2 ] && { NO_BRANCH=1; return 0; }
+  return "$rc"
 }
 
 # Fetch BRANCH by name: a clone of one branch (above) doesn't fetch the others, so switching to
@@ -250,30 +366,40 @@ main() {
     return
   fi
 
-  if ! git ls-remote --exit-code --heads "$repo" "$branch" >/dev/null; then
-    echo "Frametop has no branch called $branch (or GitHub can't be reached)." >&2
+  # (2: GitHub answered, and has no such branch)
+  local rc=0
+  net_retry has_branch "$repo" "$branch" || rc=$?
+  if [ "$rc" = 0 ] && [ "$NO_BRANCH" = 1 ]; then
+    echo "Frametop has no branch called $branch." >&2
+    return 1
+  elif [ "$rc" != 0 ]; then
+    echo "GitHub can't be reached: check the headset's internet connection, then run this again." >&2
     return 1
   fi
 
   if [ ! -e "$dir" ]; then
     echo "Cloning Frametop ($branch) into $dir"
-    clone_repo "$repo" "$branch" "$dir"
+    net_retry clone_repo "$repo" "$branch" "$dir"
   else
     if ! git -C "$dir" diff --quiet || ! git -C "$dir" diff --cached --quiet; then
       echo "$dir has changes of its own. Commit or stash them first (git -C $dir status)." >&2
       return 1
     fi
     echo "Updating $dir to the latest $branch"
-    fetch_branch "$dir" "$branch"
+    net_retry fetch_branch "$dir" "$branch"
     if [ "$current" != "$branch" ]; then
       if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
-        git -C "$dir" switch --quiet "$branch"
+        net_retry git -C "$dir" switch --quiet "$branch"
       else
-        git -C "$dir" switch --quiet --track -c "$branch" "origin/$branch"
+        net_retry git -C "$dir" switch --quiet --track -c "$branch" "origin/$branch"
       fi
     fi
-    git -C "$dir" merge --ff-only --quiet "origin/$branch" ||
+    git -C "$dir" merge-base --is-ancestor HEAD "origin/$branch" ||
+      git -C "$dir" merge-base --is-ancestor "origin/$branch" HEAD ||
       { echo "$dir has commits of its own on $branch, so it can't just move to the latest. Update it by hand." >&2; return 1; }
+    # (this clone fetches files' contents as they're needed, so the switch and the merge download too)
+    net_retry git -C "$dir" merge --ff-only --quiet "origin/$branch" ||
+      { echo "couldn't update $dir (above): run this again" >&2; return 1; }
   fi
   echo "Frametop $branch: $(git -C "$dir" log -1 --format='%h %s')"
 

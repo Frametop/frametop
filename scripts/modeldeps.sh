@@ -25,12 +25,13 @@ modeldeps_digest() {
   echo "${d%% *}"
 }
 
+. "$(dirname "${BASH_SOURCE[0]}")/net.sh"
 modeldeps_fetch() {
   local dir=$1 name url wanted
   mkdir -p "$dir"
   while read -r name url wanted; do
     [ -f "$dir/$name" ] && [ "$(modeldeps_digest "$dir/$name")" = "$wanted" ] && continue
-    curl -fsSL "$url" -o "$dir/$name.part" || return
+    net_fetch "$dir/$name.part" "$url" -sS || return
     if [ "$(modeldeps_digest "$dir/$name.part")" != "$wanted" ]; then
       echo "$name doesn't match its pinned sha256" >&2
       rm -f "$dir/$name.part"

@@ -12,38 +12,45 @@ It also says when a channel's newest release is newer than a version (newer), fo
 page's line about the installed Frametop (installed_note) and for the installer's own update
 (selfupdate.py), which picks its release here too.
 """
+import http.client
 import json
 import re
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import options
+from . import netretry, options
 
 SLUG = "Frametop/frametop"
 API = f"https://api.github.com/repos/{SLUG}"
 RAW = f"https://raw.githubusercontent.com/{SLUG}"
 TABLE_URL = f"{RAW}/main/pack/steamos.json"
 UA = "frametop-installer"
+MAX_ANSWER = 20_000_000
 VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}")
 COMMIT = re.compile(r"[0-9a-f]{7,40}")
 _RELEASED = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-exp\.([0-9]+))?")
 
 
-def fetch(url, timeout=20):
+LOOK_WAIT = 13     # seconds a look at GitHub waits, in all, for a network that dropped
+
+
+def fetch(url, timeout=10):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+        return netretry.body(r, MAX_ANSWER)
 
 
-def memo(get=fetch):
+def memo(get=fetch, patience=None):
     """get, keeping each URL's answer: the look for a newer installer and the lookup of the two
-    releases read the same lists, and GitHub counts requests. An error isn't kept."""
+    releases read the same lists, and GitHub counts requests. An error isn't kept. A network that
+    dropped is waited for, LOOK_WAIT seconds over the whole look: offline, the pages still open."""
     kept = {}
+    patience = patience or netretry.Patience(LOOK_WAIT)
 
     def cached(url):
         if url not in kept:
-            kept[url] = get(url)
+            kept[url] = patience.call(lambda: get(url))
         return kept[url]
     return cached
 
@@ -161,12 +168,21 @@ def pick(channel, get=fetch, having="Frametop.zip"):
     return None
 
 
+class Unreachable(LookupError):
+    """GitHub couldn't be reached: looking again may find it."""
+
+
+def unreachable(error, what):
+    """The LookupError for a failed read: Unreachable when the network is what failed."""
+    return (Unreachable if netretry.passing(error) else LookupError)(f"{what} ({error})")
+
+
 def lookup(channel, build, table=None, get=fetch):
     """The Release for a channel, or raises LookupError with what's wrong, in words."""
     try:
         rel = pick(channel, get)
-    except (OSError, ValueError) as e:
-        raise LookupError(f"couldn't reach GitHub ({e})") from e
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise unreachable(e, "couldn't reach GitHub") from e
     if not rel:
         raise LookupError(f"there's no {channel} release of Frametop on GitHub yet")
     info = asset(rel, "frametop-release.json")
@@ -174,8 +190,8 @@ def lookup(channel, build, table=None, get=fetch):
         raise LookupError(f"{rel.get('tag_name', 'the release')} has no frametop-release.json")
     try:
         rj = fetch_json(info["browser_download_url"], get)
-    except (OSError, ValueError, KeyError) as e:
-        raise LookupError(f"couldn't read {rel.get('tag_name')}'s frametop-release.json ({e})") from e
+    except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
+        raise unreachable(e, f"couldn't read {rel.get('tag_name')}'s frametop-release.json") from e
     version, commit = rj.get("version", ""), rj.get("commit", "")
     if not (isinstance(version, str) and VERSION.fullmatch(version)
             and isinstance(commit, str) and COMMIT.fullmatch(commit)):

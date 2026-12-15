@@ -54,11 +54,21 @@ Install choices are saved to `~/.cache/frametop-installer/state.json` on start. 
 | Detected state | Behavior |
 | --- | --- |
 | `frametop-installer` service running | Reattaches to the live progress view (skips auto-update check) |
-| Saved state, no result, service stopped | Offers **Install again** (same version & choices; `curl -C -` resumes downloads) or **Change choices** |
+| Saved state, no result, service stopped | Offers **Install again** (same version & choices; downloads resume) or **Change choices** |
 | Unseen result | Shows completion screen or failure summary with log tail |
 | Clean state / seen result | Opens the version selection screen |
 
 Installs also detect an active FrameDrop install (`frametop-framedrop-install`) and refuse to overlap.
+
+## When the network drops
+
+A connection whose network went away (another Wi-Fi network, a new address, the headset waking up) isn't told so, and waits for bytes that never come. Every download in an install therefore has a stall limit, and waits for the network instead of failing:
+
+- **The install** (`get.sh`, the speech models, source builds): [scripts/net.sh](../scripts/net.sh) drops a connection that stalls for 20 seconds, waits until the server answers again, and resumes the file. It gives up after 10 minutes without one more byte (`FRAMETOP_NET_WAIT` seconds) and keeps what it has. `get.sh` carries a copy of those lines, since it runs from a pipe.
+- **The window and the Python downloads** (releases, self-update, FrameSpace Installer, FrameSpace's demo apps): [scripts/netretry.py](../scripts/netretry.py) does the same for `urllib`, with shorter waits. A look at GitHub waits 13 seconds in all, then offers **Look again** or **Try again**.
+- **The progress page** says it's waiting for the network. **Stop install…** ends the service, as a power-off would, so a stuck install never needs a reboot.
+
+A new download on the headset should use one of the two, not `curl` or `urlopen` alone. FrameSpace Installer downloads nothing: its runtime is inside its bundle.
 
 ## Uninstall
 
@@ -113,7 +123,7 @@ Flatpak permissions (`installer/flatpak/build.sh`):
 
 ## Files
 
-- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `framespace.py`, `quest.py`, `quest_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
+- `frametop_installer/`: Python/GTK 4 app (`ui.py`, `options.py`, `releases.py`, `selfupdate.py`, `update_page.py`, `host.py`, `job.py`, `askpass.py`, `password_pages.py`, `progress_page.py`, `framespace.py`, `netretry.py` (a link to `scripts/netretry.py`), `quest.py`, `quest_page.py`, `uninstall.py`, `uninstall_page.py`, `debug_page.py`, `widgets.py`).
 - `host/`: Host-side scripts (`helper.py`, `askpass`, `run-install.sh`, `debug-report.sh`, `debug-features.sh`, `debug-lib.sh`, `debug-mask.py`, `fake-install.sh`, `fake-quest.sh`); `get.sh` and `uninstall.sh` are bundled from the repo root.
 - `flatpak/`: Launcher, desktop file, AppStream metainfo, SVG icon, and `build.sh`.
 - `tests/`: Offline test suite (included in `just test`).

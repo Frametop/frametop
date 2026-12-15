@@ -54,7 +54,7 @@ def findings(path, text):
     for i, line in enumerate(lines):
         code = line.split('#', 1)[0] if not line.lstrip().startswith('#') else ''
         after = '\n'.join(lines[i:i + WINDOW])
-        if re.search(r'\bcurl\s+-', code) and '/dev/null' not in code:   # (a probe keeps nothing)
+        if re.search(r'\b(curl\s+-|net_fetch\s)', code) and '/dev/null' not in code:   # (a probe keeps nothing)
             if 'sha256' not in after.lower():
                 out.append((i + 1, 'curl download without a sha256 check'))
         if re.search(r'\bgit\b.*\bclone\b', code):
@@ -86,6 +86,8 @@ class Scan(unittest.TestCase):
         self.assertEqual([w for _, w in findings(p, 'curl -fsSL https://a/b -o b\nmake\n')],
                          ['curl download without a sha256 check'])
         self.assertEqual(findings(p, 'curl -fsSL -o b https://a/b\necho "$S  b" | sha256sum -c\n'), [])
+        self.assertEqual([w for _, w in findings(p, 'net_fetch b https://a/b -sS\nmake\n')],   # (scripts/net.sh)
+                         ['curl download without a sha256 check'])
         self.assertEqual(len(findings(p, 'git clone --depth 1 --branch v1 https://a/b.git\n')), 1)
         self.assertEqual(len(findings(p, 'git -C s fetch -q --depth 1 https://a/b.git v1\n')), 1)
         self.assertEqual(findings(p, 'c=' + 'a' * 40 + '\ngit -C s fetch -q https://a/b.git $c\n'), [])

@@ -20,6 +20,7 @@ stb_digest() {
   echo "${d%% *}"
 }
 
+. "$(dirname "${BASH_SOURCE[0]}")/net.sh"
 stb_fetch() {
   local dir=$1 name wanted
   shift
@@ -27,7 +28,7 @@ stb_fetch() {
   for name in "$@"; do
     wanted=$(stb_sha256 "$name") || { echo "stb_fetch: $name has no pinned sha256" >&2; return 1; }
     [ -f "$dir/$name" ] && [ "$(stb_digest "$dir/$name")" = "$wanted" ] && continue
-    curl -fsSL "https://raw.githubusercontent.com/nothings/stb/$stb_commit/$name" -o "$dir/$name.part" || return
+    net_fetch "$dir/$name.part" "https://raw.githubusercontent.com/nothings/stb/$stb_commit/$name" -sS || return
     if [ "$(stb_digest "$dir/$name.part")" != "$wanted" ]; then
       echo "$name from stb $stb_commit doesn't match its pinned sha256" >&2
       rm -f "$dir/$name.part"

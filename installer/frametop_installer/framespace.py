@@ -7,7 +7,7 @@ import tempfile
 import urllib.error
 from pathlib import Path
 
-from . import host, releases, selfupdate
+from . import host, netretry, releases, selfupdate
 
 APP_ID = "io.github.frametop.FrameSpaceInstaller"
 BUNDLE = "FrameSpaceInstaller.flatpak"
@@ -18,7 +18,12 @@ def installed():
     return host.run(["flatpak", "info", APP_ID], timeout=15)[0] == 0
 
 
-def fetch(get=selfupdate.fetch_file, metadata=releases.fetch):
+def release_json(url):
+    """GitHub's answer. A network that drops is waited for."""
+    return netretry.Patience(selfupdate.WAIT).call(lambda: releases.fetch(url))
+
+
+def fetch(get=selfupdate.fetch_file, metadata=release_json):
     """Accept only the stable channel and this project's fixed asset names."""
     try:
         release = json.loads(metadata(f"https://api.github.com/repos/{SLUG}/releases/latest"))

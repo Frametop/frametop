@@ -15,6 +15,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 "$root/scripts/sync.sh" >/dev/null
 exec "$root/scripts/frame.sh" -C npu 'set -euo pipefail
+. ../scripts/net.sh
 PY_TAG=20261026 PY_VER=3.14.10
 PY_TGZ=cpython-$PY_VER+$PY_TAG-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz
 PY_SHA=90f48337bc3dd4ae6eda81e001e4c981236d403b6b5a07778bbdf94ee423dc00
@@ -24,8 +25,8 @@ NP_SHA=cc6eb7502facce90349b4097a26821af224aaa0ab36e78304711cdb544352882
 GRAPH_SHA=4625773b31264e92a4ee5c4ea2ca72eb62991c534171f64e395b6ecec58619b7
 fetch() {   # URL FILE SHA256: into build/dl, once
   [ -f "build/dl/$2" ] && echo "$3  build/dl/$2" | sha256sum -c --status && return
-  curl -fsSL --retry 3 -o "build/dl/$2.part" "$1"
-  echo "$3  build/dl/$2.part" | sha256sum -c --quiet
+  net_fetch "build/dl/$2.part" "$1" -sS
+  echo "$3  build/dl/$2.part" | sha256sum -c --quiet || { rm -f "build/dl/$2.part"; return 1; }
   mv "build/dl/$2.part" "build/dl/$2"
 }
 mkdir -p build/dl

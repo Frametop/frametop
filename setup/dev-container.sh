@@ -20,19 +20,25 @@ on_frame_script "$FRAME_REPO" "$image" "${packages[@]}" <<'EOF'
 set -euo pipefail
 repo=$1 image=$2
 shift 2
+. "$repo/scripts/net.sh"
 distrobox=$HOME/.local/bin/distrobox
 [ -x "$distrobox" ] || { echo "distrobox not found at $distrobox (see the top-level README)" >&2; exit 1; }
 if ! podman container exists dev; then
   echo "creating the dev container ($image)"
+  # pulled first: what it has of the image already isn't pulled again
+  podman image exists "$image" || net_retry podman pull "$image" >/dev/null
   "$distrobox" create --yes --name dev --image "$image"
 fi
 "$repo/scripts/container-up.sh" dev  # in a scope of its own, not this shell's
 "$distrobox" enter dev -- bash -c '
 set -euo pipefail
+. "$1/scripts/net.sh"
+shift
 echo "installing ${#@} packages (already-installed ones are skipped)"
-sudo -n dnf install -y -q "$@" 2>&1 | { grep -vE "is already installed|^Nothing to do|^$" || true; }
+packages() { sudo -n dnf install -y -q "$@" 2>&1 | { grep -vE "is already installed|^Nothing to do|^$" || true; }; }
+net_retry packages "$@"
 # OpenVR programs built here (the pointer helper and probe) look for the runtime at /opt/steamvr.
 [ -e /opt/steamvr ] || sudo -n ln -s /run/host/opt/steamvr /opt/steamvr
 echo "dev container ready: $(. /etc/os-release; echo $PRETTY_NAME), glibc $(ldd --version | head -1 | grep -oE "[0-9.]+$")"
-' dev "$@"
+' dev "$repo" "$@"
 EOF

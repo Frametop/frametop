@@ -40,6 +40,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "scripts"))   # (python3 -I)
+import netretry  # noqa: E402
+
 REPO = "TaiKeid/steam-frame-full-keyboard"
 API = f"https://api.github.com/repos/{REPO}/releases"
 MINIMUM = (0, 19, 1)   # the first release ft-kbhost was tested with (hosted protocol 1)
@@ -71,7 +74,8 @@ def check_url(url):
         raise FetchError(f"refusing to download from {parts.scheme}://{parts.hostname}")
 
 
-def get(url, limit, accept=None):
+def get(url, limit, accept=None, patience=None):
+    """URL's bytes, at most LIMIT. A network that drops is waited for (scripts/netretry.py)."""
     check_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": "frametop-keyboard-fetch"})
     if accept:
@@ -80,14 +84,18 @@ def get(url, limit, accept=None):
     if token and urllib.parse.urlsplit(url).hostname == "api.github.com":
         request.add_header("Authorization", f"Bearer {token}")
     opener = urllib.request.build_opener(_OnlyGitHub)
+
+    def read():
+        with opener.open(request, timeout=30) as response:
+            return netretry.body(response, limit)
+    patience = patience or netretry.Patience(
+        600, say=lambda error: print(f"download dropped ({error}): waiting for the network", flush=True))
     try:
-        with opener.open(request, timeout=60) as response:
-            data = response.read(limit + 1)
+        return patience.call(read)
+    except ValueError:
+        raise FetchError(f"{url} is larger than {limit} bytes") from None
     except (OSError, http.client.HTTPException) as error:   # (a cut-short read is the latter)
         raise FetchError(f"download failed: {url}: {error}") from None
-    if len(data) > limit:
-        raise FetchError(f"{url} is larger than {limit} bytes")
-    return data
 
 
 def version_of(tag):

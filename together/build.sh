@@ -30,6 +30,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 spikes=0
 [ "${1:-}" = --spikes ] && spikes=1
 exec "$root/scripts/frame.sh" -C together "spikes=$spikes"'; set -e; mkdir -p build
+. ../scripts/net.sh
 flags="-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers"
 mq=16ca4d8d785d34fb22285e7c652e477ac16475a5  # v2.6.3
 src=build/msquic
@@ -38,7 +39,7 @@ if [ ! -f $src/.ft-$mq ]; then
   # Only this revision is a build input, not its history or its submodules (OpenSSL comes
   # from the container).
   git init -q $src
-  git -C $src fetch -q --depth 1 https://github.com/microsoft/msquic.git $mq
+  net_retry git -C $src fetch -q --depth 1 https://github.com/microsoft/msquic.git $mq
   git -C $src checkout -q --detach FETCH_HEAD
   touch $src/.ft-$mq
 fi

@@ -171,10 +171,14 @@ class FetchTest(unittest.TestCase):
     def test_a_download_cut_short_is_a_fetch_error(self):
         class Opener:
             def open(self, request, timeout):
+                tries.append(1)
                 raise fetch.http.client.IncompleteRead(b"part", 10)
+        tries = []
+        patience = fetch.netretry.Patience(5, pause=2, sleep=lambda s: None)
         with mock.patch.object(fetch.urllib.request, "build_opener", lambda *a: Opener()), \
                 self.assertRaises(fetch.FetchError):
-            fetch.get(f"{BASE}/{NAME}", 100)
+            fetch.get(f"{BASE}/{NAME}", 100, patience=patience)
+        self.assertEqual(len(tries), 3)   # tried again while its patience lasted
 
     def test_a_swap_that_fails_keeps_the_release_that_was_there(self):
         self.fetch(Release())

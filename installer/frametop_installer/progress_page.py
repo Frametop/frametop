@@ -116,10 +116,21 @@ class ProgressPage:
         btns = self.ask_box.get_last_child()
         btns.append(button("Skip that part", self.skip_ask))
         btns.append(button("OK", self.answer_ask, css=("suggested-action",)))
+        self.stop_box = vbox(spacing=8, visible=False)
+        for w in (label("Stop the install?", css=("heading",)),
+                  label("What it downloaded stays. Install again goes on from there."),
+                  Gtk.Box(spacing=8, halign=Gtk.Align.END)):
+            self.stop_box.append(w)
+        btns = self.stop_box.get_last_child()
+        btns.append(button("Keep installing", lambda: self.ask_stop(False)))
+        btns.append(button("Stop install", self.stop_install, css=("destructive-action",)))
         self.done_buttons = Gtk.Box(spacing=10, halign=Gtk.Align.END)
+        self.stop_button = button("Stop install…", lambda: self.ask_stop(True))
+        self.stop_button.set_visible(kind in (None, "install"))
+        self.done_buttons.append(self.stop_button)
         self.done_buttons.append(button("Close", self.close))
         self.page("progress", self.status, self.step, self.bar, self.download, self.note, self.helper_note,
-                  self.ask_box, expander, self.done_buttons)
+                  self.ask_box, expander, self.stop_box, self.done_buttons)
         if state.get("sudo") and self.helper is None:
             try:
                 self.helper = Helper(self.ask_again, self.helper_gone)
@@ -176,6 +187,22 @@ class ProgressPage:
             self.helper.refuse()
         self.ask_box.set_visible(False)
 
+    def ask_stop(self, asking):
+        self.stop_box.set_visible(asking)
+        self.stop_button.set_visible(not asking)
+
+    def stop_install(self):
+        """Only says it: tick() sees the service end, as it sees any install end."""
+        self.stop_box.set_visible(False)
+        self.state = dict(self.state or {}, stopped=True)
+
+        def failed(why):
+            if why and not self.finished:
+                self.state = dict(self.state, stopped=False)
+                self.stop_button.set_visible(True)
+                self.add_log([f"(the install didn't stop: {why})"])
+        in_thread(job.stop, failed, lambda e: failed(f"{e.__class__.__name__}: {e}"))
+
     def add_log(self, lines):
         if not lines:
             return
@@ -200,7 +227,9 @@ class ProgressPage:
             return False
         self.read_log()
         p = self.progress
-        self.step.set_label(p.step)
+        self.step.set_label("Stopping..." if self.state.get("stopped") else
+                            "Waiting for the network. It goes on by itself once you're connected again."
+                            if p.waiting else p.step)
         self.download.set_label(p.download)
         self.download.set_visible(bool(p.download))
         if p.fraction > 0:
@@ -231,6 +260,7 @@ class ProgressPage:
             self.helper.close()
             self.helper = None
         self.ask_box.set_visible(False)
+        self.stop_box.set_visible(False)
         self.helper_note.set_visible(False)
         self.note.set_visible(where != "done")
         state = dict(self.state or {})
@@ -254,7 +284,7 @@ class ProgressPage:
             self.done_buttons.append(button("Close", self.close, css=("suggested-action",)))
         else:
             self.status.set_label("The install stopped before it finished")
-            why = (f"It ended with exit status {rc}. The details below say why." if rc is not None else
+            why = ("You stopped it." if state.get("stopped") else f"It ended with exit status {rc}. The details below say why." if rc is not None else
                    "It stopped without finishing: the headset may have restarted, or something ended it.")
             self.step.set_label(why + " Install again picks up where it stopped.")
             self.done_buttons.append(button("Change choices", self.show_versions))

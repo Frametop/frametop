@@ -14,12 +14,13 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 "$root/scripts/sync.sh" >/dev/null
 exec "$root/scripts/frame.sh" -C voice 'set -e; mkdir -p build/bin
+. ../scripts/net.sh
 commit=d09f61a708f3487afa956ff578e60eae5e7a233c  # whisper.cpp master, 2026-09-24 (frame-voice used it)
 src=build/whisper.cpp
 if [ "$(git -C $src rev-parse HEAD 2>/dev/null)" != $commit ]; then
   rm -rf $src
   git init -q $src
-  git -C $src fetch -q --depth 1 https://github.com/ggml-org/whisper.cpp.git $commit
+  net_retry git -C $src fetch -q --depth 1 https://github.com/ggml-org/whisper.cpp.git $commit
   git -C $src checkout -q FETCH_HEAD
 fi
 # Its GPU work at low priority, after the headset picture (once: applied again it would rebuild)
@@ -44,7 +45,7 @@ if [ "${FRAME_IN_BOX:-0}" = 1 ] && [ -x /opt/frametop/venv/bin/python ]; then
 elif ! cmp -s requirements.txt build/venv/requirements.done; then
   rm -rf build/venv
   python3 -m venv build/venv
-  build/venv/bin/pip install -q --disable-pip-version-check -r requirements.txt
+  net_retry build/venv/bin/pip install -q --disable-pip-version-check -r requirements.txt
   cp requirements.txt build/venv/requirements.done
 fi
 v=$(build/venv/bin/python -c "import numpy, sentencepiece, sherpa_onnx; print(\"sherpa-onnx\", sherpa_onnx.__version__, \"sentencepiece\", sentencepiece.__version__, \"numpy\", numpy.__version__)")

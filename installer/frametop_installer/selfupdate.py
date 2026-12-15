@@ -22,6 +22,7 @@ the active wheel user). flatpak runs the user's copy first anyway, and the app's
 closes, so it opens the new version and quits.
 """
 import hashlib
+import http.client
 import os
 import subprocess
 import tempfile
@@ -29,7 +30,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import host, releases
+from . import host, netretry, releases
 
 APP_ID = "io.github.frametop.Installer"
 BUNDLE = "FrametopInstaller.flatpak"
@@ -38,6 +39,7 @@ DOWNLOADS = f"https://github.com/{releases.SLUG}/releases/download/"
 FOLDER = host.CACHE / "update"
 MAX_BUNDLE = 50_000_000     # the bundle is about 30 kB: anything near this isn't it
 MAX_SUMS = 100_000
+WAIT = 60                   # seconds without the network before a download gives up
 
 
 class UpdateError(Exception):
@@ -82,13 +84,17 @@ def check(own, get=releases.fetch, experimental=False):
     return Update(version, f"{DOWNLOADS}{tag}/{BUNDLE}", f"{DOWNLOADS}{tag}/{SUMS}")
 
 
-def fetch_file(url, limit, timeout=60):
+def fetch_file(url, limit, timeout=20, patience=None):
+    """The bytes at url. A network that drops is waited for, WAIT seconds."""
     req = urllib.request.Request(url, headers={"User-Agent": releases.UA, "Accept": "application/octet-stream"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read(limit + 1)
-    if len(data) > limit:
-        raise UpdateError("the download is far bigger than the installer is")
-    return data
+
+    def read():
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return netretry.body(r, limit)
+    try:
+        return (patience or netretry.Patience(WAIT)).call(read)
+    except ValueError as e:
+        raise UpdateError("the download is far bigger than the installer is") from e
 
 
 def listed_sum(sums, name=BUNDLE):
@@ -108,7 +114,7 @@ def download(update, folder=None, get=fetch_file):
         if not want:
             raise UpdateError(f"Frametop {update.version}'s SHA256SUMS doesn't list the installer")
         data = get(update.url, MAX_BUNDLE)
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         raise UpdateError(f"couldn't download it ({e})") from e
     if hashlib.sha256(data).hexdigest() != want:
         raise UpdateError("the download doesn't match its checksum")

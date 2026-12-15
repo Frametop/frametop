@@ -23,6 +23,9 @@ case ${1:-fetch} in fetch | check | update | auto) ;; *) sed -n '9,18p' "$0" >&2
 on_frame_script "${1:-fetch}" "$FRAME_REPO" <<'SCRIPT'
 set -euo pipefail
 mode=$1 tree=$2
+. "$tree/scripts/net.sh"
+# Hand tracking starts after these: they try once, and the models here serve until the next time.
+case $mode in update | auto) NET_WAIT=0 ;; esac
 models=$tree/hands/models dir=$tree/hands/models/student
 hf=DeeJanuz/frametop-hands-models gh=Frametop/frametop
 names=" NOTICE hand.ncnn.bin hand.ncnn.param palm.ncnn.bin palm.ncnn.param LICENSE README.md "
@@ -60,7 +63,7 @@ fetch_into() {
     src=https://huggingface.co/$hf/resolve/$rev/$model/$name
     case $name in LICENSE | README.md) src=https://huggingface.co/$hf/resolve/$rev/$name ;; esac
     echo "fetching hand model $name ($model)"
-    if ! curl -fsSL --retry 3 --connect-timeout 10 --max-filesize 100000000 -o "$d/$name.part" "$src"; then
+    if ! net_fetch "$d/$name.part" "$src" -sS --max-filesize 100000000; then
       rm -f "$d/$name.part"; return 1
     fi
     if ! matches "$d/$name.part" "$sum"; then

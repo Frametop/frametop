@@ -19,10 +19,11 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 . "$root/scripts/_env.sh"
 
-on_frame_script "${1:-fetch}" "${2:-}" <<'SCRIPT'
+on_frame_script "${1:-fetch}" "${2:-}" "$FRAME_REPO" <<'SCRIPT'
 set -euo pipefail
 mode=$1
 want=$2
+. "$3/scripts/net.sh"
 dir=$HOME/.local/share/frametop/voice/models
 hf=https://huggingface.co
 gh=https://github.com/k2-fsa/sherpa-onnx/releases/download
@@ -87,7 +88,7 @@ for entry in "${files[@]}"; do
   fi
   if [ "$mode" = check ]; then echo "$name: missing" >&2; bad=1; continue; fi
   echo "fetching $name"
-  curl -fL --retry 3 --progress-bar -o "$name.part" "$url"
+  net_fetch "$name.part" "$url" --progress-bar   # (resumes one an install before left)
   if ! echo "$sum  $name.part" | sha256sum -c --quiet --status; then
     echo "$name: the download's sha256 doesn't match; not kept" >&2
     rm -f "$name.part"

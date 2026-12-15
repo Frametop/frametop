@@ -118,6 +118,18 @@ def _launch(picked, argv, restart, askpass, dry_run, description):
     return err.decode("utf-8", "replace").strip() or f"systemd-run failed ({code})"
 
 
+def stop():
+    """End the install's service: its Stop install button. Everything in it ends as a power-off would
+    end it, so Install again picks up where it stopped. Returns "" or why it didn't stop."""
+    state = load_state() or {"version": ""}
+    save_state(dict(state, stopped=True))
+    code, _, err = host.run(["systemctl", "--user", "stop", "--no-block", f"{UNIT}.service"], timeout=15)
+    if code == 0:
+        return ""
+    save_state(state)
+    return err.decode("utf-8", "replace").strip() or f"systemctl failed ({code})"
+
+
 def save_state(state):
     tmp = STATE.with_suffix(".tmp")
     tmp.write_text(json.dumps(state))
@@ -144,8 +156,8 @@ def where_things_are(state, unit, rc, now=None):
     """What the window opens on: "running", "done", "failed", "unfinished" (stopped with no result:
     a restart or crash), or "new". unit None (systemctl couldn't say) counts as running until a
     result says otherwise, so one failed check doesn't end a live install."""
-    if unit == "activating" or (unit is None and state and rc is None):
-        return "running"
+    if unit == "activating" or (unit in (None, "deactivating") and state and rc is None):
+        return "running"   # (deactivating: stopping, until what runs in it has ended)
     if not state:
         return "new"
     if rc is None:
@@ -164,10 +176,25 @@ STEP = re.compile(r"^== (\d+)/(\d+) (.*)$")
 UNINSTALL_STEP = re.compile(r"^== Step (\d+) of (\d+): (.*)$")   # uninstall.sh's
 # curl's progress meter: % Total % Received % Xferd Dload Upload Total Spent Left Speed
 METER = re.compile(r"^\s*(\d{1,3})\s+([\d.]+[kMGT]?)\s+\d{1,3}\s+([\d.]+[kMGT]?)\s+\d")
+# its line before the meter when it resumes: the meter counts only what's left from there
+RESUMED = re.compile(r"^\*\* Resuming transfer from byte position (\d+)")
+# scripts/net.sh's, and the Python downloads' (scripts/framespace-demo.py)
+DROPPED = re.compile(r"^(The network|download) dropped")
 METER_HEAD = re.compile(r"^\s*(% Total|Dload\s+Upload)")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 DOWNLOAD_SHARE = 0.35    # of the bar: the 1.2 GB download
 LOAD_AT = 0.40           # the image loading into podman (install-release.sh's step 0)
+
+
+def _bytes(size):
+    """curl's 57.23M as bytes."""
+    unit = " kMGT".find(size[-1])
+    return float(size[:-1]) * 1024 ** unit if unit > 0 else float(size)
+
+
+def _size(n):
+    """Bytes as the progress page says them: 412M, 1.2G."""
+    return f"{n / 1024 ** 3:.1f}G" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f}M"
 
 
 def _text(line):
@@ -180,6 +207,8 @@ class Progress:
     step: str = "Starting"
     download: str = ""
     lines: list = field(default_factory=list)   # log lines to show, without curl's meter
+    waiting: bool = False   # the network dropped, and the install waits for it
+    _resumed: int = 0       # where the download resumed, in bytes
     _partial: bytes = b""   # the line a read stopped in: decoded whole, once the rest of it comes
 
     def feed(self, data):
@@ -198,15 +227,26 @@ class Progress:
                 continue
             m = METER.match(line)
             if m:
-                pct = int(m[1])
+                if not _bytes(m[2]):   # nothing from the server yet: what's shown stays
+                    continue
+                self.waiting = False
+                pct, got, total = int(m[1]), m[3], m[2]
+                if self._resumed:
+                    had, rest = self._resumed + _bytes(got), self._resumed + _bytes(total)
+                    pct, got, total = int(100 * had / rest), _size(had), _size(rest)
                 cols = line.split()
                 left = cols[10] if len(cols) >= 12 and ":" in cols[10] else ""
-                self.download = f"Downloaded {m[3]}B of {m[2]}B ({pct}%)" + (f", {left} left" if left else "")
+                self.download = f"Downloaded {got}B of {total}B ({pct}%)" + (f", {left} left" if left else "")
                 self.fraction = max(self.fraction, DOWNLOAD_SHARE * pct / 100)
                 continue
             if METER_HEAD.match(line):
                 continue
+            if r := RESUMED.match(line):
+                self._resumed = int(r[1])
+                continue
             new.append(line)
+            # Any other line but curl's own error, and its retries', means it goes on.
+            self.waiting = bool(DROPPED.match(line)) or (self.waiting and line.startswith("curl: "))
             s = STEP.match(line)
             if s:
                 n, total, what = int(s[1]), max(int(s[2]), 1), s[3]
@@ -224,7 +264,7 @@ class Progress:
             elif line.startswith("== Restart the headset"):
                 self.step = "Restart the headset to finish"
             elif line.startswith("Downloading "):
-                self.step = "Downloading Frametop (about 1.2 GB)"
+                self.step, self._resumed = "Downloading Frametop (about 1.2 GB)", 0
             elif line.startswith("Checked Frametop.zip"):
                 self.fraction = max(self.fraction, DOWNLOAD_SHARE + 0.01)
                 self.step, self.download = "Checked the download", ""

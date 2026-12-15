@@ -162,7 +162,7 @@ build/ft-ringplay: track/ringplay.cpp track/record.h camd/fhring.h
 
 $(ORT_INC)/onnxruntime_c_api.h:
 	rm -rf build/ort && mkdir -p $(ORT_INC)
-	curl -fsSL -o build/ort/ort.zip $(ORT_URL)
+	bash -c '. ../scripts/net.sh && net_fetch build/ort/ort.zip $(ORT_URL) -sS'
 	echo "$(ORT_SHA256)  build/ort/ort.zip" | sha256sum -c --quiet
 	unzip -q -j build/ort/ort.zip '$(ORT_ZIP)/include/onnxruntime_c_api.h' '$(ORT_ZIP)/include/onnxruntime_ep_c_api.h' \
 	  '$(ORT_ZIP)/include/onnxruntime_error_code.h' -d $(ORT_INC) && rm build/ort/ort.zip
@@ -170,7 +170,8 @@ $(ORT_INC)/onnxruntime_c_api.h:
 # ncnn as frame-hands built it (the models were converted and quantized for it), minus its tools
 build/ncnn/install/lib/libncnn.a:
 	rm -rf build/ncnn && mkdir -p build/ncnn
-	curl -fsSL -o build/ncnn/src.zip https://github.com/Tencent/ncnn/releases/download/$(NCNN_TAG)/ncnn-$(NCNN_TAG)-full-source.zip
+	bash -c '. ../scripts/net.sh && net_fetch build/ncnn/src.zip \
+	  https://github.com/Tencent/ncnn/releases/download/$(NCNN_TAG)/ncnn-$(NCNN_TAG)-full-source.zip -sS'
 	echo "$(NCNN_SHA256)  build/ncnn/src.zip" | sha256sum -c --quiet
 	unzip -q build/ncnn/src.zip -d build/ncnn/src && rm build/ncnn/src.zip
 	cmake -S build/ncnn/src -B build/ncnn/build -G Ninja -Wno-dev -DCMAKE_BUILD_TYPE=Release \

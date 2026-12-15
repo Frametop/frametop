@@ -6146,6 +6146,13 @@ bool ft_vr_init(void) {
     num("HANDS_GRAB_THAT_SMALL", gt.smallDeg, 0, 30);   // small-looking panels: more margin
     num("HANDS_GRAB_THAT_MARGIN_DEG", gt.aimMarginDeg, 0, 20);   // ...or this far (deg seen from the eyes) when it meets none
     num("HANDS_GRAB_THAT_FACING", gt.aimFacing, 0, 90);   // the palm along the aim within this (deg; 0: any)
+    num("HANDS_GRAB_THAT_HOLD_MS", gt.armMs, 50, 2000);   // held out open, still and facing, this long: armed
+    // the fist's frame (grabthat.h): the palm turned over away from the panel too, as in the example the
+    // rule came from (0: not needed, the palm may still face it), within this many ms of the hand's last
+    // open frame, pulled back from its farthest in that time
+    if (handcut::Setting("HANDS_GRAB_THAT_TURN", "1") == "0") gt.palmFlip = 1;
+    num("HANDS_GRAB_THAT_PULL_MS", gt.closeMs, 200, 2000);
+    gt.pullMs = std::max(gt.pullMs, gt.closeMs);
     {
         double deg = g_curveMaxArc * 180 / M_PI;
         num("SCREEN_CURVE_MAX_DEG", deg, 20, 300);   // a curved screen bends at most this far round (CapCurve)
@@ -6245,9 +6252,10 @@ bool ft_vr_init(void) {
                 g_frontAway ? (", or turned from (kept after " + std::to_string(g_frontKeepMs / 1000).substr(0, 3) + " s of use)").c_str()
                             : "; it stays until you move it (SCREEN_FRONT_AWAY=0)");
     if (gt.on)
-        std::printf("hands: grab that on (an open hand held out, then a fist pulled back: the panel comes %.2f m ahead%s); "
+        std::printf("hands: grab that on (an open hand held out %.0f ms, then a fist pulled back within %.0f ms%s: the panel comes %.2f m ahead%s); "
                     "it takes a panel %s meets%s, %s, not one held, the palm within %.0f deg of the line from the eyes\n",
-                    gt.distance, gt.maxWidth > 0 ? (", screens at most " + std::to_string(gt.maxWidth).substr(0, 4) + " m wide").c_str() : "",
+                    gt.armMs, gt.closeMs, gt.palmFlip < 1 ? ", the palm turned over" : "", gt.distance,
+                    gt.maxWidth > 0 ? (", screens at most " + std::to_string(gt.maxWidth).substr(0, 4) + " m wide").c_str() : "",
                     gt.aimPalm ? "the palm faces: the line out of it along its normal" : "the line from the eyes through the palm",
                     ((gt.aimMargin > 0 ? " (or passes " + std::to_string(int(std::lround(gt.aimMargin * 100))) + " cm off)" : std::string()) +
                      (gt.aimMarginDeg > 0 ? " (else the one it passes nearest, within " + std::to_string(int(std::lround(gt.aimMarginDeg))) + " deg)"

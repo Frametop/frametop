@@ -30,9 +30,14 @@
 //                     toward the window (palmFwd >= closePalm on some frame in the last closePalmMs):
 //                     the hand closes on it. Turned over first, then closed, it's not this (Idle)
 //   Closing -> fire   within closeMs of the last open frame: a fist (open <= fist), the wrist back
-//                     at least `pull` from its farthest out in the last pullMs, the palm turned
-//                     away from the window (palmFwd <= palmFlip); all on one frame
+//                     at least `pull` from its farthest out in the last pullMs (or closeMs, if
+//                     longer), the palm turned away from the window (palmFwd <= palmFlip; not with
+//                     `turn` off); all on one frame
 //   Closing -> Armed  the hand opens out again; -> Idle after closeMs
+// A hand at a near window (handinput's, Frame's `near`) has only nearCloseMs: its fist there waits on
+// this before it takes the window, and the longer pull would hold that up. With `turn` off it doesn't
+// begin there at all: every fist pulled back would be this one, and the far window would win over the
+// one the hand is at (user, 2026-12-15: "Near screen wins").
 // After firing, no new one for againMs. A wave or a push never makes a fist, a fist made without
 // pulling back never comes back far enough, a pinch keeps the other fingers open, and typing or a
 // hand in the lap is never held out with the palm forward.
@@ -60,6 +65,7 @@
 #include "handcut.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -75,13 +81,15 @@ struct Params {
     // naturally has its palm half down, 0.2-0.4 forward)
     double palmArm = 0.2, palmKeep = 0.1;
     double fwdArm = 0.28, fwdKeep = 0.24;   // m
-    double armMs = 200;
-    double closeMs = 450;
+    double armMs = 200;                  // HANDS_GRAB_THAT_HOLD_MS
+    // (450 until 2026-12-15: another user's pulls took 0.35-0.62 s from closing; hands/cutouts.md)
+    double closeMs = 800, nearCloseMs = 450;   // HANDS_GRAB_THAT_PULL_MS; at a near window, at most nearCloseMs
     double claimCurl = 1.5;              // the middle, ring and little fingers' mean extension
     double claimThumb = 0.025;           // ...with the thumb tip this far (m) from the index and middle tips: not a pinch
     double closePalm = 0.05, closePalmMs = 100;
     double fist = 1.0;
     double pull = 0.08, pullMs = 500;    // m, within ms
+    bool turn = true;                    // HANDS_GRAB_THAT_TURN: the fist's palm turned over, to palmFlip
     double palmFlip = 0.0;
     double claimMs = 400;
     double againMs = 1000;
@@ -128,7 +136,18 @@ struct Params {
     // fire came after a send-away, but the view recording shows the user reaching for the far panel
     // 1.5 s or more after it went: deliberate. This only keeps the push's own pull-back from firing.)
     double quietAfterSendMs = 1000;
+
+    static constexpr double kArmMsMin = 50, kArmMsMax = 2000, kCloseMsMin = 200, kCloseMsMax = 2000;
 };
+
+// The HANDS_GRAB_THAT* settings into p. get(name, default) reads one; num(name, v, least, most) sets v from
+// a number in that range, and says so when it isn't one.
+void LoadParams(Params *p, const std::function<std::string(const char *, const char *)> &get,
+                const std::function<void(const char *, double &, double, double)> &num);
+// One of those Frametop Settings changes live (HANDS_GRAB_THAT_HOLD_MS, _PULL_MS, _TURN). False: another
+// name, or out of range.
+bool SetParam(Params *p, const std::string &name, double value);
+std::string Describe(const Params &p);   // what it takes, for the log
 
 // What a hand frame shows of the gesture (head frame at capture time).
 // aim: the palm's normal along the line from the eyes through the palm (1: facing straight along it).
@@ -156,8 +175,10 @@ public:
     Params &params() { return p_; }
     const Params &params() const { return p_; }
     // Each new hands frame: the hands as the cameras saw them (room), the head pose then, and per
-    // side whether a bare hand may do this now (allowed, not busy with near input or the palm menu).
-    void Frame(int64_t captureNs, const std::vector<handcut::Hand> &hands, const Mat &head, const bool allowed[2]);
+    // side whether a bare hand may do this now (allowed, not busy with near input or the palm menu),
+    // and whether it's at a near window (handinput's near; null: neither is).
+    void Frame(int64_t captureNs, const std::vector<handcut::Hand> &hands, const Mat &head, const bool allowed[2],
+               const bool near[2] = nullptr);
     // What fired in the last Frame.
     const std::vector<Fire> &fired() const { return fired_; }
     // The hand is ours on the frame captured at t (see the top).
@@ -167,7 +188,7 @@ public:
     // ...closing: the middle, ring and little fingers curled with the palm still toward the window.
     bool closing(int side) const { return side_[side].state == State::Closing; }
     // The gesture under way on this side, for the target's glow (user, 2026-10-10: "a glow over the
-    // window grab that is targeting"): the aim it would fire with now (Pick takes it), and how far
+    // window grab that is targeting"; it shows at 1): the aim it would fire with now (Pick takes it), and how far
     // along it is: rising 0..1 over armMs as the hand is held out, 1 armed or closing. False idle.
     bool Aim(int side, Fire *out, double *progress) const;
     // A panel was sent away: no gesture on either side until `until` (Params::quietAfterSendMs).
@@ -193,9 +214,10 @@ private:
         int facingN = 0;
         double facing = 0, speed = 0;     // the last hold that armed: its mean facing, the palm's speed over it (Fire's)
         struct Sample { int64_t t; double fwd, palm; };
-        std::vector<Sample> recent;   // the wrist's fwd and the palm's palmFwd over the last pullMs
+        std::vector<Sample> recent;   // the wrist's fwd and the palm's palmFwd over the last pullMs or closeMs
+        bool nearOpen = false;        // at a near window when last held open
     };
-    void Open(Side &sd, int64_t t, const handcut::Hand &h, const Mat &head);
+    void Open(Side &sd, int64_t t, const handcut::Hand &h, const Mat &head, bool near);
     Params p_;
     Side side_[2];
     std::vector<Fire> fired_;

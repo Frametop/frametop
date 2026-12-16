@@ -13,6 +13,7 @@ ColumnLayout {
     spacing: Kirigami.Units.smallSpacing
 
     Kirigami.FormLayout {
+        id: top
         Layout.fillWidth: true
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Hand pose per game" }
         Ft.Hint {
@@ -141,50 +142,114 @@ ColumnLayout {
     }
 
     Kirigami.FormLayout {
+        wideMode: top.wideMode   // (with no labelled rows it would go wide alone, its heading in the middle)
         Layout.fillWidth: true
         Layout.topMargin: Kirigami.Units.largeSpacing
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Game keys" }
         Ft.Hint {
-            text: "With a Bluetooth keyboard connected, these keys nudge a hand's pose in the game you're playing, "
-                + "2 degrees or 5 mm a press, and save it for that game. They work only while a VR game runs, and "
-                + "then come before your other shortcuts. Meta+Alt moves the left hand, Meta+Shift the right."
+            text: "While a VR game runs, these keys on a connected keyboard nudge that hand's pose, 2° or 5 mm a "
+                + "press, and save it for the game. They come before your other shortcuts then. Click a key to change it."
+        }
+    }
+    // A table, a row for each nudge and a column for each hand, so all the keys show at once (user,
+    // 2026-12-15: "it takes too much scrolling to see what the bindings are").
+    ColumnLayout {
+        id: keyTable
+        readonly property real hand: Kirigami.Units.gridUnit * 9.5
+        readonly property real what: Kirigami.Units.gridUnit * 6
+        Layout.alignment: Qt.AlignHCenter
+        spacing: 0
+        RowLayout {
+            Layout.leftMargin: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing
+            Item { Layout.preferredWidth: keyTable.what }
+            Repeater {
+                model: ["Left hand", "Right hand"]
+                delegate: Controls.Label {
+                    required property string modelData
+                    text: modelData
+                    font.bold: true
+                    leftPadding: Kirigami.Units.smallSpacing + 2   // (over the keys' text)
+                    Layout.preferredWidth: keyTable.hand
+                }
+            }
         }
         Repeater {
             objectName: "gameKeyRows"
-            model: box.view.keys
-            delegate: RowLayout {
+            model: box.view.keyRows
+            delegate: Rectangle {
+                id: nudge
                 required property var modelData
-                Kirigami.FormData.label: modelData.label + ":"
-                Controls.Button {
-                    objectName: "gameKey_" + modelData.action
-                    text: box.view.capturing === modelData.action ? "Press keys now… (Cancel)"
-                        : modelData.comboLabel !== "" ? modelData.comboLabel : "None"
-                    onClicked: box.view.capturing === modelData.action ? box.view.cancelCapture()
-                                                                       : box.view.capture(modelData.action)
-                }
-                Controls.ToolButton {
-                    visible: modelData.combo !== ""
-                    icon.name: "edit-clear"
-                    display: Controls.AbstractButton.IconOnly
-                    text: "No key"
-                    Controls.ToolTip.text: text
-                    Controls.ToolTip.visible: hovered
-                    onClicked: box.view.unbind(modelData.action)
-                }
-                Controls.ToolButton {
-                    objectName: "gameKeyDefault_" + modelData.action
-                    visible: !modelData.isDefault
-                    icon.name: "edit-undo"
-                    display: Controls.AbstractButton.IconOnly
-                    text: "Default key: " + modelData.defaultLabel
-                    Controls.ToolTip.text: text
-                    Controls.ToolTip.visible: hovered
-                    onClicked: box.view.resetKey(modelData.action)
+                required property int index
+                readonly property color ink: Kirigami.Theme.textColor
+                color: index % 2 ? "transparent" : Qt.rgba(ink.r, ink.g, ink.b, 0.06)
+                radius: Kirigami.Units.smallSpacing
+                implicitWidth: cells.implicitWidth + 2 * Kirigami.Units.smallSpacing
+                implicitHeight: cells.implicitHeight + 2
+                RowLayout {
+                    id: cells
+                    x: Kirigami.Units.smallSpacing
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Kirigami.Units.smallSpacing
+                    Controls.Label {
+                        text: nudge.modelData.label
+                        Layout.preferredWidth: keyTable.what
+                    }
+                    Repeater {
+                        model: nudge.modelData.keys
+                        // The key, which a click changes; only then, or when it isn't the default, its other buttons.
+                        delegate: RowLayout {
+                            id: cell
+                            required property var modelData
+                            readonly property bool capturing: box.view.capturing === modelData.action
+                            spacing: 0
+                            Layout.preferredWidth: keyTable.hand
+                            Layout.maximumWidth: keyTable.hand
+                            Controls.ToolButton {
+                                objectName: "gameKey_" + cell.modelData.action
+                                text: cell.capturing ? "Press keys…" : cell.modelData.comboLabel || "None"
+                                // (a long combination is cut short at the column's edge, and whole in the tooltip)
+                                readonly property bool cut: width < Math.floor(implicitWidth)
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.ceil(implicitWidth) + 1   // (a layout rounds down: a short one would be cut)
+                                Layout.minimumWidth: 0
+                                opacity: cell.capturing || cell.modelData.combo !== "" ? 1 : 0.6
+                                checked: cell.capturing
+                                Accessible.name: cell.modelData.label + ": " + text
+                                Controls.ToolTip.text: cell.capturing ? "Cancel" : (cut ? text + ": change the key" : "Change the key")
+                                Controls.ToolTip.visible: hovered
+                                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                onClicked: cell.capturing ? box.view.cancelCapture() : box.view.capture(cell.modelData.action)
+                            }
+                            Controls.ToolButton {
+                                objectName: "gameKeyClear_" + cell.modelData.action
+                                visible: cell.capturing && cell.modelData.combo !== ""
+                                icon.name: "edit-clear"
+                                display: Controls.AbstractButton.IconOnly
+                                text: "No key"
+                                Controls.ToolTip.text: text
+                                Controls.ToolTip.visible: hovered
+                                onClicked: box.view.unbind(cell.modelData.action)
+                            }
+                            Controls.ToolButton {
+                                objectName: "gameKeyDefault_" + cell.modelData.action
+                                visible: !cell.modelData.isDefault
+                                icon.name: "edit-undo"
+                                display: Controls.AbstractButton.IconOnly
+                                text: "Default key: " + cell.modelData.defaultLabel
+                                Controls.ToolTip.text: text
+                                Controls.ToolTip.visible: hovered
+                                onClicked: box.view.resetKey(cell.modelData.action)
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                    }
                 }
             }
         }
         Controls.Button {
             objectName: "gameKeysReset"
+            Layout.topMargin: Kirigami.Units.smallSpacing
             text: "Default game keys"
             icon.name: "edit-undo"
             enabled: !box.view.keysDefault

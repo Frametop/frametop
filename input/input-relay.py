@@ -108,7 +108,8 @@ them, so the pointer helper reads them with SteamVR input and sends "vrbtn <butt
 It only takes the buttons the relay tells it to ("vrbind <button>..." to @ft_pointer_helper,
 sent on start, reload, and when the helper says "vrhello"), and only while no game runs,
 unless "controller_in_games" is true in the rules file (then a mapped button no longer
-reaches games; see pointer/helper/vrbuttons.h).
+reaches games; see pointer/helper/vrbuttons.h). The hand controllers' finger chords press the same
+buttons with choices of their own, frametop.conf's HANDS_MAPPED and HANDS_MAPPED_GAMES (conf/ft_hand_chords.py).
 
 A remote display's computer gets the key combinations the rules give it ("remote_key_bindings":
 {pressed: sent}, conf/ft_remote_keys.py; Frametop Settings' Remote display keys page) while its
@@ -411,6 +412,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import ft_commands  # noqa: E402  (your commands, "run:NAME")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
+import ft_hand_chords  # noqa: E402  (what a mapped finger chord does: HANDS_MAPPED)
 import ft_palm_menu  # noqa: E402  (the palm menu's tiles)
 import ft_pinlock  # noqa: E402
 import kwin_ei  # noqa: E402  (the desktop's wheel through KWin's EIS, issue 108)
@@ -1524,6 +1526,7 @@ class Relay:
         self.can_grab = can_grab  # not under --no-grab: that's the tests (input/test)
         self.stored = stored if stored is not None else {}  # systemd's fd store (stored_fds)
         self.watchers = {}  # address -> watch end time
+        self.vr_held = set()  # the controller buttons the pointer helper said are down
 
         # desktop_until: typing goes to the Frametop desktop until then (ft-screens says so
         # every second); typing_applied: the grabs match that as of the last apply_roles().
@@ -1626,6 +1629,7 @@ class Relay:
         self.pc_game.configure(rules)
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
         self.gamepad.sound_on = self.pause.settings["sound"]
+        self.hand_chords = ft_hand_chords.Modes(conf)
         # Hand interaction: the pointer helper's handoff arbiter needs to know who holds a controller.
         # HANDS_MODE=always keeps hand tracking running through games.
         # Direct touch alone (HANDS_NEAR=on) needs the same: the helper's handoff runs for it.
@@ -1640,10 +1644,14 @@ class Relay:
             buttons = "*"
         else:
             self.vr_capture_until = 0.0
-            buttons = " ".join(b for b, a in self.rules["controller_buttons"].items()
-                               if b in VR_BUTTONS and known_action(a) and a not in ("key", "none")
-                               and a not in GAZE_ACTIONS and self.controller_works(a)) or "-"
-            if self.rules.get("controller_in_games"):
+            controllers_play = bool(self.rules.get("controller_in_games"))
+            bound = [ft_hand_chords.bind_word(b, self.controller_works(a, controllers_play),
+                                              self.controller_works(a, self.hand_chords.in_games))
+                     for b, a in self.rules["controller_buttons"].items()
+                     if b in VR_BUTTONS and known_action(a) and a not in ("key", "none") and a not in GAZE_ACTIONS]
+            names = " ".join(filter(None, bound))
+            buttons = " ".join(self.hand_chords.bind_words() + [names]) if names else "-"
+            if controllers_play:
                 buttons = "+games " + buttons
         self.vr_bind_retry = False
         try:
@@ -1653,20 +1661,24 @@ class Relay:
         except OSError:
             pass  # helper not running; it says vrhello when it starts
 
-    def controller_works(self, action):
-        """A controller button's action works now. In gamepad mode none does, and while Frametop is
-        paused the controllers are a flat game's: no dictation from them (issue 125), unless
-        they're bound in games too."""
+    def controller_works(self, action, in_games):
+        """A controller button's action works now, from a source (the real controllers, or the hands)
+        bound in games too or not. In gamepad mode none does, and while Frametop is paused the
+        controllers are a flat game's: no dictation from them (issue 125), unless they're bound in
+        games too."""
         if self.gamepad.on:
             return False
         if not self.pause.paused:
             return True
-        return works_paused(action) and (bool(self.rules.get("controller_in_games")) or action not in ("dictate", "dictate_hold"))
+        return works_paused(action) and (in_games or action not in ("dictate", "dictate_hold"))
 
     def vr_button(self, button, value, now):
         """A Frame controller button from the pointer helper."""
         if value == 1:
             self.last_press.hand()
+            self.vr_held.add(button)
+        else:
+            self.vr_held.discard(button)
         for addr, until in list(self.watchers.items()):
             if now > until:
                 del self.watchers[addr]
@@ -2759,6 +2771,8 @@ class Relay:
             self.vr_button(words[1], int(words[2]), now)
             return
         if cmd == "vrhello":
+            for button in sorted(self.vr_held):   # the helper before it can't say they were let go
+                self.vr_button(button, 0, now)
             self.vr_bind(now)
             self.pause.helper_started()
             return

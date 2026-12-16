@@ -25,6 +25,7 @@ from ft_input_actions import combo_name  # noqa: E402
 from PySide6.QtCore import QObject  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
+from PySide6.QtQuick import QQuickItem, QQuickWindow  # noqa: E402,F401  (so items and windows come as theirs)
 
 NOT_SAVED = object()
 
@@ -126,8 +127,18 @@ class View(unittest.TestCase):
         self.assertEqual(gp.load(self.path), {})
         self.assertIn("back to the Hand pose in games sliders", self.said[-1][0])
 
+    def keys(self):
+        return [k for row in self.v.keyRows for k in row["keys"]]
+
+    def test_key_rows(self):
+        rows = self.v.keyRows
+        self.assertEqual([r["label"] for r in rows][:2] + [rows[-1]["label"]], ["Aim down", "Aim up", "Move right"])
+        for row in rows:   # the left hand's, then the right's
+            self.assertEqual([gp.parse_action(k["action"])[0] for k in row["keys"]], ["left", "right"])
+        self.assertEqual({k["action"] for k in self.keys()}, set(gp.ACTIONS))
+
     def test_keys(self):
-        rows = {r["action"]: r for r in self.v.keys}
+        rows = {r["action"]: r for r in self.keys()}
         self.assertEqual(len(rows), 24)
         self.assertEqual(rows["hand_pose:left:aim_down"]["comboLabel"], "Alt+Meta+W")
         self.assertTrue(self.v.keysDefault)
@@ -141,12 +152,12 @@ class View(unittest.TestCase):
         self.assertEqual(len(table), 24)
         self.v.capture("hand_pose:right:aim_up")
         self.then("56+125+20")   # the same combination: it moves to this action
-        self.assertEqual({r["action"]: r["combo"] for r in self.v.keys}["hand_pose:left:aim_down"], "")
+        self.assertEqual({r["action"]: r["combo"] for r in self.keys()}["hand_pose:left:aim_down"], "")
         self.v.capture("hand_pose:right:aim_up")
         self.then("17")   # W alone: refused
         self.assertTrue(self.said[-1][1])
         self.assertEqual(self.rules[gp.RULES_KEY]["56+125+20"], "hand_pose:right:aim_up")
-        rows = {r["action"]: r for r in self.v.keys}
+        rows = {r["action"]: r for r in self.keys()}
         self.assertEqual((rows["hand_pose:left:aim_down"]["defaultLabel"], rows["hand_pose:left:aim_down"]["isDefault"]),
                          ("Alt+Meta+W", False))
         self.assertTrue(rows["hand_pose:left:aim_up"]["isDefault"])
@@ -178,6 +189,13 @@ class View(unittest.TestCase):
         self.assertEqual(self.v.capturing, "")
 
 
+def find(item, name):
+    """The item with that objectName under this one (a Repeater's delegates have no QObject parent to look from)."""
+    if item.objectName() == name:
+        return item
+    return next((hit for child in item.childItems() if (hit := find(child, name))), None)
+
+
 class Page(unittest.TestCase):
     def test_page_loads(self):
         app = QGuiApplication.instance() or QGuiApplication([])
@@ -197,7 +215,20 @@ class Page(unittest.TestCase):
             app.processEvents()
         self.assertEqual([e for e in errors if "GamePoses.qml" in e], [])
         window = engine.rootObjects()[0]
-        self.assertEqual(window.findChild(QObject, "gameKeyRows").property("count"), len(gp.ACTIONS))
+        self.assertEqual(window.findChild(QObject, "gameKeyRows").property("count"), len(gp.NUDGES))
+        key = {a: find(window.contentItem(), "gameKey_" + a) for a in gp.ACTIONS}   # (every key is there, with its text)
+        self.assertEqual(key["hand_pose:left:aim_down"].property("text"), "Alt+Meta+W")
+        self.assertEqual(key["hand_pose:right:aim_down"].property("text"), "Shift+Meta+W")
+        aim = "hand_pose:left:aim_down"
+        shown = lambda: [find(window.contentItem(), w + aim).property("visible") for w in ("gameKeyClear_", "gameKeyDefault_")]
+        self.assertEqual(shown(), [False, False])
+        b.gamePoses._capturing = aim   # clicked: its "no key" shows with "Press keys…"
+        b.gamePoses.keysChanged.emit()
+        app.processEvents()
+        self.assertEqual((find(window.contentItem(), "gameKey_" + aim).property("text"), shown()), ("Press keys…", [True, False]))
+        b.gamePoses.unbind(aim)
+        app.processEvents()
+        self.assertEqual((find(window.contentItem(), "gameKey_" + aim).property("text"), shown()), ("None", [False, True]))
         self.assertIsNotNone(window.findChild(QObject, "gamePoseNone"))
 
 

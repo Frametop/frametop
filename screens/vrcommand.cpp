@@ -75,6 +75,7 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     case vrcmd::CurveOnOff: {
         Screen *s = Find(n);
         if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
+        SettleCurve(*s);
         if ((s->curve > 0) != (word[1] == 'n')) ToggleCurve(*s);
         std::snprintf(reply, size, "ok %.3f", s->curve);
         return;
@@ -94,6 +95,7 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
     case vrcmd::Curve: {
         Screen *s = Find(n);
         if (!s) return (void)std::snprintf(reply, size, "error no screen %d", n);
+        SettleCurve(*s);
         s->curve = CurveFor(*s, w > 0 ? std::max(0.5, w) : 0);   // (curved: at the radius set by hand, if one is)
         ApplyCurve(*s);
         PlaceChrome(*s);

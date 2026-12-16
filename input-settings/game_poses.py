@@ -40,16 +40,20 @@ def _stamp(path):
 
 
 def key_rows(table, name):
-    """One row per game key action, in ft_game_poses.ACTIONS' order: {action, label, combo, comboLabel,
-    defaultLabel, isDefault}, combo "" when no combination does it (the first one, by name, when several
+    """One row per nudge, in ft_game_poses.NUDGES' order: {label, keys}, keys the left hand's and the
+    right's: {action, label, combo, comboLabel, defaultLabel, isDefault}, combo "" when no combination does it (the first one, by name, when several
     do); isDefault when it's the action's default combination."""
     by_action = {}
     for combo, action in sorted(table.items(), key=lambda e: name(e[0]).casefold()):
         by_action.setdefault(action, combo)
-    return [{"action": a, "label": gp.action_label(a), "combo": by_action.get(a, ""),
-             "comboLabel": name(by_action[a]) if a in by_action else "",
-             "defaultLabel": name(gp.DEFAULT_COMBOS[a]),
-             "isDefault": by_action.get(a) == gp.DEFAULT_COMBOS[a]} for a in gp.ACTIONS]
+
+    def key(a):
+        return {"action": a, "label": gp.action_label(a), "combo": by_action.get(a, ""),
+                "comboLabel": name(by_action[a]) if a in by_action else "",
+                "defaultLabel": name(gp.DEFAULT_COMBOS[a]),
+                "isDefault": by_action.get(a) == gp.DEFAULT_COMBOS[a]}
+    return [{"label": label.capitalize(), "keys": [key(f"{gp.ACTION}{side}:{nudge}") for side in gp.SIDES]}
+            for nudge, label in gp.NUDGE_LABELS.items()]
 
 
 def bind(rules, combo, action):
@@ -213,7 +217,7 @@ class GamePoses(QObject):
 
     # --- the game keys ---
     @Property("QVariantList", notify=keysChanged)
-    def keys(self):
+    def keyRows(self):
         return key_rows(gp.bindings(self._rules()), self._name)
 
     @Property(bool, notify=keysChanged)

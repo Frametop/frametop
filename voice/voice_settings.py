@@ -41,7 +41,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "conf"))
 import ft_store  # noqa: E402  (Frametop's JSON files, read and written safely)
 # The input relay's key combinations without a list of their own, with Frametop Voice installed,
-# and the Frame controller buttons (pointer/helper/vrbuttons.h): the rules file's shared vocabulary.
+# and the Frame controller buttons (pointer/helper/mappedbuttons.h): the rules file's shared vocabulary.
 from ft_input_actions import DEFAULT_KEY_BINDINGS, VOICE_KEY_BINDINGS, VR_BUTTONS  # noqa: E402
 
 # Not under $XDG_CONFIG_HOME: Frametop's desktop points it at ~/.config/frametop, and the

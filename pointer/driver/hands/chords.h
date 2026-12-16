@@ -267,13 +267,15 @@ public:
         }
         held_ = held;
     }
-    // A tap too short for Update to see held: a click.
-    void Tap() { click_ = true; }
+    // A tap too short for Update to see held: a click. right: the right pinch's.
+    void Tap(bool right = false) { click_ = true, rightClick_ = right; }
 
     double X() const { return x_; }
     double Y() const { return y_; }
     bool Touched() const { return held_; }
     bool Click() const { return click_; }
+    // ...of the right pinch: SteamVR's right click, not the thumbstick chord's press.
+    bool RightClick() const { return click_ && rightClick_; }
     bool Scrolling() const { return held_ && scroll_; }
     // How far the hand is from where the chord began, m: right, and up (a drag's: ahead).
     double DragX() const { return dragX_; }

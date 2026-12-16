@@ -56,6 +56,28 @@ ColumnLayout {
                 + "scrolls, and a middle, or middle + ring, pinch left at A and Bumper is a right click "
                 + "(hold it and move to scroll)."
         }
+        Repeater {
+            objectName: "mappedChordRows"
+            model: box.view.mapped
+            delegate: Controls.ComboBox {
+                id: mapped
+                required property var modelData
+                objectName: "mappedChords_" + modelData.key
+                Kirigami.FormData.label: modelData.label + ":"
+                enabled: box.view.on
+                model: modelData.choices
+                textRole: "label"
+                currentIndex: modelData.index
+                onActivated: index => {
+                    box.view.setMapped(modelData.key, modelData.choices[index].value)
+                    currentIndex = Qt.binding(() => mapped.modelData.index)
+                }
+            }
+        }
+        Ft.Hint {
+            text: "What a chord does when its button has a Frametop action on the Controllers page. Real controllers "
+                + "have their own \"In games\" switch there."
+        }
         Controls.Label {
             visible: box.view.oneHanded
             text: "hand-buttons.conf also has lines for one hand only; they apply on top of these."

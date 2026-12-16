@@ -86,6 +86,46 @@ Features Measure(const Hand &h, const Mat &head) {
     return f;
 }
 
+void LoadParams(Params *p, const std::function<std::string(const char *, const char *)> &get,
+                const std::function<void(const char *, double &, double, double)> &num) {
+    p->on = get("HANDS_GRAB_THAT", "1") != "0";
+    num("HANDS_GRAB_THAT_DISTANCE", p->distance, 0.2, 1.5);
+    num("HANDS_GRAB_THAT_WIDTH", p->maxWidth, 0, 12);
+    p->aimPalm = get("HANDS_GRAB_THAT_AIM", "palm") != "eyes";   // the line: the palm's normal, or eyes through palm
+    num("HANDS_GRAB_THAT_FROM", p->nearest, 0, 5);        // panels nearer than this aren't taken (0: any, near ones go back)
+    num("HANDS_GRAB_THAT_MARGIN", p->aimMargin, 0, 0.5);  // the line through the palm may pass this far off a panel
+    num("HANDS_GRAB_THAT_SMALL", p->smallDeg, 0, 30);     // small-looking panels: more margin
+    num("HANDS_GRAB_THAT_MARGIN_DEG", p->aimMarginDeg, 0, 20);   // ...or this far (deg seen from the eyes) when it meets none
+    num("HANDS_GRAB_THAT_FACING", p->aimFacing, 0, 90);   // the palm along the aim within this (deg; 0: any)
+    num("HANDS_GRAB_THAT_HOLD_MS", p->armMs, Params::kArmMsMin, Params::kArmMsMax);
+    num("HANDS_GRAB_THAT_PULL_MS", p->closeMs, Params::kCloseMsMin, Params::kCloseMsMax);
+    p->turn = get("HANDS_GRAB_THAT_TURN", "1") != "0";
+}
+
+bool SetParam(Params *p, const std::string &name, double value) {
+    if (name == "HANDS_GRAB_THAT_HOLD_MS" && value >= Params::kArmMsMin && value <= Params::kArmMsMax) p->armMs = value;
+    else if (name == "HANDS_GRAB_THAT_PULL_MS" && value >= Params::kCloseMsMin && value <= Params::kCloseMsMax) p->closeMs = value;
+    else if (name == "HANDS_GRAB_THAT_TURN" && (value == 0 || value == 1)) p->turn = value != 0;
+    else return false;
+    return true;
+}
+
+std::string Describe(const Params &p) {
+    if (!p.on) return "grab that off";
+    char wide[48] = "", off[48] = "", far[64] = "any distance (at a near one: back where it came from)", deg[64] = "", text[640];
+    if (p.maxWidth > 0) std::snprintf(wide, sizeof wide, ", screens at most %.2f m wide", p.maxWidth);
+    if (p.aimMargin > 0) std::snprintf(off, sizeof off, " (or passes %.0f cm off)", p.aimMargin * 100);
+    if (p.aimMarginDeg > 0) std::snprintf(deg, sizeof deg, " (else the one it passes nearest, within %.0f deg)", p.aimMarginDeg);
+    if (p.nearest > 0) std::snprintf(far, sizeof far, "farther than %.2f m (push, flick or throw near ones away)", p.nearest);
+    std::snprintf(text, sizeof text,
+                  "grab that on (an open hand held out %.0f ms, then a fist pulled back within %.0f ms%s: the panel comes %.2f m ahead%s); "
+                  "it takes a panel %s meets%s%s, %s, not one held, the palm within %.0f deg of the line from the eyes",
+                  p.armMs, p.closeMs, p.turn ? ", the palm turned over" : "", p.distance, wide,
+                  p.aimPalm ? "the palm faces: the line out of it along its normal" : "the line from the eyes through the palm", off, deg, far,
+                  p.aimFacing > 0 ? p.aimFacing : 180.0);
+    return text;
+}
+
 void Detector::Reset() {
     for (Side &sd : side_) sd = Side{};
     fired_.clear();
@@ -98,19 +138,24 @@ void Detector::Quiet(int64_t until) {
     }
 }
 
-void Detector::Open(Side &sd, int64_t t, const Hand &h, const Mat &head) {
-    sd.lastOpen = t;
+void Detector::Open(Side &sd, int64_t t, const Hand &h, const Mat &head, bool near) {
+    sd.lastOpen = t, sd.nearOpen = near;
     for (int i = 0; i < 3; ++i) sd.eye[i] = head.m[i][3];
     h.Palm(sd.palm);
     palmmenu::PalmNormal(h, sd.normal);
 }
 
-void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head, const bool allowed[2]) {
+void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head, const bool allowed[2], const bool near[2]) {
     fired_.clear();
     for (int s = 0; s < 2; ++s) {
         Side &sd = side_[s];
+        const bool atNear = near && near[s];
         if (!p_.on || !allowed[s]) {
             sd.state = State::Idle, sd.recent.clear(), sd.claimUntil = 0;
+            continue;
+        }
+        if (!p_.turn && atNear && sd.state != State::Closing) {   // the near window's (see the top)
+            sd.state = State::Idle, sd.recent.clear();
             continue;
         }
         // the hand it follows, else that side's most confident one
@@ -130,14 +175,16 @@ void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head,
         const Features f = Measure(*h, head);
         sd.thumb = std::min(Dist3(h->p[4], h->p[8]), Dist3(h->p[4], h->p[12]));   // (the nearer: either pinch)
         sd.recent.push_back({t, f.fwd, f.palmFwd});
-        while (!sd.recent.empty() && t - sd.recent.front().t > int64_t(p_.pullMs * 1e6)) sd.recent.erase(sd.recent.begin());
+        while (!sd.recent.empty() && t - sd.recent.front().t > int64_t(std::max(p_.pullMs, p_.closeMs) * 1e6)) sd.recent.erase(sd.recent.begin());
         double palmNow[3];
         h->Palm(palmNow);
         const double facingDeg = std::acos(std::clamp(f.aim, -1.0, 1.0)) * 180 / M_PI;
         const bool enter = f.open >= p_.openArm && f.palmFwd >= p_.palmArm && f.fwd >= p_.fwdArm;
         const bool keep = f.open >= p_.openKeep && f.palmFwd >= p_.palmKeep && f.fwd >= p_.fwdKeep;
         const bool closing = f.curl3 < p_.claimCurl;
-        const bool stale = t - sd.lastOpen > int64_t(p_.closeMs * 1e6);
+        if (sd.state == State::Armed && closing && atNear) sd.nearOpen = true;   // (it reached that window since it was last open)
+        const double within = sd.nearOpen ? std::min(p_.closeMs, p_.nearCloseMs) : p_.closeMs;
+        const bool stale = t - sd.lastOpen > int64_t(within * 1e6);
         // the arming hold: from here, its facing summed and where the palm started
         auto hold = [&] {
             sd.since = t, sd.facingSum = 0, sd.facingN = 0;
@@ -146,7 +193,7 @@ void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head,
         switch (sd.state) {
             case State::Idle:
                 if (enter && t >= sd.quietUntil) {
-                    sd.state = State::Opening, hold(), Open(sd, t, *h, head);
+                    sd.state = State::Opening, hold(), Open(sd, t, *h, head, atNear);
                     sd.facingSum += facingDeg, ++sd.facingN;
                 }
                 break;
@@ -155,7 +202,7 @@ void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head,
                     sd.state = State::Idle;
                     break;
                 }
-                Open(sd, t, *h, head);
+                Open(sd, t, *h, head, atNear);
                 sd.facingSum += facingDeg, ++sd.facingN;
                 if (t - sd.since < int64_t(p_.armMs * 1e6)) break;
                 // held armMs: facing along the aim on average (Params::aimFacing), and still (the palm's
@@ -176,7 +223,7 @@ void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head,
             case State::Closing:
                 if (sd.state == State::Armed) {
                     if (keep && !closing) {
-                        Open(sd, t, *h, head);
+                        Open(sd, t, *h, head, atNear);
                         break;
                     }
                     if (!closing) {   // turned away or lowered, still open: armed a little longer
@@ -193,16 +240,17 @@ void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head,
                     sd.state = State::Closing, ++stats.closings;
                 } else if (enter && !closing) {   // opened out again
                     sd.state = State::Armed;
-                    Open(sd, t, *h, head);
+                    Open(sd, t, *h, head, atNear);
                     break;
                 }
                 if (stale) {
                     sd.state = State::Idle, ++stats.timeouts;
                     break;
                 }
-                double farthest = f.fwd;
-                for (const Side::Sample &q : sd.recent) farthest = std::max(farthest, q.fwd);
-                if (f.open <= p_.fist && farthest - f.fwd >= p_.pull && f.palmFwd <= p_.palmFlip) {
+                double farthest = f.fwd;   // (since it was held out: an arm drawn back before that is no pull)
+                for (const Side::Sample &q : sd.recent)
+                    if (q.t >= sd.since && t - q.t <= int64_t(std::max(p_.pullMs, within) * 1e6)) farthest = std::max(farthest, q.fwd);
+                if (f.open <= p_.fist && farthest - f.fwd >= p_.pull && (!p_.turn || f.palmFwd <= p_.palmFlip)) {
                     Fire x;
                     x.side = s, x.t = t, x.head = head, x.facing = sd.facing, x.speed = sd.speed;
                     std::copy(sd.eye, sd.eye + 3, x.eye), std::copy(sd.palm, sd.palm + 3, x.palm);

@@ -296,6 +296,7 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
         case Item::CurveRadius: return;   // (a slider: PollBarMenu's press and drag, a fingertip's tap in HandsOnMenu)
         case Item::CurveAuto:
             // by hand at the radius it has now, or automatic again (its distance from the head)
+            SettleCurve(s);
             SetCurveRadius(s, s.curveSet > 0 ? 0 : s.curve);
             g_menu.usedMs = NowMs();
             return KeepCurveRadius(i);

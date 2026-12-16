@@ -4,12 +4,14 @@
 #include "../../../conf/ft_conf.h"
 #include "../../../conf/vrdevices.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <ctime>
 #include <time.h>
@@ -52,6 +54,19 @@ constexpr double kGuideStale = 15 * 60;  // the pose guide's flag older than thi
 // A file's change time in ns, so two writes in one second still differ.
 int64_t MtimeNs(const struct stat &st) { return int64_t(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec; }
 
+// The first line of a file the pointer helper keeps in $XDG_RUNTIME_DIR/frametop-hands, and how long ago it
+// wrote it (s; negative: there is none).
+double HelperFile(const char *name, std::string *text) {
+    const std::string path = fh::RuntimeDir() + "/" + name;
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) return -1;
+    timespec wall;
+    clock_gettime(CLOCK_REALTIME, &wall);
+    std::ifstream f(path);
+    std::getline(f, *text);
+    return double(wall.tv_sec - st.st_mtim.tv_sec) + double(wall.tv_nsec - st.st_mtim.tv_nsec) * 1e-9;
+}
+
 }  // namespace
 
 void HandControllers::Add() {
@@ -66,6 +81,7 @@ void HandControllers::RunFrame() {
     CheckConf(now);
     CheckGamePose(now);
     CheckTyping(now);
+    CheckTaken(now);
     ReadHands(now);
     CheckOtherControllers(now);
     tracking_ = tracker_.Running(now);
@@ -87,8 +103,24 @@ void HandControllers::RunFrame() {
         }
         Aim(s, now);
         Connect(s, now);
-        s.device.Update(s.state);
+        SendButtons(s, now);
     }
+}
+
+// The hand's buttons: its chords' to the pointer helper, for what Frametop maps them to, and to SteamVR
+// those Frametop doesn't take for itself. The right pinch's click is SteamVR's right click only: no chord
+// pressed the thumbstick.
+void HandControllers::SendButtons(Side &s, double now) {
+    const bool right = &s == &side_[1];
+    bool chord[kBtnCount];
+    std::copy(std::begin(s.state.pressed), std::end(s.state.pressed), chord);
+    if (s.stick.RightClick()) chord[int(Btn::Thumbstick)] = false;
+    if (buttonLink_.Begins(right, s.state.connected, chord)) takenAt_ = 0, CheckTaken(now);   // (whose press it is holds until it's let go)
+    buttonLink_.Update(right, s.state.connected, chord, now);
+    HandState steam = s.state;
+    for (int i = 0; i < kBtnCount; ++i)
+        if (chord[i] && !buttonLink_.ForSteamVR(right, Btn(i))) steam.pressed[i] = false;
+    s.device.Update(steam);
 }
 
 // A seen hand's pose at now, every SteamVR frame: the aim filter on its way to the newest tracker
@@ -193,23 +225,23 @@ void HandControllers::CheckMap(double now) {
 void HandControllers::CheckTyping(double now) {
     if (now - typingAt_ < 0.1) return;
     typingAt_ = now;
-    const std::string path = fh::RuntimeDir() + "/typing";
-    struct stat st;
     std::string text;
-    double age = -1;
-    if (stat(path.c_str(), &st) == 0) {
-        timespec wall;
-        clock_gettime(CLOCK_REALTIME, &wall);
-        age = double(wall.tv_sec - st.st_mtim.tv_sec) + double(wall.tv_nsec - st.st_mtim.tv_nsec) * 1e-9;
-        std::ifstream f(path);
-        std::getline(f, text);
-    }
+    const double age = HelperFile("typing", &text);
     if (!typing_.Set(text, age) || !gate_) return;
     auto which = [](const bool b[2]) { return b[0] && b[1] ? "both hands" : b[0] ? "left hand" : b[1] ? "right hand" : "neither hand"; };
     char line[200];
     std::snprintf(line, sizeof line, "ft_pointer: typing holds back the %s, Frametop's pointer quiets the %s: out of range, nothing pressed",
                   which(typing_.held), which(typing_.quiet));
     VRDriverLog()->Log(line);
+}
+
+// The buttons Frametop takes for itself (conf/handbuttons.h), as often.
+void HandControllers::CheckTaken(double now) {
+    if (now - takenAt_ < 0.1) return;
+    takenAt_ = now;
+    std::string text;
+    const double age = HelperFile("taken", &text);
+    buttonLink_.Taken(text, age);
 }
 
 // The held aim's trim (heldpose.h), whether touches meet (touch.h) and the scroll's speed from
@@ -393,7 +425,7 @@ void HandControllers::Press(Side &s, int held, bool tapped, const Pose &head, do
         if (!s.scrolling) s.scrollId = scrollLink_.Begin();   // (Aim, next, sees it began)
         scrollLink_.Move(s.device.Id(), s.scrollId, s.stick.DragX(), s.stick.DragY(), scrollRate_);
     }
-    if (stick && tapped && (gameAim_ || rightPinch)) s.stick.Tap();
+    if (stick && tapped && (gameAim_ || rightPinch)) s.stick.Tap(rightPinch);
     std::memset(s.state.pressed, 0, sizeof s.state.pressed);
     if (b != Btn::None && !stick) s.state.pressed[int(b)] = true;
     if (const Btn e = extra ? map_.For(right, extra) : Btn::None; e != Btn::None && e != Btn::Stick) s.state.pressed[int(e)] = true;

@@ -227,6 +227,7 @@ void FlattenTiles() {
     for (auto &[i, s] : g_screens) {
         if (s.overlay == vr::k_ulOverlayHandleInvalid) continue;
         bool changed = false;
+        if (g_tiles.Tiled(i)) SettleCurve(s);   // (put here on its way: its own curve is kept, not one halfway)
         if (ArcTile(i)) {
             if (g_tileArcOn.insert(i).second) {   // (its own curve aside, as FlatWhileTiled keeps it)
                 if (s.curve > 0) s.tileCurve = s.curve;

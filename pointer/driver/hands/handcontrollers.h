@@ -19,6 +19,7 @@
 #include "../../../conf/fttaps.h"
 #include "../../../hands/include/fh_hands.h"
 #include "../../../hands/include/fh_shm.hpp"
+#include "buttonlink.h"
 #include "gamepose.h"
 #include "handdevice.h"
 #include "held.h"
@@ -78,6 +79,8 @@ private:
     // The held aim's trim for a hand: the running game's own (gamepose.h), else frametop.conf's.
     const PoseTrim &TrimFor(bool right) const { return games_.pose().found ? games_.pose().hand[right ? 1 : 0] : trim_; }
     void CheckTyping(double now);
+    void CheckTaken(double now);
+    void SendButtons(Side &s, double now);
     void ReadHands(double now);
     void CheckOtherControllers(double now);
     void Press(Side &s, int held, bool tapped, const Pose &head, double t);
@@ -101,6 +104,7 @@ private:
     double scrollRate_ = 1;  // frametop.conf's POINTER_RAY_SCROLL: the three-finger scroll's speed, -1 inverted
     ft_taps::Distances taps_[ft_taps::kFingers];   // frametop.conf's HANDS_TAP_* (conf/fttaps.h), for the chords
     ScrollLink scrollLink_;
+    ButtonLink buttonLink_;   // the chords' buttons, to the pointer helper for Frametop's own mappings, and .../taken
     RayAim aim_;   // the controllers' aim: Frametop's hand ray (rayaim.h)
     bool tracking_ = false, frozen_ = false;
     Other others_[vr::k_unMaxTrackedDeviceCount];
@@ -109,7 +113,7 @@ private:
     Side side_[2] = {Side(false), Side(true)};
     ButtonMap map_ = ParseButtonMap("");
     bool gate_ = false;
-    double gateAt_ = -1e9, typingAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9, gamePoseAt_ = -1e9;
+    double gateAt_ = -1e9, typingAt_ = -1e9, takenAt_ = -1e9, mapAt_ = -1e9, othersAt_ = -1e9, confAt_ = -1e9, gamePoseAt_ = -1e9;
     int64_t mapMtime_ = -1;     // ns: a same-second rewrite (a Settings slider's next step) still counts
     off_t mapSize_ = -1;
     int64_t confMtime_ = -1;

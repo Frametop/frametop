@@ -127,6 +127,17 @@ class Object(unittest.TestCase):
         self.v.setOn(True)
         self.assertEqual((self.conf["HANDS_CONTROLLERS"], self.v.on), ("1", True))
 
+    def test_mapped_chords(self):
+        rows = self.v.mapped
+        self.assertEqual([(r["key"], r["choices"][r["index"]]["value"]) for r in rows],
+                         [("HANDS_MAPPED", "both"), ("HANDS_MAPPED_GAMES", "game")])
+        self.v.setMapped("HANDS_MAPPED", "frametop")
+        self.v.setMapped("HANDS_MAPPED_GAMES", "both")
+        self.v.setMapped("HANDS_MAPPED", "game")   # not one of its choices
+        self.v.setMapped("HOME", "both")
+        self.assertEqual((self.conf, len(self.reloads)), ({"HANDS_MAPPED": "frametop", "HANDS_MAPPED_GAMES": "both"}, 2))
+        self.assertEqual([r["index"] for r in self.v.mapped], [1, 1])
+
     def test_touches_meet(self):
         """On unless 0, as the driver reads HANDS_TOUCH_MEET (ft_conf::Double(..., 1) != 0), and no reload:
         the driver reads frametop.conf itself."""

@@ -1,0 +1,186 @@
+{
+ "version": 1,
+ "name": "side-on-pinches",
+ "record_hz": 30,
+ "intro_s": 4,
+ "between_s": 3,
+ "welcome": {
+  "title": "Side-on pinches",
+  "seconds": 8,
+  "text": "Turn your hand sideways, thumb closest to you. Pinch one fingertip at a time, keeping the others spread.|Press the headset button to start each step."
+ },
+ "done": {
+  "title": "All done",
+  "seconds": 6,
+  "text": "Thank you! This recording session will close. Continue in the application.|Review your recordings in the Hand recorder window."
+ },
+ "stopped": {
+  "title": "Stopped",
+  "seconds": 4,
+  "text": "What was recorded so far is saved. Review it in the Hand recorder window."
+ },
+ "sections": [
+  {
+   "id": "hand-size",
+   "title": "Hand size",
+   "requires": [],
+   "go": "Hold",
+   "quick": true,
+   "intro": "First, your hand size: both hands up about 40 cm out, still.",
+   "prompts": [
+    {
+     "text": "Both hands about 40 cm out, still|Palms toward you",
+     "seconds": 6,
+     "hands": "both",
+     "distance": "mid",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "backs toward you",
+       "text": "Both hands about 40 cm out, still|Backs toward you"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "side-on-pinches",
+   "title": "Side-on pinches",
+   "intro": "Keep your fingers mostly straight. Bring one fingertip to your thumb at a time and open your hand between pinches.",
+   "prompts": [
+    {
+     "id": "side-on-pinches/right-middle",
+     "hands": "right",
+     "distance": "mid",
+     "seconds": 16,
+     "text": "Right hand sideways, thumb closest to you. Keep your fingers mostly straight.|Pinch your thumb to the tip of your middle finger and spread your fingers again. Repeat slowly, then faster."
+    },
+    {
+     "id": "side-on-pinches/right-ring",
+     "hands": "right",
+     "distance": "mid",
+     "seconds": 16,
+     "text": "Right hand sideways, thumb closest to you. Keep your fingers mostly straight.|Pinch your thumb to the tip of your ring finger and spread your fingers again. Repeat slowly, then faster."
+    },
+    {
+     "id": "side-on-pinches/right-pinky",
+     "hands": "right",
+     "distance": "mid",
+     "seconds": 16,
+     "text": "Right hand sideways, thumb closest to you. Keep your fingers mostly straight.|Pinch your thumb to the tip of your pinky and spread your fingers again. Repeat slowly, then faster."
+    },
+    {
+     "id": "side-on-pinches/right-sequence",
+     "hands": "right",
+     "seconds": 16,
+     "text": "Right hand sideways, thumb closest to you. Keep your fingers mostly straight.|Pinch your thumb to your middle finger, then ring finger, then pinky. Open wide between pinches and repeat."
+    },
+    {
+     "id": "side-on-pinches/left-middle",
+     "hands": "left",
+     "distance": "mid",
+     "seconds": 16,
+     "text": "Left hand sideways, thumb closest to you. Keep your fingers mostly straight.|Pinch your thumb to the tip of your middle finger and spread your fingers again. Repeat slowly, then faster."
+    },
+    {
+     "id": "side-on-pinches/left-ring",
+     "hands": "left",
+     "distance": "mid",
+     "seconds": 16,
+     "text": "Left hand sideways, thumb closest to you. Keep your fingers mostly straight.|Pinch your thumb to the tip of your ring finger and spread your fingers again. Repeat slowly, then faster."
+    },
+    {
+     "id": "side-on-pinches/left-pinky",
+     "hands": "left",
+     "distance": "mid",
+     "seconds": 16,
+     "text": "Left hand sideways, thumb closest to you. Keep your fingers mostly straight.|Pinch your thumb to the tip of your pinky and spread your fingers again. Repeat slowly, then faster."
+    },
+    {
+     "id": "side-on-pinches/left-sequence",
+     "hands": "left",
+     "seconds": 16,
+     "text": "Left hand sideways, thumb closest to you. Keep your fingers mostly straight.|Pinch your thumb to your middle finger, then ring finger, then pinky. Open wide between pinches and repeat."
+    }
+   ]
+  },
+  {
+   "id": "side-on-lights",
+   "title": "Side-on middle pinches",
+   "kind": "scene",
+   "intro": "Keep your hand sideways. Pinch on purple and stop just short on orange.",
+   "prompts": [
+    {
+     "id": "right",
+     "hands": "right",
+     "distance": "mid",
+     "text": "Right hand sideways, fingers mostly straight. Pinch thumb to middle fingertip on purple.|On orange, stop just short. Open your hand between lights.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.1,
+        -1.2
+       ],
+       "size": [
+        0.6,
+        0.4
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 2,
+      "lit_s": 1.3,
+      "count": 8,
+      "mix": {
+       "middle": 3,
+       "nogo": 1
+      },
+      "says": {
+       "middle": "Pinch thumb to middle fingertip",
+       "nogo": "Stop just short of your middle fingertip"
+      }
+     }
+    },
+    {
+     "id": "left",
+     "hands": "left",
+     "distance": "mid",
+     "text": "Left hand sideways, fingers mostly straight. Pinch thumb to middle fingertip on purple.|On orange, stop just short. Open your hand between lights.",
+     "windows": [
+      {
+       "id": "a",
+       "at": [
+        0,
+        -0.1,
+        -1.2
+       ],
+       "size": [
+        0.6,
+        0.4
+       ],
+       "look": "grid:3x3"
+      }
+     ],
+     "acts": {
+      "gen": "buttons",
+      "every_s": 2,
+      "lit_s": 1.3,
+      "count": 8,
+      "mix": {
+       "middle": 3,
+       "nogo": 1
+      },
+      "says": {
+       "middle": "Pinch thumb to middle fingertip",
+       "nogo": "Stop just short of your middle fingertip"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated": "2026-11-30",
+ "updated": "2026-12-16",
  "bounties": [
   {
    "id": "everyday-taps",
@@ -41,6 +41,14 @@
    "minutes": 5,
    "priority": "high",
    "script": "feet"
+  },
+  {
+   "id": "side-on-pinches",
+   "title": "Side-on pinches",
+   "blurb": "Turn your hand sideways so you see your thumb in front of your fingers. Pinch your thumb to your middle finger, ring finger and pinky one at a time. Keep your fingers mostly straight and spread between pinches.",
+   "minutes": 4,
+   "priority": "normal",
+   "script": "side-on-pinches"
   },
   {
    "id": "thumbs",

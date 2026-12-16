@@ -110,17 +110,20 @@ class Page(unittest.TestCase):
         self.assertEqual(self.b.grabThat, {"hold": 350, "pull": 2000, "turn": False})
         self.b.setGrabTime("sideways", 300)
         self.assertEqual(len(self.sent), 3)
-        # edited by hand: kept in range
+        # edited by hand, not a number in range: the default, as ft-screens takes it
         fis.write_conf_value(hold, "nope")
         fis.write_conf_value(pull, "20")
-        self.assertEqual((self.b.grabThat["hold"], self.b.grabThat["pull"]), (200, 200))
-        # the defaults and ranges are ft-screens' own (screens/grabthat.h), a slider's maybe narrower
+        self.assertEqual((self.b.grabThat["hold"], self.b.grabThat["pull"]), (200, 800))
+        fis.write_conf_value(hold, "nan")
+        fis.write_conf_value(pull, "2000")
+        self.assertEqual((self.b.grabThat["hold"], self.b.grabThat["pull"]), (200, 2000))
+        # the defaults and ranges are ft-screens' own (screens/grabthat.h)
         header = (ROOT / "screens" / "grabthat.h").read_text()
         for which, field, least, most in (("hold", "armMs", "kArmMsMin", "kArmMsMax"), ("pull", "closeMs", "kCloseMsMin", "kCloseMsMax")):
             _key, default, low, high = fis.GRAB_TIMES[which]
             self.assertEqual(float(re.search(rf"double {field} = (\d+)", header)[1]), default)
-            self.assertGreaterEqual(low, float(re.search(rf"{least} = (\d+)", header)[1]))
-            self.assertLessEqual(high, float(re.search(rf"{most} = (\d+)", header)[1]))
+            self.assertEqual(low, float(re.search(rf"{least} = (\d+)", header)[1]))
+            self.assertEqual(high, float(re.search(rf"{most} = (\d+)", header)[1]))
 
     def test_pinch_scroll_switch(self):
         self.assertFalse(self.b.pinchScrollInverted)

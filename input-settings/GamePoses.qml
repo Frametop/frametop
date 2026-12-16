@@ -204,13 +204,19 @@ ColumnLayout {
                             readonly property bool capturing: box.view.capturing === modelData.action
                             spacing: 0
                             Layout.preferredWidth: keyTable.hand
+                            Layout.maximumWidth: keyTable.hand
                             Controls.ToolButton {
                                 objectName: "gameKey_" + cell.modelData.action
                                 text: cell.capturing ? "Press keys…" : cell.modelData.comboLabel || "None"
+                                // (a long combination is cut short at the column's edge, and whole in the tooltip)
+                                readonly property bool cut: width < Math.floor(implicitWidth)
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.ceil(implicitWidth) + 1   // (a layout rounds down: a short one would be cut)
+                                Layout.minimumWidth: 0
                                 opacity: cell.capturing || cell.modelData.combo !== "" ? 1 : 0.6
                                 checked: cell.capturing
                                 Accessible.name: cell.modelData.label + ": " + text
-                                Controls.ToolTip.text: cell.capturing ? "Cancel" : "Change the key"
+                                Controls.ToolTip.text: cell.capturing ? "Cancel" : (cut ? text + ": change the key" : "Change the key")
                                 Controls.ToolTip.visible: hovered
                                 Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
                                 onClicked: cell.capturing ? box.view.cancelCapture() : box.view.capture(cell.modelData.action)

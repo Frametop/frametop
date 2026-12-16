@@ -247,7 +247,7 @@ PALM_ANGLES = {"show": ("HANDS_PALM_MENU_SHOW_DEG", 10, 5, 60),
 # "Grab that"'s times (ms; grabthat.h Params::armMs and closeMs, within its ranges) and whether the palm
 # has to turn over as it's pulled: the Hands page's rows under its switch, sent live to ft-screens
 # ("handsetting KEY N"). Key, default, least, most.
-GRAB_TIMES = {"hold": ("HANDS_GRAB_THAT_HOLD_MS", 200, 50, 1000),
+GRAB_TIMES = {"hold": ("HANDS_GRAB_THAT_HOLD_MS", 200, 50, 2000),
               "pull": ("HANDS_GRAB_THAT_PULL_MS", 800, 200, 2000)}
 GRAB_TIME_STEP = 50
 GRAB_TURN = "HANDS_GRAB_THAT_TURN"
@@ -2358,14 +2358,16 @@ class Backend(QObject):
 
     @Property("QVariantMap", notify=spinChanged)
     def grabThat(self):
-        """"Grab that"'s hold and pull times (ms), kept within the sliders' ranges, and its palm turn."""
+        """"Grab that"'s hold and pull times (ms) and its palm turn, as ft-screens reads them: a time that
+        isn't a number in its range is the default."""
         conf = read_conf()
         out = {"turn": conf.get(GRAB_TURN, "1") != "0"}
         for which, (key, default, least, most) in GRAB_TIMES.items():
             try:
-                out[which] = min(max(float(conf.get(key, "")), least), most)
+                value = float(conf.get(key, ""))
             except ValueError:
-                out[which] = default
+                value = default
+            out[which] = value if least <= value <= most else default
         return out
 
     @Slot(str, float)

@@ -12,6 +12,7 @@
 #include "../handinput.h"
 #include "../handclear.h"
 #include "../laserseen.h"
+#include "../grabmove.h"
 #include "../grabthat.h"
 #include "../palmmenu.h"
 #include "../softglow.h"
@@ -3504,16 +3505,28 @@ void TestGrabThatGesture() {
         CHECK(pull(any, 30) == 0);    // 15 cm in a second: 8 cm by 0.53 s
         CHECK(pull(slow, 30) == 1);
     }
+    {   // the arm drawn back before the hand was held out is no pull: held still, then a fist made there
+        auto close = [](double back) {
+            GrabRig r;
+            for (int j = 0; j < 4; ++j) r.Frame({StopHand(0.1, -0.15, -0.55, 0, 2)});
+            for (int j = 0; j < 8; ++j) r.Frame({StopHand(0.1, -0.15, -0.42)});
+            const bool armed = r.det.armed(1);
+            for (int j = 1; j <= 12; ++j) r.Frame({StopHand(0.1, -0.15, -0.42 + back * j / 12, std::min(1.0, j / 4.0), j >= 2 ? 2 : 1)});
+            return armed ? int(r.fires.size()) : -1;
+        };
+        CHECK(close(0) == 0);
+        CHECK(close(0.15) == 1);   // ...then pulled back too
+    }
     {   // at a near window (the hand in its zone): 450 ms at most, and with the palm turn off nothing,
         // so the fist is the near window's
-        auto pull = [](bool turn, bool nearOpen, bool nearClosing, int frames) {
+        auto pull = [](bool turn, bool nearOpen, bool nearClosing, int frames, int from = 3) {
             GrabRig r;
             r.det.params().turn = turn;
             r.near[1] = nearOpen;
             for (int j = 0; j < 10; ++j) r.Frame({StopHand(0.1, -0.15, -0.42)});
             const bool armed = r.det.armed(1);
             for (int j = 1; j <= frames; ++j) {
-                if (j > 2) r.near[1] = nearClosing;
+                if (j >= from) r.near[1] = nearClosing;
                 r.Frame({StopHand(0.1, -0.15, -0.42 + 0.15 * j / frames, turn ? std::min(1.0, j / 6.0) : 0, j >= 2 ? 2 : 1)});
             }
             for (int j = 0; j < 15; ++j) r.Frame({StopHand(0.1, -0.15, -0.27, turn ? 1 : 0, 2)});
@@ -3523,6 +3536,7 @@ void TestGrabThatGesture() {
         CHECK(pull(true, true, true, 6) == Got(true, 1));     // the quick one still fires there
         CHECK(pull(true, true, false, 30) == Got(true, 0));   // the slow one doesn't, pulled out of the zone or not
         CHECK(pull(true, false, false, 30) == Got(true, 1));  // ...and does anywhere else
+        CHECK(pull(true, false, true, 30, 1) == Got(true, 0));   // held out away from one, closed at it: the near one's time
         CHECK(pull(false, true, true, 6) == Got(false, 0));
         CHECK(pull(false, false, false, 6) == Got(true, 1));
         CHECK(pull(false, false, true, 6) == Got(true, 1));   // begun away from one, drawn back past it: still this
@@ -3560,16 +3574,43 @@ void TestGrabThatPlace() {
     {   // a flat 1.6 m screen pulled in to 0.58 m round you: it bends on the way, a little more each step
         double was = 0, most = 0;
         for (int k = 0; k <= 20; ++k) {
-            const double t = k / 20.0, c = grabthat::BlendCurve(1.6, 0, 0.58, 0.5, t), w = 1.6 + (0.58 - 1.6) * t;
-            const double arc = c > 0 ? w / c : 0;
+            grabmove::Look at{1.6, 0};
+            grabmove::Change({1.6, 0}, {0.58, 0.5}).At(k / 20.0, &at);
+            const double arc = at.curve > 0 ? at.width / at.curve : 0;
             CHECK(arc >= was);
             most = std::max(most, arc - was), was = arc;
         }
         NEAR(was, 0.58 / 0.5, 1e-9);
         CHECK(most < 1.01 * 0.58 / 0.5 / 20);
-        CHECK(grabthat::BlendCurve(1.6, 0, 0.58, 0.5, 0) == 0 && grabthat::BlendCurve(0.58, 0.5, 1.6, 0, 1) == 0);   // flat stays flat at its end
-        CHECK(grabthat::BlendCurve(1.6, 0, 0.6, 0, 0.5) == 0);
-        NEAR(grabthat::BlendCurve(1, 2, 1, 2, 0.3), 2, 1e-9);
+        CHECK(grabmove::BlendCurve({1.6, 0}, {0.58, 0.5}, 0) == 0 && grabmove::BlendCurve({0.58, 0.5}, {1.6, 0}, 1) == 0);   // flat stays flat at its end
+        CHECK(grabmove::BlendCurve({1.6, 0}, {0.6, 0}, 0.5) == 0);
+        NEAR(grabmove::BlendCurve({1, 2}, {1, 2}, 0.3), 2, 1e-9);
+    }
+    {   // what it doesn't change stays as something else set it on the way
+        grabmove::Look now{0.9, 3};
+        CHECK(!grabmove::Change({1, 2}, {1, 2}).At(0.5, &now) && now.width == 0.9 && now.curve == 3);
+        CHECK(grabmove::Change({1, 0}, {1, 2}).At(0.5, &now) && now.width == 0.9);   // it bends, resized meanwhile
+        NEAR(now.curve, 4, 1e-9);
+        CHECK(grabmove::Change({1, 2}, {2, 2}).At(0.5, &now) && now.width == 1.5);   // it grows, flattened meanwhile
+        NEAR(now.curve, 4, 1e-9);
+    }
+    {   // something else takes it halfway, or before its first step: the curve it was going to, once
+        for (double t : {0.0, 0.5}) {
+            grabmove::Change in({1.6, 0}, {0.58, 0.5}), home({0.58, 0.5}, {1.6, 0});
+            grabmove::Look a{1.6, 0}, b{0.58, 0.5};
+            in.At(t, &a), home.At(t, &b);
+            CHECK(in.EndCurve(a.curve) == 0.5 && in.EndWidth() == 0.58 && home.EndCurve(b.curve) == 0);
+            CHECK(in.Settle(&a.curve) && a.curve == 0.5 && home.Settle(&b.curve) && b.curve == 0);
+            a.curve = 0, b.curve = 2;   // then a layout flattens the one, a menu curves the other: they stay so
+            CHECK(!in.Settle(&a.curve) && !home.Settle(&b.curve));
+            in.At(0.9, &a), home.At(0.9, &b);
+            CHECK(a.curve == 0 && b.curve == 2 && in.EndCurve(a.curve) == 0 && home.EndCurve(b.curve) == 2);
+        }
+    }
+    {   // the radius it's going to: round the eyes, at most so far round, or the one set by hand
+        CHECK(grabmove::Radius(0, 2, 1, 1, 1.5) == 0 && grabmove::Radius(1, 2, 3, 1, 1.5) == 2);
+        CHECK(grabmove::Radius(1, 0, 3, 1, 1.5) == 3 && grabmove::Radius(1, 0, 0.2, 0.3, 1.5) == 0.5);
+        NEAR(grabmove::Radius(1, 0, 1, 3, 1.5), 2, 1e-9);
     }
     using grabthat::Target;
     std::vector<Target> panels(3);
@@ -5454,7 +5495,7 @@ void TestLaserSeen() {
     s.Note(kRight, 7, now);
     CHECK(Holding(s, right, now) == kLeft);
     CHECK(Holding(s, right, now + 350) == -1);   // gone 400 ms after it last moved there
-    s.Note(kOther, 3, now);   // a controller or the mouse, whoever gestures
+    s.Note(kOther, 3, now);   // a controller, whoever gestures
     CHECK(Holding(s, both, now) == kOther && s.device[kOther] == 3);
     CHECK(RaySource(true, false) == kLeft && RaySource(false, true) == kRight && RaySource(true, true) == kOther && RaySource(false, false) == kOther);
 }

@@ -263,7 +263,7 @@ struct Screen {
     ft_attention attention = FT_FOCUSED;
     int64_t inputMs = INT64_MIN / 2;  // the last pointer event on it or its controls
     int64_t useMs = INT64_MIN / 2;    // the last click, scroll or drag on it (not a pointer passing over: the front slot's keep)
-    laserseen::Seen laserOn;          // ...from a laser, by whose (SteamVR's: a controller's, the 3D mouse's, a hand ray's; NoteLaser)
+    laserseen::Seen laserOn;          // ...from a laser, by whose (a controller's or a hand ray's, not the 3D mouse's; NoteLaser)
     // How far out and how big it was before a hand or "grab that" took it (RememberPlace): a throw,
     // flick or push sends it out that far, at that size (SendBack). Forgotten once it's put down out
     // past kPlacedFar (that's its distance now).
@@ -338,6 +338,7 @@ void SetAbsolute(Screen &s, const Mat &pose, uint64_t universe = 0);
 void ApplyCurve(const Screen &s);
 void CapCurve(Screen &s);
 void FitCurve(Screen &s);
+void SettleCurve(Screen &s);   // on its way somewhere, its curve half bent: the one it was going to, before it's read or set
 void SetCurveRadius(Screen &s, double radius);        // a radius set by hand, 0 = automatic (`curveset`)
 double CurveFor(const Screen &s, double automatic);   // the radius a curve of `automatic` gets: the one set by hand, if any
 void KeepCorner(Screen &s, double oldW, double oldH);

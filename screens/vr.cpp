@@ -133,6 +133,7 @@
 #include "handbacking.h"
 #include "handcut.h"
 #include "wallimage.h"
+#include "grabmove.h"
 #include "grabthat.h"
 #include "handinput.h"
 #include "softglow.h"
@@ -1272,6 +1273,7 @@ double CurveFor(const Screen &s, double automatic) {
 }
 
 void SetCurveRadius(Screen &s, double radius) {
+    SettleCurve(s);
     const bool was = s.curveSet > 0;
     s.curveSet = radius > 0 ? std::clamp(radius, kCurveSetMin, kCurveSetMax) : 0;
     if (s.curve <= 0) return;   // flat: the radius it gets when it's curved
@@ -1286,6 +1288,7 @@ void SetCurveRadius(Screen &s, double radius) {
 // Curve toward the head: the radius is the head's distance to the screen now, or the one set by hand.
 void ToggleCurve(Screen &s) {
     if (TileCurveToggle(s)) return;   // (the centre dashboard tile: round the tiles' arc)
+    SettleCurve(s);
     Mat head, p;
     if (s.curve > 0) {
         s.curve = 0;
@@ -1307,9 +1310,9 @@ void ToggleCurve(Screen &s) {
 // with a radius set by hand keeps it.
 double FittedCurve(const Screen &s, double curve, const Mat &p, double width) {   // ...that radius, at p and that wide
     Mat head;
-    if (curve <= 0 || s.curveSet > 0 || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return curve;
+    if (!DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return CurveFor(s, curve);
     const double d = std::hypot(p.m[0][3] - head.m[0][3], p.m[1][3] - head.m[1][3], p.m[2][3] - head.m[2][3]);
-    return std::max({0.5, d, width / CurveCap(s)});
+    return grabmove::Radius(curve, s.curveSet, d, width, CurveCap(s));
 }
 void FitCurve(Screen &s) {
     Mat p;
@@ -3673,8 +3676,8 @@ struct TypingWord {
 // lapses, so a gaze service that dies with its panel up can't leave them hidden.
 int64_t g_calPanelMs = INT64_MIN / 2;
 bool CalPanelUp() { return NowMs() - g_calPanelMs < 3000; }
-// ...and on its hand rays ("ray <L 0|1> <R 0|1>", the same way): our laser (ft_pointer's) is a hand
-// pointing only while one is up; else it's the mouse's or the gaze's (FromLaser).
+// ...and on its hand rays ("ray <L 0|1> <R 0|1>", the same way): our laser (ft_pointer's) is that hand's
+// pointing only while one is 1; else it's the mouse's or the gaze's (FromLaser).
 TypingWord g_rayWord;
 // HANDS_NEAR: 1 (default) follows the helper's word, 0 is off, force is on without it (for
 // testing without the helper; the "handinput" command switches it too).
@@ -4216,8 +4219,7 @@ void PalmSteamMenu(int side) {
 // panel it means over animMs, and remembers where it was (g_grabThat, with near input's globals).
 struct GrabMove {
     Mat from, to, lastSet;
-    double w0 = 1, w1 = 1;
-    double c0 = 0, c1 = 0, lastCurve = 0;   // the curve's radius (0: flat), bent on the way (BlendCurve)
+    grabmove::Change look;  // its width and curve on the way
     int64_t startMs = 0;
     double ms = 0;          // how long (0: grab that's animMs)
     bool easeOut = false;   // a throw: fast, then slowing (else grab that's smoothstep)
@@ -4231,7 +4233,18 @@ double Apart(const Mat &a, const Mat &b) {
 // The curve it has once it's there (as it is, when it isn't on its way).
 double EndCurve(int index, const Screen &s) {
     const auto m = g_grabMoves.find(index);
-    return m != g_grabMoves.end() && s.curve == m->second.lastCurve ? m->second.c1 : s.curve;
+    return m != g_grabMoves.end() ? m->second.look.EndCurve(s.curve) : s.curve;
+}
+
+// A panel on its way: the curve it was going to, now, for whatever takes the panel or sets its curve next.
+void SettleCurve(Screen &s) {
+    for (auto &[i, m] : g_grabMoves) {
+        const auto it = g_screens.find(i);
+        if (it == g_screens.end() || &it->second != &s || !m.look.Settle(&s.curve)) continue;
+        CapCurve(s);
+        ApplyCurve(s);
+        PlaceChrome(s);
+    }
 }
 
 // To `to`, `width` wide, its curve's radius `curve` there (0: flat; a curved one's fits its distance from you).
@@ -4240,7 +4253,7 @@ void StartGrabMove(int index, Screen &s, const Mat &to, double width, double cur
     Mat p;
     if (!ScreenPose(s, &p)) return;
     const double w1 = s.floating ? s.metres : width;
-    g_grabMoves[index] = {p, to, p, s.metres, w1, s.curve, FittedCurve(s, curve, to, w1), s.curve, NowMs(), ms, easeOut,
+    g_grabMoves[index] = {p, to, p, {{s.metres, s.curve}, {w1, FittedCurve(s, curve, to, w1)}}, NowMs(), ms, easeOut,
                           universe ? universe : g_universe};
     if (!universe) PlacedFromHere(s);   // (one that goes home has its home's: FrontHome)
 }
@@ -4376,7 +4389,7 @@ void BringReadable(int i, const Mat &to, bool slot, const char *why) {
         g_front.home = m != g_grabMoves.end() ? m->second.to : now;
         g_front.homeUniverse = m != g_grabMoves.end() ? m->second.universe : s.universe;
         g_front.homeFrom = s.from;
-        g_front.homeWidth = m != g_grabMoves.end() ? m->second.w1 : s.metres, g_front.homeCurve = EndCurve(i, s);
+        g_front.homeWidth = m != g_grabMoves.end() ? m->second.look.EndWidth() : s.metres, g_front.homeCurve = EndCurve(i, s);
         g_spin.front = i;   // typing and the active window go to it (ft_vr_poll: FT_FRONT)
         SendPointer("recenter");
     }
@@ -4385,7 +4398,7 @@ void BringReadable(int i, const Mat &to, bool slot, const char *why) {
     if (DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &hp)) head[0] = hp.m[0][3], head[1] = hp.m[1][3], head[2] = hp.m[2][3];
     const double d = std::max(0.2, std::hypot(to.m[0][3] - head[0], to.m[2][3] - head[2]));
     const grabthat::Readable r = FrontSize(i, s, d);
-    const double curve = s.floating ? EndCurve(i, s) : CurveFor(s, r.curve);
+    const double curve = s.floating ? EndCurve(i, s) : r.curve;
     if (slot) g_front.to = to, g_front.width = r.width, g_front.awaySinceMs = -1;
     StartGrabMove(i, s, to, r.width, curve);
     std::printf("%s: screen %d %s (%s), %.2f m out, %.2f m wide%s (%.0fx%.0f deg, %.0f px/deg)\n", slot ? "front" : "grab that", i + 1,
@@ -4414,7 +4427,8 @@ void RememberPlace(int i, Screen &s) {
     Mat p, head;
     if (s.hasBefore || i == g_front.panel || !HomeOf(i, s, &p) || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
     const auto m = g_grabMoves.find(i);
-    s.beforeDist = Apart(head, p), s.beforeWidth = m != g_grabMoves.end() ? m->second.w1 : s.metres, s.beforeCurve = EndCurve(i, s);
+    s.beforeDist = Apart(head, p), s.beforeWidth = m != g_grabMoves.end() ? m->second.look.EndWidth() : s.metres;
+    s.beforeCurve = EndCurve(i, s);
     s.hasBefore = true;
 }
 
@@ -4512,16 +4526,9 @@ void GrabThat(const grabthat::Fire &f) {
     (void)hand;
 }
 
-// Off its way (something else has it): the curve it was on its way to, unless that was changed meanwhile.
+// Off its way: something else has it.
 void EndGrabMove(std::map<int, GrabMove>::iterator it) {
-    const auto sit = g_screens.find(it->first);
-    if (sit != g_screens.end() && sit->second.curve == it->second.lastCurve && it->second.lastCurve != it->second.c1) {
-        Screen &s = sit->second;
-        s.curve = it->second.c1;
-        CapCurve(s);
-        ApplyCurve(s);
-        PlaceChrome(s);
-    }
+    if (const auto sit = g_screens.find(it->first); sit != g_screens.end()) SettleCurve(sit->second);
     g_grabMoves.erase(it);
 }
 
@@ -4540,14 +4547,13 @@ void AnimateGrabMoves() {
         const double ms = std::max(1.0, m.ms > 0 ? m.ms : g_grabThat.params().animMs);
         const double u = std::clamp((NowMs() - m.startMs) / ms, 0.0, 1.0);
         const double t = m.easeOut ? 1 - (1 - u) * (1 - u) * (1 - u) : grabthat::Ease(u);
-        const bool bends = m.c1 != m.c0 && s.curve == m.lastCurve;   // (not one whose curve was changed meanwhile)
-        if (m.w1 != m.w0 || bends) {
-            s.metres = std::clamp(m.w0 + (m.w1 - m.w0) * t, kMinWidth, 12.0);
+        grabmove::Look look{s.metres, s.curve};
+        if (m.look.At(t, &look)) {
+            s.curve = look.curve;
+            s.metres = std::clamp(look.width, kMinWidth, 12.0);
             vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
-            if (bends) s.curve = grabthat::BlendCurve(m.w0, m.c0, m.w1, m.c1, t);
             CapCurve(s);
             ApplyCurve(s);
-            if (bends) m.lastCurve = s.curve;
         }
         m.lastSet = grabthat::Blend(m.from, m.to, t);
         SetAbsolute(s, m.lastSet, m.universe);
@@ -4992,13 +4998,13 @@ void UpdateFront() {
 // around the outside of the window."): a soft white halo outside the panel's edges, about 1.3 degrees
 // wide, nothing over its content; one overlay ("frametop.guide.target": the pointer helper's cursor and
 // rays pass through guides), sized and curved to the panel, in its plane, drawn after it. "Grab that" (an
-// open hand held out to it): it fades in as the gesture arms, over armMs, and goes as it's let go or
+// open hand held out to it): it shows once the gesture is armed (held out armMs), and goes as it's let go or
 // fires; a push or a flick would throw it (an open palm close in front of it, toward it): dimmer.
 // HANDS_TARGET_GLOW.
 bool g_targetGlowOn = true;
 bool g_pushGlowOn = false;
 
-// An overlay event from a laser: a controller's, or our own (ft_pointer's) while a hand ray is up
+// An overlay event from a laser: a controller's, or our own (ft_pointer's) while it's a hand's ray
 // (the pointer helper's "ray"; else it's the mouse's or the gaze's, which sits on a panel all the
 // time). SteamVR also sends panels events from the headset and from no device at all. (2026-10-13:
 // those, then the mouse's, kept the grab-that glow off the panels.)
@@ -5033,7 +5039,7 @@ int FrametopHandSide(uint32_t d) {
     return hand[d] > 0 ? hand[d] - 1 : -1;
 }
 bool FrametopHand(uint32_t d) { return FrametopHandSide(d) >= 0; }
-// A hand's laser: SteamVR's from a hand controller, or ft_pointer while a hand ray is up (the pointer
+// A hand's laser: SteamVR's from a hand controller, or ft_pointer while it's a hand's ray (the pointer
 // helper's "ray", every second).
 bool HandRay(uint32_t d) {
     if (FrametopHand(d)) return true;
@@ -6727,7 +6733,7 @@ void ft_vr_screen_destroy(int index) {
     if (g_cutterState == 1) g_cutter.DropPanel(index);
     Mat p;
     const Screen &s = it->second;
-    if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : s.curve, s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
+    if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : EndCurve(index, s), s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
                                                         s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet};
     TileGone(index);
     ForgetAppScale(index);

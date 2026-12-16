@@ -1,7 +1,8 @@
-// Whose laser was last on a panel: the left hand's, the right hand's, or another one (a controller's, the
-// 3D mouse's). "Grab that"'s halo (vr.cpp's UpdateTargetGlow) waits while a laser points at the panel, but
-// not for the ray of the hand making the gesture: an open hand held out raises that ray onto the very panel
-// it aims at. Pure, so screens/tests/handinput_test.cpp checks it without OpenVR.
+// Whose laser was last on a panel: the left hand's, the right hand's, or another one (a controller's).
+// "Grab that"'s halo (vr.cpp's UpdateTargetGlow) waits while a laser points at the panel, but not for the
+// ray of the hand making the gesture: an open hand held out raises that ray onto the very panel it aims at.
+// The 3D mouse's and the gaze's pointer never holds it back: it sits on a panel all the time (vr.cpp's
+// FromLaser). Pure, so screens/tests/handinput_test.cpp checks it without OpenVR.
 #pragma once
 
 #include <cstdint>
@@ -17,8 +18,8 @@ struct Seen {
     void Note(Source s, uint32_t d, int64_t now) { ms[s] = now, device[s] = d; }
 };
 
-// The pointer device's laser, by which hands' rays are up (the pointer helper's "ray L R"): that hand's
-// with one up, nobody's in particular with both or neither.
+// The pointer device's laser, by whose ray it is (the pointer helper's "ray L R", one at most): that
+// hand's, or nobody's in particular.
 inline Source RaySource(bool left, bool right) { return left == right ? kOther : left ? kLeft : kRight; }
 
 // Which laser holds the halo back now (-1: none): any but a gesturing hand's own.

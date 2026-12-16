@@ -3714,7 +3714,7 @@ void Pointer::SendTakenButtons() {
     WriteWhole(takenPath, taken);
 }
 
-// Which hands typing holds back and which rays are up, to ft-screens on a change or every second.
+// Which hands typing holds back and whose ray the laser is, to ft-screens on a change or every second.
 void Pointer::SendTypingAndRays(const bool typingSide[2]) {
     bool quiet[2];
     QuietHands(quiet);
@@ -3729,9 +3729,9 @@ void Pointer::SendTypingAndRays(const bool typingSide[2]) {
         // aside, then renamed over).
         WriteWhole(typingPath, fileMsg);
     }
-    // Which hands' rays are up: our laser on a panel is a hand pointing at it only then (else it's
-    // the mouse's or the gaze's), for ft-screens' "no grab-that glow under a laser".
-    const auto up = [&](int s) { return rays[s].Shown() && (!HandsUseSteamVRLaser() || raySide == s); };
+    // Whose ray our laser is, if it's a hand's (else it's the mouse's or the gaze's, whatever rays are up),
+    // for ft-screens' "no grab-that glow under a laser".
+    const auto up = [&](int s) { return rays[s].Shown() && raySide == s; };
     const std::string rayMsg = std::string("ray ") + (up(0) ? "1" : "0") + (up(1) ? " 1" : " 0");
     if (rayMsg != raySent || fr.tnow - raySentAt > std::chrono::seconds(1)) {
         raySent = rayMsg, raySentAt = fr.tnow;

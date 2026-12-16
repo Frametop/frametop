@@ -182,6 +182,7 @@ void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head,
         const bool enter = f.open >= p_.openArm && f.palmFwd >= p_.palmArm && f.fwd >= p_.fwdArm;
         const bool keep = f.open >= p_.openKeep && f.palmFwd >= p_.palmKeep && f.fwd >= p_.fwdKeep;
         const bool closing = f.curl3 < p_.claimCurl;
+        if (sd.state == State::Armed && closing && atNear) sd.nearOpen = true;   // (it reached that window since it was last open)
         const double within = sd.nearOpen ? std::min(p_.closeMs, p_.nearCloseMs) : p_.closeMs;
         const bool stale = t - sd.lastOpen > int64_t(within * 1e6);
         // the arming hold: from here, its facing summed and where the palm started
@@ -246,9 +247,9 @@ void Detector::Frame(int64_t t, const std::vector<Hand> &hands, const Mat &head,
                     sd.state = State::Idle, ++stats.timeouts;
                     break;
                 }
-                double farthest = f.fwd;
+                double farthest = f.fwd;   // (since it was held out: an arm drawn back before that is no pull)
                 for (const Side::Sample &q : sd.recent)
-                    if (t - q.t <= int64_t(std::max(p_.pullMs, within) * 1e6)) farthest = std::max(farthest, q.fwd);
+                    if (q.t >= sd.since && t - q.t <= int64_t(std::max(p_.pullMs, within) * 1e6)) farthest = std::max(farthest, q.fwd);
                 if (f.open <= p_.fist && farthest - f.fwd >= p_.pull && (!p_.turn || f.palmFwd <= p_.palmFlip)) {
                     Fire x;
                     x.side = s, x.t = t, x.head = head, x.facing = sd.facing, x.speed = sd.speed;
@@ -434,12 +435,6 @@ Mat Blend(const Mat &a, const Mat &b, double k) {
     FromQuat(q, &m);
     for (int i = 0; i < 3; ++i) m.m[i][3] = float(a.m[i][3] + (b.m[i][3] - a.m[i][3]) * k);
     return m;
-}
-
-double BlendCurve(double w0, double c0, double w1, double c1, double t) {
-    if (t >= 1) return c1;
-    const double from = c0 > 0 ? w0 / c0 : 0, to = c1 > 0 ? w1 / c1 : 0, arc = from + (to - from) * t;
-    return arc > 1e-4 ? (w0 + (w1 - w0) * t) / arc : 0;
 }
 
 double Ease(double t) {

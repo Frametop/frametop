@@ -7,8 +7,8 @@
 // and its border still move it. What sets a size on purpose still does: Frametop Settings, a profile,
 // the `width` and `size` commands.
 //   Each panel's lock is remembered by its key (TileKnown's: "screen:2", "app:ID", "remote:HOST/APP")
-// in ~/.config/frametop-sizelock.txt. Resolution Lock is independent: the edges and corners still scale
-// the picture when Lock Size is off. A panel with no key yet keeps both for the session.
+// in ~/.config/frametop-sizelock.txt. Resolution Lock is independent: the edges, the corners and two
+// hands still scale the picture when Lock Size is off. A panel with no key yet keeps both for the session.
 #include "vrpanel.h"
 
 #include <cstdio>

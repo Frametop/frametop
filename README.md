@@ -98,7 +98,7 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Resolution Lock**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
 | Right-click the grab bar | Jump directly to **Bar Position** (bottom, top, left, right; inside or outside) |
 | Drag a corner / desktop edge | Drag a corner to resize a panel. Drag a desktop edge to change its resolution, or the gap between two panels to resize both |
-| Turn on **Resolution Lock** in the grab bar menu | Drag any edge or corner to resize the display. Text scales with it while the app keeps the same resolution and layout |
+| Turn on **Resolution Lock** in the grab bar menu | Drag any edge or corner, or use two fists, to resize the display. Text scales with it while the app keeps the same resolution and layout |
 | Sweep grab-bar laser across other controller's ring | Pin or unpin the panel to that wrist |
 | `Meta+Shift+R` | 3-second countdown, then recenter all room panels around your current pose |
 | `Meta+Space` | Open **frunner** to search and launch apps, profiles, remote displays, and custom commands ([docs/frunner.md](docs/frunner.md)) |

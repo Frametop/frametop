@@ -104,7 +104,8 @@ struct Screen {
     double curve = 0;             // cylinder radius in metres; 0 = flat
     double curveSet = 0;          // the radius it's curved at, set by hand (`curveset`); 0 = automatic, its distance
     bool sizeLocked = false;      // nothing resizes it by hand: no resize handle, corner or edge (vrsizelock.cpp)
-    bool resolutionLocked = false; // edges and corners scale it at the same pixels and aspect
+    bool resolutionLocked = false; // edges, corners and two hands scale it at the same pixels and aspect
+    bool handScaled = false;      // two hands scaled it with Resolution Lock on in this drag (EndDrag sends its density)
     double tileCurve = 0;         // its own curve while it's tiled flat (tiling::FlatWhileTiled)
     const void *shown = nullptr;  // a frame arrived
     bool visible = false;         // shown in VR right now

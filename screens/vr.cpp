@@ -2089,7 +2089,8 @@ void EndDrag(Screen &s) {
     // (a floating window's last resize may be answered after the release: its corner stays kept a while)
     if (s.drag == Drag::Resize) s.keepUntil = g_tick + 45;
     else s.keepX = -1, s.keepY = 1;
-    if (s.drag == Drag::Resize && (s.floating || s.remote || s.Desktop())) SendStretch(s);   // (a whole PC display never stretches)
+    if ((s.drag == Drag::Resize || s.handScaled) && (s.floating || s.remote || s.Desktop())) SendStretch(s);   // (a whole PC display never stretches)
+    s.handScaled = false;
     s.drag = Drag::None;
     s.dragDevice = kNone;
     s.barPressMs = -1;   // (a press still waiting on the bar: a command took over, it never moves)
@@ -2192,7 +2193,7 @@ void FaceAfterResize(Screen &s, int index) {
 
 // Let go: pin to the armed wrist, as the screen is now (a floating window carried onto a screen: docked there).
 void FinishDrag(Screen &s, int index) {
-    const bool moved = s.drag == Drag::Move, resized = s.drag == Drag::Resize, all = s.layoutHeld;
+    const bool moved = s.drag == Drag::Move, resized = s.drag == Drag::Resize, all = s.layoutHeld, scaled = s.handScaled;
     const vr::TrackedDeviceIndex_t target = s.pinTarget;
     const int dockOn = s.dockOn;
     EndDrag(s);
@@ -2201,7 +2202,13 @@ void FinishDrag(Screen &s, int index) {
     Mat p;
     if (!moved || (all && TileAnchored(index))) return;   // (Move All Windows: a tile's back in its place, the tiles' where they went)
     // (a tile or a satellite rides on the dashboard: carried and let go there, it's a drop on the grid)
-    if (TileAnchored(index) && (target == kNone || target == kDashboard) && dockOn < 0) return TileDrop(s, index);
+    if (TileAnchored(index) && (target == kNone || target == kDashboard) && dockOn < 0) {
+        if (!scaled || !TileTiled(index)) return TileDrop(s, index);
+        HoldTiles();   // (two hands scaled it: that size on the grid, before the drop lays the strip out)
+        TileResized(s, index);
+        TileDrop(s, index);
+        return ReleaseTiles();
+    }
     if (TileAnchored(index)) TileUnanchor(index, "carried onto a wrist, the head or a screen");
     if (s.remote && dockOn >= 0) {
         // a PC window panel onto one of its PC's displays: the PC puts the window there (ft-layout window drop)
@@ -2794,7 +2801,9 @@ void SetFloat(Screen &s, double mpp, int x, int y, int w, int h, int title) {
     // and taking it made the panel that wide until the strip was laid out again, a jump on letting go
     // of a tile's resize (user, 2026-11-29: "I still see a flash on letting go resizing windows while
     // in tiled mode").
-    if (!first && s.mpp > 0 && (TileTiled(ScreenIndexOf(s)) || (s.resolutionLocked && s.drag == Drag::Resize))) mpp = s.mpp;
+    // (and one being scaled with Resolution Lock keeps the density it's scaled to: floatd hears it at the let-go)
+    const bool scaling = s.resolutionLocked && (s.drag == Drag::Resize || s.handScaled || FarStretching(s));
+    if (!first && s.mpp > 0 && (scaling || TileTiled(ScreenIndexOf(s)))) mpp = s.mpp;
     s.floatOn = true;
     s.mpp = mpp;
     s.cropX = x, s.cropY = y, s.cropW = w, s.cropH = h, s.titleH = title;
@@ -4604,6 +4613,7 @@ struct FarStretch {
     int panel = -1;                     // under way (-1: not)
     double sep0 = 0, sep = 0, w0 = 0;   // the fists' distance at the start and now (smoothed), the width then (m)
     int px0 = 0, py0 = 0;               // a floating window's pixels at the start
+    bool resolutionLocked = false;      // Resolution Lock at the start: its picture scales, no new pixels
     int64_t seenNs[2] = {0, 0};
     // before it: each hand's last arming (grab that's aim then, and the panel its line met), and its fist
     grabthat::Fire aim[2];
@@ -4738,7 +4748,6 @@ void UpdateFarStretch(int64_t t) {
             if (it == g_screens.end() || !it->second.visible) why = "the panel went";
             else if (it->second.drag != Drag::None || (it->second.pinned != kNone && !FarTile(it->second, i))) why = "the panel is held or pinned";
             else if (it->second.sizeLocked) why = "its size is locked";
-            else if (it->second.resolutionLocked) why = "resolution lock blocks two-hand stretch";
             else if (sep < 0) { if (NsToMs(t - last) < 200) return; why = "a hand not seen"; }
             else if (sep < 0.05) why = "the fists together";
             else s = &it->second;
@@ -4751,6 +4760,7 @@ void UpdateFarStretch(int64_t t) {
         fh_event("screens", "far-stretch", "done", -1, i + 1, "far stretch: screen %d, both fists", i + 1);
         g_far.panel = i, g_far.sep0 = g_far.sep = sep, g_far.w0 = s->metres;
         g_far.px0 = s->stretchW > 0 ? s->stretchW : PictureW(*s), g_far.py0 = s->stretchW > 0 ? s->stretchH : PictureH(*s);
+        g_far.resolutionLocked = s->resolutionLocked;
         g_far.held.clear();
         if (const auto m = g_grabMoves.find(i); m != g_grabMoves.end()) EndGrabMove(m);
         std::printf("screen %d: far stretch (both fists, %lld ms apart%s), the fists %.2f m apart, %.2f m wide\n", i + 1,
@@ -4760,7 +4770,7 @@ void UpdateFarStretch(int64_t t) {
     const auto it = g_screens.find(g_far.panel);
     if (it == g_screens.end() || !it->second.visible) return EndFarStretch("the panel went");
     Screen &s = it->second;
-    if (s.resolutionLocked || s.sizeLocked) return EndFarStretch("locked");
+    if (s.sizeLocked || s.resolutionLocked != g_far.resolutionLocked) return EndFarStretch("its lock changed");
     if (s.drag != Drag::None || (s.pinned != kNone && !FarTile(s, g_far.panel))) return EndFarStretch("taken");
     for (int k = 0; k < 2; ++k) {
         if (NsToMs(t - g_far.seenNs[k]) > kFarLostMs) return EndFarStretch(k ? "the right hand lost" : "the left hand lost");
@@ -4770,7 +4780,7 @@ void UpdateFarStretch(int64_t t) {
     if (now < 0) return;
     g_far.sep += 0.5 * (now - g_far.sep);   // (one camera's view jumps a centimetre or two)
     const double scale = g_far.sep / g_far.sep0;
-    if (s.floating || IsWindowPanel(s)) {   // stretched until the fists let go (EndFarStretch: SendStretch)
+    if (!s.resolutionLocked && (s.floating || IsWindowPanel(s))) {   // stretched until the fists let go (EndFarStretch: SendStretch)
         if (IsWindowPanel(s) && s.stretchW <= 0 && s.width > 0) s.mpp = s.metres / s.width;   // (its density now)
         if (g_far.px0 <= 0 || s.mpp <= 0) return;
         const int w = std::max(320, int(std::lround(g_far.px0 * scale))) & (s.floating ? ~0 : ~1),
@@ -4780,8 +4790,11 @@ void UpdateFarStretch(int64_t t) {
         Stretch(s, w, h);
         return;
     }
-    const double w = std::clamp(g_far.w0 * scale, kMinWidth, 12.0);
+    double minW = kMinWidth, maxW = 12.0;
+    handinput::PictureWidthLimits(s.floating ? s.cropW : 0, &minW, &maxW);
+    const double w = std::clamp(g_far.w0 * scale, minW, maxW);
     if (std::fabs(w - s.metres) < 0.002 * s.metres) return;
+    if (s.resolutionLocked) ScalePicture(s, w);   // (its density too)
     SetWidth(s, w);
 }
 
@@ -5998,10 +6011,9 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
             }
             continue;
         }
-        if (c.width > 0 && !s.floating && !s.sizeLocked && !s.resolutionLocked) {
-            s.metres = std::clamp(c.width, kMinWidth, 12.0);
-            vr::VROverlay()->SetOverlayWidthInMeters(s.overlay, float(s.metres));
-            ApplyCurve(s);
+        if (c.width > 0 && !s.sizeLocked && (!s.floating || s.resolutionLocked)) {
+            ScalePicture(s, std::clamp(c.width, kMinWidth, 12.0));
+            s.handScaled = s.resolutionLocked;
         }
         SetAbsolute(s, c.pose);
     }

@@ -16,7 +16,7 @@ Lock Size, the row under Bar Position, takes a panel's resizing away (user, 2026
 
 Resolution Lock sits below Lock Size in the grab bar menu. Both settings are remembered by panel key in the same file. Lock Size wins while both are on. Turning it off restores the edges and corners with Resolution Lock still on.
 
-A display with Resolution Lock keeps its pixels and aspect ratio. A laser drag or hand pinch on an edge scales the picture with the opposite edge fixed. Pulling a side changes the height equally above and below the centre. Pulling the top or bottom changes the width equally on both sides. A corner moves along the diagonal, keeping the opposite corner in place. A shared edge resizes only the panel you grab. Scrolling on the handle and two-hand stretching are disabled.
+A display with Resolution Lock keeps its pixels and aspect ratio. A laser drag or hand pinch on an edge scales the picture with the opposite edge fixed. Pulling a side changes the height equally above and below the centre. Pulling the top or bottom changes the width equally on both sides. A corner moves along the diagonal, keeping the opposite corner in place. A shared edge resizes only the panel you grab. Two hands on the display, fists or pinches, scale the picture, and so do two fists from far away. Fists scale it about its centre. Scrolling on the handle is disabled.
 
 For a floating window the picture is the crop, so the crop sets the diagonal. The panel's metres per pixel change with its width, keeping popups and pointer coordinates aligned. On release ft-screens sends that density to ft-floatd for future crops (`density-nm`, nanometres per pixel). A dashboard tile keeps its own scale on the grid. Neither path asks the app for a new window size.
 

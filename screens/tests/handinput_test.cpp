@@ -1544,11 +1544,7 @@ void TestStretchHands(bool resolutionLocked = false) {
     }
     CHECK(r.carries.size() == 1 && r.carries[0].kind == Carry::Stretch && r.carries[0].sides == 3);
     if (r.carries.size() != 1) return;
-    if (resolutionLocked) {
-        CHECK(r.carries[0].width < 0);   // no change of size
-        return;
-    }
-    NEAR(r.carries[0].width, 1.19, 0.01);
+    NEAR(r.carries[0].width, 1.19, 0.01);   // (Resolution Lock on or off)
     r.panels[0].pose = r.carries[0].pose, r.panels[0].width = r.carries[0].width;
     // the left hand lets go: the right one carries on alone, from where the panel is
     r.synth.Pinch(0, false, r.t, l, 1);
@@ -4569,6 +4565,25 @@ void TestFistPair() {
             locked.Frame({FistAt(-0.3 - 0.1 * f, 0, 0.20, false, 1), FistAt(0.3 + 0.1 * f, 0, 0.20, true, 2)});
         }
         CHECK(locked.carries.size() == 1 && locked.carries[0].kind == Carry::Stretch && locked.carries[0].width < 0);
+    }
+    // Resolution Lock: the fists scale the picture about its centre, a floating window's too (within the
+    // densities ft-floatd takes). An unlocked floating window has no width here.
+    for (bool window : {false, true}) for (bool locked : {false, true}) for (int cropW : {1600, 105}) {
+        Rig q;
+        Panel &p = q.panels[0];
+        p.resolutionLocked = locked, p.floating = window;
+        if (window) p.cropW = cropW, p.cropH = cropW * 9 / 16, p.pxW = 2048, p.pxH = 1536;
+        for (int k = 0; k < 6; ++k) q.Frame({FistAt(-0.3, 0, 0.20, false, 1), FistAt(0.3, 0, 0.20, true, 2)});
+        for (int k = 1; k <= 30; ++k) {
+            const double f = k / 30.0;
+            q.Frame({FistAt(-0.3 - 0.1 * f, 0, 0.20, false, 1), FistAt(0.3 + 0.1 * f, 0, 0.20, true, 2)});
+        }
+        CHECK(q.carries.size() == 1 && q.carries[0].kind == Carry::Stretch);
+        if (q.carries.size() != 1) continue;
+        if (window && !locked) CHECK(q.carries[0].width < 0);
+        else if (window && cropW == 105) NEAR(q.carries[0].width, 1.05, 0.001);
+        else CHECK(q.carries[0].width > 1.15);
+        NEAR(q.carries[0].pose.m[0][3], start.m[0][3], 1e-4);
     }
     // the right hand opens: let go
     SynthHand o = FistAt(0.4, 0, 0.20, true, 2);

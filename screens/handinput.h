@@ -90,7 +90,7 @@ struct Panel {
     int cropX = 0, cropY = 0, cropW = 0, cropH = 0, titleH = 0;
     bool glows = false;       // its cutout buffer can show glows (screens, not floating windows)
     bool held = false;        // a laser is carrying it: hands don't grab it
-    bool resolutionLocked = false; // Resolution Lock: edges and corners scale the picture, two hands only move and turn it
+    bool resolutionLocked = false; // Resolution Lock: edges, corners and two hands scale the picture
     bool fixed = false;       // its size is locked (vrsizelock.cpp): no resize tab or corners, two hands don't stretch it
     // One of SteamVR's own panels (vr.cpp's SteamPanels: the dashboard, the Steam menu, Steam's keyboard,
     // other apps' overlays), clicked and carried through the pointer helper's laser: pokes, pinch clicks,
@@ -592,6 +592,8 @@ bool HandAtPanel(const handcut::Hand &h, const std::vector<Panel> &panels, const
 bool HandAtPanel(const handcut::Hands &hands, int side, const std::vector<Panel> &panels, const Params &k,
                  double front = 0.12, double margin = 0.08);
 
+// The widths a floating window's crop can have at the densities ft-floatd takes (cropW 0: as given).
+void PictureWidthLimits(int cropW, double *minW, double *maxW);
 // Resizing from an edge or corner, the opposite one staying put, keeping its aspect (height over
 // width): the handle (sx, sy: +1 right, top, 0 on the free axis) wanted at cu, cv (m from the centre, on the surface),
 // the panel `width` wide now. Its new width (clamped to minW..maxW) and its centre's new place (u, v

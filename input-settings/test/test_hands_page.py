@@ -114,6 +114,8 @@ class Page(unittest.TestCase):
         fis.write_conf_value(hold, "nope")
         fis.write_conf_value(pull, "20")
         self.assertEqual((self.b.grabThat["hold"], self.b.grabThat["pull"]), (200, 800))
+        fis.write_conf_value(hold, "1_500")
+        self.assertEqual(self.b.grabThat["hold"], 200)
         fis.write_conf_value(hold, "nan")
         fis.write_conf_value(pull, "2000")
         self.assertEqual((self.b.grabThat["hold"], self.b.grabThat["pull"]), (200, 2000))

@@ -3589,7 +3589,8 @@ void TestGrabThatPlace() {
     {   // what it doesn't change stays as something else set it on the way
         grabmove::Look now{0.9, 3};
         CHECK(!grabmove::Change({1, 2}, {1, 2}).At(0.5, &now) && now.width == 0.9 && now.curve == 3);
-        CHECK(grabmove::Change({1, 0}, {1, 2}).At(0.5, &now) && now.width == 0.9);   // it bends, resized meanwhile
+        const grabmove::Change bend({1, 0}, {1, 2});
+        CHECK(bend.At(0.5, &now) && now.width == 0.9 && bend.EndWidth(now.width) == 0.9);   // it bends, resized meanwhile
         NEAR(now.curve, 4, 1e-9);
         CHECK(grabmove::Change({1, 2}, {2, 2}).At(0.5, &now) && now.width == 1.5);   // it grows, flattened meanwhile
         NEAR(now.curve, 4, 1e-9);
@@ -3599,7 +3600,7 @@ void TestGrabThatPlace() {
             grabmove::Change in({1.6, 0}, {0.58, 0.5}), home({0.58, 0.5}, {1.6, 0});
             grabmove::Look a{1.6, 0}, b{0.58, 0.5};
             in.At(t, &a), home.At(t, &b);
-            CHECK(in.EndCurve(a.curve) == 0.5 && in.EndWidth() == 0.58 && home.EndCurve(b.curve) == 0);
+            CHECK(in.EndCurve(a.curve) == 0.5 && in.EndWidth(a.width) == 0.58 && home.EndCurve(b.curve) == 0);
             CHECK(in.Settle(&a.curve) && a.curve == 0.5 && home.Settle(&b.curve) && b.curve == 0);
             a.curve = 0, b.curve = 2;   // then a layout flattens the one, a menu curves the other: they stay so
             CHECK(!in.Settle(&a.curve) && !home.Settle(&b.curve));

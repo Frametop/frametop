@@ -36,13 +36,12 @@ class Change {
     // t of the way there, into *now: only what changes, so a width or a curve it doesn't change stays as
     // something else set it meanwhile. False: nothing does.
     bool At(double t, Look *now) const {
-        const bool sizes = from_.width != to_.width;
-        if (sizes) now->width = from_.width + (to_.width - from_.width) * t;
+        if (Sizes()) now->width = from_.width + (to_.width - from_.width) * t;
         if (bends_) now->curve = BlendCurve(from_, to_, t);
-        return sizes || bends_;
+        return Sizes() || bends_;
     }
-    // What it has once it's there, its curve now being `curve`.
-    double EndWidth() const { return to_.width; }
+    // What it has once it's there, its width or its curve now being this.
+    double EndWidth(double width) const { return Sizes() ? to_.width : width; }
     double EndCurve(double curve) const { return bends_ ? to_.curve : curve; }
 
     // Something else has the panel, or is about to read or set its curve: *curve is the one it was going
@@ -54,6 +53,7 @@ class Change {
     }
 
   private:
+    bool Sizes() const { return from_.width != to_.width; }
     Look from_, to_;
     bool bends_ = false;
 };

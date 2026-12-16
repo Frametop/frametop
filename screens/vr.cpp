@@ -4389,7 +4389,7 @@ void BringReadable(int i, const Mat &to, bool slot, const char *why) {
         g_front.home = m != g_grabMoves.end() ? m->second.to : now;
         g_front.homeUniverse = m != g_grabMoves.end() ? m->second.universe : s.universe;
         g_front.homeFrom = s.from;
-        g_front.homeWidth = m != g_grabMoves.end() ? m->second.look.EndWidth() : s.metres, g_front.homeCurve = EndCurve(i, s);
+        g_front.homeWidth = m != g_grabMoves.end() ? m->second.look.EndWidth(s.metres) : s.metres, g_front.homeCurve = EndCurve(i, s);
         g_spin.front = i;   // typing and the active window go to it (ft_vr_poll: FT_FRONT)
         SendPointer("recenter");
     }
@@ -4427,7 +4427,7 @@ void RememberPlace(int i, Screen &s) {
     Mat p, head;
     if (s.hasBefore || i == g_front.panel || !HomeOf(i, s, &p) || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) return;
     const auto m = g_grabMoves.find(i);
-    s.beforeDist = Apart(head, p), s.beforeWidth = m != g_grabMoves.end() ? m->second.look.EndWidth() : s.metres;
+    s.beforeDist = Apart(head, p), s.beforeWidth = m != g_grabMoves.end() ? m->second.look.EndWidth(s.metres) : s.metres;
     s.beforeCurve = EndCurve(i, s);
     s.hasBefore = true;
 }

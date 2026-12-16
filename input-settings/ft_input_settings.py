@@ -2363,10 +2363,7 @@ class Backend(QObject):
         conf = read_conf()
         out = {"turn": conf.get(GRAB_TURN, "1") != "0"}
         for which, (key, default, least, most) in GRAB_TIMES.items():
-            try:
-                value = float(conf.get(key, ""))
-            except ValueError:
-                value = default
+            value = ft_conf.number(conf, key, default, warn=None)
             out[which] = value if least <= value <= most else default
         return out
 

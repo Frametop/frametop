@@ -1421,8 +1421,9 @@ def plan_summary(script, plan, auto=False):
     if auto:
         return "about %d min, each step advancing by itself" % minutes
     n = plan_steps(plan)
-    return ("about %d min of recording in %d steps, plus the time you take to read each step before "
-            "pressing Next (at 5 s a step, about %d min more)" % (minutes, n, max(1, round(n * 5 / 60))))
+    reading = f"{n * 5} s" if n * 5 < 60 else f"{round(n * 5 / 60)} min"
+    return (f"about {minutes} min of recording in {n} steps, plus the time you take to read each step before "
+            f"pressing Next (at 5 s a step, about {reading} more)")
 
 
 # ------------------------------------------------------------------------------------------

@@ -75,6 +75,7 @@ PANEL_BIN = os.path.join(HERE, "build", "ft-handpanel")
 # release (it starts the container first)
 IN_BOX = os.path.join(REPO, "scripts", "in-box")
 SCRIPT_PATH = os.path.join(HERE, "script.json")
+CUSTOM_SCRIPT = os.path.join(HERE, "custom.json")
 DEBUG_SCRIPT = os.path.join(HERE, "debug.json")         # a debug session: Frametop's own hand tracking, used as usual
 BOARD_PATH = os.path.join(HERE, "bounties.json")      # the bounty board shipped with the recorder
 BOUNTIES_DIR = os.path.join(HERE, "bounties")         # a bounty's round script: bounties/<script>.json
@@ -1578,6 +1579,11 @@ class Session(Controls):
         self.checklist = dict(checklist or {})
         self.lighting_choice = lighting_choice or ""
         self.script_path = script_path or SCRIPT_PATH
+        # Only the built-in custom round accepts this field. Keep a single editable copy
+        # on the free take, so changing it in Review leaves no earlier text in the export.
+        description = self.checklist.pop("description", "")
+        self.description = (takes.clip_description(description, required=True)
+                            if self.script_path == CUSTOM_SCRIPT else "")
         self.ring = ring
         self.start_processes = start_processes
         self.dry_run = dry_run
@@ -1883,6 +1889,8 @@ class Session(Controls):
             "takes": [], "status": "recording", "sides": {"swapped": None},
             "consent": {"kind": self.consent_kind,
                         "version": (self.profile.get(takes.CONSENT_KEYS[self.consent_kind]) or {}).get("version", "")}}
+        if self.description:
+            self._session_json["custom"] = True
         if self.bounty:
             self._session_json["bounty"] = {"id": self.bounty["id"], "title": self.bounty.get("title", ""),
                                             "board_updated": self.bounty.get("updated")}
@@ -2444,6 +2452,8 @@ class Session(Controls):
                       "prompts": open(os.path.join(d, "prompts.jsonl"), "a", buffering=1),
                       "json": {"section": s["id"], "title": s["title"], "started_ns": mono_ns(), "ended_ns": None,
                                "status": "stopped", "deleted": [], "notes": ""}}
+        if self.description and s["id"] == "custom-clip":
+            self._take["json"]["description"] = self.description
         write_json(os.path.join(d, "take.json"), self._take["json"])
         self._session_json["takes"].append(take_id)
         self._save_session()

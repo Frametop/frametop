@@ -19,6 +19,7 @@ Kirigami.ScrollablePage {
     property string countNoun
     property string deletedKey
     property string session: ""
+    signal describeRequested(string sid, var row)
     property var rows: backend.takeList(session)
     title: "Takes"
 
@@ -62,6 +63,13 @@ Kirigami.ScrollablePage {
                     Controls.Label { text: takeRow.modelData.title; font.bold: true }
                     Controls.Label {
                         Layout.fillWidth: true
+                        visible: text !== ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: takeRow.modelData.description || ""
+                    }
+                    Controls.Label {
+                        Layout.fillWidth: true
                         elide: Text.ElideRight
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
@@ -71,6 +79,11 @@ Kirigami.ScrollablePage {
                                  ? " (" + takeRow.modelData[takesView.deletedKey] + " deleted)" : "")
                               + " · " + takeRow.modelData.sizeText
                     }
+                }
+                Controls.Button {
+                    visible: !!takeRow.modelData.canDescribe
+                    text: takeRow.modelData.description ? "Edit description" : "Describe"
+                    onClicked: takesView.describeRequested(takesView.session, takeRow.modelData)
                 }
                 Controls.ToolButton {
                     icon.name: "edit-delete"

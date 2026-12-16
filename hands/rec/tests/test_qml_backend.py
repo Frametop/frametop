@@ -159,9 +159,19 @@ class TestingSessionTest(unittest.TestCase):
         _, _, backend = self.backend("0")
         self.assertNotIn(ft.DEBUG_ID, [b["id"] for b in backend.bounties])
 
+    def test_custom_clip(self):
+        ft, _, backend = self.backend("0")
+        self.assertIn(ft.CUSTOM_ID, [b["id"] for b in backend.bounties])
+        self.assertEqual(backend.roundConsentKind(ft.CUSTOM_ID), "public")
+        self.assertIn("2 steps", backend.planText({}, False, True, ft.CUSTOM_ID))
+        self.assertFalse(backend.startSession({"description": "Pinching"}, "auto", False, False, ft.CUSTOM_ID))
+        self.assertTrue(backend.needsConsent)
+        backend.acceptConsent(True, True, True, "right")
+        self.assertFalse(backend.startSession({"description": "  "}, "auto", False, False, ft.CUSTOM_ID))
+
     def test_consent_kinds(self):
         ft, takes, backend = self.backend("1")
-        bounty = next(b["id"] for b in backend.bounties if b["id"] != ft.DEBUG_ID)
+        bounty = next(b["id"] for b in backend.bounties if b["id"] not in (ft.DEBUG_ID, ft.CUSTOM_ID))
         testing = "testing" if takes.TEST_PHASE else "public"
         self.assertEqual(backend.roundConsentKind(ft.DEBUG_ID), "testing")
         self.assertEqual(backend.roundConsentKind(bounty), testing)

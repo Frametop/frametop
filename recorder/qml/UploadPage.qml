@@ -166,7 +166,7 @@ Kirigami.ScrollablePage {
                 Layout.fillWidth: true
                 visible: uploadView.chosen !== null && uploadView.chosen.export_stale
                 type: Kirigami.MessageType.Warning
-                text: "This " + uploadView.itemNoun + " changed since it was exported. Export it again so the upload has your latest deletions."
+                text: "This " + uploadView.itemNoun + " changed since it was exported. Export it again so the upload includes your latest changes."
             }
             Kirigami.InlineMessage {
                 Layout.fillWidth: true

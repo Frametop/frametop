@@ -3,7 +3,7 @@
 
 A Kirigami (QML) app with a Python backend. It runs in the dev container:
   - Bounties (where it opens): the bounty board (recorder/bounties.py, hands/rec/bounties.json):
-    short rounds on windows in the headset, what the hand tracker needs most, the most wanted
+    a custom training clip or guided rounds of what the hand tracker needs most, the most wanted
     first, with how often you've done each. Get the newest board fetches the dataset's (hub.py
     board). Picking one goes to Welcome if the consent isn't agreed to yet, then Before you start;
     a full session or a quick round can be picked there too. After a round, Export and upload
@@ -82,6 +82,12 @@ DEBUG_ROW = {"id": DEBUG_ID, "title": "Testing session", "priority": "", "minute
                       "and what Frametop's hand tracking made of them. When the tracking gets something wrong, "
                       "press the headset button: new versions of the hand tracking are then tested on your "
                       "recording, at those moments. For testing only, never for training."}
+# Outside the board's id grammar so a downloaded bounty can't select this local script.
+CUSTOM_ID = "_custom"
+CUSTOM_ROW = {"id": CUSTOM_ID, "title": "Custom clip", "priority": "", "minutes": 1, "script": "",
+              "done": 0, "last": "", "available": "",
+              "blurb": "No bounty fits? Describe a hand movement and record it for the public training dataset. "
+                       "After the hand-size check, you have up to a minute to do it."}
 LIVE_HANDS_UNIT = "frametop-hands.service"
 # One window at a time, Frametop's or the standalone one (recorder/one_window.py)
 WINDOW_NAME = "ft_handrec_window"
@@ -278,7 +284,7 @@ class Backend(RecorderBackend):
     def roundConsentKind(self, bounty_id):
         """The consent a round picked on the Bounties page is recorded under: a bounty's or the
         testing session's ("testing" in the test phase), or a full session's ("public")."""
-        return takes.round_consent_kind(bool(bounty_id), bounty_id == DEBUG_ID)
+        return takes.round_consent_kind(bool(bounty_id) and bounty_id != CUSTOM_ID, bounty_id == DEBUG_ID)
 
     # --- the session runner, imported when first needed (it's written separately)
     def _runner(self):
@@ -365,6 +371,7 @@ class Backend(RecorderBackend):
             return []
         rows = bounties.view(self._board_now(), self.store.profile(), {},
                              lambda n: mod.have_bounty_script(n, base_dir=self.store.base))
+        rows.insert(0, dict(CUSTOM_ROW))
         if self.frametopHands:
             rows.insert(0, self._debug_row())
         for b in rows:
@@ -437,10 +444,28 @@ class Backend(RecorderBackend):
         self.boardChanged.emit()
 
     def _bounty(self, bounty_id):
-        """The board's entry for a bounty that can be recorded, with the board's date, or None.
-        (The testing session isn't a bounty: DEBUG_ID gives None.)"""
+        """The board entry for a guided round that can be recorded."""
+        if bounty_id in (CUSTOM_ID, DEBUG_ID):
+            return None
         b = next((b for b in self.bounties if b["id"] == bounty_id and b["available"] == ""), None)
         return dict(b, updated=self.boardUpdated) if b else None
+
+    def _round_script(self, mod, bounty_id):
+        """The script and optional bounty for both the checklist preview and Start."""
+        if not bounty_id:
+            return SCRIPT_PATH, None
+        if bounty_id == DEBUG_ID:
+            return DEBUG_SCRIPT, None
+        if bounty_id == CUSTOM_ID:
+            return mod.CUSTOM_SCRIPT, None
+        entry = self._bounty(bounty_id)
+        if not entry:
+            raise ValueError("That bounty can't be recorded with this recorder")
+        return mod.bounty_script(entry["script"], base_dir=self.store.base), entry
+
+    @Property(int, constant=True)
+    def descriptionLimit(self):
+        return takes.DESCRIPTION_LIMIT
 
     # --- the checklist
     @Property("QVariantList", constant=True)
@@ -605,7 +630,7 @@ class Backend(RecorderBackend):
         self._thread(run)
 
     # --- the session
-    @Slot("QVariantMap", bool, bool, result=str)       # the standalone recorder's window: no bounties yet
+    @Slot("QVariantMap", bool, bool, result=str)
     @Slot("QVariantMap", bool, bool, str, result=str)
     def planText(self, checklist, auto, quick, bounty_id=""):
         """How long a session with these answers takes (session.plan_summary): a full one, a
@@ -613,14 +638,10 @@ class Backend(RecorderBackend):
         mod = self._runner()
         if not mod:
             return ""
-        debug = bounty_id == DEBUG_ID
-        entry = self._bounty(bounty_id) if bounty_id and not debug else None
-        if bounty_id and not entry and not debug:
-            return "Pick a bounty"
         try:
-            script = mod.load_script(DEBUG_SCRIPT if debug else
-                                     mod.bounty_script(entry["script"], base_dir=self.store.base) if entry else SCRIPT_PATH)
-            quick = quick and not entry
+            path, _ = self._round_script(mod, bounty_id)
+            script = mod.load_script(path)
+            quick = quick and not bounty_id
             plan, _ = mod.build_plan(script, dict(checklist), quick=quick)
             return mod.plan_summary(script, plan, auto=auto)
         except Exception as e:
@@ -633,11 +654,11 @@ class Backend(RecorderBackend):
         for s in self.store.sessions():
             meta = recorder.files.read_json(os.path.join(self.store.session_dir(s["id"]), "session.json"))
             if (meta.get("status") == "done" and not meta.get("quick") and not meta.get("bounty")
-                    and not meta.get("dry_run")):
+                    and not meta.get("custom") and not meta.get("dry_run")):
                 return True
         return False
 
-    @Slot("QVariantMap", str, bool, bool, result=bool)  # the standalone recorder's window: no bounties yet
+    @Slot("QVariantMap", str, bool, bool, result=bool)
     @Slot("QVariantMap", str, bool, bool, str, result=bool)
     def startSession(self, checklist, lighting, auto, quick, bounty_id=""):
         """Start a session: a full one, a quick round, or a bounty's round (bounty_id, else "")."""
@@ -647,8 +668,7 @@ class Backend(RecorderBackend):
         if not mod:
             self.message.emit(self._session_error, True)
             return False
-        debug = bounty_id == DEBUG_ID
-        kind = takes.round_consent_kind(bool(bounty_id), debug)
+        kind = self.roundConsentKind(bounty_id)
         if not self.has_consent(kind):
             self.setConsentKind(kind)
             self.message.emit("Agree to the consent text first (Welcome page)", True)
@@ -659,20 +679,14 @@ class Backend(RecorderBackend):
             if self._camera.get("status") == "degraded":
                 self.message.emit(mod.camera_text(self._camera), True)
                 return False
-        entry = None
-        if bounty_id and not debug:
-            entry = self._bounty(bounty_id)
-            if not entry:
-                self.message.emit("That bounty can't be recorded with this recorder", True)
-                return False
         checklist = dict(checklist)
         checklist["objects"] = [o for o in checklist.get("objects", []) if o in dict(OBJECTS)]
         checklist["own_objects"] = [o.strip() for o in checklist.get("own_objects", []) if str(o).strip()]
         try:
-            script = DEBUG_SCRIPT if debug else mod.bounty_script(entry["script"], base_dir=self.store.base) if entry else SCRIPT_PATH
+            script, entry = self._round_script(mod, bounty_id)
             self._session = mod.Session(self.store.base, self.store.profile(), checklist, lighting, script,
                                         on_status=lambda s: self._statusArrived.emit(dict(s)), auto=auto,
-                                        quick=quick and not entry, guidance=self.guidance, bounty=entry,
+                                        quick=quick and not bounty_id, guidance=self.guidance, bounty=entry,
                                         **self._session_options)
         except Exception as e:
             self.message.emit(f"Couldn't set up the session: {e}", True)
@@ -810,6 +824,7 @@ class Backend(RecorderBackend):
         out = []
         for s in self.store.sessions():
             s["label"] = session_label(s["id"]) + (f" · {s['bounty']}" if s["bounty"] else
+                                                   " · Custom clip" if s["custom"] else
                                                    " · testing session" if s.get("debug") else "")
             s["sizeText"] = recorder.files.human_bytes(s["bytes"])
             s["exportText"] = recorder.files.human_bytes(s["export_bytes"]) if s["exported"] else ""
@@ -827,13 +842,28 @@ class Backend(RecorderBackend):
     def takeList(self, session):
         try:
             rows = self.store.takes(session)
+            training = hub.session_kind(self.store, session) == "public"
         except ValueError:
             return []
         for t in rows:
+            t["canDescribe"] = training
+            t["descriptionRequired"] = t["section"] == "custom-clip"
             t["durationText"] = f"{int(t['duration_s'] // 60)}:{int(t['duration_s'] % 60):02d}"
             t["sizeText"] = recorder.files.human_bytes(t["bytes"])
             t.pop("ranges")
         return rows
+
+    @Slot(str, str, str, result=bool)
+    def describeTake(self, session, take, description):
+        if self._active_guard(session) or self._busy_guard(session):
+            return False
+        try:
+            self.store.describe_take(session, take, description)
+        except (OSError, ValueError) as e:
+            self.message.emit(str(e), True)
+            return False
+        self.sessionsChanged.emit()
+        return True
 
     @Slot(str, str, result="QVariantMap")
     def takeInfo(self, session, take):

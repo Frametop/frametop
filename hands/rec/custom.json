@@ -1,0 +1,60 @@
+{
+ "version": 1,
+ "name": "custom-clip",
+ "record_hz": 30,
+ "intro_s": 4,
+ "between_s": 3,
+ "welcome": {
+  "title": "Custom clip",
+  "seconds": 8,
+  "text": "Show both hands for the size check. Then do the movement you described.|Press the headset button to start each step. Hold it to finish early."
+ },
+ "done": {
+  "title": "All done",
+  "seconds": 6,
+  "text": "Thank you! This recording session will close. Continue in the application.|Review your recordings in the Hand recorder window."
+ },
+ "stopped": {
+  "title": "Stopped",
+  "seconds": 4,
+  "text": "What was recorded so far is saved. Review it in the Hand recorder window."
+ },
+ "sections": [
+  {
+   "id": "hand-size",
+   "title": "Hand size",
+   "requires": [],
+   "go": "Hold",
+   "quick": true,
+   "intro": "First, your hand size: both hands up about 40 cm out, still.",
+   "prompts": [
+    {
+     "text": "Both hands about 40 cm out, still|Palms toward you",
+     "seconds": 6,
+     "hands": "both",
+     "distance": "mid",
+     "switch": [
+      {
+       "at": 0.5,
+       "to": "backs toward you",
+       "text": "Both hands about 40 cm out, still|Backs toward you"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "custom-clip",
+   "title": "Custom clip",
+   "intro": "Get ready to do the movement you described.",
+   "prompts": [
+    {
+     "id": "custom-clip/free",
+     "hands": "any",
+     "seconds": 60,
+     "text": "Do the movement you described. Use either hand or both.|Hold the headset button to finish early."
+    }
+   ]
+  }
+ ]
+}

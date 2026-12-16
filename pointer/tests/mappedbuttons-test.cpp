@@ -175,8 +175,12 @@ void Taken() {
     CHECK(link.ForSteamVR(false, Btn::B) && link.ForSteamVR(true, Btn::A) && link.ForSteamVR(true, Btn::Trigger), "...and no others");
     // A press is whose it was as it began, until it's let go.
     bool pressed[fthand::kBtnCount] = {};
-    auto say = [&](double now) { link.Changes(true, true, pressed, now, [](const char *, int) {}); };
-    pressed[int(Btn::B)] = pressed[int(Btn::A)] = true, say(1);
+    CHECK(!link.Begins(true, true, pressed), "nothing pressed: no need of a newer file");
+    auto say = [&](double now) { link.Changes(true, true, pressed, now, [](const char *, int) { return true; }); };
+    pressed[int(Btn::B)] = pressed[int(Btn::A)] = true;
+    CHECK(link.Begins(true, true, pressed) && !link.Begins(true, false, pressed), "a press begins: the file is read for it");
+    say(1);
+    CHECK(!link.Begins(true, true, pressed), "...once");
     link.Taken("taken right/a", 0.5);
     CHECK(!link.ForSteamVR(true, Btn::B) && link.ForSteamVR(true, Btn::A), "held as what's taken changes: as they began");
     pressed[int(Btn::B)] = pressed[int(Btn::A)] = false, say(1.1);
@@ -240,12 +244,15 @@ struct Driver {
     fthand::ButtonLink link;
     bool pressed[fthand::kBtnCount] = {};
     std::vector<std::string> said;
+    bool full = false;   // the helper's queue has no room
 
     Sent Frame(bool right, bool connected, double now) {
         said.clear();
         link.Changes(right, connected, pressed, now, [&](const char *msg, int n) {
+            if (full) return false;
             const std::string m(msg, size_t(n));
             said.push_back(m.rfind("handbtn ", 0) == 0 ? m.substr(8) : "(not handbtn) " + m);
+            return true;
         });
         return said;
     }
@@ -262,9 +269,7 @@ void DriverMessages() {
     CHECK(d.Frame(true, true, 101.5).empty(), "...and not between");
     d.pressed[int(Btn::B)] = false;
     CHECK(d.Frame(true, true, 101.6) == Sent{"right/b 0"}, "let go");
-    CHECK(d.Frame(true, true, 101.7).empty(), "...said once");
-    CHECK(d.Frame(true, true, 102.1) == Sent{"right/b 0"}, "...and once more on the next repeat, if the first was lost");
-    CHECK(d.Frame(true, true, 103.2).empty(), "...not again");
+    CHECK(d.Frame(true, true, 103.2).empty(), "...said once");
     d.pressed[int(Btn::System)] = true;
     CHECK(d.Frame(true, true, 103.3).empty(), "the system button is SteamVR's: not sent");
     d.pressed[int(Btn::System)] = false;
@@ -272,13 +277,28 @@ void DriverMessages() {
     CHECK(d.Frame(true, true, 103.4) == (Sent{"right/menu 1", "right/thumbstick 1"}), "two at once");
     CHECK(d.Frame(true, false, 103.5) == (Sent{"right/menu 0", "right/thumbstick 0"}),
           "the controller gone (a real one picked up): all let go, whatever the chords say");
-    CHECK(d.Frame(true, false, 104.5) == (Sent{"right/menu 0", "right/thumbstick 0"}) && d.Frame(true, false, 106).empty(),
-          "...and nothing more while it's gone");
+    CHECK(d.Frame(true, false, 104.5).empty(), "...and nothing while it's gone");
     d.pressed[int(Btn::Menu)] = d.pressed[int(Btn::Thumbstick)] = false;
     d.pressed[int(Btn::DpadLeft)] = true;
     CHECK(d.Frame(false, true, 105) == Sent{"left/dpad_left 1"}, "the left hand's");
     d.pressed[int(Btn::DpadLeft)] = false;
     CHECK(d.Frame(false, true, 105.1) == Sent{"left/dpad_left 0"}, "...let go");
+
+    // The helper's queue full: each is said again until it's in, in order, and it acts on every press.
+    Helper slow;
+    slow.buttons.Bind("right/b");
+    double t = 110;
+    auto step = [&](bool pressed, bool full) {
+        d.pressed[int(Btn::B)] = pressed, d.full = full;
+        for (const std::string &m : d.Frame(true, true, t += 0.1)) slow.buttons.Hand(m.c_str(), t);
+        return slow.Frame(t);
+    };
+    CHECK(step(true, true).empty() && step(true, false) == Sent{"right/b 1"}, "a press there was no room for: on the next frame");
+    CHECK(step(false, true).empty() && step(false, false) == Sent{"right/b 0"}, "...a release, the same");
+    CHECK(step(true, false) == Sent{"right/b 1"} && step(false, true).empty(), "a release that isn't in");
+    CHECK(step(true, true).empty() && step(true, false) == (Sent{"right/b 0", "right/b 1"}), "...pressed again: the release, then the press");
+    CHECK(step(false, false) == Sent{"right/b 0"} && step(false, false).empty(), "...and let go");
+    CHECK(step(true, true).empty() && step(false, false).empty(), "a press over before there was room: nothing");
 
     // Every button a hand's chord can press reaches the helper by a name it reads, on that hand.
     Helper h;

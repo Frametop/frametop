@@ -4,8 +4,9 @@
 //
 //   driver -> helper  "handbtn <left|right>/<button> 1|0" on @ft_pointer_helper as a chord's button goes
 //                     down or up, and "... 2" every kRepeatS while it's still down: no press, so a helper
-//                     that started meanwhile doesn't act on it. A release is said once more on the next
-//                     repeat. One neither said still down nor let go for kLetGoS lets go.
+//                     that started meanwhile doesn't act on it. One the helper's queue has no room for
+//                     is said again until it's in, in order (none is, with no helper). A button neither
+//                     said still down nor let go for kLetGoS lets go.
 //   helper -> driver  $XDG_RUNTIME_DIR/frametop-hands/taken, "taken <hand>/<button> ...": the buttons
 //                     whose presses are Frametop's alone now (HANDS_MAPPED, HANDS_MAPPED_GAMES), which the
 //                     driver keeps from SteamVR. Written on a change, and every kRepeatS while any is

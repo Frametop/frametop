@@ -115,6 +115,7 @@ void HandControllers::SendButtons(Side &s, double now) {
     bool chord[kBtnCount];
     std::copy(std::begin(s.state.pressed), std::end(s.state.pressed), chord);
     if (s.stick.RightClick()) chord[int(Btn::Thumbstick)] = false;
+    if (buttonLink_.Begins(right, s.state.connected, chord)) takenAt_ = 0, CheckTaken(now);   // (whose press it is holds until it's let go)
     buttonLink_.Update(right, s.state.connected, chord, now);
     HandState steam = s.state;
     for (int i = 0; i < kBtnCount; ++i)

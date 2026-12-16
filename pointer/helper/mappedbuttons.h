@@ -108,7 +108,7 @@ class Buttons {
         for (const Said &e : said_) {
             if (e.say == ftbuttons::Say::Still && !hand_[e.button]) continue;   // (pressed before this helper ran)
             const bool down = e.say != ftbuttons::Say::Up;
-            if (down && !hand_[e.button]) mine_[e.button] = true;   // (settle: if it's Frametop's now)
+            if (e.say == ftbuttons::Say::Down) mine_[e.button] = true;   // (settle: if it's Frametop's now)
             hand_[e.button] = down, handAt_[e.button] = e.at;
             settle(e.button);
         }

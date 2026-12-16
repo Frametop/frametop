@@ -3,8 +3,9 @@
 // (pointer/helper/mappedbuttons.h, vrbuttons.h).
 //
 //   driver -> helper  "handbtn <left|right>/<button> 1|0" on @ft_pointer_helper as a chord's button goes
-//                     down or up, and again every kRepeatS while it's down. One not said again for
-//                     kLetGoS lets go: its release was lost.
+//                     down or up, and "... 2" every kRepeatS while it's still down: no press, so a helper
+//                     that started meanwhile doesn't act on it. A release is said once more on the next
+//                     repeat. One neither said still down nor let go for kLetGoS lets go.
 //   helper -> driver  $XDG_RUNTIME_DIR/frametop-hands/taken, "taken <hand>/<button> ...": the buttons
 //                     whose presses are Frametop's alone now (HANDS_MAPPED, HANDS_MAPPED_GAMES), which the
 //                     driver keeps from SteamVR. Written on a change, and every kRepeatS while any is
@@ -24,15 +25,17 @@ namespace ftbuttons {
 constexpr double kRepeatS = 1, kLetGoS = 3;
 constexpr const char *kPress = "handbtn ";
 
-// A press's or release's message into msg; its length.
-inline int Press(char *msg, size_t size, bool right, const char *button, bool down) {
-    return std::snprintf(msg, size, "%s%s/%s %d", kPress, right ? "right" : "left", button, down ? 1 : 0);
+enum class Say { Up = 0, Down = 1, Still = 2 };
+
+// A button's message into msg; its length.
+inline int Press(char *msg, size_t size, bool right, const char *button, Say say) {
+    return std::snprintf(msg, size, "%s%s/%s %d", kPress, right ? "right" : "left", button, int(say));
 }
-// What follows kPress: the button's name and whether it's down. False for anything else.
-inline bool ReadPress(const char *args, char (&name)[64], bool *down) {
+// What follows kPress: the button's name and what's said of it. False for anything else.
+inline bool ReadPress(const char *args, char (&name)[64], Say *say) {
     int v = 0;
-    if (std::sscanf(args, " %63s %d", name, &v) != 2) return false;
-    *down = v != 0;
+    if (std::sscanf(args, " %63s %d", name, &v) != 2 || v < 0 || v > 2) return false;
+    *say = Say(v);
     return true;
 }
 

@@ -48,7 +48,8 @@ void HandPresses() {
     CHECK(h.Frame(1).empty(), "nothing down");
     CHECK(h.buttons.Hand(" right/b 1", 1.0), "a hand's press parses");
     CHECK(h.Frame(1.0) == Sent{"right/b 1"}, "a hand's press of a mapped button goes to the relay");
-    CHECK(h.buttons.Hand("right/b 1", 1.5) && h.Frame(1.5).empty(), "said again while down: no second press");
+    CHECK(h.buttons.Hand("right/b 2", 1.5) && h.Frame(1.5).empty(), "still down: no second press");
+    CHECK(h.buttons.Hand("right/b 1", 1.55) && h.Frame(1.55).empty(), "...nor when its press is said twice");
     CHECK(h.buttons.Hand("right/b 0", 1.6) && h.Frame(1.6) == Sent{"right/b 0"}, "its release");
     CHECK(h.buttons.Hand("left/dpad_left 1", 2) && h.Frame(2) == Sent{"left/dpad_left 1"}, "the left hand's");
     CHECK(h.buttons.Hand("left/dpad_left 0", 2.1) && h.Frame(2.1) == Sent{"left/dpad_left 0"}, "...and its release");
@@ -57,7 +58,7 @@ void HandPresses() {
     CHECK(h.buttons.Hand("right/y 1", 3) && h.Frame(3).empty(), "an unmapped button: nothing");
     CHECK(h.buttons.Hand("right/y 0", 3.1) && h.Frame(3.1).empty(), "...nor its release");
     CHECK(!h.buttons.Hand("left/b 1", 3) && !h.buttons.Hand("right/system 1", 3) && !h.buttons.Hand("right/b", 3) &&
-              !h.buttons.Hand("", 3),
+              !h.buttons.Hand("right/b 3", 3) && !h.buttons.Hand("", 3),
           "a button the helper doesn't read, or no state: not taken");
     CHECK(h.Frame(3.2).empty(), "...and nothing pressed");
 
@@ -65,17 +66,31 @@ void HandPresses() {
     h.buttons.Hand("right/b 1", 10);
     CHECK(h.Frame(10) == Sent{"right/b 1"}, "pressed");
     CHECK(h.Frame(12.5).empty(), "held within kLetGoS");
-    h.buttons.Hand("right/b 1", 12.5);
+    h.buttons.Hand("right/b 2", 12.5);
     CHECK(h.Frame(15.25).empty(), "said again: held on");
     CHECK(h.Frame(15.5) == Sent{"right/b 0"}, "not said again for kLetGoS: let go");
+    h.buttons.Hand("right/b 2", 15.6);
+    CHECK(h.Frame(15.6).empty(), "...and still held then: no new press");
 
-    // Unmapped while down: let go; mapped again while the hand still holds it: down again.
+    // A helper that starts while the hand holds it: the press was the last one's.
+    Helper restarted;
+    restarted.buttons.Bind("right/b");
+    restarted.buttons.Hand("right/b 2", 16);
+    CHECK(restarted.Frame(16).empty(), "still down from before it ran: no press");
+    restarted.buttons.Hand("right/b 0", 16.5);
+    CHECK(restarted.Frame(16.5).empty(), "...nor a release");
+    restarted.buttons.Hand("right/b 1", 17);
+    CHECK(restarted.Frame(17) == Sent{"right/b 1"}, "...the next press is one");
+
+    // Unmapped while down: let go; mapped again, it takes a new press.
     h.buttons.Hand("right/b 1", 20);
     CHECK(h.Frame(20) == Sent{"right/b 1"}, "pressed");
     h.buttons.Bind("left/dpad_left");
     CHECK(h.Frame(20.1) == Sent{"right/b 0"}, "unmapped while down: released");
     h.buttons.Bind("right/b");
-    CHECK(h.Frame(20.2) == Sent{"right/b 1"}, "mapped again, still held: down");
+    CHECK(h.Frame(20.2).empty(), "mapped again, still held: not a press");
+    h.buttons.Hand("right/b 0", 20.21), h.buttons.Hand("right/b 1", 20.22);
+    CHECK(h.Frame(20.25) == Sent{"right/b 1"}, "...pressed again: down");
     h.buttons.Bind("-");
     CHECK(h.Frame(20.3) == Sent{"right/b 0"}, "vrbind -: released");
 }
@@ -85,8 +100,11 @@ void Games() {
     h.buttons.Bind("right/b");
     h.buttons.Hand("right/b 1", 1);
     CHECK(h.Frame(1, true).empty(), "in a game the mapped buttons are the game's");
-    CHECK(h.Frame(1.1, false) == Sent{"right/b 1"}, "the game gone, the held button is Frametop's");
+    CHECK(h.Frame(1.1, false).empty(), "the game gone, a button held since is still the game's");
+    h.buttons.Hand("right/b 0", 1.15), h.buttons.Hand("right/b 1", 1.16);
+    CHECK(h.Frame(1.17, false) == Sent{"right/b 1"}, "...pressed again, it's Frametop's");
     CHECK(h.Frame(1.2, true) == Sent{"right/b 0"}, "a game starting while it's held lets it go");
+    CHECK(h.Frame(1.25, false).empty(), "...for good");
     h.buttons.Hand("right/b 0", 1.3);
     CHECK(h.Frame(1.3, true).empty(), "...once");
 
@@ -155,6 +173,15 @@ void Taken() {
     link.Taken(line, 0.5);
     CHECK(!link.ForSteamVR(true, Btn::B) && !link.ForSteamVR(false, Btn::DpadUp), "the driver keeps those");
     CHECK(link.ForSteamVR(false, Btn::B) && link.ForSteamVR(true, Btn::A) && link.ForSteamVR(true, Btn::Trigger), "...and no others");
+    // A press is whose it was as it began, until it's let go.
+    bool pressed[fthand::kBtnCount] = {};
+    auto say = [&](double now) { link.Changes(true, true, pressed, now, [](const char *, int) {}); };
+    pressed[int(Btn::B)] = pressed[int(Btn::A)] = true, say(1);
+    link.Taken("taken right/a", 0.5);
+    CHECK(!link.ForSteamVR(true, Btn::B) && link.ForSteamVR(true, Btn::A), "held as what's taken changes: as they began");
+    pressed[int(Btn::B)] = pressed[int(Btn::A)] = false, say(1.1);
+    CHECK(link.ForSteamVR(true, Btn::B) && !link.ForSteamVR(true, Btn::A), "...the next presses: as it is now");
+    link.Taken(line, 0.5);
     link.Taken(line, 3);
     CHECK(link.ForSteamVR(true, Btn::B), "an old file is a helper's that stopped");
     link.Taken("", -1);
@@ -231,19 +258,22 @@ void DriverMessages() {
     d.pressed[int(Btn::B)] = true;
     CHECK(d.Frame(true, true, 100.01) == Sent{"right/b 1"}, "a chord presses b");
     CHECK(d.Frame(true, true, 100.5).empty(), "held: not every frame");
-    CHECK(d.Frame(true, true, 101.0) == Sent{"right/b 1"}, "...but again every kRepeatS");
+    CHECK(d.Frame(true, true, 101.0) == Sent{"right/b 2"}, "...but still down every kRepeatS");
     CHECK(d.Frame(true, true, 101.5).empty(), "...and not between");
     d.pressed[int(Btn::B)] = false;
     CHECK(d.Frame(true, true, 101.6) == Sent{"right/b 0"}, "let go");
-    CHECK(d.Frame(true, true, 102.1).empty(), "up isn't said again");
+    CHECK(d.Frame(true, true, 101.7).empty(), "...said once");
+    CHECK(d.Frame(true, true, 102.1) == Sent{"right/b 0"}, "...and once more on the next repeat, if the first was lost");
+    CHECK(d.Frame(true, true, 103.2).empty(), "...not again");
     d.pressed[int(Btn::System)] = true;
-    CHECK(d.Frame(true, true, 102.2).empty(), "the system button is SteamVR's: not sent");
+    CHECK(d.Frame(true, true, 103.3).empty(), "the system button is SteamVR's: not sent");
     d.pressed[int(Btn::System)] = false;
     d.pressed[int(Btn::Menu)] = d.pressed[int(Btn::Thumbstick)] = true;
-    CHECK(d.Frame(true, true, 103) == (Sent{"right/menu 1", "right/thumbstick 1"}), "two at once");
-    CHECK(d.Frame(true, false, 103.1) == (Sent{"right/menu 0", "right/thumbstick 0"}),
+    CHECK(d.Frame(true, true, 103.4) == (Sent{"right/menu 1", "right/thumbstick 1"}), "two at once");
+    CHECK(d.Frame(true, false, 103.5) == (Sent{"right/menu 0", "right/thumbstick 0"}),
           "the controller gone (a real one picked up): all let go, whatever the chords say");
-    CHECK(d.Frame(true, false, 104.5).empty(), "...and nothing while it's gone");
+    CHECK(d.Frame(true, false, 104.5) == (Sent{"right/menu 0", "right/thumbstick 0"}) && d.Frame(true, false, 106).empty(),
+          "...and nothing more while it's gone");
     d.pressed[int(Btn::Menu)] = d.pressed[int(Btn::Thumbstick)] = false;
     d.pressed[int(Btn::DpadLeft)] = true;
     CHECK(d.Frame(false, true, 105) == Sent{"left/dpad_left 1"}, "the left hand's");

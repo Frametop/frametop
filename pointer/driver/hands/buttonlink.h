@@ -41,26 +41,38 @@ public:
         for (int i = 0; i < kBtnCount; ++i) {
             const Btn b = Btn(i);
             if (b == Btn::None || b == Btn::System) continue;
-            const bool on = connected && pressed[i];
-            if (on == sent_[right][i] && !(on && repeat)) continue;
-            sent_[right][i] = on;
+            const bool on = connected && pressed[i], edge = on != down_[right][i];
+            if (edge) {
+                down_[right][i] = on, kept_[right][i] = on && taken_[right][i];
+            } else if (!repeat || (!on && !letGo_[right][i])) {
+                continue;
+            }
+            letGo_[right][i] = edge && !on;   // (said once more on the next repeat: a lost one would hold the button)
             char msg[64];
-            out(msg, ftbuttons::Press(msg, sizeof msg, right, ButtonLabel(b), on));
+            const ftbuttons::Say say = !on ? ftbuttons::Say::Up : edge ? ftbuttons::Say::Down : ftbuttons::Say::Still;
+            out(msg, ftbuttons::Press(msg, sizeof msg, right, ButtonLabel(b), say));
         }
     }
 
     // The "taken" file's text and how long ago it was written (s; negative: there is none).
     void Taken(const std::string &text, double age) {
+        const std::string now = age >= 0 && age < ftbuttons::kLetGoS ? text : "";
+        if (now == takenText_) return;
+        takenText_ = now;
         for (bool right : {false, true})
             for (int i = 0; i < kBtnCount; ++i) taken_[right][i] = ftbuttons::Takes(text, age, right, ButtonLabel(Btn(i)));
     }
-    // Whether a chord's press of a button goes to SteamVR too.
-    bool ForSteamVR(bool right, Btn b) const { return !taken_[right][int(b)]; }
+    // Whether a chord's press of a button goes to SteamVR too: as it was when the press began, so a fist
+    // held while a game starts or ends is no press out of nowhere there.
+    bool ForSteamVR(bool right, Btn b) const { return !(down_[right][int(b)] ? kept_ : taken_)[right][int(b)]; }
 
 private:
     int fd_ = -1;
-    bool sent_[2][kBtnCount] = {};    // what each hand's last message said of each button
+    bool down_[2][kBtnCount] = {};    // each hand's buttons, as last said
+    bool letGo_[2][kBtnCount] = {};   // ...let go, and not said again yet
+    bool kept_[2][kBtnCount] = {};    // ...down, and Frametop's alone when the press began
     bool taken_[2][kBtnCount] = {};   // Frametop's alone now
+    std::string takenText_;           // the file's text taken_ is from ("": none, or old)
     double repeatAt_[2] = {};
 };
 

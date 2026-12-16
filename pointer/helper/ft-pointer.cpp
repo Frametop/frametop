@@ -1537,7 +1537,7 @@ struct Pointer {
     const std::string typingPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/typing";
     // ... and the chord buttons that are Frametop's alone (conf/handbuttons.h)
     const std::string takenPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/taken";
-    std::string takenSent = "taken";
+    std::string takenSent;   // ("": not written yet, so the first tick replaces one left by a helper that stopped)
     Clock::time_point takenSentAt;
     // the VR game that runs, for its own hand pose (gameapp.h), as last written
     const std::string gameAppPath = "/run/user/" + std::to_string(getuid()) + "/frametop-hands/game-app";

@@ -1526,6 +1526,7 @@ class Relay:
         self.can_grab = can_grab  # not under --no-grab: that's the tests (input/test)
         self.stored = stored if stored is not None else {}  # systemd's fd store (stored_fds)
         self.watchers = {}  # address -> watch end time
+        self.vr_held = set()  # the controller buttons the pointer helper said are down
 
         # desktop_until: typing goes to the Frametop desktop until then (ft-screens says so
         # every second); typing_applied: the grabs match that as of the last apply_roles().
@@ -1675,6 +1676,9 @@ class Relay:
         """A Frame controller button from the pointer helper."""
         if value == 1:
             self.last_press.hand()
+            self.vr_held.add(button)
+        else:
+            self.vr_held.discard(button)
         for addr, until in list(self.watchers.items()):
             if now > until:
                 del self.watchers[addr]
@@ -2767,6 +2771,8 @@ class Relay:
             self.vr_button(words[1], int(words[2]), now)
             return
         if cmd == "vrhello":
+            for button in sorted(self.vr_held):   # the helper before it can't say they were let go
+                self.vr_button(button, 0, now)
             self.vr_bind(now)
             self.pause.helper_started()
             return

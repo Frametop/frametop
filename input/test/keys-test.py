@@ -733,6 +733,16 @@ def tests():
     key(CTRL, 1); key(ALT, 1); key(F, 1); key(F, 0); key(ALT, 0); key(CTRL, 0)
     check("a volume key in keys: makes it no action: the combination is typed", typed(),
           ["key 29 1", "key 56 1", "key 33 1", "key 33 0", "key 56 0", "key 29 0"])
+    # A pointer helper that stopped with a button held can't say it was let go: its next hello does.
+    devices["controller"] = {"right/b": "dictate_hold"}
+    use({})
+    dictation()
+    to_relay("vrbtn right/b 1")
+    time.sleep(0.1)
+    check("a controller button held: dictation", dictation(), ["start right"])
+    to_relay("vrhello"); to_relay("vrhello")
+    time.sleep(0.1)
+    check("...its helper started again: let go, once", dictation(), ["stop right"])
     to_relay("keyboard steam")
     devices["controller"] = {}
     typed()

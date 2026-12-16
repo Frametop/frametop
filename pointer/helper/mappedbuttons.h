@@ -107,8 +107,10 @@ class Buttons {
             const bool down = (Reads(i, inGame) && steam[i] == Steam::Down) || mine_[i];
             if (down != down_[i]) send(kButtons[i], down_[i] = down);
         };
+        // (the game ended some time since the last Update, so a press before this one may be the game's)
         for (int i = 0; i < kCount; ++i)
-            if (!TakesHand(i, inGame)) notOursAt_[i] = now;
+            if (!TakesHand(i, inGame) || !TakesHand(i, wasInGame_)) notOursAt_[i] = now;
+        wasInGame_ = inGame;
         for (const Said &e : said_) {
             if (e.say == ftbuttons::Say::Still && !hand_[e.button]) continue;   // (pressed before this helper ran)
             const bool down = e.say != ftbuttons::Say::Up;
@@ -161,6 +163,7 @@ class Buttons {
     bool capture_ = false, only_ = false, gamesOnly_ = false;   // only_: the hands' are Frametop's alone outside games
     bool down_[kCount] = {}, hand_[kCount] = {};
     bool mine_[kCount] = {};       // hand_'s press was Frametop's as it began, and since
+    bool wasInGame_ = false;          // at the last Update
     double notOursAt_[kCount] = {};   // the last time a hand's press of it was not Frametop's
     double handAt_[kCount] = {};   // when the hand controllers last said hand_
     std::vector<Said> said_;       // the "handbtn"s since the last Update

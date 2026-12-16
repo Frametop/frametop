@@ -304,6 +304,13 @@ void DriverMessages() {
     CHECK(step(true, true).empty() && step(false, false).empty(), "a press over before there was room: nothing");
     CHECK(step(true, true, true).empty() && step(true, false).empty() && step(false, false).empty(),
           "a press in a game, in only once the game is gone: still the game's");
+    for (bool full : {false, true}) {   // ...and with no word from the helper between the press and the game's end
+        slow.Frame(t += 0.1, true);
+        d.pressed[int(Btn::B)] = true, d.full = full;
+        d.Frame(true, true, t += 0.002);
+        for (const std::string &m : d.whole) slow.buttons.Hand(m.c_str(), t + 0.006);
+        CHECK(slow.Frame(t += 0.006).empty() && step(true, false).empty() && step(false, false).empty(), "a press as the game ends: the game's");
+    }
     CHECK(step(true, false) == Sent{"right/b 1"} && step(false, false) == Sent{"right/b 0"}, "...the next one is Frametop's");
 
     // Every button a hand's chord can press reaches the helper by a name it reads, on that hand.

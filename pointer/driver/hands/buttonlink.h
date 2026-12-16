@@ -30,7 +30,7 @@ public:
     // Whether a button is down that wasn't (as Update's arguments): Taken should be up to date before that Update.
     bool Begins(bool right, bool connected, const bool *pressed) const {
         for (int i = 0; i < kBtnCount; ++i)
-            if (connected && pressed[i] && !down_[right][i]) return true;
+            if (Sent(Btn(i)) && connected && pressed[i] && !down_[right][i]) return true;
         return false;
     }
 
@@ -50,16 +50,16 @@ public:
         if (repeat) repeatAt_[right] = now;
         for (int i = 0; i < kBtnCount; ++i) {
             const Btn b = Btn(i);
-            if (b == Btn::None || b == Btn::System) continue;
+            if (!Sent(b)) continue;
             const bool on = connected && pressed[i];
             bool &down = down_[right][i], &told = told_[right][i], &again = again_[right][i];
             if (on != down) {
-                down = on, kept_[right][i] = on && taken_[right][i];
+                down = on, since_[right][i] = now, kept_[right][i] = on && taken_[right][i];
                 again = on && told;   // (pressed again before its release was in: that goes first)
             }
             const auto say = [&](ftbuttons::Say what) {
                 char msg[64];
-                return out(msg, ftbuttons::Press(msg, sizeof msg, right, ButtonLabel(b), what));
+                return out(msg, ftbuttons::Press(msg, sizeof msg, right, ButtonLabel(b), what, since_[right][i]));
             };
             if (told && (!on || again)) {
                 if (!say(ftbuttons::Say::Up)) continue;
@@ -83,8 +83,11 @@ public:
     bool ForSteamVR(bool right, Btn b) const { return !(down_[right][int(b)] ? kept_ : taken_)[right][int(b)]; }
 
 private:
+    static bool Sent(Btn b) { return b != Btn::None && b != Btn::System; }   // (the system button is SteamVR's)
+
     int fd_ = -1;
     bool down_[2][kBtnCount] = {};    // each hand's buttons
+    double since_[2][kBtnCount] = {}; // ...since when
     bool told_[2][kBtnCount] = {};    // ...as the helper has been told
     bool again_[2][kBtnCount] = {};   // ...pressed again since a release it hasn't been told of
     bool kept_[2][kBtnCount] = {};    // ...down, and Frametop's alone when the press began

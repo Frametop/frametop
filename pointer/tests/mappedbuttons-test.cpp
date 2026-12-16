@@ -58,7 +58,7 @@ void HandPresses() {
     CHECK(h.buttons.Hand("right/y 1", 3) && h.Frame(3).empty(), "an unmapped button: nothing");
     CHECK(h.buttons.Hand("right/y 0", 3.1) && h.Frame(3.1).empty(), "...nor its release");
     CHECK(!h.buttons.Hand("left/b 1", 3) && !h.buttons.Hand("right/system 1", 3) && !h.buttons.Hand("right/b", 3) &&
-              !h.buttons.Hand("right/b 3", 3) && !h.buttons.Hand("", 3),
+              !h.buttons.Hand("right/b 3", 3) && !h.buttons.Hand("right/b x 5", 3) && !h.buttons.Hand("", 3),
           "a button the helper doesn't read, or no state: not taken");
     CHECK(h.Frame(3.2).empty(), "...and nothing pressed");
 
@@ -101,8 +101,8 @@ void Games() {
     h.buttons.Hand("right/b 1", 1);
     CHECK(h.Frame(1, true).empty(), "in a game the mapped buttons are the game's");
     CHECK(h.Frame(1.1, false).empty(), "the game gone, a button held since is still the game's");
-    h.buttons.Hand("right/b 0", 1.15), h.buttons.Hand("right/b 1", 1.16);
-    CHECK(h.Frame(1.17, false) == Sent{"right/b 1"}, "...pressed again, it's Frametop's");
+    h.buttons.Hand("right/b 1 1150000", 1.16);
+    CHECK(h.Frame(1.17, false) == Sent{"right/b 1"}, "...pressed again, it's Frametop's, its release heard or not");
     CHECK(h.Frame(1.2, true) == Sent{"right/b 0"}, "a game starting while it's held lets it go");
     CHECK(h.Frame(1.25, false).empty(), "...for good");
     h.buttons.Hand("right/b 0", 1.3);
@@ -243,15 +243,16 @@ void SteamVROrigins() {
 struct Driver {
     fthand::ButtonLink link;
     bool pressed[fthand::kBtnCount] = {};
-    std::vector<std::string> said;
+    std::vector<std::string> said, whole;   // "right/b 1", and with the time after it, as it's sent
     bool full = false;   // the helper's queue has no room
 
     Sent Frame(bool right, bool connected, double now) {
-        said.clear();
+        said.clear(), whole.clear();
         link.Changes(right, connected, pressed, now, [&](const char *msg, int n) {
             if (full) return false;
             const std::string m(msg, size_t(n));
-            said.push_back(m.rfind("handbtn ", 0) == 0 ? m.substr(8) : "(not handbtn) " + m);
+            whole.push_back(m.rfind("handbtn ", 0) == 0 ? m.substr(8) : "(not handbtn) " + m);
+            said.push_back(whole.back().substr(0, whole.back().rfind(' ')));
             return true;
         });
         return said;
@@ -266,12 +267,13 @@ void DriverMessages() {
     CHECK(d.Frame(true, true, 100.01) == Sent{"right/b 1"}, "a chord presses b");
     CHECK(d.Frame(true, true, 100.5).empty(), "held: not every frame");
     CHECK(d.Frame(true, true, 101.0) == Sent{"right/b 2"}, "...but still down every kRepeatS");
+    CHECK(d.whole == Sent{"right/b 2 100010000"}, "...since when: %s", d.whole.empty() ? "" : d.whole[0].c_str());
     CHECK(d.Frame(true, true, 101.5).empty(), "...and not between");
     d.pressed[int(Btn::B)] = false;
     CHECK(d.Frame(true, true, 101.6) == Sent{"right/b 0"}, "let go");
     CHECK(d.Frame(true, true, 103.2).empty(), "...said once");
     d.pressed[int(Btn::System)] = true;
-    CHECK(d.Frame(true, true, 103.3).empty(), "the system button is SteamVR's: not sent");
+    CHECK(!d.link.Begins(true, true, d.pressed) && d.Frame(true, true, 103.3).empty(), "the system button is SteamVR's: not sent");
     d.pressed[int(Btn::System)] = false;
     d.pressed[int(Btn::Menu)] = d.pressed[int(Btn::Thumbstick)] = true;
     CHECK(d.Frame(true, true, 103.4) == (Sent{"right/menu 1", "right/thumbstick 1"}), "two at once");
@@ -288,10 +290,11 @@ void DriverMessages() {
     Helper slow;
     slow.buttons.Bind("right/b");
     double t = 110;
-    auto step = [&](bool pressed, bool full) {
+    auto step = [&](bool pressed, bool full, bool inGame = false) {
         d.pressed[int(Btn::B)] = pressed, d.full = full;
-        for (const std::string &m : d.Frame(true, true, t += 0.1)) slow.buttons.Hand(m.c_str(), t);
-        return slow.Frame(t);
+        d.Frame(true, true, t += 0.1);
+        for (const std::string &m : d.whole) slow.buttons.Hand(m.c_str(), t);
+        return slow.Frame(t, inGame);
     };
     CHECK(step(true, true).empty() && step(true, false) == Sent{"right/b 1"}, "a press there was no room for: on the next frame");
     CHECK(step(false, true).empty() && step(false, false) == Sent{"right/b 0"}, "...a release, the same");
@@ -299,6 +302,9 @@ void DriverMessages() {
     CHECK(step(true, true).empty() && step(true, false) == (Sent{"right/b 0", "right/b 1"}), "...pressed again: the release, then the press");
     CHECK(step(false, false) == Sent{"right/b 0"} && step(false, false).empty(), "...and let go");
     CHECK(step(true, true).empty() && step(false, false).empty(), "a press over before there was room: nothing");
+    CHECK(step(true, true, true).empty() && step(true, false).empty() && step(false, false).empty(),
+          "a press in a game, in only once the game is gone: still the game's");
+    CHECK(step(true, false) == Sent{"right/b 1"} && step(false, false) == Sent{"right/b 0"}, "...the next one is Frametop's");
 
     // Every button a hand's chord can press reaches the helper by a name it reads, on that hand.
     Helper h;

@@ -9,7 +9,8 @@
 // deliver (it did for a second after the headset woke) doesn't count: the driver has said it already, and
 // two presses of a toggle undo each other. Each "handbtn" is acted on in turn, so a tap whose press and
 // release are read together is still both. A hand's press counts only if the button was Frametop's as it
-// began, and until it isn't: a fist held on as a game ends is the game's.
+// began (which it says, so one read late counts the same), and until it isn't: a fist held on as a game
+// ends is the game's.
 //
 // A real controller's mapped button is Frametop's alone, and only outside games unless "+games". A hand's
 // is its wearer's choice (user, 2026-12-15: "both, but have it toggleable for in games, and also toggle it
@@ -89,10 +90,11 @@ class Buttons {
     bool Hand(const char *args, double now) {
         char name[64];
         ftbuttons::Say say;
-        if (!ftbuttons::ReadPress(args, name, &say)) return false;
+        double since = now;
+        if (!ftbuttons::ReadPress(args, name, &say, &since)) return false;
         const int i = Find(name);
         if (i < 0) return false;
-        said_.push_back({i, say, now});
+        said_.push_back({i, say, since, now});
         return true;
     }
 
@@ -105,10 +107,12 @@ class Buttons {
             const bool down = (Reads(i, inGame) && steam[i] == Steam::Down) || mine_[i];
             if (down != down_[i]) send(kButtons[i], down_[i] = down);
         };
+        for (int i = 0; i < kCount; ++i)
+            if (!TakesHand(i, inGame)) notOursAt_[i] = now;
         for (const Said &e : said_) {
             if (e.say == ftbuttons::Say::Still && !hand_[e.button]) continue;   // (pressed before this helper ran)
             const bool down = e.say != ftbuttons::Say::Up;
-            if (e.say == ftbuttons::Say::Down) mine_[e.button] = true;   // (settle: if it's Frametop's now)
+            if (e.say == ftbuttons::Say::Down) mine_[e.button] = e.since > notOursAt_[e.button];
             hand_[e.button] = down, handAt_[e.button] = e.at;
             settle(e.button);
         }
@@ -137,7 +141,7 @@ class Buttons {
     struct Said {
         int button;
         ftbuttons::Say say;
-        double at;
+        double since, at;   // when it went down or up, and when that was read
     };
 
     void BindName(char *word) {
@@ -157,6 +161,7 @@ class Buttons {
     bool capture_ = false, only_ = false, gamesOnly_ = false;   // only_: the hands' are Frametop's alone outside games
     bool down_[kCount] = {}, hand_[kCount] = {};
     bool mine_[kCount] = {};       // hand_'s press was Frametop's as it began, and since
+    double notOursAt_[kCount] = {};   // the last time a hand's press of it was not Frametop's
     double handAt_[kCount] = {};   // when the hand controllers last said hand_
     std::vector<Said> said_;       // the "handbtn"s since the last Update
 };

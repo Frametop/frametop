@@ -198,22 +198,68 @@ class HandleTest(unittest.TestCase):
         p = [m[r][3] + m[r][0] * local_x + m[r][1] * local_y + m[r][2] * along for r in range(3)]
         return [side, verb, *(f"{x:.4f}" for x in p)]
 
-    def test_the_strip_under_the_case_drags_the_panel_in_its_plane(self):
+    def test_a_fingertip_on_the_strip_moves_the_panel_every_way(self):
         y = 0.25 * (0.5 - 0.9)   # v = 0.9: under the case
         self.touch.poke(0.0, self.at("right", "hover", 0.0, y), self.GEOMETRY)
         self.assertEqual(self.sent, [])   # not forwarded: the keyboard's line stays shown
         self.touch.poke(0.1, self.at("right", "press", 0.0, y), self.GEOMETRY)
         self.touch.poke(0.2, self.at("right", "move", 0.10, y + 0.05, along=0.03), self.GEOMETRY)
-        self.touch.poke(0.3, self.at("right", "up", 0.10, y + 0.05), self.GEOMETRY)
+        self.touch.poke(0.3, self.at("right", "up", 0.10, y + 0.05, along=0.03), self.GEOMETRY)
         poses = [f["matrix"] for op, f in self.sent if op == "set_pose"]
         self.assertEqual(len(poses), 2)
-        want = [self.PANEL[r][3] + self.PANEL[r][0] * 0.10 + self.PANEL[r][1] * 0.05 for r in range(3)]
+        m = self.PANEL
+        want = [m[r][3] + m[r][0] * 0.10 + m[r][1] * 0.05 + m[r][2] * 0.03 for r in range(3)]
         for r in range(3):
-            self.assertAlmostEqual(poses[-1][r][3], want[r], places=3)   # off the face doesn't count
-            self.assertEqual(poses[-1][r][:3], self.PANEL[r][:3])        # it only slides
+            self.assertAlmostEqual(poses[-1][r][3], want[r], places=3)   # off the face too: toward you
+            self.assertEqual(poses[-1][r][:3], self.PANEL[r][:3])        # not turned
         self.assertNotIn("pointer", [op for op, _ in self.sent])
         self.touch.poke(0.4, self.at("right", "press", 0.0, 0.0), self.GEOMETRY)   # a key, after
         self.assertEqual(self.sent[-1][1]["phase"], "down")
+
+    def laser(self, side, verb, point, origin):
+        return [side, verb, *(f"{x:.5f}" for x in point), *(f"{x:.5f}" for x in origin)]
+
+    def strip_point(self):
+        m, y = self.PANEL, 0.25 * (0.5 - 0.9)
+        return [m[r][3] + m[r][1] * y for r in range(3)]
+
+    def test_a_laser_carries_it_along_itself_turning_to_face_you(self):
+        eye = [0.0, 1.6, 0.0]
+        grab = self.strip_point()
+        ray = [grab[r] - eye[r] for r in range(3)]
+        dist = math.sqrt(sum(x * x for x in ray))
+        self.touch.poke(0.0, self.laser("right", "press", grab, eye), self.GEOMETRY)
+        # The laser swings 0.4 rad to the left (about the vertical), hitting the old plane somewhere further.
+        a = 0.4
+        c, s_ = math.cos(a), math.sin(a)
+        turned = [c * ray[0] + s_ * ray[2], ray[1], -s_ * ray[0] + c * ray[2]]
+        far = [eye[r] + turned[r] * 1.7 for r in range(3)]
+        self.touch.poke(0.1, self.laser("right", "move", far, eye), self.GEOMETRY)
+        pose = [f["matrix"] for op, f in self.sent if op == "set_pose"][-1]
+        on = [sum(pose[r][k] * [0.0, 0.25 * (0.5 - 0.9), 0.0][k] for k in range(3)) + pose[r][3] for r in range(3)]
+        for r in range(3):   # the point it took is on the laser, as far out as before
+            self.assertAlmostEqual(on[r], eye[r] + turned[r], places=4)
+        rot = [[c, 0.0, s_], [0.0, 1.0, 0.0], [-s_, 0.0, c]]
+        for r in range(3):   # and it turned as the laser did, its tilt kept
+            for k in range(3):
+                self.assertAlmostEqual(pose[r][k], sum(rot[r][j] * self.PANEL[j][k] for j in range(3)), places=4)
+        # The hand comes in 20 cm along the laser: so does the panel.
+        nearer = [eye[r] + turned[r] / dist * 0.2 for r in range(3)]
+        self.touch.poke(0.2, self.laser("right", "move", far, nearer), self.GEOMETRY)
+        pose = [f["matrix"] for op, f in self.sent if op == "set_pose"][-1]
+        on = [sum(pose[r][k] * [0.0, 0.25 * (0.5 - 0.9), 0.0][k] for k in range(3)) + pose[r][3] for r in range(3)]
+        for r in range(3):
+            self.assertAlmostEqual(on[r], nearer[r] + turned[r], places=4)
+        # A wheel notch up pushes it 8% farther along the laser; a laser point without its origin moves nothing.
+        self.touch.poke(0.3, ["right", "scroll", "0", "1"], self.GEOMETRY)
+        pose = [f["matrix"] for op, f in self.sent if op == "set_pose"][-1]
+        on = [sum(pose[r][k] * [0.0, 0.25 * (0.5 - 0.9), 0.0][k] for k in range(3)) + pose[r][3] for r in range(3)]
+        for r in range(3):
+            self.assertAlmostEqual(on[r], nearer[r] + turned[r] * 1.08, places=4)
+        n = len(self.sent)
+        self.touch.poke(0.4, ["right", "move", *(f"{x:.4f}" for x in far)], self.GEOMETRY)
+        self.assertEqual(len(self.sent), n)
+        self.assertNotIn("pointer", [op for op, _ in self.sent])
 
     def test_a_two_hand_turn_turns_it_and_the_slide_goes_on_from_there(self):
         y = 0.25 * (0.5 - 0.9)

@@ -34,12 +34,12 @@ class Touch:
         self.on_x = set()         # sides whose press began on the panel's X
 
     def poke(self, now, words, geometry):
-        """words: SIDE VERB [X Y Z], or SIDE scroll DX DY; geometry: (matrix, width, height[, case bottom in v, case
-        top in v]) as last reported, or None."""
-        if len(words) not in (2, 4, 5) or words[0] not in SIDES or geometry is None:
+        """words: SIDE VERB [X Y Z [OX OY OZ]] (O: where a laser comes from, glass.h), or SIDE scroll DX DY;
+        geometry: (matrix, width, height[, case bottom in v, case top in v]) as last reported, or None."""
+        if len(words) not in (2, 4, 5, 8) or words[0] not in SIDES or geometry is None:
             return
         if words[1] == "scroll" and len(words) == 4:
-            self.scroll(words[0], words[2:])
+            self.scroll(now, words[0], words[2:])
             return
         side, verb = words[0], words[1]
         drag = self.drags.get(side)
@@ -53,14 +53,15 @@ class Touch:
             self.pressed.discard(side)
             self.last[side] = now
             return
-        if len(words) != 5:
+        if len(words) not in (5, 8):
             return
         try:
-            point = [float(w) for w in words[2:]]
+            point = [float(w) for w in words[2:5]]
+            origin = [float(w) for w in words[5:8]] or None
         except ValueError:
             return
         if drag:
-            pose = drag.to(now, point)
+            pose = drag.to(now, point, origin)
             if pose:
                 self.send("set_pose", matrix=pose)
             if verb == "up":
@@ -88,7 +89,7 @@ class Touch:
                 if not self.pressed and not self.last:
                     self.native()
             if verb == "press":
-                self.drags[side] = handle.Drag(now, point, geometry[0])
+                self.drags[side] = handle.Drag(now, point, geometry[0], origin)
             return
         if not self.forwarded:
             self.send("pointer_mode", mode="forwarded")
@@ -108,10 +109,15 @@ class Touch:
             self.send("pointer", hand=side, phase="up", **where)
             self.pressed.discard(side)
 
-    def scroll(self, side, amounts):
+    def scroll(self, now, side, amounts):
         try:
             dx, dy = (float(a) for a in amounts)
         except ValueError:
+            return
+        if side in self.drags:   # the wheel during a carry pushes the panel out or pulls it in
+            pose = self.drags[side].push(now, dy)
+            if pose:
+                self.send("set_pose", matrix=pose)
             return
         if self.forwarded:
             self.send("pointer", hand=side, phase="scroll", dx=dx, dy=dy)

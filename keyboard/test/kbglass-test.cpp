@@ -108,4 +108,41 @@ int main() {
     glass.Sync(false);
     assert(!ov.visible);
     std::fclose(out);
+
+    // Where a laser comes from: a hand's from the hand, the 3D mouse's (its laser starts 0.15 m short
+    // of its point) from the eyes.
+    const float headAt[3] = {0, 1.6f, 0}, hitAt[3] = {0, 1.2f, -.7f}, handAt[3] = {.2f, 1.1f, -.2f};
+    const float mouseAt[3] = {0, 1.25f, -.57f};
+    float from[3];
+    kbglass::LaserOrigin(handAt, headAt, hitAt, from);
+    assert(from[0] == handAt[0] && from[2] == handAt[2]);
+    kbglass::LaserOrigin(mouseAt, headAt, hitAt, from);
+    assert(from[1] == headAt[1] && from[2] == headAt[2]);
+
+    // A laser's points say where it comes from, and the glass follows the panel wide while it's carried.
+    Overlays ov2;
+    ov2.pose.m[0][0] = ov2.pose.m[1][1] = ov2.pose.m[2][2] = 1;
+    ov2.bend = 0;
+    FILE *out2 = std::tmpfile();
+    kbglass::Glass glass2(&ov2, 17, out2, [&](uint32_t, float at[3], float head[3]) {
+        for (int k = 0; k < 3; ++k) at[k] = handAt[k], head[k] = headAt[k];
+        return true;
+    });
+    glass2.Command("place 1 0 0 0 0 1 0 0 0 0 1 0 0.6 0.3");
+    glass2.Command("show");
+    glass2.Sync(false);
+    VREvent_t ev{};
+    ev.eventType = VREvent_MouseButtonDown;
+    ev.data.mouse.button = VRMouseButton_Left;
+    ev.data.mouse.x = 256, ev.data.mouse.y = 128;
+    glass2.Event(ev, 1, false);
+    glass2.Command("hold 1");
+    ov2.pose.m[2][3] = -.5f;   // carried away from you
+    glass2.Sync(false);
+    assert(ov2.glassWidth == .6f * kbglass::kHoldWide && ov2.glassPose.m[2][3] < -.49f);
+    std::rewind(out2);
+    char line[160]{};
+    assert(std::fgets(line, sizeof line, out2));
+    assert(std::string(line) == "right press 0.0000 0.0000 0.0000 0.2000 1.1000 -0.2000\n");
+    std::fclose(out2);
 }

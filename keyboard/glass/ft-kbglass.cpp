@@ -7,9 +7,11 @@
 // It runs on the SteamOS host, linked as the SteamVR driver is (build.sh), and ends with its stdin.
 //   stdin:  place M W H    the panel's pose (3x4, row-major, standing) and size in metres
 //           show | hide
-//           hold 1 | 0     a handle drag: stay where it is, wide, whatever "place" says, so the
-//                          laser keeps meeting the plane the drag began in; then back on the panel
-//   stdout: SIDE hover|press|move|up X Y Z    left or right, the point in the standing universe
+//           hold 1 | 0     a handle drag: follow the panel wide and flat, so the laser keeps
+//                          meeting it however fast it's carried; then back to its size
+//   stdout: SIDE hover|press|move|up X Y Z [OX OY OZ]
+//                                             left or right, the point in the standing universe, and
+//                                             where its laser comes from (kbglass::LaserOrigin)
 //           SIDE end                          the laser left
 //           SIDE scroll DX DY
 //           native                            a physical controller reached the glass
@@ -46,7 +48,17 @@ int main() {
     ov->SetOverlayFlag(h, vr::VROverlayFlags_SendVRSmoothScrollEvents, true);
     ov->SetOverlayFlag(h, vr::VROverlayFlags_NoBackside, true);
 
-    kbglass::Glass glass(ov, h);
+    // Where a laser comes from: its device's position, and the head's.
+    auto positions = [](uint32_t device, float at[3], float head[3]) {
+        vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+        if (device >= vr::k_unMaxTrackedDeviceCount) return false;
+        vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, poses, vr::k_unMaxTrackedDeviceCount);
+        const auto &d = poses[device], &h = poses[vr::k_unTrackedDeviceIndex_Hmd];
+        if (!d.bPoseIsValid || !h.bPoseIsValid) return false;
+        for (int k = 0; k < 3; ++k) at[k] = d.mDeviceToAbsoluteTracking.m[k][3], head[k] = h.mDeviceToAbsoluteTracking.m[k][3];
+        return true;
+    };
+    kbglass::Glass glass(ov, h, stdout, positions);
     fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
     std::string in;
     for (bool run = true; run;) {

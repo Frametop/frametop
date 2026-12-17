@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -33,6 +34,18 @@ constexpr int kW = 512;              // the picture's width, and the mouse scale
 constexpr int64_t kSettleMs = 60;    // after a resize: points from before it are dropped
 constexpr int64_t kKeepMs = 250;     // a still laser says where it is again this often (touch.py's IDLE, STUCK)
 constexpr int64_t kKeepMaxMs = 30000; // ...a press for at most this long: its release was lost
+constexpr float kMouseLaser = 0.3f;  // a laser starting nearer its point than this is the 3D mouse's
+
+// Where a laser comes from, for a drag that carries the panel along it (keyboard/host/handle.py): a
+// hand's laser from the hand, and the 3D mouse's from the eyes (the pointer helper starts its laser
+// 0.15 m short of the cursor, so its own start is no pivot: screens' CarryRay takes the eyes too).
+inline void LaserOrigin(const float device[3], const float head[3], const float hit[3], float out[3]) {
+    const float dx = hit[0] - device[0], dy = hit[1] - device[1], dz = hit[2] - device[2];
+    const float *from = dx * dx + dy * dy + dz * dz < kMouseLaser * kMouseLaser ? head : device;
+    for (int k = 0; k < 3; ++k) out[k] = from[k];
+}
+// The device's and the head's positions in the standing universe, or false.
+using Positions = std::function<bool(uint32_t device, float at[3], float head[3])>;
 
 inline int64_t NowMs() {
     using namespace std::chrono;
@@ -48,6 +61,7 @@ struct Panel {
 // One hand's laser on the glass.
 struct Laser {
     bool on = false, pressed = false;
+    uint32_t device = vr::k_unTrackedDeviceIndexInvalid;
     float u = 0, v = 0;
     int64_t saidMs = 0, pressMs = 0;
 };
@@ -55,7 +69,8 @@ struct Laser {
 template <class Overlay>
 class Glass {
 public:
-    Glass(Overlay *ov, vr::VROverlayHandle_t h, FILE *out = stdout) : ov_(ov), h_(h), out_(out) {}
+    Glass(Overlay *ov, vr::VROverlayHandle_t h, FILE *out = stdout, Positions positions = nullptr)
+        : ov_(ov), h_(h), out_(out), positions_(std::move(positions)) {}
 
     bool shown() const { return shown_; }
     bool visible() const { return target_ == Target::Shield; }
@@ -73,7 +88,7 @@ public:
                 return;
             }
         }
-        if (!visible() || held_ || !panel_.known()) return;
+        if (!visible() || !panel_.known()) return;
         // Hosted geometry comes at most ten times a second and omits curvature. Follow the
         // live overlay through a grip move, resize or bend, without changing the overlay itself.
         if (keyboard_ == vr::k_ulOverlayHandleInvalid) ov_->FindOverlay("org.framekeyboard.panel", &keyboard_);
@@ -94,6 +109,7 @@ public:
         } else {
             keyboard_ = vr::k_ulOverlayHandleInvalid;
         }
+        if (held_) p = Wide(p), bend = 0;
         if (changed || bend != bend_ || p.width != at_.width || p.height != at_.height ||
             std::memcmp(&p.pose, &at_.pose, sizeof p.pose))
             Place(p, bend);
@@ -115,17 +131,14 @@ public:
             if (held_ == (line[5] == '1')) return;
             held_ = visible() && line[5] == '1';
             settleMs_ = NowMs() + kSettleMs;
-            if (held_) {
-                Panel wide = at_;
-                wide.width *= kHoldWide, wide.height *= kHoldWide;
-                Place(wide, 0);
-            }
+            if (held_) Place(Wide(at_), 0);
         }
     }
 
     void Event(const vr::VREvent_t &ev, int side, bool native) {
         if (!visible()) return;
         Laser &l = lasers_[side];
+        l.device = ev.trackedDeviceIndex;
         if (native) {
             // Never translate a native hover, press or release into a forwarded one.
             if (ev.eventType == vr::VREvent_MouseMove || ev.eventType == vr::VREvent_MouseButtonDown) {
@@ -181,6 +194,7 @@ private:
     Overlay *ov_;
     vr::VROverlayHandle_t h_;
     FILE *out_;
+    Positions positions_;
     Panel panel_, at_;   // the keyboard's; where the glass is (wider than that while held)
     vr::VROverlayHandle_t keyboard_ = vr::k_ulOverlayHandleInvalid;
     Target target_ = Target::Hidden;
@@ -191,6 +205,11 @@ private:
     Laser lasers_[2];
 
     static const char *Name(int side) { return side ? "right" : "left"; }
+
+    static Panel Wide(Panel p) {
+        p.width *= kHoldWide, p.height *= kHoldWide;
+        return p;
+    }
 
     void Point(Laser &l, const vr::VREvent_t &ev) const {
         if (texH_ < 1) return;
@@ -226,8 +245,15 @@ private:
         l.saidMs = NowMs();
         const float x = (l.u - 0.5f) * at_.width, y = (0.5f - l.v) * at_.height;
         const auto &m = at_.pose.m;
-        std::fprintf(out_, "%s %s %.4f %.4f %.4f\n", Name(side), verb, m[0][3] + m[0][0] * x + m[0][1] * y,
-                    m[1][3] + m[1][0] * x + m[1][1] * y, m[2][3] + m[2][0] * x + m[2][1] * y);
+        const float hit[3] = {m[0][3] + m[0][0] * x + m[0][1] * y, m[1][3] + m[1][0] * x + m[1][1] * y,
+                              m[2][3] + m[2][0] * x + m[2][1] * y};
+        std::fprintf(out_, "%s %s %.4f %.4f %.4f", Name(side), verb, hit[0], hit[1], hit[2]);
+        float device[3], head[3], from[3];
+        if (positions_ && positions_(l.device, device, head)) {
+            LaserOrigin(device, head, hit, from);
+            std::fprintf(out_, " %.4f %.4f %.4f", from[0], from[1], from[2]);
+        }
+        std::fputc('\n', out_);
     }
 
     void Release(int side) {

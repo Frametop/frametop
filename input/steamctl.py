@@ -74,6 +74,8 @@ class SteamController:
             self.given = False
         if self.link.held and (not free or self.given or uniq != self.link.uniq):
             self.let_go("Steam's")
+        if self.link.silent(now):
+            self.let_go("its input stopped coming")
         self.link.want(uniq if free and not self.given else None, now)
         watch = bool(uniq) and free and self.given
         if watch and self.hidraw < 0:

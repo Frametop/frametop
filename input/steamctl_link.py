@@ -4,6 +4,9 @@ BlueZ hands a GATT characteristic's notifications to whoever asks with AcquireNo
 and while that's open its own HID input gets none. So with the controller's input report acquired,
 its hidraw is silent: Steam sees a controller nobody touches, stays connected to it and goes on
 keeping its settings. Closing the socket puts everything back, which a relay that crashes does too.
+So does closing the D-Bus connection that asked, and then the socket stays open and says nothing:
+the connection is kept as long as the socket. A controller sends all the time, so a socket quiet for
+SILENT_S is taken for lost.
 Measured on SteamOS 0.5.12 (2026-12-17): taken in 14 ms, nothing on hidraw in 42 s, back at once.
 Controller Utils (github.com/kallupx/controller-utils, MIT) found the way.
 
@@ -22,6 +25,7 @@ import steamctl_report as report
 INPUT_REPORT = "100f6c7a-1735-4313-b402-38567131e5f3"  # the characteristic of report 0x45
 HID_REPORT = 0x45
 RETRY_S = 5.0
+SILENT_S = 2.0
 NEUTRAL_S = 5.0  # wait this long for the buttons to come up before trying again later
 
 
@@ -59,7 +63,8 @@ def wait_neutral(uniq, stopped, limit=NEUTRAL_S):
 
 
 def acquire(uniq):
-    """The socket the controller's input reports come on. Raises if BlueZ doesn't give it."""
+    """The socket the controller's input reports come on, and the D-Bus connection it lasts as long
+    as. Raises if BlueZ doesn't give it."""
     import dbus  # the host's system Python has it (kwin_ei.py uses it too)
     bus = dbus.SystemBus(private=True)
     try:
@@ -74,9 +79,10 @@ def acquire(uniq):
                                      "a{sv}", (dbus.Dictionary({}, signature="sv"),), timeout=5.0)
         fd = fd.take()
         os.set_blocking(fd, False)
-        return fd
-    finally:
+        return fd, bus
+    except Exception:
         bus.close()
+        raise
 
 
 class Link:
@@ -86,7 +92,8 @@ class Link:
     def __init__(self, log, take=acquire, neutral=wait_neutral):
         self.log, self.take, self.neutral = log, take, neutral
         self.wanted = None  # the address asked for
-        self.uniq, self.fd = None, -1  # the one held, and its socket
+        self.uniq, self.fd, self.bus = None, -1, None  # the one held, its socket and D-Bus connection
+        self.heard = 0.0  # its last report came then
         self.asking = False  # the thread is at it
         self.retry_at = 0.0
         self.said = None  # the last failure logged, so one that stays isn't logged every 5 s
@@ -111,15 +118,15 @@ class Link:
 
     def ask(self, uniq):
         """(the thread)"""
-        fd, why = -1, None
+        fd, bus, why = -1, None, None
         try:
             if not self.neutral(uniq, lambda: self.wanted != uniq):
                 why = "a button is held, or it's asleep"
             elif self.wanted == uniq:
-                fd = self.take(uniq)
+                fd, bus = self.take(uniq)
         except Exception as e:
             why = f"{e.__class__.__name__}: {e}"
-        self.answers.put((uniq, fd, why))
+        self.answers.put((uniq, fd, bus, why))
         os.write(self.wake_w, b"x")
 
     def answered(self, now):
@@ -130,7 +137,7 @@ class Link:
             pass
         got = False
         while not self.answers.empty():
-            uniq, fd, why = self.answers.get()
+            uniq, fd, bus, why = self.answers.get()
             self.asking = False
             if fd < 0:
                 self.retry_at = now + RETRY_S
@@ -139,8 +146,9 @@ class Link:
                     self.said = why
             elif uniq != self.wanted or self.held:
                 os.close(fd)  # not wanted any more
+                bus.close()
             else:
-                self.uniq, self.fd, self.said, got = uniq, fd, None, True
+                self.uniq, self.fd, self.bus, self.heard, self.said, got = uniq, fd, bus, now, None, True
         return got
 
     def read(self, now):
@@ -157,9 +165,18 @@ class Link:
                 self.close()
                 self.retry_at = now + RETRY_S
                 return None
+            self.heard = now
             out.append(data)
+
+    def silent(self, now):
+        """Held, but nothing has come for too long: the caller lets go, and it's asked for again."""
+        if not self.held or now - self.heard < SILENT_S:
+            return False
+        self.retry_at = now + RETRY_S
+        return True
 
     def close(self):
         if self.held:
             os.close(self.fd)
-        self.uniq, self.fd = None, -1
+            self.bus.close()
+        self.uniq, self.fd, self.bus = None, -1, None

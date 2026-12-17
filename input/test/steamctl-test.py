@@ -171,18 +171,20 @@ check("sideways: right", scrolled([(x, 0, 300) for x in range(0, 10001, 100)]), 
 # --- who has it -----------------------------------------------------------------------------------
 MAC = "aa:bb:cc:dd:ee:ff"
 log, did = [], []
-ends = []
+ends, buses = [], []
 
 
 def take(uniq):
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     ours.setblocking(False)
     ends.append(theirs)
-    return ours.detach()
+    buses.append(types.SimpleNamespace(closed=0))
+    buses[-1].close = lambda bus=buses[-1]: setattr(bus, "closed", bus.closed + 1)
+    return ours.detach(), buses[-1]
 
 
 def controller(neutral=lambda uniq, stopped: True, take=take):
-    log.clear(), did.clear(), ends.clear()
+    log.clear(), did.clear(), ends.clear(), buses.clear()
     return steamctl.SteamController(
         log.append, lambda n, v: did.append((n, v)), lambda r, d: did.append(("move", r, d)),
         lambda u, r: did.append(("wheel", u, r)), lambda: None, lambda on: did.append(("said", on)),
@@ -221,6 +223,7 @@ c = controller()
 c.tick(MAC, False, 0.0)
 check("Steam needs it: not asked for", (c.link.asking, c.link.held), (False, False))
 c = held(controller())
+check("...with the D-Bus connection that asked kept open: BlueZ stops the reports without it", buses[-1].closed, 0)
 check("free: Frametop's", (c.holds(MAC.upper()), c.holds("11:22:33:44:55:66")), (True, False))
 say(c, payload(), payload(names("a")), payload(names("a")), payload())
 check("a button: down and up once", did, [("a", 1), ("a", 0)])
@@ -228,7 +231,7 @@ did.clear()
 say(c, payload(names("a", "r1")), payload(names("r1"), rt=20000))
 c.tick(MAC, False, 2.0)
 check("a game starts with buttons down: each comes up here", sorted(did[2:]), [("a", 0), ("r1", 0), ("r2", 0), ("r2", 1)])
-check("...and Steam has it, its socket closed", (c.link.held, gone(ends[-1])), (False, True))
+check("...and Steam has it, its socket and connection closed", (c.link.held, gone(ends[-1]), buses[-1].closed), (False, True, 1))
 
 c = held(controller())
 say(c, payload(names("a")), payload(names("a", "b")), payload(names("b")), payload(), payload(names("a")))
@@ -255,7 +258,19 @@ c = controller()
 c.tick(MAC, True, 0.0)
 c.tick(MAC, False, 0.0)
 settle(c)
-check("a game started while it was asked for: not kept", (c.link.held, all(gone(e) for e in ends)), (False, True))
+check("a game started while it was asked for: not kept",
+      (c.link.held, all(gone(e) for e in ends), [b.closed for b in buses]), (False, True, [1] * len(buses)))
+
+c = held(controller())
+say(c, payload(), payload(names("a")), now=1.0)
+c.tick(MAC, True, 2.9)
+check("quiet for a moment: still held", c.link.held, True)
+c.tick(MAC, True, 3.1)
+check("quiet for 2 s: let go, with its button up, and said so",
+      (c.link.held, did[-1], log[-1]), (False, ("a", 0), "Steam Controller: its input stopped coming"))
+c.tick(MAC, True, 3.1 + steamctl_link.RETRY_S)
+settle(c, 3.1 + steamctl_link.RETRY_S)
+check("...then asked for again", c.link.held, True)
 
 c = held(controller())
 say(c, payload(), payload(names("a")))

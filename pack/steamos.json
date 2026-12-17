@@ -80,6 +80,14 @@
       "steamvr": "2.19.5",
       "frametop": "0.4.0",
       "date": "2026-12-02"
+    },
+    {
+      "build": "20261214.6151335",
+      "version": "0.5.12",
+      "branch": "beta",
+      "steamvr": "2.19.7",
+      "frametop": "0.4.2-exp.16",
+      "date": "2026-12-17"
     }
   ],
   "broken": []

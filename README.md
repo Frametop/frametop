@@ -2,7 +2,7 @@
 
 **Frametop** is a multi-screen KDE Plasma desktop and universal 3D input layer that runs directly on the **Valve Steam Frame**—no PC required. Arrange real monitors around you, float individual windows in VR, stream displays from Windows, Linux, or macOS, and drive everything with a Bluetooth mouse, controllers, bare hands, eyes, or voice.
 
-> Tested on **SteamOS 0.5.11 (Stable)** (build `20261201.6121205`, SteamVR `2.19.5`). Frametop is an independent project, not made by or affiliated with Valve.
+> Tested on **SteamOS 0.5.11 (Stable)** (build `20261201.6121205`, SteamVR `2.19.5`) and **0.5.12 (Beta)** (build `20261214.6151335`, SteamVR `2.19.7`). Frametop is an independent project, not made by or affiliated with Valve.
 
 Join the [Frametop Discord](https://discord.gg/W3X9f7z3Bc) for questions, setup help, and updates. Source, releases, and issues live at [Frametop/frametop](https://github.com/Frametop/frametop).
 
@@ -26,7 +26,7 @@ Join the [Frametop Discord](https://discord.gg/W3X9f7z3Bc) for questions, setup 
 
 ## Install on the headset
 
-You need a Steam Frame running **SteamOS 0.5** (tested on **0.5.11 Stable**), an internet connection, and about 3–4 GB of free space.
+You need a Steam Frame running **SteamOS 0.5** (tested on **0.5.11 Stable** and **0.5.12 Beta**), an internet connection, and about 3–4 GB of free space.
 
 ### Recommended: Frametop Installer (Flatpak, no terminal)
 

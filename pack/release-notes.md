@@ -1,6 +1,6 @@
 ## Install
 
-For a Steam Frame running SteamOS (VR variant; tested on **SteamOS 0.5.11 Stable**).
+For a Steam Frame running SteamOS (VR variant; tested on **SteamOS 0.5.11 Stable** and **0.5.12 Beta**).
 
 ### Recommended: Frametop Installer (no terminal)
 

@@ -134,6 +134,10 @@ PACKAGES = {
     "bluez": "a Bluetooth mouse reconnecting after it sleeps",
     "pipewire": "voice dictation hears you (ft-voiced records with the container's pw-record) and "
                 "its mic isn't silent after a reboot (SteamOS's echo-cancel chain)",
+    "deckard-audio-config": "voice dictation hears you after a reboot (this package sets up the mic's "
+                            "echo-cancel chain), and its start tone plays at once, before your first word "
+                            "(voice/ft-voiced names the tone's stream like a filter chain, which the "
+                            "package's spatial-node-config.lua leaves out of the spatializer)",
     "steamdeck-kde-presets": "Launch a program -> Native Desktop opens SteamOS's own desktop; starting "
                              "the desktop sends Steam no command line (no ExecCommandLine in "
                              "~/.local/share/Steam/logs/console_log.txt)",

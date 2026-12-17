@@ -131,7 +131,9 @@ PACKAGES = {
              "(input/kwin_ei.py loads libei.so.1 through ctypes into KWin's EIS)",
     "deckard-steamvr-session": "Full Keyboard starts with SteamVR and its panel draws (frametop-keyboard.service "
                                "reads its /usr/share/deckard/mesavars.sh)",
-    "bluez": "a Bluetooth mouse reconnecting after it sleeps",
+    "bluez": "a Bluetooth mouse reconnecting after it sleeps; a Steam Controller's right pad moves the 3D "
+             "mouse while Steam's own menu doesn't react to it (input/steamctl_link.py takes its input "
+             "report with AcquireNotify), and a game still gets it",
     "pipewire": "voice dictation hears you (ft-voiced records with the container's pw-record) and "
                 "its mic isn't silent after a reboot (SteamOS's echo-cancel chain)",
     "deckard-audio-config": "voice dictation hears you after a reboot (this package sets up the mic's "

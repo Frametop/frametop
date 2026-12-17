@@ -405,6 +405,8 @@ from ft_evdev import (  # the Linux input ABI (input.h, uinput.h)
     eviocguniq,
 )
 import steamactions
+import steamctl
+import steamctl_report
 import steampad
 import vrpad
 
@@ -425,6 +427,7 @@ from ft_input_actions import (  # noqa: E402  (the rules file's shared vocabular
     KEY_LIST_RUNNABLE,
     KEYS,
     MODIFIERS,
+    STEAM_CONTROLLER_BUTTONS,
     TILE_ACTIONS,
     TILE_FOCUS_ACTIONS,
     TILE_NUDGE_ACTIONS,
@@ -830,6 +833,7 @@ def default_key_bindings():
 def read_rules(path=RULES_PATH):
     """{"devices": {id: {"role", "name", "swap_alt_meta"}}, "buttons": {id: {"<code>": action}},
     "controller_buttons": {"<hand>/<button>": action}, "controller_in_games": bool,
+    "steam_controller_buttons": {"<button>": action} (steamctl_report.BUTTONS),
     "key_bindings": {"<code>+<code>...": action}, "meta_tap": bool,
     "remote_key_bindings": {"<pressed combination>": "<sent combination>"} (ft_remote_keys),
     "vr_keyboard": one of VR_KEYBOARD_MODES, "vr_keyboard_persist": bool}."""
@@ -841,9 +845,11 @@ def read_rules(path=RULES_PATH):
     rules.setdefault("devices", {})
     rules.setdefault("buttons", {})
     rules.setdefault("controller_buttons", {})
+    if not isinstance(rules.get("steam_controller_buttons"), dict):
+        rules["steam_controller_buttons"] = {}
     if not isinstance(rules.get("key_bindings"), dict):
         rules["key_bindings"] = default_key_bindings()
-    for table in ("buttons", "controller_buttons", "key_bindings"):
+    for table in ("buttons", "controller_buttons", "steam_controller_buttons", "key_bindings"):
         rules[table] = renamed_actions(rules[table])
     return rules
 
@@ -1578,6 +1584,13 @@ class Relay:
                                          self.pad_reading,
                                          steam_actions=steamactions.native)
         self.steampad = steampad.SteamPad(log)
+        # A Steam Controller on the desktop (steamctl.py). screens_until: ft-screens runs (its
+        # "keyboard" each second): without it nothing here knows of a game that needs the controller.
+        self.screens_until = 0.0
+        self.steamctl_on = True
+        self.steamctl_pressed = {}  # its buttons down: name -> the action each pressed
+        self.steamctl = steamctl.SteamController(log, self.steamctl_button, self.steamctl_move,
+                                                 self.steamctl_wheel, self.steamctl_flush, self.gamepad.sound)
         self.load_config()
 
     def pause_changed(self, paused):
@@ -1601,6 +1614,41 @@ class Relay:
             self.screens_sock.sendto(message.encode(), SCREENS)
         except OSError:
             pass  # not running
+
+    def steamctl_free(self, now):
+        """Nothing of Steam's needs a Steam Controller now, so the desktop may have it."""
+        return bool(self.steamctl_on and self.lease.current and now < self.screens_until
+                    and not self.steampad.want and not self.gamepad.on and not self.pause.game)
+
+    def steamctl_button(self, name, value):
+        if value:
+            action = self.rules["steam_controller_buttons"].get(name, STEAM_CONTROLLER_BUTTONS.get(name, "none"))
+            if not known_action(action) or action in ("key", "none") or action in GAZE_ACTIONS:
+                return
+            self.steamctl_pressed[name] = action
+            self.last_press.hand()  # whoever holds it has no keyboard at hand
+        else:
+            action = self.steamctl_pressed.pop(name, None)
+        if action:
+            self.do_action(action, value, time.monotonic(), "right")
+
+    def steamctl_move(self, right, down):
+        if pointer := self.lease.current:
+            now = time.monotonic()
+            pointer.motion(REL_X, right, now)
+            pointer.motion(REL_Y, down, now)
+
+    def steamctl_wheel(self, up, right):
+        if pointer := self.lease.current:
+            now = time.monotonic()
+            if up:
+                pointer.motion(REL_WHEEL, up, now)
+            if right:
+                pointer.motion(REL_HWHEEL, right, now)
+
+    def steamctl_flush(self):
+        if pointer := self.lease.current:
+            pointer.flush(time.monotonic())
 
     def gamepad_blocked(self):
         """Why gamepad mode can't be on now, or None."""
@@ -1629,6 +1677,8 @@ class Relay:
         self.pc_game.configure(rules)
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
         self.gamepad.sound_on = self.pause.settings["sound"]
+        self.steamctl_on = conf.get("STEAM_CONTROLLER", "1") != "0"
+        self.steamctl.configure(ft_conf.number(conf, "STEAM_CONTROLLER_SPEED", 1.0))
         self.hand_chords = ft_hand_chords.Modes(conf)
         # Hand interaction: the pointer helper's handoff arbiter needs to know who holds a controller.
         # HANDS_MODE=always keeps hand tracking running through games.
@@ -2746,6 +2796,8 @@ class Relay:
             # (an older ft-screens leaves them out).
             desktop = len(words) > 1 and words[1] == "desktop" and not self.pause.paused
             self.desktop_until = now + 3.0 if desktop else 0.0
+            if uid == os.getuid():
+                self.screens_until = now + 3.0
             self.shown_until = now + 3.0 if len(words) > 2 and words[2] == "1" else 0.0
             self.wheel_until = now + 3.0 if len(words) > 4 and words[4] == "1" else 0.0
             self.pc_word = words[5] if len(words) > 5 and words[5] in ("1", "2", "3") else "0"
@@ -3122,7 +3174,7 @@ class Relay:
             # looks the controllers up again (game_pause.py).
             if self.lease.holding_changed():
                 self.pause.controllers_changed()
-            ready, _, _ = select.select(list(self.nodes) + [self.control] + self.magic.fds()
+            ready, _, _ = select.select(list(self.nodes) + [self.control] + self.magic.fds() + self.steamctl.fds()
                                         + ([self.kwin_ei] if self.kwin_ei.fileno() >= 0 else []), [], [],
                                         self.typing_timeout(now, min(self.volume.timeout(now, pointer.timeout() if pointer else 0.5),
                                                                      self.pause.timeout(now), self.gamepad.timeout(now))))
@@ -3138,7 +3190,9 @@ class Relay:
                         self.tell_wheel_route()
                 elif fd in self.nodes:  # (not dropped earlier in this batch: a host's "hostbye")
                     self.read_node(self.nodes[fd], now)
-                else:
+                elif fd in self.steamctl.fds():
+                    self.steamctl.read(fd, now)
+                elif fd in self.magic.fds():
                     self.read_magic(fd, now)
 
     def tell_wheel_route(self):
@@ -3206,6 +3260,9 @@ class Relay:
         self.pause.tick(now)
         self.gamepad.tick(now)
         self.steampad.tick(now)
+        pads = (n.uniq.lower() for n in self.nodes.values() if n.bus == BUS_BLUETOOTH and n.uniq
+                and (n.vendor, n.product) == (steamctl_report.VENDOR, steamctl_report.PRODUCT_BLUETOOTH))
+        self.steamctl.tick(next(pads, None), self.steamctl_free(now), now)
         self.gamepad.pointer(self.lease.current, now)
         if self.vr_capture_until and now >= self.vr_capture_until:
             self.vr_bind(now)  # capture over: back to the mapped buttons
@@ -3226,6 +3283,8 @@ class Relay:
         if not data:
             self.drop(node, "closed")
             return
+        if self.steamctl.holds(node.uniq):
+            return  # read as the controller it is; its own mouse and keyboard would say it twice
         buttons = self.rules["buttons"].get(node.id, {})
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, etype, code, value = EVENT.unpack_from(data, off)

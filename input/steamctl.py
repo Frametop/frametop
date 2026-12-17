@@ -2,9 +2,11 @@
 
 Steam takes a connected Steam Controller for itself and turns off the mouse its trackpad is
 otherwise, so on the desktop it did nothing (issue 5). While nothing of Steam's needs it, Frametop
-takes its input instead (steamctl_link.py): the right pad moves the 3D mouse, the left pad is its
-wheel, and the buttons do what "steam_controller_buttons" in the rules says, or
-ft_input_actions.STEAM_CONTROLLER_BUTTONS.
+takes its input instead (steamctl_link.py) and plays Steam's own Desktop Layout for it, the one
+Steam keeps in Steam Cloud (steam_layout.py, steamctl_desk.py): the pads, sticks and buttons do what
+they'd do on a PC's desktop, macros included. Buttons "steam_controller_buttons" in the rules binds
+(ft_input_actions.STEAM_CONTROLLER_BUTTONS: the Steam button opens Steam's menu) do Frametop's
+action instead.
 
 It's Steam's again, at once, whenever the relay says so (a game has the gamepads, a pause, the
 desktop gone), and when View and Menu are held together for CHORD_S and let go, for a game Steam
@@ -18,8 +20,9 @@ import errno
 import os
 
 import steamctl_report as report
+from steam_layout import Watch
+from steamctl_desk import Desk
 from steamctl_link import HID_REPORT, Link, find_hidraw
-from steamctl_pads import PadPointer, PadScroll
 
 CHORD, CHORD_S = frozenset({"view", "menu"}), 0.6
 
@@ -44,21 +47,27 @@ class Chord:
 
 
 class SteamController:
-    """button(name, value), move(right, down), wheel(up, right) and flush(): what the controls do.
-    said(on): View and Menu gave the controller to Steam (False) or took it back (True)."""
+    """out(Command, value) (steam_layout.Command: keys, clicks, wheel notches, Frametop actions),
+    move(right, down) and flush(): what the controls do. said(on): View and Menu gave the
+    controller to Steam (False) or took it back (True)."""
 
-    def __init__(self, log, button, move, wheel, flush, said, link=None):
-        self.log, self.button, self.move, self.wheel, self.flush, self.said = log, button, move, wheel, flush, said
+    def __init__(self, log, out, move, flush, said, link=None, watch=None):
+        self.log, self.out, self.move, self.flush, self.said = log, out, move, flush, said
         self.link = link or Link(log)
-        self.pointer, self.scroll, self.chord = PadPointer(), PadScroll(), Chord()
+        self.watch = watch or Watch(log)
+        self.speed, self.overrides = 1.0, {}
+        self.desk = Desk(self.watch.layout, out, move, log)
+        self.chord = Chord()
         self.given = False  # View and Menu gave it to Steam
         self.down = frozenset()  # buttons down here
         self.waiting = frozenset()  # ...and those held from before, until they come up
         self.controls = None  # the last report's, so one that only has new sensor readings is skipped
         self.hidraw = -1  # read while given
 
-    def configure(self, speed):
-        self.pointer.speed = speed
+    def configure(self, speed, overrides):
+        """speed: Frametop's trim on the layout's sensitivity; overrides: {button: Frametop action}."""
+        self.speed, self.overrides = speed, dict(overrides)
+        self.desk.speed, self.desk.overrides = self.speed, self.overrides
 
     def holds(self, uniq):
         """This controller's input is Frametop's (its own mouse and keyboard then say nothing)."""
@@ -72,6 +81,10 @@ class SteamController:
         whether Frametop may have it now."""
         if uniq is None:
             self.given = False
+        layout, changed = self.watch.get(now)
+        if changed:
+            self.desk.release(now)
+            self.desk = Desk(layout, self.out, self.move, self.log, self.speed, self.overrides)
         if self.link.held and (not free or self.given or uniq != self.link.uniq):
             self.let_go("Steam's")
         if self.link.silent(now):
@@ -94,13 +107,10 @@ class SteamController:
 
     def release(self):
         """Everything held here comes up."""
-        for name in sorted(self.down):
-            self.button(name, 0)
+        self.desk.release(0.0)
         self.down = self.waiting = frozenset()
         self.controls = None
         self.chord = Chord()
-        self.pointer.lift()
-        self.scroll = PadScroll()
 
     def close_hidraw(self):
         os.close(self.hidraw)
@@ -142,6 +152,8 @@ class SteamController:
         """One report. False once the controller went to Steam."""
         controls = payload[report.CONTROLS]
         if controls == self.controls and self.chord.since is None:
+            self.desk.tick(now)
+            self.flush()
             return True
         state = report.parse(payload)
         if state is None:
@@ -154,17 +166,7 @@ class SteamController:
             self.said(False)
             return False
         self.waiting = down if self.waiting is None else self.waiting & down
-        down -= self.waiting
-        right, under = self.pointer.feed(state.right, "right_pad" in down)
-        if right or under:
-            self.move(right, under)
-        up, across = self.scroll.feed(state.left, "left_pad" in down)
-        if up or across:
-            self.wheel(up, across)
-        before, self.down = self.down, down
-        for name in sorted(before - down):
-            self.button(name, 0)
-        for name in sorted(down - before):
-            self.button(name, 1)
+        self.down = down
+        self.desk.feed(state, down - self.waiting, now)
         self.flush()
         return True

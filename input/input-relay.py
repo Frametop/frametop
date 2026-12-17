@@ -426,6 +426,7 @@ from ft_input_actions import (  # noqa: E402  (the rules file's shared vocabular
     GAZE_ACTIONS,
     KEY_LIST_RUNNABLE,
     KEYS,
+    KEYS_REFUSED,
     MODIFIERS,
     STEAM_CONTROLLER_BUTTONS,
     TILE_ACTIONS,
@@ -1588,9 +1589,10 @@ class Relay:
         # "keyboard" each second): without it nothing here knows of a game that needs the controller.
         self.screens_until = 0.0
         self.steamctl_on = True
-        self.steamctl_pressed = {}  # its buttons down: name -> the action each pressed
-        self.steamctl = steamctl.SteamController(log, self.steamctl_button, self.steamctl_move,
-                                                 self.steamctl_wheel, self.steamctl_flush, self.gamepad.sound)
+        self.steamctl_pressed = collections.Counter()  # the actions its bindings hold down
+        self.steamctl_keys = set()  # keys it holds down on the virtual keyboard (typing goes to Steam)
+        self.steamctl = steamctl.SteamController(log, self.steamctl_out, self.steamctl_move,
+                                                 self.steamctl_flush, self.gamepad.sound)
         self.load_config()
 
     def pause_changed(self, paused):
@@ -1620,17 +1622,45 @@ class Relay:
         return bool(self.steamctl_on and self.lease.current and now < self.screens_until
                     and not self.steampad.want and not self.gamepad.on and not self.pause.game)
 
-    def steamctl_button(self, name, value):
-        if value:
-            action = self.rules["steam_controller_buttons"].get(name, STEAM_CONTROLLER_BUTTONS.get(name, "none"))
-            if not known_action(action) or action in ("key", "none") or action in GAZE_ACTIONS:
+    def steamctl_out(self, cmd, value):
+        """A binding of the Steam Controller's layout going down or up (steam_layout.Command)."""
+        now = time.monotonic()
+        if cmd.kind == "key":
+            self.steamctl_key(cmd.arg, value, now)
+        elif cmd.kind == "wheel":
+            self.steamctl_wheel(*cmd.arg)
+        elif value:
+            if not known_action(cmd.arg) or cmd.arg in ("key", "none") or cmd.arg in GAZE_ACTIONS:
                 return
-            self.steamctl_pressed[name] = action
+            self.steamctl_pressed[cmd.arg] += 1
             self.last_press.hand()  # whoever holds it has no keyboard at hand
-        else:
-            action = self.steamctl_pressed.pop(name, None)
-        if action:
-            self.do_action(action, value, time.monotonic(), "right")
+            self.do_action(cmd.arg, 1, now, "right")
+        elif self.steamctl_pressed[cmd.arg] > 0:
+            self.steamctl_pressed[cmd.arg] -= 1
+            self.do_action(cmd.arg, 0, now, "right")
+
+    def steamctl_key(self, code, value, now):
+        """A key the Steam Controller's layout presses: as a keyboard's would be, combinations
+        included. Nothing else reads it, so Steam gets it from here when typing goes there."""
+        if code in KEYS_REFUSED:
+            return
+        if code not in MODIFIERS:
+            self.held.tap = None
+            if value == 1:
+                self.cancel_talk()
+        if self.cal_enter(code, value, now) or self.key_binding(code, value, now):
+            return
+        if value == 1 and now - self.last_typing >= 0.25:
+            self.last_typing = now
+            try:
+                self.screens_sock.sendto(b"typing", HELPER)
+            except OSError:
+                pass  # helper not running (SteamVR not running)
+        self.to_screens(code, value)
+        if code in self.steamctl_keys or (value == 1 and now >= self.desktop_until):
+            self.keyboard.emit(EV_KEY, code, value)
+            self.keyboard.sync()
+            (self.steamctl_keys.add if value else self.steamctl_keys.discard)(code)
 
     def steamctl_move(self, right, down):
         if pointer := self.lease.current:
@@ -1678,7 +1708,8 @@ class Relay:
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
         self.gamepad.sound_on = self.pause.settings["sound"]
         self.steamctl_on = conf.get("STEAM_CONTROLLER", "1") != "0"
-        self.steamctl.configure(ft_conf.number(conf, "STEAM_CONTROLLER_SPEED", 1.0))
+        self.steamctl.configure(ft_conf.number(conf, "STEAM_CONTROLLER_SPEED", 1.0),
+                                {**STEAM_CONTROLLER_BUTTONS, **rules.get("steam_controller_buttons", {})})
         self.hand_chords = ft_hand_chords.Modes(conf)
         # Hand interaction: the pointer helper's handoff arbiter needs to know who holds a controller.
         # HANDS_MODE=always keeps hand tracking running through games.

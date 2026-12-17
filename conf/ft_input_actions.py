@@ -13,14 +13,11 @@ VR_BUTTONS = ("left/view", "left/dpad_up", "left/dpad_down", "left/dpad_left", "
               "left/trigger", "left/grip", "left/thumbstick", "right/menu", "right/a", "right/b", "right/x", "right/y",
               "right/bumper", "right/trigger", "right/grip", "right/thumbstick")
 
-# What a Steam Controller's buttons do on the desktop (input/steamctl.py; the names are
-# steamctl_report.BUTTONS), where "steam_controller_buttons" in the rules says nothing else: as a
-# mouse and a few keys, close to what Steam's own desktop layout has. The right pad moves the pointer
-# and the left one scrolls. The rest (the bumpers, paddles, sticks, View, Menu, Quick Access) do nothing.
-STEAM_CONTROLLER_BUTTONS = MappingProxyType({
-    "right_pad": "left", "r2": "left", "l2": "right", "left_pad": "middle",
-    "a": "keys:28", "b": "keys:1", "x": "keyboard_toggle", "steam": "steam_menu",
-    "dpad_up": "keys:103", "dpad_down": "keys:108", "dpad_left": "keys:105", "dpad_right": "keys:106"})
+# Steam Controller buttons that do a Frametop action on the desktop instead of what Steam's Desktop
+# Layout for it says (input/steamctl_desk.py; the names are steamctl_report.BUTTONS), where
+# "steam_controller_buttons" in the rules says nothing else: the Steam button opens Steam's menu, as
+# it does everywhere else. "none" makes a button do nothing.
+STEAM_CONTROLLER_BUTTONS = MappingProxyType({"steam": "steam_menu"})
 
 # Gaze mode is a mouse and keyboard feature: these never come from a controller button
 # (docs/gaze-controllers.md).

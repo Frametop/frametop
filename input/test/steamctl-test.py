@@ -17,6 +17,7 @@ os.environ["FT_KWIN_EI"] = "0"  # the relay's wheel sender stays off the live de
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
+import steam_layout  # noqa: E402
 import steamctl  # noqa: E402
 import steamctl_link  # noqa: E402
 import steamctl_pads as pads  # noqa: E402
@@ -154,19 +155,15 @@ lifted.feed(report.Pad(False, 0, 0, 0), False)
 check("lifted and put down elsewhere: no jump", lifted.feed(report.Pad(True, 20000, 9000, 100), False), (0, 0))
 
 
-def scrolled(readings):
-    s, total = pads.PadScroll(), [0, 0]
-    for x, y, pressure in readings:
-        d = s.feed(report.Pad(True, x, y, pressure), False)
-        total[0] += d[0]
-        total[1] += d[1]
-    return total
+def scrolled(readings, kind=2, step=5000):
+    s = pads.PadWheel(kind, step)
+    return sum(s.feed(x, y, True) for x, y, _ in readings)
 
 
-check("a real swipe up the left pad: 11 or 12 notches up, none sideways",
-      (11 <= scrolled(SCROLL)[0] <= 12, scrolled(SCROLL)[1]), (True, 0))
-check("slow scrolling loses nothing", scrolled([(0, y, 300) for y in range(0, 20001, 70)]), [3, 0])
-check("sideways: right", scrolled([(x, 0, 300) for x in range(0, 10001, 100)]), [0, 2])
+check("a real swipe up the left pad, as Steam's vertical wheel: 11 or 12 notches back (up)",
+      -12 <= scrolled(SCROLL) <= -11, True)
+check("slow scrolling loses nothing", scrolled([(0, -y, 300) for y in range(0, 20001, 70)]), 3)
+check("a horizontal one: right is forward", scrolled([(x, 0, 300) for x in range(0, 10001, 100)], kind=1), 2)
 
 # --- who has it -----------------------------------------------------------------------------------
 MAC = "aa:bb:cc:dd:ee:ff"
@@ -196,10 +193,11 @@ def parted(c):
 
 def controller(neutral=lambda uniq, stopped: True, take=take):
     log.clear(), did.clear(), ends.clear(), buses.clear()
+    built_in = steam_layout.parse(steam_layout.BUILT_IN)
     return steamctl.SteamController(
-        log.append, lambda n, v: did.append((n, v)), lambda r, d: did.append(("move", r, d)),
-        lambda u, r: did.append(("wheel", u, r)), lambda: None, lambda on: did.append(("said", on)),
-        steamctl_link.Link(log.append, take, neutral, part))
+        log.append, lambda cmd, v: did.append((cmd.kind, cmd.arg, v)), lambda r, d: did.append(("move", r, d)),
+        lambda: None, lambda on: did.append(("said", on)), steamctl_link.Link(log.append, take, neutral, part),
+        types.SimpleNamespace(layout=built_in, get=lambda now: (built_in, False)))
 
 
 def settle(c, now=0.0):
@@ -237,17 +235,18 @@ c = held(controller())
 check("...with the D-Bus connection that asked kept open: BlueZ stops the reports without it", buses[-1].closed, 0)
 check("free: Frametop's", (c.holds(MAC.upper()), c.holds("11:22:33:44:55:66")), (True, False))
 say(c, payload(), payload(names("a")), payload(names("a")), payload())
-check("a button: down and up once", did, [("a", 1), ("a", 0)])
+check("a button: down and up once, as Frametop's default layout has it (Enter)", did, [("key", 28, 1), ("key", 28, 0)])
 did.clear()
 say(c, payload(names("a", "r1")), payload(names("r1"), rt=20000))
 c.tick(MAC, False, 2.0)
-check("a game starts with buttons down: each comes up here", sorted(did[2:]), [("a", 0), ("r1", 0), ("r2", 0), ("r2", 1)])
+check("a game starts with buttons down: each comes up here", did,
+      [("key", 28, 1), ("key", 28, 0), ("mouse", "left", 1), ("mouse", "left", 0)])
 check("...and Steam has it", (c.link.held, gone(ends[-1])), (False, True))
 check("...the socket first: the other way round crashes bluetoothd 5.79", parted(c), [(1, True)])
 
 c = held(controller())
 say(c, payload(names("a")), payload(names("a", "b")), payload(names("b")), payload(), payload(names("a")))
-check("a button down from before waits for its release", did, [("b", 1), ("b", 0), ("a", 1)])
+check("a button down from before waits for its release", did, [("key", 1, 1), ("key", 1, 0), ("key", 28, 1)])
 
 c = controller(neutral=lambda uniq, stopped: False)
 held(c)
@@ -279,7 +278,7 @@ c.tick(MAC, True, 2.9)
 check("quiet for a moment: still held", c.link.held, True)
 c.tick(MAC, True, 3.1)
 check("quiet for 2 s: let go, with its button up, and said so",
-      (c.link.held, did[-1], log[-1]), (False, ("a", 0), "Steam Controller: its input stopped coming"))
+      (c.link.held, did[-1], log[-1]), (False, ("key", 28, 0), "Steam Controller: its input stopped coming"))
 c.tick(MAC, True, 3.1 + steamctl_link.RETRY_S)
 settle(c, 3.1 + steamctl_link.RETRY_S)
 check("...then asked for again", c.link.held, True)
@@ -288,7 +287,7 @@ c = held(controller())
 say(c, payload(), payload(names("a")))
 ends[-1].close()
 c.read(c.link.fd, 3.0)
-check("switched off with a button down: it comes up", (did, c.link.held), ([("a", 1), ("a", 0)], False))
+check("switched off with a button down: it comes up", (did, c.link.held), ([("key", 28, 1), ("key", 28, 0)], False))
 
 c = held(controller())
 both = payload(names("view", "menu"))
@@ -381,17 +380,39 @@ for label, where, name, value in (("a Steam game has the gamepads", r.steampad, 
     check(f"{label}: Steam's", r.steamctl_free(5.0), False)
     setattr(where, name, was)
 
-acted = []
-r.rules, r.steamctl_pressed = {"steam_controller_buttons": {"l4": "dictate", "a": "none", "y": "gaze_left"}}, {}
+acted, typed, Command = [], [], steam_layout.Command
+r.steamctl_pressed, r.steamctl_keys = relay.collections.Counter(), set()
 r.last_press = types.SimpleNamespace(hand=lambda: None)
 r.do_action = lambda action, value, now, source: acted.append((action, value))
-for name in ("right_pad", "l4", "a", "y", "r5"):
-    r.steamctl_button(name, 1)
-r.rules = {"steam_controller_buttons": {"right_pad": "right"}}
-for name in ("right_pad", "l4", "a", "y", "r5"):
-    r.steamctl_button(name, 0)
-check("defaults, the rules' own, off, and a release that ends what its press began",
+for value in (1, 0):
+    for cmd in (Command("mouse", "left"), Command("action", "dictate"), Command("action", "none"),
+                Command("action", "gaze_left")):
+        r.steamctl_out(cmd, value)
+r.steamctl_out(Command("action", "right"), 0)
+check("clicks and actions, none, gaze ones refused, and a release with no press",
       acted, [("left", 1), ("dictate", 1), ("left", 0), ("dictate", 0)])
+
+r.held = types.SimpleNamespace(tap=1)
+r.cancel_talk = lambda: None
+r.cal_enter = lambda code, value, now: False
+r.key_binding = lambda code, value, now: code == 57  # Space: a combination Frametop takes
+r.last_typing, r.screens_sock = 0.0, types.SimpleNamespace(sendto=lambda *a: None)
+r.to_screens = lambda code, value: typed.append(("desktop", code, value))
+r.keyboard = types.SimpleNamespace(emit=lambda t, code, value: typed.append(("steam", code, value)), sync=lambda: None)
+r.desktop_until = 100.0
+r.steamctl_key(115, 1, 1.0)  # a volume key: the headset's
+r.steamctl_key(57, 1, 1.0)
+r.steamctl_key(30, 1, 1.0)
+r.steamctl_key(30, 0, 1.0)
+check("keys: refused ones, a combination's, and typing on the desktop", typed, [("desktop", 30, 1), ("desktop", 30, 0)])
+check("...a key ends a modifier's tap", r.held.tap, None)
+typed.clear()
+r.desktop_until = 0.0
+r.steamctl_key(30, 1, 1.0)
+r.desktop_until = 100.0
+r.steamctl_key(30, 0, 2.0)
+check("typing goes to Steam: Steam gets it, and its release though the desktop has typing now",
+      typed, [("desktop", 30, 1), ("steam", 30, 1), ("desktop", 30, 0), ("steam", 30, 0)])
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

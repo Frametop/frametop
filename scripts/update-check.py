@@ -133,7 +133,9 @@ PACKAGES = {
                                "reads its /usr/share/deckard/mesavars.sh)",
     "bluez": "a Bluetooth mouse reconnecting after it sleeps; a Steam Controller's right pad moves the 3D "
              "mouse while Steam's own menu doesn't react to it (input/steamctl_link.py takes its input "
-             "report with AcquireNotify), and a game still gets it",
+             "report with AcquireNotify), and a game still gets it; its buttons do what Steam's Desktop "
+             "Layout for it says (input/steam_layout.py reads Steam's own file, Steam Controller Configs/"
+             "<account>/config/413080/controller_triton.vdf: a Steam client update can change it too)",
     "pipewire": "voice dictation hears you (ft-voiced records with the container's pw-record) and "
                 "its mic isn't silent after a reboot (SteamOS's echo-cancel chain)",
     "deckard-audio-config": "voice dictation hears you after a reboot (this package sets up the mic's "

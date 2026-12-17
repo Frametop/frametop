@@ -1,9 +1,10 @@
-"""A Steam Controller trackpad as a mouse (PadPointer) and as a wheel (PadScroll).
+"""A Steam Controller's trackpads and sticks as a mouse (PadPointer, StickMouse), a wheel (PadWheel)
+and a d-pad (directions), the ways Steam's Desktop Layout can use them (steamctl_desk.py).
 
-Pure: steamctl_report.Pad readings in, one per report, mouse counts and wheel notches out. The numbers are
+Pure: readings in, one per report, mouse counts and wheel notches out. The numbers are
 from a recording on a real controller (2026-12-17): a quick swipe crosses the pad in about 0.35 s at
 a pressure under 3000, and a thumb pressing the pad down slid up to 5800 of its 65536 units between
-its first pressure and the release. Users: steamctl.py.
+its first pressure and the release. Users: steamctl_desk.py.
 """
 import math
 
@@ -17,7 +18,9 @@ FIRM = 4000  # pressure past which the thumb is pressing, not moving
 # How far the thumb goes before the pointer does, so a click lands where it aimed: as it touches down
 # (it rolls flat), while it presses (past that it's a drag), and as it lets go after a press.
 LAND, DRAG, LIFT = 1500, 6500, 2500  # units
-NOTCH = 5000  # units a wheel notch
+WHEEL_CENTRE = 6000  # a circular wheel's thumb this near the middle turns nothing
+STICK_DEADZONE = 5000
+STICK_COUNTS_S = 1600  # mouse counts a second with a stick all the way over, at speed 1
 
 
 class PadPointer:
@@ -58,24 +61,64 @@ class PadPointer:
         return out
 
 
-class PadScroll:
-    def __init__(self):
+class PadWheel:
+    """A pad or stick as Steam's scroll wheel: notches forward (clockwise, or down and to the right
+    for a swipe) and back. kind 0 is circular, 1 a horizontal swipe, 2 a vertical one (Steam's
+    "scroll_type"); step the degrees of a circle or the pad units a notch takes."""
+
+    def __init__(self, kind=0, step=16.0, invert=False):
+        self.kind, self.step, self.invert = kind, step, invert
         self.last = None
 
-    def feed(self, pad, clicked):
-        """(up, right) in whole notches since the last reading."""
-        if not pad.touched or clicked or pad.pressure >= FIRM:
+    def feed(self, x, y, touched, still=False):
+        """Notches since the last reading: + forward, - back. still: pressed, so it doesn't turn."""
+        if not touched or still or (self.kind == 0 and math.hypot(x, y) < WHEEL_CENTRE):
             self.last = None
-            return 0, 0
+            return 0
+        here = math.degrees(math.atan2(y, x)) if self.kind == 0 else x if self.kind == 1 else -y
         if self.last is None:
-            self.last = [pad.x, pad.y]
+            self.last = here
+            return 0
+        moved = here - self.last
+        if self.kind == 0:
+            moved = -((moved + 180) % 360 - 180)  # clockwise is forward, across the wrap
+        notches = int(moved / self.step)
+        if notches:
+            self.last += (-notches if self.kind == 0 else notches) * self.step
+        return -notches if self.invert else notches
+
+
+class StickMouse:
+    """A stick, or a pad as one, moving the pointer at a speed by how far it's pushed (Steam's
+    joystick mouse): mouse counts each reading, out of (x, y) from -32768 to 32767, y up."""
+
+    def __init__(self, speed=1.0, deadzone=STICK_DEADZONE):
+        self.speed, self.deadzone = speed, deadzone
+        self.rest = [0.0, 0.0]
+
+    def feed(self, x, y, active=True):
+        far = math.hypot(x, y)
+        if not active or far <= self.deadzone:
+            self.rest = [0.0, 0.0]
             return 0, 0
-        right, up = int((pad.x - self.last[0]) / NOTCH), int((pad.y - self.last[1]) / NOTCH)
-        # One way at a time: a thumb's arc would scroll sideways too.
-        if abs(up) >= abs(right):
-            right = 0
-        else:
-            up = 0
-        if up or right:  # what's short of a notch stays, along the way it goes
-            self.last = [pad.x, self.last[1] + up * NOTCH] if up else [self.last[0] + right * NOTCH, pad.y]
-        return up, right
+        push = min(1.0, (far - self.deadzone) / (32767 - self.deadzone))
+        per = push * push * STICK_COUNTS_S * REPORT_S * self.speed / far
+        self.rest[0] += x * per
+        self.rest[1] -= y * per
+        out = int(self.rest[0]), int(self.rest[1])
+        self.rest[0] -= out[0]
+        self.rest[1] -= out[1]
+        return out
+
+
+def directions(x, y, deadzone, overlap=True):
+    """The d-pad directions (Steam's "dpad_north", ...) a pad or stick position is in, y up."""
+    far = math.hypot(x, y)
+    if far <= deadzone:
+        return frozenset()
+    out = set()
+    for name, along, other in (("dpad_north", y, x), ("dpad_south", -y, x), ("dpad_east", x, y), ("dpad_west", -x, y)):
+        # the way it points most, and with overlap a second one within 22.5 degrees of a diagonal
+        if along > 0 and along >= (abs(other) * 0.4142 if overlap else abs(other)):
+            out.add(name)
+    return frozenset(out)

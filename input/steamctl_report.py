@@ -32,12 +32,19 @@ class Pad(NamedTuple):
     pressure: int
 
 
+class Stick(NamedTuple):
+    x: int  # -32768 left to 32767 right
+    y: int  # ...and bottom to top
+
+
 class State(NamedTuple):
     bits: int
     left_trigger: int
     right_trigger: int
     left: Pad
     right: Pad
+    left_stick: Stick = Stick(0, 0)
+    right_stick: Stick = Stick(0, 0)
 
     def pressed(self, before=frozenset()):
         """The names of the buttons down. before: those down until now (a trigger lets go lower
@@ -53,6 +60,6 @@ def parse(payload):
     """A report without its id as a State, or None if it's too short to be one."""
     if len(payload) < _STATE.size:
         return None
-    (_seq, bits, lt, rt, _lx, _ly, _rx, _ry, lpx, lpy, lpp, rpx, rpy, rpp) = _STATE.unpack_from(payload)
+    (_seq, bits, lt, rt, lx, ly, rx, ry, lpx, lpy, lpp, rpx, rpy, rpp) = _STATE.unpack_from(payload)
     return State(bits, lt, rt, Pad(bool(bits & LEFT_TOUCH), lpx, lpy, lpp),
-                 Pad(bool(bits & RIGHT_TOUCH), rpx, rpy, rpp))
+                 Pad(bool(bits & RIGHT_TOUCH), rpx, rpy, rpp), Stick(lx, ly), Stick(rx, ry))

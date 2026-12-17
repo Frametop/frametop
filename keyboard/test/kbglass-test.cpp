@@ -137,9 +137,9 @@ int main() {
     ev.data.mouse.x = 256, ev.data.mouse.y = 128;
     glass2.Event(ev, 1, false);
     glass2.Command("hold 1");
-    ov2.pose.m[2][3] = -.5f;   // carried away from you
+    ov2.pose.m[2][3] = -.5f;   // carried away from you: the glass holds still, wide, where the drag began
     glass2.Sync(false);
-    assert(ov2.glassWidth == .6f * kbglass::kHoldWide && ov2.glassPose.m[2][3] < -.49f);
+    assert(ov2.glassWidth == .6f * kbglass::kHoldWide && ov2.glassPose.m[2][3] > 0);
     std::rewind(out2);
     char line[160]{};
     assert(std::fgets(line, sizeof line, out2));

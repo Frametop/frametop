@@ -7,8 +7,8 @@
 // It runs on the SteamOS host, linked as the SteamVR driver is (build.sh), and ends with its stdin.
 //   stdin:  place M W H    the panel's pose (3x4, row-major, standing) and size in metres
 //           show | hide
-//           hold 1 | 0     a handle drag: follow the panel wide and flat, so the laser keeps
-//                          meeting it however fast it's carried; then back to its size
+//           hold 1 | 0     a handle drag: stay where it is, wide and flat, whatever "place" says,
+//                          so a laser's points are on a glass that holds still; then back on the panel
 //   stdout: SIDE hover|press|move|up X Y Z [OX OY OZ]
 //                                             left or right, the point in the standing universe, and
 //                                             where its laser comes from (kbglass::LaserOrigin)

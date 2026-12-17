@@ -29,7 +29,7 @@ inline Target Route(bool shown, bool dashboard) {
 }
 
 constexpr float kLift = 0.002f;      // metres in front of the panel
-constexpr float kHoldWide = 4.0f;    // times the panel's size while held
+constexpr float kHoldWide = 12.0f;   // times the panel's size while held
 constexpr int kW = 512;              // the picture's width, and the mouse scale's
 constexpr int64_t kSettleMs = 60;    // after a resize: points from before it are dropped
 constexpr int64_t kKeepMs = 250;     // a still laser says where it is again this often (touch.py's IDLE, STUCK)
@@ -88,7 +88,10 @@ public:
                 return;
             }
         }
-        if (!visible() || !panel_.known()) return;
+        // Held, it stays where the drag began: SteamVR finds a laser's point on the glass as it was
+        // a moment ago, so a glass following the carried panel put each point off by the panel's
+        // last move, and the carry shook (user, 2026-12-17: "super shaky and jittery as we move it").
+        if (!visible() || held_ || !panel_.known()) return;
         // Hosted geometry comes at most ten times a second and omits curvature. Follow the
         // live overlay through a grip move, resize or bend, without changing the overlay itself.
         if (keyboard_ == vr::k_ulOverlayHandleInvalid) ov_->FindOverlay("org.framekeyboard.panel", &keyboard_);
@@ -109,7 +112,6 @@ public:
         } else {
             keyboard_ = vr::k_ulOverlayHandleInvalid;
         }
-        if (held_) p = Wide(p), bend = 0;
         if (changed || bend != bend_ || p.width != at_.width || p.height != at_.height ||
             std::memcmp(&p.pose, &at_.pose, sizeof p.pose))
             Place(p, bend);

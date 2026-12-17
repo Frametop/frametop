@@ -4,15 +4,22 @@ BlueZ hands a GATT characteristic's notifications to whoever asks with AcquireNo
 and while that's open its own HID input gets none. So with the controller's input report acquired,
 its hidraw is silent: Steam sees a controller nobody touches, stays connected to it and goes on
 keeping its settings. Closing the socket puts everything back, which a relay that crashes does too.
-So does closing the D-Bus connection that asked, and then the socket stays open and says nothing:
-the connection is kept as long as the socket. A controller sends all the time, so a socket quiet for
-SILENT_S is taken for lost.
+A controller sends all the time, so a socket quiet for SILENT_S is taken for lost.
+
+THE SOCKET CLOSES BEFORE THE D-BUS CONNECTION THAT ASKED FOR IT, ALWAYS (part). The other way round
+bluetoothd 5.79 (SteamOS 0.5.12) crashes, and every Bluetooth device drops: it frees what it knows of
+us as the connection goes and uses that again as the socket closes (src/gatt-client.c,
+notify_client_disconnect then notify_io_destroy; BlueZ has fixed it since). It did on 2026-12-17. A
+process that dies closes both at once, which is safe: BlueZ handles a closed socket first (the bus's
+messages wait for an idle moment, gdbus/mainloop.c).
+
 Measured on SteamOS 0.5.12 (2026-12-17): taken in 14 ms, nothing on hidraw in 42 s, back at once.
 Controller Utils (github.com/kallupx/controller-utils, MIT) found the way.
 
 It's taken only with every button up: Steam would hold one down until it got the controller back.
 BlueZ is asked on a thread, so a slow answer can't hold up the relay. Users: steamctl.py.
 """
+import atexit
 import glob
 import os
 import queue
@@ -26,6 +33,7 @@ INPUT_REPORT = "100f6c7a-1735-4313-b402-38567131e5f3"  # the characteristic of r
 HID_REPORT = 0x45
 RETRY_S = 5.0
 SILENT_S = 2.0
+ANSWER_S = 5.0  # BlueZ answers within this, or its connection is left open
 NEUTRAL_S = 5.0  # wait this long for the buttons to come up before trying again later
 
 
@@ -64,33 +72,55 @@ def wait_neutral(uniq, stopped, limit=NEUTRAL_S):
 
 def acquire(uniq):
     """The socket the controller's input reports come on, and the D-Bus connection it lasts as long
-    as. Raises if BlueZ doesn't give it."""
+    as (part). Raises if BlueZ doesn't give it."""
     import dbus  # the host's system Python has it (kwin_ei.py uses it too)
     bus = dbus.SystemBus(private=True)
+    bus.set_exit_on_disconnect(False)
+    asked = False
     try:
         device = f"/dev_{uniq.upper().replace(':', '_')}/"
         objects = bus.call_blocking("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
-                                    "", (), timeout=5.0)
+                                    "", (), timeout=ANSWER_S)
         path = next((p for p, faces in objects.items() if device in p and
                      str(faces.get("org.bluez.GattCharacteristic1", {}).get("UUID", "")) == INPUT_REPORT), None)
         if path is None:
             raise LookupError("BlueZ doesn't list its input report")
+        asked = True
         fd, _mtu = bus.call_blocking("org.bluez", path, "org.bluez.GattCharacteristic1", "AcquireNotify",
-                                     "a{sv}", (dbus.Dictionary({}, signature="sv"),), timeout=5.0)
+                                     "a{sv}", (dbus.Dictionary({}, signature="sv"),), timeout=ANSWER_S)
         fd = fd.take()
         os.set_blocking(fd, False)
         return fd, bus
-    except Exception:
-        bus.close()
+    except Exception as e:
+        if asked and getattr(e, "get_dbus_name", str)() == "org.freedesktop.DBus.Error.NoReply":
+            unanswered.append(bus)  # BlueZ may still be at it
+        else:
+            bus.close()
         raise
+
+
+unanswered = []  # connections BlueZ owes an answer on: closing one could crash it
+
+
+def part(bus):
+    """Closes the connection a socket came by, once BlueZ has dealt with the socket's end: its answer
+    to anything asked after that says so. Without an answer the connection stays."""
+    try:
+        bus.call_blocking("org.bluez", "/", "org.freedesktop.DBus.Peer", "Ping", "", (), timeout=ANSWER_S)
+    except Exception as e:
+        if getattr(e, "get_dbus_name", str)() == "org.freedesktop.DBus.Error.NoReply":
+            unanswered.append(bus)
+            return
+    bus.close()
 
 
 class Link:
     """The relay's hold on one controller's input. want() says which is wanted (an address, or None);
-    fds() are for the relay's select; read() gives its reports. take and neutral are for tests."""
+    fds() are for the relay's select; read() gives its reports. take, neutral and part are for tests."""
 
-    def __init__(self, log, take=acquire, neutral=wait_neutral):
-        self.log, self.take, self.neutral = log, take, neutral
+    def __init__(self, log, take=acquire, neutral=wait_neutral, part=part):
+        self.log, self.take, self.neutral, self.part = log, take, neutral, part
+        self.parting = None  # the thread closing the last connection
         self.wanted = None  # the address asked for
         self.uniq, self.fd, self.bus = None, -1, None  # the one held, its socket and D-Bus connection
         self.heard = 0.0  # its last report came then
@@ -99,6 +129,7 @@ class Link:
         self.said = None  # the last failure logged, so one that stays isn't logged every 5 s
         self.answers = queue.SimpleQueue()
         self.wake_r, self.wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        atexit.register(self.leave)
 
     @property
     def held(self):
@@ -145,8 +176,7 @@ class Link:
                     self.log(f"Steam Controller: still Steam's ({why})")
                     self.said = why
             elif uniq != self.wanted or self.held:
-                os.close(fd)  # not wanted any more
-                bus.close()
+                self.end(fd, bus)  # not wanted any more
             else:
                 self.uniq, self.fd, self.bus, self.heard, self.said, got = uniq, fd, bus, now, None, True
         return got
@@ -177,6 +207,17 @@ class Link:
 
     def close(self):
         if self.held:
-            os.close(self.fd)
-            self.bus.close()
+            self.end(self.fd, self.bus)
         self.uniq, self.fd, self.bus = None, -1, None
+
+    def end(self, fd, bus):
+        """The socket, at once: the controller is Steam's. Then its connection, on a thread."""
+        os.close(fd)
+        self.parting = threading.Thread(target=self.part, args=(bus,), name="steamctl-part", daemon=True)
+        self.parting.start()
+
+    def leave(self):
+        """The relay stops."""
+        self.close()
+        if self.parting:
+            self.parting.join(ANSWER_S)

@@ -183,12 +183,23 @@ def take(uniq):
     return ours.detach(), buses[-1]
 
 
+def part(bus):
+    """As steamctl_link.part, which BlueZ needs in this order."""
+    bus.after_socket = all(gone(e) for e in ends if e.fileno() >= 0)
+    bus.close()
+
+
+def parted(c):
+    c.link.parting.join(5)
+    return [(b.closed, b.after_socket) for b in buses]
+
+
 def controller(neutral=lambda uniq, stopped: True, take=take):
     log.clear(), did.clear(), ends.clear(), buses.clear()
     return steamctl.SteamController(
         log.append, lambda n, v: did.append((n, v)), lambda r, d: did.append(("move", r, d)),
         lambda u, r: did.append(("wheel", u, r)), lambda: None, lambda on: did.append(("said", on)),
-        steamctl_link.Link(log.append, take, neutral))
+        steamctl_link.Link(log.append, take, neutral, part))
 
 
 def settle(c, now=0.0):
@@ -231,7 +242,8 @@ did.clear()
 say(c, payload(names("a", "r1")), payload(names("r1"), rt=20000))
 c.tick(MAC, False, 2.0)
 check("a game starts with buttons down: each comes up here", sorted(did[2:]), [("a", 0), ("r1", 0), ("r2", 0), ("r2", 1)])
-check("...and Steam has it, its socket and connection closed", (c.link.held, gone(ends[-1]), buses[-1].closed), (False, True, 1))
+check("...and Steam has it", (c.link.held, gone(ends[-1])), (False, True))
+check("...the socket first: the other way round crashes bluetoothd 5.79", parted(c), [(1, True)])
 
 c = held(controller())
 say(c, payload(names("a")), payload(names("a", "b")), payload(names("b")), payload(), payload(names("a")))
@@ -259,7 +271,7 @@ c.tick(MAC, True, 0.0)
 c.tick(MAC, False, 0.0)
 settle(c)
 check("a game started while it was asked for: not kept",
-      (c.link.held, all(gone(e) for e in ends), [b.closed for b in buses]), (False, True, [1] * len(buses)))
+      (c.link.held, all(gone(e) for e in ends), set(parted(c))), (False, True, {(1, True)}))
 
 c = held(controller())
 say(c, payload(), payload(names("a")), now=1.0)
@@ -307,6 +319,40 @@ c.given = True
 c.tick(None, True, 7.0)
 check("a controller that reconnects starts as Frametop's again", c.given, False)
 steamctl.find_hidraw = real_find
+
+
+
+class Bus:
+    """A D-Bus connection whose BlueZ answers Ping, or raises error."""
+
+    def __init__(self, error=None):
+        self.error, self.calls = error, []
+
+    def call_blocking(self, *args, **kw):
+        self.calls.append(args[3])
+        if self.error:
+            raise self.error
+
+    def close(self):
+        self.calls.append("close")
+
+
+class NoReply(Exception):
+    def get_dbus_name(self):
+        return "org.freedesktop.DBus.Error.NoReply"
+
+
+for label, error, calls, kept in (("BlueZ answers: then the connection closes", None, ["Ping", "close"], 0),
+                                  ("BlueZ is gone: it closes", RuntimeError("ServiceUnknown"), ["Ping", "close"], 0),
+                                  ("BlueZ doesn't answer: it stays open", NoReply(), ["Ping"], 1)):
+    steamctl_link.unanswered.clear()
+    b = Bus(error)
+    steamctl_link.part(b)
+    check(label, (b.calls, len(steamctl_link.unanswered)), (calls, kept))
+
+c = held(controller())
+c.link.leave()
+check("the relay stops: both are closed before it's gone", (c.link.held, [(b.closed, b.after_socket) for b in buses]), (False, [(1, True)]))
 
 # --- the relay's side -----------------------------------------------------------------------------
 relay_path = os.path.join(HERE, "..", "input-relay.py")

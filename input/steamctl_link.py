@@ -16,7 +16,8 @@ messages wait for an idle moment, gdbus/mainloop.c).
 Measured on SteamOS 0.5.12 (2026-12-17): taken in 14 ms, nothing on hidraw in 42 s, back at once.
 Controller Utils (github.com/kallupx/controller-utils, MIT) found the way.
 
-It's taken only with every button up: Steam would hold one down until it got the controller back.
+It's taken only with every button up (Steam would hold one down until it got the controller back),
+or when Steam's hidraw has gone quiet: then nobody gets its input unless it's taken.
 BlueZ is asked on a thread, so a slow answer can't hold up the relay. Users: steamctl.py.
 """
 import atexit
@@ -35,6 +36,7 @@ RETRY_S = 5.0
 SILENT_S = 2.0
 ANSWER_S = 5.0  # BlueZ answers within this, or its connection is left open
 NEUTRAL_S = 5.0  # wait this long for the buttons to come up before trying again later
+QUIET_S = 1.0  # nothing on hidraw for this long: Steam gets nothing, so it can be taken
 
 
 def find_hidraw(uniq, sysfs="/sys/class/hidraw"):
@@ -52,21 +54,43 @@ def find_hidraw(uniq, sysfs="/sys/class/hidraw"):
 
 
 def wait_neutral(uniq, stopped, limit=NEUTRAL_S):
-    """True once a report on hidraw has every button up, False if none does in time."""
+    """True once Steam's hidraw shows every button up, or shows nothing at all for QUIET_S. False if
+    a button stays held for limit."""
     path = find_hidraw(uniq)
     if path is None:
         return False
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+
+    def next_report(timeout):
+        if not select.select([fd], [], [], timeout)[0]:
+            return None
+        data = os.read(fd, 256)
+        return data[1:] if data and data[0] == HID_REPORT else b""
+
     try:
-        end = time.monotonic() + limit
-        while time.monotonic() < end and not stopped():
-            if select.select([fd], [], [], 0.25)[0]:
-                data = os.read(fd, 256)
-                state = report.parse(data[1:]) if data and data[0] == HID_REPORT else None
-                if state and not state.pressed():
-                    return True
+        return settled(next_report, stopped, limit)
     finally:
         os.close(fd)
+
+
+def settled(next_report, stopped, limit, quiet=QUIET_S, clock=time.monotonic):
+    """Whether the controller can be taken, from its reports on hidraw (next_report(timeout): a 0x45
+    report's body, b"" for another report, None for none in time). A report with every button up
+    says yes. So does none at all for quiet: a controller that has gone quiet on Steam's side (it
+    does after reconnecting, 2026-12-17, and Steam then gets no input) gives Steam nothing to hold
+    down. A held button says wait."""
+    start = clock()
+    end, pressed = start + limit, False
+    while clock() < end and not stopped():
+        body = next_report(0.25)
+        if body:
+            state = report.parse(body)
+            if state:
+                if not state.pressed():
+                    return True
+                pressed = True
+        elif not pressed and clock() - start >= quiet:
+            return True
     return False
 
 
@@ -152,7 +176,7 @@ class Link:
         fd, bus, why = -1, None, None
         try:
             if not self.neutral(uniq, lambda: self.wanted != uniq):
-                why = "a button is held, or it's asleep"
+                why = "a button is held"
             elif self.wanted == uniq:
                 fd, bus = self.take(uniq)
         except Exception as e:

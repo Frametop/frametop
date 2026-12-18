@@ -248,6 +248,36 @@ c = held(controller())
 say(c, payload(names("a")), payload(names("a", "b")), payload(names("b")), payload(), payload(names("a")))
 check("a button down from before waits for its release", did, [("key", 1, 1), ("key", 1, 0), ("key", 28, 1)])
 
+
+
+def hidraw(reports):
+    """settled's next_report and clock over (seconds from now, report body or None) pairs."""
+    t = [0.0]
+    queued = list(reports)
+
+    def next_report(timeout):
+        if queued and queued[0][0] <= t[0] + timeout:
+            at, body = queued.pop(0)
+            t[0] = max(t[0], at)
+            return body
+        t[0] += timeout
+        return None
+    return next_report, lambda: t[0]
+
+
+def settled(reports, limit=5.0):
+    next_report, clock = hidraw(reports)
+    return steamctl_link.settled(next_report, lambda: False, limit, clock=clock), clock()
+
+
+check("hidraw: every button up, taken at once", settled([(0.01, payload())]), (True, 0.01))
+check("hidraw: quiet (Steam gets nothing after a reconnect), taken after QUIET_S",
+      settled([]), (True, steamctl_link.QUIET_S))
+check("hidraw: only other reports (0x43, its battery) count as quiet", settled([(0.1, b""), (0.6, b"")])[0], True)
+check("hidraw: a button held, then quiet: left to Steam, which holds it down",
+      settled([(0.01, payload(bits=1))])[0], False)
+check("hidraw: a button held, then let go: taken", settled([(0.01, payload(bits=1)), (2.0, payload())]), (True, 2.0))
+
 c = controller(neutral=lambda uniq, stopped: False)
 held(c)
 check("a button held while Steam has it: left there", (c.link.held, len(log)), (False, 1))

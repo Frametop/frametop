@@ -85,6 +85,7 @@ class Rows(unittest.TestCase):
                          [(MOUSE, True, False), (PAD, True, True), ("away", False, False)])
         self.assertEqual(got[0]["values"], {"speed": 1.0})
         self.assertEqual(got[1]["values"], {"speed": 1.0, "touch_zone": 2.5, "lift_ms": 45, "smooth_ms": 0})
+        self.assertEqual(got[1]["keys"], ["speed", "touch_zone", "lift_ms", "smooth_ms"])
         self.assertEqual(dt.rows(devices, rules, {(PAD, "lift_ms"): 90})[1]["values"]["lift_ms"], 90)
 
     def test_a_controller_away_keeps_its_pad_sliders(self):

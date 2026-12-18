@@ -38,7 +38,7 @@ ColumnLayout {
             id: device
             required property int index
             readonly property var row: box.rows[index]
-            readonly property var keys: Object.keys(row.values)
+            readonly property var keys: row.keys
             spacing: 0
             Controls.Label {
                 text: device.row.name + (device.row.connected ? "" : " (not connected)")

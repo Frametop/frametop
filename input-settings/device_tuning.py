@@ -18,7 +18,7 @@ POINTER_ROLES = ("pointer", "combo")
 
 
 def rows(devices, rules, pending=None):
-    """[{id, name, connected, pads, values: {key: value}}] for the page: the connected devices
+    """[{id, name, connected, pads, keys, values: {key: value}}] for the page: the connected devices
     (Backend.devices' list) that steer the pointer, then those away with a value saved. pads: a
     Steam Controller (or one away with pad values saved). pending: {(id, key): value} not saved yet."""
     table = tuning.tunings(rules)
@@ -31,7 +31,8 @@ def rows(devices, rules, pending=None):
         if d.get("connected") and steers or not d.get("connected") and own:
             fields = (tuning.SPEED,) + (tuning.PAD_FIELDS if d.get("pads") or set(own) - {"speed"} else ())
             out.append({"id": d["id"], "name": d.get("name") or d["id"], "connected": bool(d.get("connected")),
-                        "pads": len(fields) > 1, "values": {f.key: tuning.of(table, d["id"], f) for f in fields}})
+                        "pads": len(fields) > 1, "keys": [f.key for f in fields],  # (values' keys lose their order in QML)
+                        "values": {f.key: tuning.of(table, d["id"], f) for f in fields}})
     return out
 
 

@@ -57,7 +57,6 @@ POINTER_IDLE=30    # seconds without mouse use before the controllers get their 
 POINTER_WAKE_COUNTS=40     # mouse counts within 1 s needed to wake or re-claim the laser (ignores desk jitter)
 POINTER_CONTROLLER_PICKUP=1 # how hard a controller must move (x 0.35 m/s or 2 rad/s, for 100 ms) to take the laser back; raise it if resting controllers do (0.5 to 5)
 STEAM_CONTROLLER=1          # a 2026 Steam Controller on Bluetooth works the desktop while no game needs it, playing Steam's own Desktop Layout for it (needs POINTER=1) | 0 = always Steam's
-STEAM_CONTROLLER_SPEED=1    # scales the layout's pad and stick sensitivity for the 3D pointer, on top of POINTER_SENSITIVITY
 POINTER_DISTANCE=1.5       # least metres to the cursor off a panel (it keeps the last panel's depth)
 POINTER_ROLE=treadmill     # the role the pointer's controller takes: treadmill (no hand: controllers keep theirs; needs the driver's default role 4 and a SteamVR restart) | right | left (a treadmill while hand controllers are on: they hold both hands) | stylus
 POINTER_CURSOR_DEG=0.4     # size of the free-space dot, in degrees

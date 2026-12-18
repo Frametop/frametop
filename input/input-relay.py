@@ -414,6 +414,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import ft_commands  # noqa: E402  (your commands, "run:NAME")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
+import ft_device_speed  # noqa: E402  (each pointer device's own speed, on the Pointer page)
 import ft_hand_chords  # noqa: E402  (what a mapped finger chord does: HANDS_MAPPED)
 import ft_palm_menu  # noqa: E402  (the palm menu's tiles)
 import ft_pinlock  # noqa: E402
@@ -832,7 +833,7 @@ def default_key_bindings():
 
 
 def read_rules(path=RULES_PATH):
-    """{"devices": {id: {"role", "name", "swap_alt_meta"}}, "buttons": {id: {"<code>": action}},
+    """{"devices": {id: {"role", "name", "swap_alt_meta", "speed"}}, "buttons": {id: {"<code>": action}},
     "controller_buttons": {"<hand>/<button>": action}, "controller_in_games": bool,
     "steam_controller_buttons": {"<button>": action} (steamctl_report.BUTTONS),
     "key_bindings": {"<code>+<code>...": action}, "meta_tap": bool,
@@ -1541,6 +1542,7 @@ class Relay:
         # shown_until: ft-screens shows the desktop's screens until then (it says so with "keyboard").
         # wheel_until: the 3D mouse's wheel goes to ft-screens until then (the same, its fifth word).
         self.rules = {}
+        self.speeds = {}  # {device id: its own speed} (conf/ft_device_speed.py)
         self.desktop_until, self.typing_applied = 0.0, None
         self.vr_capture_until, self.vr_bind_retry = 0.0, False
         self.calpanel_until, self.shown_until, self.wheel_until = 0.0, 0.0, 0.0
@@ -1708,7 +1710,8 @@ class Relay:
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
         self.gamepad.sound_on = self.pause.settings["sound"]
         self.steamctl_on = conf.get("STEAM_CONTROLLER", "1") != "0"
-        self.steamctl.configure(ft_conf.number(conf, "STEAM_CONTROLLER_SPEED", 1.0),
+        self.speeds = ft_device_speed.speeds(rules)
+        self.steamctl.configure(self.speeds,
                                 {**STEAM_CONTROLLER_BUTTONS, **rules.get("steam_controller_buttons", {})})
         self.hand_chords = ft_hand_chords.Modes(conf)
         # Hand interaction: the pointer helper's handoff arbiter needs to know who holds a controller.
@@ -3317,6 +3320,7 @@ class Relay:
         if self.steamctl.holds(node.uniq):
             return  # read as the controller it is; its own mouse and keyboard would say it twice
         buttons = self.rules["buttons"].get(node.id, {})
+        speed = ft_device_speed.of(self.speeds, node.id)  # the 3D pointer's, this device's own
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, etype, code, value = EVENT.unpack_from(data, off)
             if etype in (EV_KEY, EV_REL):
@@ -3403,7 +3407,7 @@ class Relay:
                     node.held.discard(code)
             elif etype == EV_REL:
                 if pointer:
-                    pointer.motion(code, value, now)
+                    pointer.motion(code, value * speed if code in (REL_X, REL_Y) else value, now)
                 else:
                     self.mouse.emit(etype, code, value)
             elif etype == EV_SYN and code == SYN_REPORT:

@@ -17,7 +17,8 @@ to the input relay over its control socket (@frametop_relay):
     ~/.config/frametop-commands.json), run in the background from a button, a controller
     button or a key combination ("run:NAME"), frunner, Frametop Voice ("run NAME"), or a
     terminal, where each name is an alias too (~/.config/frametop/aliases.sh, from ~/.bashrc).
-  - Pointer: speed, dot size, distance and the rest, applied live, and SteamVR's travel mode
+  - Pointer: speed, dot size, distance and the rest, applied live, each pointer device's own speed
+    (device_speeds.py), and SteamVR's travel mode
     (travel_mode.py: vrcmd on the host, while SteamVR runs).
   - Ignored panels: SteamVR overlays the pointer passes through (POINTER_IGNORE), by app or
     one by one. The helper lists them (@ft_pointer_helper "overlays").
@@ -118,6 +119,7 @@ import remote_keys  # noqa: E402  (the Remote display keys page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
 import tap_distances  # noqa: E402  (the Hands page's Finger taps: each finger's press and release distances)
 import game_poses  # noqa: E402  (the Hands page's Hand pose per game and its game keys)
+import device_speeds  # noqa: E402  (the Pointer page's speed per device)
 import pinch_scroll  # noqa: E402  (the Hands page's pinch scroll: its direction and speed)
 import camera_hands  # noqa: E402  (the Hands page's real-hand passthrough: the camera hands)
 import camera_sync  # noqa: E402  (the Hands page's camera row: upper cameras in step, and the resync)
@@ -430,7 +432,7 @@ GAZE_ONE_EYES = {"off": "off (both eyes)", "left": "your left eye only", "right"
 # shows the "basic" group, the "follow" group while head follow is on, and "fine" on request.
 POINTER_SETTINGS = [
     ("POINTER_SENSITIVITY", "Pointer speed", 0.03, 0.005, 0.12, 0.001, "°/step", "basic",
-     "How quickly the 3D pointer moves when you move your mouse."),
+     "How quickly the 3D pointer moves when you move your mouse. Speed per device, below, makes one device faster or slower."),
     ("POINTER_CURSOR_DEG", "Dot size", 0.4, 0.1, 2.0, 0.05, "°", "basic",
      "Size of the floating cursor dot when pointing into empty space."),
     ("POINTER_DISTANCE", "Default dot distance", 1.5, 0.5, 4.0, 0.1, "m", "basic",
@@ -650,6 +652,10 @@ class Backend(QObject):
         self._camera_hands = camera_hands.CameraHands(
             read_conf=read_conf, write_conf=write_conf_value, send_view=lambda text: self._send(text, HANDVIEW),
             send_screens=lambda text: self._send(text, SCREENS), parent=self)
+        self._device_speeds = device_speeds.DeviceSpeeds(
+            devices=lambda: self.devices, read_rules=lambda: read_json(RULES_PATH), edit_rules=self._edit_rules,
+            parent=self)
+        self.devicesChanged.connect(self._device_speeds.changed)
         self._camera_sync = camera_sync.CameraSync(
             host=lambda *cmd, timeout=20: host(*cmd, timeout=timeout), say=self.message.emit, parent=self)
         # The driver only changes with a SteamVR restart, so a rare check is enough. The first one
@@ -1707,6 +1713,11 @@ class Backend(QObject):
     def remoteKeys(self):
         """The Remote display keys page's object (remote_keys.py)."""
         return self._remote_keys
+
+    @Property(QObject, constant=True)
+    def deviceSpeeds(self):
+        """The Pointer page's Speed per device (device_speeds.py)."""
+        return self._device_speeds
 
     @Property(QObject, constant=True)
     def cameraHands(self):

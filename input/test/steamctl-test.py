@@ -250,6 +250,14 @@ check("a button down from before waits for its release", did, [("key", 1, 1), ("
 
 
 
+c = controller()
+c.configure({MAC: 2.0}, {})
+c.tick(MAC, False, 0.0)
+check("its own speed (the Pointer page's Speed per device) goes to the layout's pads and sticks",
+      (c.speed, c.desk.speed), (2.0, 2.0))
+c.tick("11:22:33:44:55:66", False, 0.0)
+check("...and another controller has the page's speed", c.desk.speed, 1.0)
+
 def hidraw(reports):
     """settled's next_report and clock over (seconds from now, report body or None) pairs."""
     t = [0.0]

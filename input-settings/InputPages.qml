@@ -1234,6 +1234,14 @@ Item {
             Kirigami.FormLayout {
                 PointerSliders { group: "basic" }
 
+                // Each pointer device's own speed, a multiple of the one above: DeviceSpeeds.qml.
+                Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Speed per device" }
+                DeviceSpeeds {
+                    Kirigami.FormData.label: "Devices:"
+                    Kirigami.FormData.labelAlignment: Qt.AlignTop
+                    speeds: root.backend.deviceSpeeds
+                }
+
                 Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Head follow" }
                 Controls.Switch {
                     Kirigami.FormData.label: "Head follow:"

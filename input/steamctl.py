@@ -55,7 +55,7 @@ class SteamController:
         self.log, self.out, self.move, self.flush, self.said = log, out, move, flush, said
         self.link = link or Link(log)
         self.watch = watch or Watch(log)
-        self.speed, self.overrides = 1.0, {}
+        self.speeds, self.speed, self.overrides = {}, 1.0, {}
         self.desk = Desk(self.watch.layout, out, move, log)
         self.chord = Chord()
         self.given = False  # View and Menu gave it to Steam
@@ -64,10 +64,11 @@ class SteamController:
         self.controls = None  # the last report's, so one that only has new sensor readings is skipped
         self.hidraw = -1  # read while given
 
-    def configure(self, speed, overrides):
-        """speed: Frametop's trim on the layout's sensitivity; overrides: {button: Frametop action}."""
-        self.speed, self.overrides = speed, dict(overrides)
-        self.desk.speed, self.desk.overrides = self.speed, self.overrides
+    def configure(self, speeds, overrides):
+        """speeds: {address: speed}, each controller's own on top of the layout's sensitivity (the
+        Pointer page's, conf/ft_device_speed.py); overrides: {button: Frametop action}."""
+        self.speeds, self.overrides = dict(speeds), dict(overrides)
+        self.desk.overrides = self.overrides
 
     def holds(self, uniq):
         """This controller's input is Frametop's (its own mouse and keyboard then say nothing)."""
@@ -81,6 +82,8 @@ class SteamController:
         whether Frametop may have it now."""
         if uniq is None:
             self.given = False
+        else:
+            self.speed = self.desk.speed = self.speeds.get(uniq, 1.0)
         layout, changed = self.watch.get(now)
         if changed:
             self.desk.release(now)

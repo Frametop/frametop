@@ -18,7 +18,7 @@ to the input relay over its control socket (@frametop_relay):
     button or a key combination ("run:NAME"), frunner, Frametop Voice ("run NAME"), or a
     terminal, where each name is an alias too (~/.config/frametop/aliases.sh, from ~/.bashrc).
   - Pointer: speed, dot size, distance and the rest, applied live, each pointer device's own speed
-    (device_speeds.py), and SteamVR's travel mode
+    and a Steam Controller's pad tuning (device_tuning.py), and SteamVR's travel mode
     (travel_mode.py: vrcmd on the host, while SteamVR runs).
   - Ignored panels: SteamVR overlays the pointer passes through (POINTER_IGNORE), by app or
     one by one. The helper lists them (@ft_pointer_helper "overlays").
@@ -119,7 +119,7 @@ import remote_keys  # noqa: E402  (the Remote display keys page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
 import tap_distances  # noqa: E402  (the Hands page's Finger taps: each finger's press and release distances)
 import game_poses  # noqa: E402  (the Hands page's Hand pose per game and its game keys)
-import device_speeds  # noqa: E402  (the Pointer page's speed per device)
+import device_tuning  # noqa: E402  (the Pointer page's speed and pad tuning per device)
 import pinch_scroll  # noqa: E402  (the Hands page's pinch scroll: its direction and speed)
 import camera_hands  # noqa: E402  (the Hands page's real-hand passthrough: the camera hands)
 import camera_sync  # noqa: E402  (the Hands page's camera row: upper cameras in step, and the resync)
@@ -652,10 +652,10 @@ class Backend(QObject):
         self._camera_hands = camera_hands.CameraHands(
             read_conf=read_conf, write_conf=write_conf_value, send_view=lambda text: self._send(text, HANDVIEW),
             send_screens=lambda text: self._send(text, SCREENS), parent=self)
-        self._device_speeds = device_speeds.DeviceSpeeds(
+        self._device_tuning = device_tuning.DeviceTuning(
             devices=lambda: self.devices, read_rules=lambda: read_json(RULES_PATH), edit_rules=self._edit_rules,
             parent=self)
-        self.devicesChanged.connect(self._device_speeds.changed)
+        self.devicesChanged.connect(self._device_tuning.changed)
         self._camera_sync = camera_sync.CameraSync(
             host=lambda *cmd, timeout=20: host(*cmd, timeout=timeout), say=self.message.emit, parent=self)
         # The driver only changes with a SteamVR restart, so a rare check is enough. The first one
@@ -823,6 +823,7 @@ class Backend(QObject):
             d["nodes"].append(n["path"])
             d["kinds"] = sorted(set(d["kinds"]) | set(n["kinds"]))
             d["grabbed"] = d["grabbed"] or n["grabbed"]
+            d["pads"] = d.get("pads", False) or bool(n.get("pads"))  # a Steam Controller (the relay's says)
             if "mouse" in n["kinds"]:
                 d["name"] = n["name"].replace(" Mouse", "")  # the Z3's nodes are "Z3 Mouse"/"Z3 Keyboard"
         for d in grouped.values():
@@ -1715,9 +1716,9 @@ class Backend(QObject):
         return self._remote_keys
 
     @Property(QObject, constant=True)
-    def deviceSpeeds(self):
-        """The Pointer page's Speed per device (device_speeds.py)."""
-        return self._device_speeds
+    def deviceTuning(self):
+        """The Pointer page's Speed per device (device_tuning.py)."""
+        return self._device_tuning
 
     @Property(QObject, constant=True)
     def cameraHands(self):

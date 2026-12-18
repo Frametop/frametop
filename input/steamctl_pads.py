@@ -6,6 +6,7 @@ from a recording on a real controller (2026-12-17): a quick swipe crosses the pa
 a pressure under 3000, and a thumb pressing the pad down slid up to 5800 of its 65536 units between
 its first pressure and the release. Users: steamctl_desk.py.
 """
+import collections
 import math
 
 # Reports are this far apart on the controller. They arrive in pairs over Bluetooth, so the times
@@ -24,17 +25,27 @@ STICK_COUNTS_S = 1600  # mouse counts a second with a stick all the way over, at
 
 
 class PadPointer:
-    def __init__(self, speed=1.0):
-        self.speed = speed
+    """A pad as a mouse. Each controller's own tuning (the Pointer page's Speed per device,
+    conf/ft_device_tuning.py): speed; land, the units a thumb goes after touching down before the
+    pointer moves; guard, the reports its motion is held back, and dropped when the thumb lifts
+    before they're up, so the roll of a thumb letting go doesn't move the pointer off what it was
+    about to click; smooth, the reports its motion is averaged over."""
+
+    def __init__(self, speed=1.0, land=LAND, guard=0, smooth=0):
+        self.speed, self.land, self.guard, self.smooth = speed, land, guard, smooth
         self.last = None  # (x, y) the motion is measured from; None with no finger on it
         self.pressing = False
         self.hold = None  # (x, y, how far): the pointer stays until the thumb is that far from there
         self.rest = [0.0, 0.0]  # the part of a count not sent yet
+        self.average = [0.0, 0.0]  # smooth's
+        self.held = collections.deque()  # guard's: the last readings' counts, not sent yet
 
     def lift(self):
         self.last = self.hold = None
         self.pressing = False
         self.rest = [0.0, 0.0]
+        self.average = [0.0, 0.0]
+        self.held.clear()  # the thumb's roll off the pad: never sent
 
     def feed(self, pad, clicked):
         """(right, down) in whole mouse counts since the last reading."""
@@ -43,22 +54,36 @@ class PadPointer:
             return 0, 0
         pressing = clicked or pad.pressure >= FIRM
         if self.last is None or pressing != self.pressing:
-            self.hold = (pad.x, pad.y, DRAG if pressing else LAND if self.last is None else LIFT)
+            self.hold = (pad.x, pad.y, DRAG if pressing else self.land if self.last is None else LIFT)
             self.pressing = pressing
         before, self.last = self.last, (pad.x, pad.y)
         if self.hold is not None:
             if math.hypot(pad.x - self.hold[0], pad.y - self.hold[1]) > self.hold[2]:
                 self.hold = None  # from here on, without a jump
-            return 0, 0
+            return self.later(0.0, 0.0)
         dx, dy = pad.x - before[0], pad.y - before[1]
         along = min(1.0, max(0.0, (math.hypot(dx, dy) / REPORT_S - SLOW) / (FAST - SLOW)))
         gain = (SLOW_GAIN + (FAST_GAIN - SLOW_GAIN) * along) * COUNTS_PER_UNIT * self.speed
-        self.rest[0] += dx * gain
-        self.rest[1] -= dy * gain  # the pad's y goes up, a mouse's down
+        return self.later(dx * gain, -dy * gain)  # the pad's y goes up, a mouse's down
+
+    def later(self, right, down):
+        """This reading's counts after smooth and guard: what goes out now."""
+        if self.smooth > 0:
+            share = 1 / (1 + self.smooth)
+            self.average[0] += (right - self.average[0]) * share
+            self.average[1] += (down - self.average[1]) * share
+            right, down = self.average
+        self.rest[0] += right
+        self.rest[1] += down
         out = int(self.rest[0]), int(self.rest[1])
         self.rest[0] -= out[0]
         self.rest[1] -= out[1]
-        return out
+        if self.guard <= 0:
+            return out
+        self.held.append(out)
+        if len(self.held) <= self.guard:
+            return 0, 0
+        return self.held.popleft()
 
 
 class PadWheel:

@@ -47,6 +47,7 @@ class Desk:
     def __init__(self, layout, out, move, log=lambda line: None, speed=1.0, overrides=None):
         self.layout, self.out, self.move, self.log = layout, out, move, log
         self.speed = speed  # Frametop's trim on the layout's sensitivity
+        self.pad = {}  # its pads' tuning as a mouse: steamctl_pads.PadPointer's land, guard and smooth
         self.overrides = dict(overrides or {})  # button -> Frametop action
         self.preset = 0
         self.shifts = {}  # source -> group id, while a mode shift's binding is held
@@ -147,6 +148,8 @@ class Desk:
             if mode == "absolute_mouse":
                 pointer = self.tool(group, source, pads.PadPointer, tools)
                 pointer.speed = self.speed * _num(settings, "sensitivity", 100) / 100
+                for key, value in self.pad.items():
+                    setattr(pointer, key, value)
                 right, under = pointer.feed(pad, clicked)
                 if right or under:
                     self.move(right, under)

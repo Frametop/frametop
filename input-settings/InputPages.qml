@@ -1234,12 +1234,13 @@ Item {
             Kirigami.FormLayout {
                 PointerSliders { group: "basic" }
 
-                // Each pointer device's own speed, a multiple of the one above: DeviceSpeeds.qml.
+                // Each pointer device's own speed, a multiple of the one above, and a Steam Controller's
+                // pad tuning: DeviceTuning.qml.
                 Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Speed per device" }
-                DeviceSpeeds {
+                DeviceTuning {
                     Kirigami.FormData.label: "Devices:"
                     Kirigami.FormData.labelAlignment: Qt.AlignTop
-                    speeds: root.backend.deviceSpeeds
+                    tuning: root.backend.deviceTuning
                 }
 
                 Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Head follow" }

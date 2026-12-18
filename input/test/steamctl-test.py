@@ -136,6 +136,38 @@ check("...twice the speed, twice as far", run(slow, 2.0)[0], [100, 0])
 up = run([(0, y, 500) for y in range(0, 4000, 20)])[0]
 check("a thumb going up moves the mouse up", up[1] < 0, True)
 
+
+
+def jitter(**tuning):
+    """Each reading's up-down counts while a thumb glides right with a shake up and down."""
+    p, out = pads.PadPointer(**tuning), []
+    for i, x in enumerate(range(0, 20001, 200)):
+        out.append(p.feed(report.Pad(True, x, 400 if i % 2 else -400, 500), False)[1])
+    return out[20:]
+
+
+def glide(readings, **tuning):
+    """A thumb on the pad for readings, then off: the counts that went out."""
+    p, total = pads.PadPointer(**tuning), [0, 0]
+    for x, y in readings:
+        d = p.feed(report.Pad(True, x, y, 500), False)
+        total[0], total[1] = total[0] + d[0], total[1] + d[1]
+    p.feed(report.Pad(False, 0, 0, 0), False)
+    return total
+
+
+# A thumb glides right, then rolls 3000 units up the pad in its last 6 readings as it lets go.
+GLIDE = [(x, 0) for x in range(0, 12001, 300)] + [(12000, 500 * i) for i in range(1, 7)]
+check("lift guard off: the roll off the pad moves the pointer up", glide(GLIDE)[1] < -20, True)
+guarded = glide(GLIDE, guard=6)
+check("lift guard of 6 readings: the roll is dropped, not sent", guarded[1], 0)
+check("...and the glide before it still goes, all but its last moment", guarded[0] >= glide(GLIDE)[0] - 5, True)
+check("a wide touch dead zone: a short glide moves nothing", glide(GLIDE[:12], land=4000), [0, 0])
+check("...a narrow one: it does", glide(GLIDE[:12], land=500)[0] > 0, True)
+steady = [(x, 0) for x in range(0, 20001, 200)] + [(20000, 0)] * 40
+check("smoothing keeps the distance, once the thumb rests", abs(glide(steady, smooth=4)[0] - glide(steady)[0]) <= 2, True)
+check("...and evens out a jittery glide", max(abs(d) for d in jitter(smooth=4)) < max(abs(d) for d in jitter()), True)
+
 total, moved = run(PRESS)
 down = next(i for i, r in enumerate(PRESS) if r[3])
 let_go = max(i for i, r in enumerate(PRESS) if r[3])
@@ -251,12 +283,12 @@ check("a button down from before waits for its release", did, [("key", 1, 1), ("
 
 
 c = controller()
-c.configure({MAC: 2.0}, {})
+c.configure(lambda uniq: {"speed": 2.0, "land": 3000, "guard": 6, "smooth": 2.0} if uniq == MAC else {}, {})
 c.tick(MAC, False, 0.0)
-check("its own speed (the Pointer page's Speed per device) goes to the layout's pads and sticks",
-      (c.speed, c.desk.speed), (2.0, 2.0))
+check("its own speed and pad tuning (the Pointer page's Speed per device) go to the layout's pads",
+      (c.speed, c.desk.speed, c.desk.pad), (2.0, 2.0, {"land": 3000, "guard": 6, "smooth": 2.0}))
 c.tick("11:22:33:44:55:66", False, 0.0)
-check("...and another controller has the page's speed", c.desk.speed, 1.0)
+check("...and another controller has the page's", (c.desk.speed, c.desk.pad), (1.0, {}))
 
 def hidraw(reports):
     """settled's next_report and clock over (seconds from now, report body or None) pairs."""

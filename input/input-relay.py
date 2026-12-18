@@ -406,6 +406,7 @@ from ft_evdev import (  # the Linux input ABI (input.h, uinput.h)
 )
 import steamactions
 import steamctl
+import steamctl_pads
 import steamctl_report
 import steampad
 import vrpad
@@ -414,7 +415,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import ft_commands  # noqa: E402  (your commands, "run:NAME")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
-import ft_device_speed  # noqa: E402  (each pointer device's own speed, on the Pointer page)
+import ft_device_tuning  # noqa: E402  (each pointer device's own speed and pad tuning, on the Pointer page)
 import ft_hand_chords  # noqa: E402  (what a mapped finger chord does: HANDS_MAPPED)
 import ft_palm_menu  # noqa: E402  (the palm menu's tiles)
 import ft_pinlock  # noqa: E402
@@ -1336,7 +1337,8 @@ class Node:
         kinds = [k for k, on in (("mouse", self.is_mouse), ("keyboard", self.is_keyboard)) if on]
         return {"path": self.path, "name": self.name, "id": self.id, "uniq": self.uniq,
                 "bus": {BUS_USB: "usb", BUS_BLUETOOTH: "bluetooth", BUS_NETWORK: "network"}.get(self.bus, str(self.bus)),
-                "kinds": kinds, "role": self.role, "grabbed": self.grabbed, "uinput": self.uinput}
+                "kinds": kinds, "role": self.role, "grabbed": self.grabbed, "uinput": self.uinput,
+                "pads": (self.vendor, self.product) == (steamctl_report.VENDOR, steamctl_report.PRODUCT_BLUETOOTH)}
 
 
 def device_role(rule, node, nodes):
@@ -1542,7 +1544,7 @@ class Relay:
         # shown_until: ft-screens shows the desktop's screens until then (it says so with "keyboard").
         # wheel_until: the 3D mouse's wheel goes to ft-screens until then (the same, its fifth word).
         self.rules = {}
-        self.speeds = {}  # {device id: its own speed} (conf/ft_device_speed.py)
+        self.tunings = {}  # {device id: its own speed and pad tuning} (conf/ft_device_tuning.py)
         self.desktop_until, self.typing_applied = 0.0, None
         self.vr_capture_until, self.vr_bind_retry = 0.0, False
         self.calpanel_until, self.shown_until, self.wheel_until = 0.0, 0.0, 0.0
@@ -1664,6 +1666,12 @@ class Relay:
             self.keyboard.sync()
             (self.steamctl_keys.add if value else self.steamctl_keys.discard)(code)
 
+    def steamctl_tuning(self, uniq):
+        """A Steam Controller's own speed and pad tuning, from the Pointer page."""
+        own = self.tunings.get(uniq.lower(), {})
+        return {"speed": ft_device_tuning.of(self.tunings, uniq),
+                **ft_device_tuning.pad(own, steamctl_pads.REPORT_S)}
+
     def steamctl_move(self, right, down):
         if pointer := self.lease.current:
             now = time.monotonic()
@@ -1710,8 +1718,8 @@ class Relay:
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
         self.gamepad.sound_on = self.pause.settings["sound"]
         self.steamctl_on = conf.get("STEAM_CONTROLLER", "1") != "0"
-        self.speeds = ft_device_speed.speeds(rules)
-        self.steamctl.configure(self.speeds,
+        self.tunings = ft_device_tuning.tunings(rules)
+        self.steamctl.configure(self.steamctl_tuning,
                                 {**STEAM_CONTROLLER_BUTTONS, **rules.get("steam_controller_buttons", {})})
         self.hand_chords = ft_hand_chords.Modes(conf)
         # Hand interaction: the pointer helper's handoff arbiter needs to know who holds a controller.
@@ -3320,7 +3328,7 @@ class Relay:
         if self.steamctl.holds(node.uniq):
             return  # read as the controller it is; its own mouse and keyboard would say it twice
         buttons = self.rules["buttons"].get(node.id, {})
-        speed = ft_device_speed.of(self.speeds, node.id)  # the 3D pointer's, this device's own
+        speed = ft_device_tuning.of(self.tunings, node.id)  # the 3D pointer's, this device's own
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, etype, code, value = EVENT.unpack_from(data, off)
             if etype in (EV_KEY, EV_REL):

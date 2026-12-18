@@ -55,7 +55,7 @@ class SteamController:
         self.log, self.out, self.move, self.flush, self.said = log, out, move, flush, said
         self.link = link or Link(log)
         self.watch = watch or Watch(log)
-        self.speeds, self.speed, self.overrides = {}, 1.0, {}
+        self.tuning, self.speed, self.overrides = (lambda uniq: {}), 1.0, {}
         self.desk = Desk(self.watch.layout, out, move, log)
         self.chord = Chord()
         self.given = False  # View and Menu gave it to Steam
@@ -64,10 +64,11 @@ class SteamController:
         self.controls = None  # the last report's, so one that only has new sensor readings is skipped
         self.hidraw = -1  # read while given
 
-    def configure(self, speeds, overrides):
-        """speeds: {address: speed}, each controller's own on top of the layout's sensitivity (the
-        Pointer page's, conf/ft_device_speed.py); overrides: {button: Frametop action}."""
-        self.speeds, self.overrides = dict(speeds), dict(overrides)
+    def configure(self, tuning, overrides):
+        """tuning(address): a controller's own {"speed" (on top of the layout's sensitivity), "land",
+        "guard", "smooth" (steamctl_pads.PadPointer's)}, from the Pointer page
+        (conf/ft_device_tuning.py); overrides: {button: Frametop action}."""
+        self.tuning, self.overrides = tuning, dict(overrides)
         self.desk.overrides = self.overrides
 
     def holds(self, uniq):
@@ -83,11 +84,15 @@ class SteamController:
         if uniq is None:
             self.given = False
         else:
-            self.speed = self.desk.speed = self.speeds.get(uniq, 1.0)
+            own = self.tuning(uniq)
+            self.speed = self.desk.speed = own.get("speed", 1.0)
+            self.desk.pad = {k: v for k, v in own.items() if k != "speed"}
         layout, changed = self.watch.get(now)
         if changed:
             self.desk.release(now)
+            pad = self.desk.pad
             self.desk = Desk(layout, self.out, self.move, self.log, self.speed, self.overrides)
+            self.desk.pad = pad
         if self.link.held and (not free or self.given or uniq != self.link.uniq):
             self.let_go("Steam's")
         if self.link.silent(now):

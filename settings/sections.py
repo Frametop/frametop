@@ -36,7 +36,7 @@ SECTIONS = [
     ("bluetooth", "input", "Controls & devices", "Bluetooth", "preferences-system-bluetooth",
      "pair wireless mouse keyboard reconnect le fixes"),
     ("pointer", "input", "Controls & devices", "Pointer", "transform-move",
-     "speed per device mouse steam controller dot size distance cursor aim travel mode airplane head follow recenter laser"),
+     "speed per device mouse steam controller dead zone lift guard smoothing jitter trackpad dot size distance cursor aim travel mode airplane head follow recenter laser"),
     ("buttons", "input", "Controls & devices", "Mouse buttons", "input-keyboard",
      "buttons mouse side button map remap action"),
     ("controllers", "input", "Controls & devices", "Controllers", "input-gamepad",

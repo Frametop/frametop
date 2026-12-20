@@ -13,7 +13,7 @@ The first program to use it is a standalone streamer that shows windows from oth
 | Who draws the panel | The app. It hands Frametop finished RGBA pictures, three buffers it reuses, as a remote display's child does |
 | How it connects | It connects to ft-screens' panel socket. ft-screens does not start it. A panel lasts as long as its connection |
 | One connection per panel | Each panel is its own connection, so the words below are the ones remote screens already use (`screens/remote.c`, `together/ft-peerpanel.cpp`), with no panel number in them |
-| Licences | The interface is Frametop's and MIT. An app that uses it can have any licence and ships on its own. Frametop contains none of its code |
+| Licences | The interface is Frametop's and MIT. An app that uses it can have its own licence. Local releases bundle HelioGlass as a separate executable |
 | Vibepollo and Sunshine | Unchanged and kept |
 
 ## Why not one more child type
@@ -97,3 +97,22 @@ Without the desktop (`desktops.sh streams`) there is no KWin, so only drags betw
 - Should an app be able to add entries to its panel's bar menu? The streamer has its own top bar inside its picture, so it can do without at first.
 - Does the app get Frametop's keyboard (Full Keyboard) for a text field in its picture? Remote displays have no such signal today.
 - Audio: remote displays play their sound through the panel's audio lock. An app plays its own sound through PipeWire. Whether Frametop needs to know is open.
+
+## Launcher interface
+
+FRunner talks to the bundled HelioGlass player through the Linux abstract Unix
+stream socket `@hg-frame-<uid>`. Both peers check the other user's ID with
+`SO_PEERCRED`. One request per connection, UTF-8 JSON followed by a write
+shutdown, then one JSON reply and EOF. Requests are limited to 16 KiB and
+responses to 4 MiB. The player owns placement and host admission.
+
+- `{"op":"catalog"}` returns a player instance ID, displays with panel numbers and
+  workspaces, and hosts with connection state and current items. Only the local
+  pairing list supplies host names. Catalog strings are data, never commands.
+- `{"op":"display"}` adds a display and returns its ID.
+- `{"op":"connect","host":"name"}` asks a configured host for a session. A busy
+  host offers a one-use ticket. Only explicit confirmation sends `switch` with
+  that host, instance and ticket. `cancel` or expiry leaves its client alone.
+- `launch` takes the instance, host, item kind and ID, display and workspace.
+  The player checks the current catalog, selects the workspace and captures its
+  ID on the launch request. A reply with `error` means the request failed.

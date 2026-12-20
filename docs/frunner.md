@@ -23,6 +23,27 @@ Esc goes back from a menu and closes the search. Meta+Space again, or a click an
 
 Frunner works while the Frametop desktop is running and Frametop isn't paused for a VR game. It's the `frunner` action in Frametop Settings, so a mouse button, a controller button, or another key combination can open it too. The palm menu's Open Frunner tile opens it too. Opened from anything but a keyboard, it opens Frametop's keyboard by the Keyboard setting, as for any text field, and that keyboard stays open for what you launch. An app you launch gets the typing without a click on its window first.
 
+## HelioGlass Launcher
+
+Press Meta+Space and search for **Launcher** or a paired host. Select **Connect to**
+and the host name. An idle host opens its catalog. If another client is using the
+host, **Cancel** keeps it connected. **Switch client** hands the session to this
+Frame. A prompt expires after 30 seconds.
+
+Search by app or window title and look for the HelioGlass host in the subtitle.
+Press Enter to use the front workspace, or Shift+Return or right-click to choose
+a workspace and display. The same choices appear on a matching local app.
+They start the host's copy. The **+** on the display adds a workspace.
+Search for **New HelioGlass display** to open another panel. To release a host,
+right-click its **Launcher** row and select **Disconnect**.
+
+The player reads `~/.local/share/hg-frame/hosts.json`, an object keyed by host
+name. Each entry has an `address` (IP and UDP port) and a `key` (the host's
+public key). The existing private Frame identity stays in that same directory
+as `frame.key`. Pairing data stays outside the release. Only the selected
+computer receives a connection request. Clipboard access depends on that host's
+sharing settings.
+
 ## The key list
 
 The `keys_list` action (`Meta+/` by default) opens frunner as a list of every key combination the input relay has bound (`frunner/keylist.py`). Each row leads with what the combination does, with its keys in the smaller line under it. Typing filters it. Enter on a dashboard tiling key or one of the OS menu's actions does it; on any other it says which keys to press. The first item, Rebind keys, opens Frametop Settings' Keyboard page.

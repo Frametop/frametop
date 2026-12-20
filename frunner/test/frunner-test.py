@@ -208,7 +208,7 @@ floatd = Fake(f"{tag}_float", float_answer)
 relay = Fake(f"{tag}_relay", relay_answer)
 env = dict(os.environ, HOME=home, XDG_DATA_HOME=os.path.join(home, "share"), XDG_DATA_DIRS=os.path.join(home, "none"),
            XDG_CONFIG_HOME=os.path.join(home, ".config"), XDG_CACHE_HOME=os.path.join(home, ".cache"),
-           FT_COMMANDS_NO_SYSTEMD="1", FT_FRUNNER_LAYOUT=FAKE_LAYOUT)
+           FT_COMMANDS_NO_SYSTEMD="1", FT_FRUNNER_LAYOUT=FAKE_LAYOUT, HG_LAUNCHER=tag + "_hg")
 daemon = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(HERE), "ft_frunner.py"), "--no-panel",
                            "--socket", f"{tag}_sw", "--screens", f"{tag}_screens", "--float", f"{tag}_float", "--relay", f"{tag}_relay"],
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -430,6 +430,11 @@ try:
 
     screens.take()
     check("toggle ... actions opens the OS menu", ask("toggle left actions"), "ok")
+    # The relay consumes the datagram on its own thread, after the toggle reply.
+    for _ in range(50):
+        if "searchfield 1" in relay.got:
+            break
+        time.sleep(.01)
     check("...Frametop's keyboard too, from a controller", "searchfield 1" in relay.take(), True)
     check("...with every action listed, in the menu's order", json.loads(ask("rows")[3:]),
           ["Steam menu", "Hide or show the screens", "Spin to the next panel", "Spin to the previous panel",
@@ -546,6 +551,77 @@ try:
     type_text("broken")
     press(ENTER)
     check("a launch the PC refuses: tried once", layout_calls(), ["window launch linuxpc broken.desktop"])
+    # Same socket protocol as the player. Keep every fixture away from the real desktop.
+    hg = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    hg.bind("\0" + env["HG_LAUNCHER"])
+    hg.listen()
+    host = dict(name="GlassPC", state="connected", ticket=2, items=[
+        dict(name="Sketchpad", id="draw.desktop", kind="App", detail="Drawing")])
+    desktop = dict(instance="first", hosts=[host], displays=[
+        dict(id=4, number=1, panel=94, workspaces=[
+            dict(id=8, name="Workspace 1", front=True), dict(id=12, name="Notes", front=False)])])
+    sent = []
+
+    def player():
+        while True:
+            conn, _ = hg.accept()
+            with conn:
+                with conn.makefile("rb") as reader:
+                    q = json.load(reader)
+                if q["op"] == "catalog":
+                    result = desktop
+                else:
+                    sent.append(q)
+                    if q["op"] == "connect":
+                        host["state"] = "busy"
+                    elif q["op"] == "cancel":
+                        host["state"] = "offline"
+                    elif q["op"] == "switch":
+                        host["state"] = "connected"
+                    result = {"ticket": 2} if q["op"] == "connect" else {"display": 4}
+                conn.sendall(json.dumps(result).encode())
+
+    threading.Thread(target=player, daemon=True).start()
+
+    def find_hg(query):
+        ask("open")
+        type_text(query)
+        time.sleep(.15)
+
+    find_hg("sketchpad")
+    press(SHIFT, ENTER)
+    expected = ["Sketchpad", "Open in Workspace 1", "Open in Notes"]
+    check("Shift+Return lists the host app's workspaces", json.loads(ask("rows")[3:]), expected)
+    press(ESC)
+    tell("menu 0")
+    check("right-click opens the same workspace menu", json.loads(ask("rows")[3:]), expected)
+    press(DOWN)
+    press(ENTER)
+    time.sleep(.15)
+    check("only the chosen host and workspace are addressed", sent, [
+        dict(op="launch", host="GlassPC", kind="App", id="draw.desktop", display=4, workspace=12,
+             ticket=2, instance="first")])
+    find_hg("new helioglass")
+    press(ENTER)
+    time.sleep(.15)
+    check("new display goes to the current player", sent[-1], dict(op="display", instance="first"))
+    host.update(state="offline", items=[])
+    find_hg("glasspc")
+    press(ENTER)
+    time.sleep(.3)
+    check("busy is an explicit choice", json.loads(ask("rows")[3:]),
+          ["GlassPC is busy", "Cancel", "Switch client"])
+    press(ENTER)
+    time.sleep(.15)
+    check("Cancel is selected by default", sent[-1]["op"], "cancel")
+    press(ESC)
+    find_hg("glasspc")
+    press(ENTER)
+    time.sleep(.3)
+    press(DOWN)
+    press(ENTER)
+    time.sleep(.15)
+    check("switch uses the pending attempt", sent[-1], dict(op="switch", host="GlassPC", ticket=2, instance="first"))
 finally:
     daemon.terminate()
     out = daemon.communicate(timeout=5)[0]

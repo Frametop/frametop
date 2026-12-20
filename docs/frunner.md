@@ -43,6 +43,12 @@ Use **+** on the panel to add a workspace. Search for **New HelioGlass
 display** to open a blank panel. To release a host, right-click its
 **Launcher** row and select **Disconnect**.
 
+A saved tile marked **Offline** has no live app behind it. Press Meta+Space,
+choose **Connect to** and the host name, then select the app or window.
+The **×** on an offline tile removes its saved place on the Frame. On a live
+window it asks the host to close the window, so you can still respond to
+a save prompt.
+
 ### HelioGlass Settings
 
 Press Meta+Space and search for **HelioGlass Settings**. The separate

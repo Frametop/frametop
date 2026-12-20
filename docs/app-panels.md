@@ -130,7 +130,10 @@ responses to 4 MiB. The player owns placement and host admission.
   Optional profile object `controls` has `grip` (near, always, arrange),
   `toggle` (F1 through F12), `directions` (Arrows, WASD, HJKL),
   `swap` (Shift, Ctrl, Alt) and `split` (Space, Enter, Tab).
-  The defaults are near, F8, Arrows, Shift and Space. Escape ends Arrange.
+  The optional `alignment` pair (HV, XY or 12) selects a row or column
+  across the front workspace. HJKL reserves H for navigation and uses XY
+  when the pair is omitted. Other defaults are near, F8, Arrows, Shift,
+  Space and HV. Escape ends Arrange.
   A running player may have zero displays. Request `display` to create one.
   No credentials, connections or running programs are part of a profile.
   A reply with `error` means the request failed.

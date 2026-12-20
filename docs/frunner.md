@@ -59,14 +59,21 @@ Point near the top center of a tile to reveal its three-dot grip. Drag it
 to the middle of another tile to swap, to an edge to dock, or onto a
 workspace name to move it there. Drag a divider to resize a split.
 Tap the grip or select **Arrange** to drag anywhere on the tile.
-The blue outline marks the selected tile. The default keys are
+Each computer has its own outline color. The selected tile gets a thicker,
+brighter outline. When there is room, the workspace bar shows the selected
+computer's name and matching dot. Arrange shows the computer name on each
+tile, including on displays that mix apps from several computers.
+
+Use these default keys while arranging.
 
 | Key | Action |
 | --- | --- |
 | F8 | Toggle Arrange on the focused HelioGlass display |
 | Arrow keys | Select a neighboring tile |
 | Shift + arrow | Swap with that neighbor |
-| Space | Flip the selected split between horizontal and vertical |
+| H | Place all tiles in the current workspace side by side |
+| V | Stack all tiles in the current workspace vertically |
+| Space | Flip only the split around the selected tile |
 | Esc | Finish arranging |
 
 **Done** also exits Arrange. While arranging, tile input stays local.
@@ -83,7 +90,9 @@ in the panel to rename it directly.
 Under **Tile Controls**, choose when the grip appears. It can show near
 the pointer, always, or only in Arrange mode. Pick a function key to toggle
 Arrange, arrows, WASD or HJKL to select tiles, and Shift, Ctrl or Alt to
-swap. Choose Space, Enter or Tab to flip a split. Escape always exits.
+swap. **Horizontal / vertical** lets you choose H/V, X/Y or 1/2. With
+HJKL navigation, H moves left, so the default pair becomes X/Y.
+Choose Space, Enter or Tab to flip a split. Escape always exits.
 
 Choose **New profile**, enter a name and select **Create and apply**.
 To switch back, select a saved profile and choose **Save and apply**. Names

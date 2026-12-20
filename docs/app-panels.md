@@ -126,6 +126,11 @@ responses to 4 MiB. The player owns placement and host admission.
   preferences. `configure` takes that instance, a profile name, the new
   display size, `new_display`, and the ordered display and workspace names
   with their current IDs. It saves and activates a local profile. Recalling
-  one maps its names onto the current displays and workspaces in order.
+  one matches displays by stable one-based `number` and workspaces in order.
+  Optional profile object `controls` has `grip` (near, always, arrange),
+  `toggle` (F1 through F12), `directions` (Arrows, WASD, HJKL),
+  `swap` (Shift, Ctrl, Alt) and `split` (Space, Enter, Tab).
+  The defaults are near, F8, Arrows, Shift and Space. Escape ends Arrange.
+  A running player may have zero displays. Request `display` to create one.
   No credentials, connections or running programs are part of a profile.
   A reply with `error` means the request failed.

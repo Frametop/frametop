@@ -45,9 +45,32 @@ display** to open a blank panel. To release a host, right-click its
 
 A saved tile marked **Offline** has no live app behind it. Press Meta+Space,
 choose **Connect to** and the host name, then select the app or window.
-The **×** on an offline tile removes its saved place on the Frame. On a live
-window it asks the host to close the window, so you can still respond to
-a save prompt.
+The **×** on an offline tile removes its saved place on the Frame.
+To close a live window, select **Arrange** and press **×**. The host can
+still ask you to save changes. Choose **Done** to interact with that prompt.
+
+A display closes when its last tile across all workspaces is gone. Saved
+offline tiles count. **New HelioGlass display** keeps a blank display open
+for you to fill during this session. Empty panels stay closed on restart.
+
+### Arranging tiles
+
+Point near the top center of a tile to reveal its three-dot grip. Drag it
+to the middle of another tile to swap, to an edge to dock, or onto a
+workspace name to move it there. Drag a divider to resize a split.
+Tap the grip or select **Arrange** to drag anywhere on the tile.
+The blue outline marks the selected tile. The default keys are
+
+| Key | Action |
+| --- | --- |
+| F8 | Toggle Arrange on the focused HelioGlass display |
+| Arrow keys | Select a neighboring tile |
+| Shift + arrow | Swap with that neighbor |
+| Space | Flip the selected split between horizontal and vertical |
+| Esc | Finish arranging |
+
+**Done** also exits Arrange. While arranging, tile input stays local.
+Outside Arrange, arrows and Space go to the focused app.
 
 ### HelioGlass Settings
 
@@ -57,9 +80,14 @@ opening streamed desktops on new displays, and rename displays and workspaces.
 Names start at **Display 1** and **Workspace 1**. Right-click a workspace
 in the panel to rename it directly.
 
+Under **Tile Controls**, choose when the grip appears. It can show near
+the pointer, always, or only in Arrange mode. Pick a function key to toggle
+Arrange, arrows, WASD or HJKL to select tiles, and Shift, Ctrl or Alt to
+swap. Choose Space, Enter or Tab to flip a split. Escape always exits.
+
 Choose **New profile**, enter a name and select **Create and apply**.
 To switch back, select a saved profile and choose **Save and apply**. Names
-apply in display and workspace order. Switching leaves running apps, panel
+follow display numbers and workspace order. Switching leaves running apps, panel
 sizes and host connections alone. Use **Reload** after adding a display or
 workspace while the settings window is open.
 

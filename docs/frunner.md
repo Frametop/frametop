@@ -55,6 +55,11 @@ for you to fill during this session. Empty panels stay closed on restart.
 
 ### Arranging tiles
 
+Click **?** between **Arrange** and **Shelf** to see the active profile's
+keybindings, plus shortcuts for sharing, naming workspaces and launching
+apps. On short panels, use the arrows to turn pages. Press **Esc** or
+click outside the tooltip to close it and resume typing.
+
 Point near the top center of a tile to reveal its three-dot grip. Drag it
 to the middle of another tile to swap, to an edge to dock, or onto a
 workspace name to move it there. Drag a divider to resize a split.

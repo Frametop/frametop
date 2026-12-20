@@ -93,6 +93,10 @@ bool ft_vr_app_scale_wheel(int index, double dy);
 // "Desktop"), as ft-layout started it (remote.c); NULL for a screen that isn't a remote one.
 const char *ft_remote_host(int index);
 const char *ft_remote_app(int index);
+// App panels can reflow at a new pixel size and keep shortcuts on the headset.
+bool ft_remote_free_size(int index);
+void ft_remote_resize(int index, int width, int height);
+bool ft_remote_local_shortcuts(int index);
 // The headset went off for good, or Frametop paused for a VR game (remoteaway.h), and why, as the
 // start command's error says it; NULL when that ends. Meanwhile remote.c starts no stream but a
 // Together room's (ft-layout starts the others again after). `game`: it's the pause. App panels hear

@@ -2019,6 +2019,10 @@ bool IsWindowPanel(const Screen &s) {
     return app && !std::strncmp(app, "window:", 7);
 }
 
+bool FreeResizeRemote(const Screen &s) {
+    return s.remote && (IsWindowPanel(s) || ft_remote_free_size(ScreenIndexOf(s)));
+}
+
 // A KDE PC's window from KWin Window Stream (issue 81): the PC's window sets its size, not the
 // panel's corner, so it isn't resized from here.
 bool IsKwinWindow(const Screen &s) {
@@ -2063,6 +2067,10 @@ void SendStretch(Screen &s) {
         // till a picture that size comes (ft_vr_screen_present), or goes back after kDesktopSizeTicks.
         s.stretchUntil = g_tick + kDesktopSizeTicks, s.keepUntil = g_tick + kDesktopSizeTicks + 15;
         return SendDesktopSize(s);
+    }
+    if (s.remote && ft_remote_free_size(ScreenIndexOf(s))) {
+        s.stretchUntil = g_tick + kDesktopSizeTicks, s.keepUntil = s.stretchUntil + 15;
+        return ft_remote_resize(ScreenIndexOf(s), s.stretchW, s.stretchH);
     }
     if (s.remote) {
         // A PC window's panel: the window gets the pixels and its stream starts over at that size
@@ -2178,7 +2186,7 @@ constexpr double kFaceAfterResizeMs = 250;
 void StartGrabMove(int index, Screen &s, const Mat &to, double width, double curve, double ms, bool easeOut, uint64_t universe);
 double EndCurve(int index, const Screen &s);
 void FaceAfterResize(Screen &s, int index) {
-    const bool want = s.resizeFacing && (s.floating || IsWindowPanel(s)) && s.pinned == kNone && s.universe == g_universe;
+    const bool want = s.resizeFacing && (s.floating || FreeResizeRemote(s)) && s.pinned == kNone && s.universe == g_universe;
     s.resizeFacing = false;
     Mat head, to;
     if (!want || !DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) ||
@@ -2379,11 +2387,12 @@ void ResizeWindowPanel(Screen &s, double hx, double hy, double grabX, double gra
     if (s.stretchW <= 0) s.mpp = s.metres / s.width;   // its density now (a stretch still waiting keeps its own)
     // (and kMinWidth to 12 m wide at that density: ft-layout takes no other)
     const int minW = std::max(kWindowMinW, int(std::ceil(kMinWidth / s.mpp / 2)) * 2);
-    const int maxW = std::max(minW, std::min(kWindowMaxW, int(12.0 / s.mpp) & ~1));
+    const bool app = ft_remote_free_size(ScreenIndexOf(s));
+    const int maxW = std::max(minW, std::min(app ? 4096 : kWindowMaxW, int(12.0 / s.mpp) & ~1));
     const int nowW = s.stretchW > 0 ? s.stretchW : s.width, nowH = s.stretchW > 0 ? s.stretchH : s.height;
     // (from an edge, sx or sy 0: the other axis as it is)
     const int w = sx ? std::clamp(int(std::lround((sx * (hx - grabX) + s.metres / 2) / s.mpp)), minW, maxW) & ~1 : nowW;
-    const int h = sy ? std::clamp(int(std::lround((sy * (hy - grabY) + s.heightMetres() / 2) / s.mpp)), kWindowMinH, kWindowMaxH) & ~1 : nowH;
+    const int h = sy ? std::clamp(int(std::lround((sy * (hy - grabY) + s.heightMetres() / 2) / s.mpp)), kWindowMinH, app ? 4096 : kWindowMaxH) & ~1 : nowH;
     if (w == nowW && h == nowH) return;
     Stretch(s, w, h);
 }
@@ -2652,7 +2661,7 @@ void UpdateDrag(Screen &s, int index) {
     if (!LaserPose(s.dragDevice, &l) || !ScreenPose(s, &p) || !RayOnSurface(s, p, l, &hx, &hy)) return;
     if (s.resolutionLocked) return ResizeScreen(s, hx - s.grabX, hy - s.grabY);
     if (s.floating) return ResizeFloat(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
-    if (IsWindowPanel(s)) return ResizeWindowPanel(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
+    if (FreeResizeRemote(s)) return ResizeWindowPanel(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
     if (DesktopEdge(s, s.cornerX, s.cornerY)) return ResizeDesktopEdge(s, hx, hy, s.grabX, s.grabY, s.cornerX, s.cornerY);
     ResizeScreen(s, hx - s.grabX, hy - s.grabY);
 }
@@ -4681,7 +4690,7 @@ void EndFarStretch(const char *why) {
     if (it != g_screens.end()) {
         Screen &s = it->second;
         std::printf("screen %d: far stretch ended (%s), %.2f m wide (was %.2f)\n", g_far.panel + 1, why, s.metres, g_far.w0);
-        if (s.floating || IsWindowPanel(s)) {
+        if (s.floating || FreeResizeRemote(s)) {
             s.keepX = 0, s.keepY = 0;
             SendStretch(s);
         } else if (!FarTile(s, g_far.panel)) {
@@ -4780,11 +4789,15 @@ void UpdateFarStretch(int64_t t) {
     if (now < 0) return;
     g_far.sep += 0.5 * (now - g_far.sep);   // (one camera's view jumps a centimetre or two)
     const double scale = g_far.sep / g_far.sep0;
-    if (!s.resolutionLocked && (s.floating || IsWindowPanel(s))) {   // stretched until the fists let go (EndFarStretch: SendStretch)
-        if (IsWindowPanel(s) && s.stretchW <= 0 && s.width > 0) s.mpp = s.metres / s.width;   // (its density now)
+    if (!s.resolutionLocked && (s.floating || FreeResizeRemote(s))) {   // stretched until the fists let go (EndFarStretch: SendStretch)
+        if (FreeResizeRemote(s) && s.stretchW <= 0 && s.width > 0) s.mpp = s.metres / s.width;   // (its density now)
         if (g_far.px0 <= 0 || s.mpp <= 0) return;
-        const int w = std::max(320, int(std::lround(g_far.px0 * scale))) & (s.floating ? ~0 : ~1),
+        int w = std::max(320, int(std::lround(g_far.px0 * scale))) & (s.floating ? ~0 : ~1),
                   h = std::max(200, int(std::lround(g_far.py0 * scale))) & (s.floating ? ~0 : ~1);
+        if (s.remote && ft_remote_free_size(g_far.panel)) {
+            w = std::min(w, 4096);
+            h = std::clamp(h, kWindowMinH, 4096);
+        }
         if (w == s.stretchW && h == s.stretchH) return;
         s.keepX = 0, s.keepY = 0, s.keepUntil = g_tick + 45;   // (round its centre)
         Stretch(s, w, h);
@@ -5974,7 +5987,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
                 if (g_handInput.grabPanel(1 - e.side) == e.panel) {   // two hands to one
                     s.dragDevice = kHandHolder[1 - e.side];
                     if (s.drag == Drag::Resize) {
-                        if (s.floating || IsWindowPanel(s) || s.Desktop()) SendStretch(s);
+                        if (s.floating || FreeResizeRemote(s) || s.Desktop()) SendStretch(s);
                         s.drag = Drag::Move;
                     }
                     ApplyAlpha(s);
@@ -5999,7 +6012,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
             if (s.sizeLocked) continue;   // (locked meanwhile)
             if (s.floating && !s.resolutionLocked) {
                 ResizeFloat(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
-            } else if (!s.resolutionLocked && IsWindowPanel(s)) {   // (new pixels, as the laser's resize: a tile keeps its scale, TileResized)
+            } else if (!s.resolutionLocked && FreeResizeRemote(s)) {   // (new pixels, as the laser's resize: a tile keeps its scale, TileResized)
                 ResizeWindowPanel(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
             } else if (DesktopEdge(s, c.sx, c.sy)) {   // (its resolution, as the laser's)
                 ResizeDesktopEdge(s, c.hx, c.hy, c.grabX, c.grabY, c.sx, c.sy);
@@ -6806,7 +6819,7 @@ bool ft_vr_screen_present(int index, const void *key, const struct ft_dmabuf *b)
             // corner kept). Another size (an earlier resize's stream) is stretched to the one asked for
             // instead. Not stretching (one given up on, its picture late), it keeps its density: as wide
             // as its pixels at the scale it had.
-            if (IsWindowPanel(s) && s.drag != Drag::Resize) {
+            if (FreeResizeRemote(s) && s.drag != Drag::Resize) {
                 if (s.stretchW > 0 && s.width == s.stretchW && s.height == s.stretchH) {
                     s.keepUntil = std::max(s.keepUntil, g_tick + 1);
                     Stretch(s, 0, 0);
@@ -7329,7 +7342,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
             } else if (ev.eventType == vr::VREvent_MouseButtonUp) {
                 EndDragsBy(ev.trackedDeviceIndex);
                 ReleaseAwayBy(ev.trackedDeviceIndex, ev.data.mouse.button, handle, data);
-            } else if (ev.eventType == vr::VREvent_ScrollDiscrete && IsWindowPanel(s) && s.drag == Drag::None &&
+            } else if (ev.eventType == vr::VREvent_ScrollDiscrete && FreeResizeRemote(s) && s.drag == Drag::None &&
                        ev.data.scroll.ydelta != 0) {
                 ScaleWindowPanel(s, ev.data.scroll.ydelta);
             } else if (ev.eventType == vr::VREvent_ScrollDiscrete && s.floating && s.drag == Drag::None &&

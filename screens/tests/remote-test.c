@@ -513,12 +513,12 @@ static bool apple_backend(void) {
     EXPECT(!strcmp(reply, "error client, host or app has other characters"));  // '@' is only a Mac's
     // The headset off: no display's stream starts, a room's panel does.
     cmd("remote 101 stop");
-    ft_remote_hold("the headset is off: it starts when the headset is back on");
+    ft_remote_hold("the headset is off: it starts when the headset is back on", false);
     EXPECT(ft_remote_command("remote 101 start frame 192.0.2.7 Desktop 1920x1080 60 0 1.0 test", reply, sizeof reply));
     EXPECT(!strcmp(reply, "error the headset is off: it starts when the headset is back on"));
     EXPECT(ft_remote_command("remote 116 peer 9 1920x1080 1.0 room", reply, sizeof reply) && !strncmp(reply, "ok", 2));
     cmd("remote 116 stop");
-    ft_remote_hold(NULL);
+    ft_remote_hold(NULL, false);
     EXPECT(ft_remote_command("remote 101 start frame 192.0.2.7 Desktop 1920x1080 60 0 1.0 test", reply, sizeof reply));
     EXPECT(!strncmp(reply, "ok", 2));
     // A PC app window's scale, for its menu: the panel's only, 0 to 4.
@@ -539,6 +539,30 @@ static bool apple_backend(void) {
         EXPECT(ft_remote_command(bad[i], reply, sizeof reply) && !strncmp(reply, "error", 5));
     EXPECT(!strcmp(g_scaled, "100 0 0x0"));
     cmd("remote 101 stop");
+    return true;
+}
+
+static bool app_panel(void) {
+    int pair[2];
+    char msg[128];
+    EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair));
+    int i = ft_remote_attach("helioglass", "display-1", 1920, 1080, 1.6, "Test", pair[0], msg, sizeof msg) - 1;
+    EXPECT(i >= 100 && !ft_remote_free_size(i) && !ft_remote_local_shortcuts(i));
+    EXPECT(send(pair[1], "resize free", 11, 0) == 11);
+    EXPECT(send(pair[1], "shortcuts local", 15, 0) == 15);
+    run(20);
+    EXPECT(ft_remote_free_size(i) && ft_remote_local_shortcuts(i));
+    while (recv(pair[1], msg, sizeof msg, 0) > 0) {}  // hello, modifiers and attention
+    ft_remote_resize(i, 926, 1720);
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 13 && !memcmp(msg, "size 926 1720", 13));
+    ft_remote_key(i, 30, true);
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 8 && !memcmp(msg, "key 30 1", 8));
+    EXPECT(send(pair[1], "shortcuts desktop", 17, 0) == 17);
+    run(20);
+    EXPECT(!ft_remote_local_shortcuts(i) && ft_remote_free_size(i));
+    close(pair[1]);
+    run(20);
+    EXPECT(!ft_remote_is(i) && !ft_remote_free_size(i));
     return true;
 }
 
@@ -570,7 +594,7 @@ int main(int argc, char **argv) {
         {"window closed", window_closed}, {"window retry", window_retry}, {"room panels", room_panels},
         {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
         {"named for its tile", named},
-        {"apple backend", apple_backend},
+        {"apple backend", apple_backend}, {"app panel resize and focus", app_panel},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

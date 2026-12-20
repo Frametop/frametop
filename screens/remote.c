@@ -79,6 +79,7 @@ struct remote {
     uint32_t started_ms;
     int failures;          // quick ends in a row, for the back-off
     uint32_t quit_at;      // ms: it was asked to end then (0: it wasn't), for the SIGKILL
+    bool free_size, local_shortcuts;  // opt-in, per app panel connection
     bool attached;         // an app panel (apppanels.c): its program connected itself, so it never
                            // restarts here, and the panel goes when the connection closes
 };
@@ -146,7 +147,13 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
     unsigned w, h, format, offset, stride;
     unsigned long long modifier;
     int i;
-    if (strncmp(msg, "state ", 6) == 0) {
+    if (r->attached && !strcmp(msg, "resize free")) {
+        r->free_size = true;
+    } else if (r->attached && !strcmp(msg, "shortcuts local")) {
+        r->local_shortcuts = true;
+    } else if (r->attached && !strcmp(msg, "shortcuts desktop")) {
+        r->local_shortcuts = false;
+    } else if (strncmp(msg, "state ", 6) == 0) {
         snprintf(r->state, sizeof r->state, "%.95s", msg + 6);
         wlr_log(WLR_INFO, "remote %d (%s): %s", r->index + 1, r->client, r->state);
         if (strncmp(r->state, "live", 4) == 0) r->failures = 0;
@@ -163,6 +170,7 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
             r->ring[k].offset[0] = offset, r->ring[k].stride[0] = stride, r->ring[k].fd[0] = fds[k];
         }
         r->have_ring = true;
+        if (r->attached) r->width = (int)w, r->height = (int)h;
         wlr_log(WLR_INFO, "remote %d: %ux%u buffers, modifier 0x%llx", r->index + 1, w, h, modifier);
         return;  // the fds are the ring's now
     } else if (sscanf(msg, "frame %d", &i) == 1 && r->have_ring && i >= 0 && i < 3) {
@@ -366,6 +374,21 @@ void ft_remote_hold(const char *why, bool game) {
     g_hold_game = why && game;
     for (int i = 0; i < FT_REMOTE_MAX; ++i)
         if (g_remotes[i].used && g_remotes[i].attached) say_away(&g_remotes[i]);
+}
+
+bool ft_remote_free_size(int index) {
+    const struct remote *r = find(index);
+    return r && r->attached && r->free_size;
+}
+
+void ft_remote_resize(int index, int width, int height) {
+    struct remote *r = find(index);
+    if (r && r->attached && r->free_size) say(r, "size %d %d", width, height);
+}
+
+bool ft_remote_local_shortcuts(int index) {
+    const struct remote *r = find(index);
+    return r && r->attached && r->local_shortcuts;
 }
 
 const char *ft_remote_host(int index) {

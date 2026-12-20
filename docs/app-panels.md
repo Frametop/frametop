@@ -1,6 +1,6 @@
 # App panels: standalone apps that show their own panels (design, 2026-12-19)
 
-Status: the socket, `panel`, the ring, the input words and `away` are built in ft-screens (`screens/apppanels.c`, `screens/remote.c`). `size`, `open`, `close`, drag and drop, ft-layout's profiles and Frametop Settings' listing are not yet.
+Status: the socket, `panel`, the ring, the input words, `away`, resizing and shortcut routing are built in ft-screens (`screens/apppanels.c`, `screens/remote.c`). `open`, `close`, drag and drop, ft-layout's profiles and Frametop Settings' listing are not yet.
 
 An app panel is a Frametop panel whose picture comes from a separate program that runs on its own, not from KWin and not from a child that ft-screens starts. The program draws its panel, and Frametop does everything else a panel gets: placement, the bar and its menu, pinning, tiling to the dashboard, curve, lasers, hands, gaze, attention, profiles and Reset Layout.
 
@@ -42,6 +42,8 @@ ft-screens answers `ok <N>` with the remote screen number the panel got (101 and
 
 | From the app | Meaning |
 | --- | --- |
+| `resize free` | Opt into independent width and height. With Resolution Lock off, dragging an edge changes one axis and a corner changes both. On release, ft-screens sends `size W H` (320–4096 wide, 240–4096 high). The app reflows its contents and sends new buffers. The old picture stretches until the first frame at that size |
+| `shortcuts local` or `shortcuts desktop` | Keep Frametop bindings and tiling keys local, or allow the user's Remote PC shortcuts for a focused whole desktop. Ordinary typing still goes to the panel. Applies only to this connection |
 | `buffers W H FORMAT MODIFIER OFFSET STRIDE` with three dmabuf fds | Its ring, after each change of size |
 | `frame I` | Buffer I holds a new picture |
 | `state connecting\|live\|lost ...` | Shown in the panel's info and in `remotes` |
@@ -57,7 +59,6 @@ New words, which remote screens don't have:
 
 | Word | Direction | Meaning |
 | --- | --- | --- |
-| `size W H` | from ft-screens | The wearer resized the panel by its corner. The app answers with new `buffers` when it has laid itself out again, and the panel stretches the old picture until then, as a PC window panel does |
 | `away on [game]\|off` | from ft-screens | The headset came off, or Frametop paused for a VR game. The app should stop its streams, as `ft-layout remote away` does for remote displays |
 | `drop X Y URI...` | from ft-screens | Files dragged from the desktop or a floating window were let go at X Y (below) |
 | `drag URI...` | from the app | The app holds files the wearer is dragging out of the panel (below) |
@@ -83,12 +84,12 @@ Without the desktop (`desktops.sh streams`) there is no KWin, so only drags betw
 - **ft-layout.** `ft-layout remote list` lists app panels with their app and key. Profiles save an app panel's place under `app/key` and put it back when the app opens that panel again; a profile doesn't start the app. Reset Layout and Arrange now move app panels with the rest.
 - **Frametop Settings.** The Remote displays page lists app panels under their app, with Shown and width, and no stream settings (the app has its own).
 - **The pointer and gaze.** App panels are remote screens, so ft-pointer and the gaze service see them as they do now.
-- **Keys.** A key typed while an app panel has the keyboard goes to it as it would go to a remote display, with Remote PC shortcuts applied the same way.
+- **Keys.** HelioGlass tells Frametop to use local shortcuts unless a whole host desktop has keyboard focus. Other apps keep the existing remote keyboard policy until they opt in.
 
 ## Order of work
 
 1. The socket, `panel`, the ring and input words in ft-screens, with a test app that draws a test pattern and logs input. Frametop's side is then usable on its own.
-2. `size`, `away`, `open` and `close`, and ft-layout's profiles and Reset Layout.
+2. `open` and `close`, and ft-layout's profiles and Reset Layout.
 3. Frametop Settings' listing.
 4. Drag and drop: ft-dropd and into a panel first, then out, then between panels.
 

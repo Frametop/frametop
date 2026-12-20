@@ -299,7 +299,7 @@ void RetileDash() {
         Screen &s = it->second;
         if (s.drag != Drag::None) continue;
         // (a floating window or an app with a stretch on its way: its width once its pixels are there)
-        const bool waits = (s.floating || s.gsapp || IsWindowPanel(s)) && !s.steamDash && s.stretchW > 0;
+        const bool waits = (s.floating || s.gsapp || FreeResizeRemote(s)) && !s.steamDash && s.stretchW > 0;
         // (the centre curved round the arc: its middle on it, as wide along it as it spans flat)
         const bool arc = ArcTile(p.id);
         const double dist = arc ? g_tiles.params.radius : p.distM;
@@ -710,7 +710,7 @@ void TileDrop(Screen &s, int i) {
 void TileResized(Screen &s, int i) {
     const tiling::Placed *p = g_tiles.PlacedOf(i);
     if (!p || p->widthM <= 0 || p->heightM <= 0) return;
-    if (!s.resolutionLocked && (s.floating || IsWindowPanel(s)))
+    if (!s.resolutionLocked && (s.floating || FreeResizeRemote(s)))
         std::printf("%s: resized to %dx%d px on the grid, its scale kept\n", TileLabel(i).c_str(), TilePxW(s), TilePxH(s));
     else if (ArcTile(i)) {   // (round the arc it's wider than its cell: RetileDash's ArcWidth, the picture's shape kept)
         const double k = centreglow::FlatWidth(s.metres, p->distM, g_tiles.params.radius) / p->widthM;
@@ -751,7 +751,7 @@ bool KeysTile(int i) {
     const auto it = g_screens.find(i);
     if (it == g_screens.end() || !g_tiles.Anchored(i)) return false;
     const Screen &s = it->second;
-    return s.floating || s.gsapp || IsWindowPanel(s);
+    return s.floating || s.gsapp || IsWindowPanel(s) || ft_remote_local_shortcuts(i);
 }
 // The panel the move and size keys act on (tilestate.h's KeysPanel): the focused tile when it's an app's,
 // else the app's tile typing goes to, shown; -1: none.

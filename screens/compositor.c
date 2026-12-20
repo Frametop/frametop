@@ -896,7 +896,10 @@ static void keys_update(struct server *s) {
                         ft_remote_is(s->key_remote);
     // (a 3D mouse parked on another panel while a hand's tap took typing there counts as on it: the
     // letters go to the PC, so Meta does too)
-    const int pc = !remote ? 0 : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
+    // Keep the remote typing target (3) so Meta waits for its chord. Ordinary
+    // keys still reach the app, but the relay resolves shortcuts on the Frame.
+    const int pc = !remote ? 0 : ft_remote_local_shortcuts(s->key_remote) ? 3
+                 : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
                  : mouse < 0 && (s->mouse_last == s->key_remote || s->mouse_parked) ? 2 : 3;
     if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel &&
         pc == s->keys_pc && t - s->relay_sent < 1000)

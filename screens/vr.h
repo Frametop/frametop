@@ -95,8 +95,9 @@ const char *ft_remote_host(int index);
 const char *ft_remote_app(int index);
 // The headset went off for good, or Frametop paused for a VR game (remoteaway.h), and why, as the
 // start command's error says it; NULL when that ends. Meanwhile remote.c starts no stream but a
-// Together room's (ft-layout starts the others again after).
-void ft_remote_hold(const char *why);
+// Together room's (ft-layout starts the others again after). `game`: it's the pause. App panels hear
+// "away on [game]" or "away off".
+void ft_remote_hold(const char *why, bool game);
 // Gamepad mode's pad for remote screen `index` (remote.c): "pad B LT RT LX LY RX RY" or "pad off".
 void ft_remote_pad(int index, const char *msg);
 // A second ft-screens next to the running desktop (--beside): nothing goes to ft-floatd or

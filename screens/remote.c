@@ -354,7 +354,19 @@ bool ft_remote_is(int index) { return find(index) != NULL; }
 // The headset is off, or Frametop is paused for a VR game (vr.cpp, remoteaway.h): a display's stream
 // doesn't start until that ends. Why, as the start command's error says it; NULL: they start.
 static const char *g_hold;
-void ft_remote_hold(const char *why) { g_hold = why; }
+static bool g_hold_game;
+
+// What an app panel hears of it (docs/app-panels.md): its program stops its streams too.
+static void say_away(struct remote *r) {
+    say(r, "%s", !g_hold ? "away off" : g_hold_game ? "away on game" : "away on");
+}
+
+void ft_remote_hold(const char *why, bool game) {
+    g_hold = why;
+    g_hold_game = why && game;
+    for (int i = 0; i < FT_REMOTE_MAX; ++i)
+        if (g_remotes[i].used && g_remotes[i].attached) say_away(&g_remotes[i]);
+}
 
 const char *ft_remote_host(int index) {
     const struct remote *r = find(index);
@@ -709,6 +721,7 @@ int ft_remote_attach(const char *app, const char *key, int width, int height, do
     r->source = wl_event_loop_add_fd(g_loop, r->fd, WL_EVENT_READABLE, readable, r);
     say(r, "ok %d", index + 1);
     say_modifiers(r);
+    if (g_hold) say_away(r);
     wlr_log(WLR_INFO, "remote %d: app panel %s (%dx%d, %.2f m)%s", index + 1, name, width, height, metres,
             restored ? ", back where it was" : "");
     return index + 1;

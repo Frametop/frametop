@@ -1,6 +1,6 @@
 # App panels: standalone apps that show their own panels (design, 2026-12-19)
 
-Status: design only. Nothing here is built yet.
+Status: the socket, `panel`, the ring, the input words and `away` are built in ft-screens (`screens/apppanels.c`, `screens/remote.c`). `size`, `open`, `close`, drag and drop, ft-layout's profiles and Frametop Settings' listing are not yet.
 
 An app panel is a Frametop panel whose picture comes from a separate program that runs on its own, not from KWin and not from a child that ft-screens starts. The program draws its panel, and Frametop does everything else a panel gets: placement, the bar and its menu, pinning, tiling to the dashboard, curve, lasers, hands, gaze, attention, profiles and Reset Layout.
 

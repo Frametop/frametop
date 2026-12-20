@@ -7112,7 +7112,8 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                                                                       : "wait: the headset is off");
             ft_remote_hold(hold == Hold::None   ? nullptr
                            : hold == Hold::Game ? "Frametop is paused for a VR game: it starts when Frametop resumes"
-                                                : "the headset is off: it starts when the headset is back on");
+                                                : "the headset is off: it starts when the headset is back on",
+                           hold == Hold::Game);
             if (const char *words = remoteaway::LayoutWords(g_remoteHold, hold))
                 RunLayout(std::string(words) == "on game" ? std::vector<std::string>{"remote", "away", "on", "game"}
                                                           : std::vector<std::string>{"remote", "away", words});

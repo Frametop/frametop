@@ -37,6 +37,15 @@ They start the host's copy. The **+** on the display adds a workspace.
 Search for **New HelioGlass display** to open another panel. To release a host,
 right-click its **Launcher** row and select **Disconnect**.
 
+Drag an edge of a HelioGlass panel to change width or height, or a corner to
+change both. Release to redraw the apps at that size. Each display remembers
+its dimensions. If a panel keeps its shape, turn off **Resolution Lock** in
+the grab bar menu. **Lock Size** disables the handles entirely.
+
+With a HelioGlass app focused, ordinary typing goes to that app. Meta+Space
+opens FRunner and the tiling shortcuts move the panel on the dashboard.
+Click inside a whole host desktop to use your Remote PC shortcuts there.
+
 The player reads `~/.local/share/hg-frame/hosts.json`, an object keyed by host
 name. Each entry has an `address` (IP and UDP port) and a `key` (the host's
 public key). The existing private Frame identity stays in that same directory

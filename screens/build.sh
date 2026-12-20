@@ -48,6 +48,7 @@ stb_fetch build/include stb_truetype.h stb_image_write.h
 cc="gcc -std=c11 -O2 -Wall -Wno-unused-parameter $(pkg-config --cflags wlroots-0.20 wayland-server xkbcommon libdrm pixman-1)"
 obj $cc -c -o build/compositor.o compositor.c
 obj $cc -c -o build/remote.o remote.c
+obj $cc -c -o build/apppanels.o apppanels.c
 obj $cc -c -o build/share.o share.c
 obj $cc -c -o build/child.o child.c
 cxx="g++ -std=c++17 -O2 -Wall -Wno-missing-field-initializers -Ibuild/include $(pkg-config --cflags egl glesv2 gbm libdrm)"
@@ -128,7 +129,7 @@ for f in micear ownface; do   # the face of the avatar you wear: its mouth from 
 done
 objs_done
 vrlibs="$(pkg-config --libs egl glesv2 gbm) $OPENVR_LIBS"
-g++ -o build/ft-screens build/compositor.o build/remote.o build/share.o build/child.o build/vr.o build/vrgsapps.o build/vrpcstream.o build/vrtiles.o build/vrcarry.o build/vrcommand.o build/vrtilecentre.o build/vrbarmenu.o build/vrappscale.o build/vrbarhold.o build/vrhandscroll.o build/vrturn.o build/vrlayoutgrab.o build/vrrecentre.o build/vrarrangedfrom.o build/vrbarside.o build/vrdeskedge.o build/vrsizelock.o build/vrbandroom.o build/vrresizeboth.o build/vrcurveradius.o build/vrresetask.o build/vrvoice.o build/vrnotice.o build/vrgamepad.o build/vrsteampad.o build/vrquick.o build/vrgazemode.o build/vrstats.o build/vrsteamwin.o build/vrsteamfollow.o build/vrsteamhit.o build/vrkbspot.o build/label.o build/overlaytex.o build/handcut.o build/handrender.o build/rendernode.o build/handinput.o build/palmmenu.o build/grabthat.o build/steampanels.o build/gsforward.o build/gslink.o build/gamecores.o build/steamcdp.o \
+g++ -o build/ft-screens build/compositor.o build/remote.o build/apppanels.o build/share.o build/child.o build/vr.o build/vrgsapps.o build/vrpcstream.o build/vrtiles.o build/vrcarry.o build/vrcommand.o build/vrtilecentre.o build/vrbarmenu.o build/vrappscale.o build/vrbarhold.o build/vrhandscroll.o build/vrturn.o build/vrlayoutgrab.o build/vrrecentre.o build/vrarrangedfrom.o build/vrbarside.o build/vrdeskedge.o build/vrsizelock.o build/vrbandroom.o build/vrresizeboth.o build/vrcurveradius.o build/vrresetask.o build/vrvoice.o build/vrnotice.o build/vrgamepad.o build/vrsteampad.o build/vrquick.o build/vrgazemode.o build/vrstats.o build/vrsteamwin.o build/vrsteamfollow.o build/vrsteamhit.o build/vrkbspot.o build/label.o build/overlaytex.o build/handcut.o build/handrender.o build/rendernode.o build/handinput.o build/palmmenu.o build/grabthat.o build/steampanels.o build/gsforward.o build/gslink.o build/gamecores.o build/steamcdp.o \
   $(pkg-config --libs wlroots-0.20 wayland-server xkbcommon pixman-1 xcb xcb-xtest xcb-icccm) $vrlibs -pthread
 g++ -o build/ft-handtest build/handtest.o build/handcut.o build/handrender.o build/rendernode.o $vrlibs
 g++ -o build/ft-handview build/handview.o build/label.o build/overlaytex.o build/handsolidgpu.o build/handbackinggpu.o build/vroutput.o build/handmesh.o build/handskin.o build/handmodels.o build/modelfile.o build/handasset.o build/handrobot.o build/handcut.o build/handrender.o build/rendernode.o build/calib.o $vrlibs $(pkg-config --libs jsoncpp)

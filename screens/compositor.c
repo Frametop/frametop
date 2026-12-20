@@ -85,6 +85,7 @@
 #include "screen-scale.h"
 #include "controller-click.h"
 #include "remote.h"
+#include "apppanels.h"
 #include "share.h"
 #include "../conf/ft_pinlock.h"
 #include "logfile.h"
@@ -1003,6 +1004,7 @@ static int tick(int fd, uint32_t mask, void *data) {
     }
     ft_vr_poll(handle_vr_event, s);
     ft_remote_tick();
+    ft_apppanels_tick();
     ft_share_tick();
     if (s->relay_buttons.held && !relay_can_press(s))
         release_relay_buttons(s, ft_vr_paused() ? "paused" : "its screen hid");
@@ -1919,6 +1921,7 @@ int main(int argc, char **argv) {
     s.display = wl_display_create();
     s.loop = wl_display_get_event_loop(s.display);
     ft_remote_init(s.loop, s.vr);
+    if (s.vr) ft_apppanels_init(s.loop, FT_SOCK_PANELS);
     ft_share_init(s.loop, &share_buffers, &s);
     wl_list_init(&s.buffers);
     struct wlr_compositor *comp = wlr_compositor_create(s.display, 6, NULL);
@@ -2009,6 +2012,7 @@ int main(int argc, char **argv) {
     // streams'): vrcompositor leaves standby the moment we disconnect, and twice it drew a
     // remote panel's texture that was already gone (SIGBUS, 2026-10-07).
     ft_vr_shutdown();
+    ft_apppanels_shutdown();
     ft_remote_shutdown();
     ft_share_shutdown();
     if (s.child > 0) kill(s.child, SIGTERM);

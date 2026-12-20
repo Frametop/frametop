@@ -55,3 +55,7 @@ void ft_remote_tick(void);
 bool ft_remote_child(pid_t pid, int status);
 // "remote ..." and "remotes" commands; false for anything else.
 bool ft_remote_command(const char *cmd, char *reply, int size);
+// An app panel's program connected (apppanels.c): gives it a remote screen of its own, the
+// highest number free, and takes `fd`. The number, or -1 with `why`.
+int ft_remote_attach(const char *app, const char *key, int width, int height, double metres, const char *label,
+                     int fd, char *why, int size);

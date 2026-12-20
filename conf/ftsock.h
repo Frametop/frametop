@@ -22,6 +22,7 @@
 #define FT_SOCK_RELAY "frametop_relay"         /* the input relay (input/input-relay.py) */
 #define FT_SOCK_FLOAT "frametop_float"         /* ft-floatd (float/), floating windows */
 #define FT_SOCK_SCREENS "ft_screens"           /* ft-screens' control socket (screens/) */
+#define FT_SOCK_PANELS "ft_panels"             /* app panels: other apps' displays (docs/app-panels.md) */
 #define FT_SOCK_POINTER "ft_pointer"           /* the pointer driver (pointer/driver/) */
 #define FT_SOCK_POINTER_HELPER "ft_pointer_helper" /* the pointer helper (pointer/helper/) */
 #define FT_SOCK_GAZED "ft_gazed"               /* the gaze service (gaze/) */

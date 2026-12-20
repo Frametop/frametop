@@ -25,6 +25,8 @@ Frunner works while the Frametop desktop is running and Frametop isn't paused fo
 
 ## HelioGlass Launcher
 
+Pair each computer first ([helioglass.md](helioglass.md)).
+
 Press Meta+Space and search for **Launcher** or a paired host. Select **Connect to**
 and the host name. An idle host opens its catalog. If another client is using the
 host, **Cancel** keeps it connected. **Switch client** hands the session to this

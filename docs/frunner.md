@@ -30,12 +30,32 @@ and the host name. An idle host opens its catalog. If another client is using th
 host, **Cancel** keeps it connected. **Switch client** hands the session to this
 Frame. A prompt expires after 30 seconds.
 
-Search by app or window title and look for the HelioGlass host in the subtitle.
-Press Enter to use the front workspace, or Shift+Return or right-click to choose
-a workspace and display. The same choices appear on a matching local app.
-They start the host's copy. The **+** on the display adds a workspace.
-Search for **New HelioGlass display** to open another panel. To release a host,
-right-click its **Launcher** row and select **Disconnect**.
+Search for a monitor, app or window by name. **Enter** opens a streamed
+desktop on a new HelioGlass display. Apps and windows open in the front
+workspace on the HelioGlass display you face. If that workspace contains
+a whole desktop, HelioGlass adds a workspace for the app.
+
+**Shift+Return** or **right-click** offers a new display, a fresh workspace
+on a named display, or a compatible existing workspace. A whole desktop
+needs an empty workspace. The display name appears under each workspace
+choice. The same choices on a matching local app start the host's copy.
+Use **+** on the panel to add a workspace. Search for **New HelioGlass
+display** to open a blank panel. To release a host, right-click its
+**Launcher** row and select **Disconnect**.
+
+### HelioGlass Settings
+
+Press Meta+Space and search for **HelioGlass Settings**. The separate
+window lets you choose the pixel dimensions for future displays, turn off
+opening streamed desktops on new displays, and rename displays and workspaces.
+Names start at **Display 1** and **Workspace 1**. Right-click a workspace
+in the panel to rename it directly.
+
+Choose **New profile**, enter a name and select **Create and apply**.
+To switch back, select a saved profile and choose **Save and apply**. Names
+apply in display and workspace order. Switching leaves running apps, panel
+sizes and host connections alone. Use **Reload** after adding a display or
+workspace while the settings window is open.
 
 Drag an edge of a HelioGlass panel to change width or height, or a corner to
 change both. Release to redraw the apps at that size. Each display remembers

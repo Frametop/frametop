@@ -108,12 +108,24 @@ shutdown, then one JSON reply and EOF. Requests are limited to 16 KiB and
 responses to 4 MiB. The player owns placement and host admission.
 
 - `{"op":"catalog"}` returns a player instance ID, displays with panel numbers and
-  workspaces, and hosts with connection state and current items. Only the local
+  named workspaces, and hosts with connection state and current items. Each
+  display has a name and each workspace reports whether it is empty or holds
+  a monitor. `new_display` is the Enter preference for host monitors. Only the local
   pairing list supplies host names. Catalog strings are data, never commands.
 - `{"op":"display"}` adds a display and returns its ID.
 - `{"op":"connect","host":"name"}` asks a configured host for a session. A busy
   host offers a one-use ticket. Only explicit confirmation sends `switch` with
   that host, instance and ticket. `cancel` or expiry leaves its client alone.
 - `launch` takes the instance, host, item kind and ID, display and workspace.
-  The player checks the current catalog, selects the workspace and captures its
-  ID on the launch request. A reply with `error` means the request failed.
+  Use `display:"new"` to create a panel for this launch. A numeric display
+  without a workspace selects a fresh workspace there. Numeric IDs select
+  the exact workspace. A monitor needs a workspace of its own. The player
+  verifies the current ticket and item before creating any destination and
+  captures the workspace ID when sending the request.
+- `settings` returns the instance, active profile, saved profiles and live
+  preferences. `configure` takes that instance, a profile name, the new
+  display size, `new_display`, and the ordered display and workspace names
+  with their current IDs. It saves and activates a local profile. Recalling
+  one maps its names onto the current displays and workspaces in order.
+  No credentials, connections or running programs are part of a profile.
+  A reply with `error` means the request failed.

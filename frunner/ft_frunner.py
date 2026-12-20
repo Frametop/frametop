@@ -645,14 +645,16 @@ class Frunner:
         reply = self.screens("screens")
         return int(reply.split()[1]) if reply.startswith("ok") and len(reply.split()) > 1 else 0
 
-    def front_screen(self):
+    def front_screen(self, panels=None):
         """The screen nearest where your head points (1-based), or None."""
         head = self.screens("head").split()
         if len(head) < 5 or head[0] != "ok":
             return None
         x, z, yaw = float(head[1]), float(head[3]), float(head[4])
         best, best_n = 181.0, None
-        for n in range(1, self.screen_count() + 1):
+        if panels is None:
+            panels = range(1, self.screen_count() + 1)
+        for n in panels:
             g = self.screens(f"get {n}").split()
             if len(g) < 4 or g[0] != "ok":
                 continue
@@ -675,7 +677,8 @@ class Frunner:
 
     def result_entry(self, item):
         if item.kind == "hg":
-            return Entry("item", item.title, item.generic, REMOTE_ICON, "Open",
+            icon = SETTINGS_ICON if item.data["op"] == "settings" else REMOTE_ICON
+            return Entry("item", item.title, item.generic, icon, "Open",
                          run=lambda: self.hg.activate(item), item=item)
         if item.kind == "keybind":
             if item.key == keylist.REBIND_KEY:

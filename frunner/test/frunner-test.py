@@ -178,7 +178,7 @@ def screens_answer(text):
         return "ok 0 1.6 0 0.00"
     if text.startswith("get "):
         n = int(text.split()[1])
-        x = {1: -1.0, 2: 0.0}.get(n, 0.5)  # screen 2 is straight ahead (-z)
+        x = {1: -1.0, 2: 0.0, 117: 0.0}.get(n, 0.5)  # screen 2 is straight ahead (-z)
         return f"ok {x} 1.6 -1.5  1 0 0  0 1 0  0 0 1  1.6 0.9 0.000 {pins.get(n, 'none')}"
     if text.startswith("spin to "):
         return "error pinned" if pins.get(int(text.split()[2]), "none") != "none" else "ok 12.0"
@@ -359,6 +359,10 @@ try:
     ask("toggle mouse")
     ask("toggle palm")
     ask("toggle palm")
+    # The relay receives fire-and-forget datagrams on a separate thread.
+    deadline = time.monotonic() + 1
+    while len(relay.got) < 2 and time.monotonic() < deadline:
+        time.sleep(.01)
     check("from a mouse, a controller or the palm menu: the relay's Keyboard setting decides, and closing it closes no "
           "keyboard", (relay.take(), [m for m in screens.take() if m.startswith("vrkeyboard")]), (["searchfield 1"] * 2, []))
 
@@ -556,10 +560,11 @@ try:
     hg.bind("\0" + env["HG_LAUNCHER"])
     hg.listen()
     host = dict(name="GlassPC", state="connected", ticket=2, items=[
-        dict(name="Sketchpad", id="draw.desktop", kind="App", detail="Drawing")])
+        dict(name="Sketchpad", id="draw.desktop", kind="App", detail="Drawing"),
+        dict(name="Ultrawide", id="monitor-1", kind="Display", detail="Monitor")])
     desktop = dict(instance="first", hosts=[host], displays=[
-        dict(id=4, number=1, panel=94, workspaces=[
-            dict(id=8, name="Workspace 1", front=True), dict(id=12, name="Notes", front=False)])])
+        dict(id=4, number=1, name="Studio", panel=94, workspaces=[
+            dict(id=8, name="Workspace 1", front=True, empty=False), dict(id=12, name="Notes", front=False, empty=True)])])
     sent = []
 
     def player():
@@ -590,17 +595,58 @@ try:
 
     find_hg("sketchpad")
     press(SHIFT, ENTER)
-    expected = ["Sketchpad", "Open in Workspace 1", "Open in Notes"]
+    expected = ["Sketchpad", "Open on a new display", "New workspace on Studio",
+                "Open in Workspace 1", "Open in Notes", "HelioGlass Settings"]
     check("Shift+Return lists the host app's workspaces", json.loads(ask("rows")[3:]), expected)
     press(ESC)
     tell("menu 0")
     check("right-click opens the same workspace menu", json.loads(ask("rows")[3:]), expected)
-    press(DOWN)
+    for _ in range(3):
+        press(DOWN)
     press(ENTER)
     time.sleep(.15)
     check("only the chosen host and workspace are addressed", sent, [
         dict(op="launch", host="GlassPC", kind="App", id="draw.desktop", display=4, workspace=12,
              ticket=2, instance="first")])
+    find_hg("sketchpad")
+    press(ENTER)
+    time.sleep(.15)
+    check("an app stays on the current workspace", sent[-1].get("workspace"), 8)
+    desktop["displays"].append(dict(id=5, number=2, panel=117, name="Side",
+                                    workspaces=[dict(id=20, name="Review", front=True)]))
+    find_hg("sketchpad")
+    press(ENTER)
+    time.sleep(.15)
+    check("the front HelioGlass panel can be outside the local screen list", sent[-1].get("workspace"), 20)
+    desktop["displays"].pop()
+    monitor = dict(op="launch", host="GlassPC", kind="Display", id="monitor-1", ticket=2, instance="first")
+    find_hg("ultrawide")
+    press(ENTER)
+    time.sleep(.15)
+    check("a streamed desktop gets a new display by default", sent[-1], dict(monitor, display="new"))
+    find_hg("ultrawide")
+    press(SHIFT, ENTER)
+    check("a monitor can choose a display or an empty workspace", json.loads(ask("rows")[3:]),
+          ["Ultrawide", "Open on a new display", "New workspace on Studio", "Open in Notes", "HelioGlass Settings"])
+    press(DOWN)
+    press(ENTER)
+    time.sleep(.15)
+    check("choosing a display requests a fresh workspace", sent[-1], dict(monitor, display=4))
+    find_hg("ultrawide")
+    tell("menu 0")
+    press(DOWN)
+    press(DOWN)
+    press(ENTER)
+    time.sleep(.15)
+    check("choosing a workspace requests its ID", sent[-1], dict(monitor, display=4, workspace=12))
+    desktop["new_display"] = False
+    find_hg("ultrawide")
+    press(ENTER)
+    time.sleep(.15)
+    check("the current display preference preserves existing apps", sent[-1], dict(monitor, display=4))
+    find_hg("helioglass settings")
+    check("separate settings are searchable", json.loads(ask("rows")[3:])[0], "HelioGlass Settings")
+    press(ESC)
     find_hg("new helioglass")
     press(ENTER)
     time.sleep(.15)

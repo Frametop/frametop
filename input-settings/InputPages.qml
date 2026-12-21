@@ -2203,6 +2203,7 @@ Item {
                     // laser_floor.py: the ray's, and the hand controllers' SteamVR laser's.
                     LaserFloor {
                         Kirigami.FormData.label: "Laser height limit:"
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
                         view: root.backend.laserFloor
                     }
                     Controls.Switch {

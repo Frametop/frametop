@@ -74,6 +74,8 @@ struct remote {
     bool have_ring;
     int shown;             // the ring buffer on the panel, -1 none
     unsigned owed;         // a bit for each ring buffer it hasn't heard is free (its socket was full)
+    struct { const char *word; uint32_t code; } up[32];  // releases it hasn't heard: "button" and "key" words
+    int n_up;
     char state[96];        // as ft-stream last said
     int attention;         // what it was last told, -1 nothing yet
     uint32_t restart_at;   // ms: start it then (0: not waiting to)
@@ -149,8 +151,27 @@ static void say_released(struct remote *r) {
         if (r->owed & 1u << i && say(r, "release %d", i)) r->owed &= ~(1u << i);
 }
 
+// Releases that a full socket didn't take, in order: said again every tick, and before anything
+// else goes down, or the host would hold a button or a key nobody holds.
+static bool say_up(struct remote *r) {
+    int said = 0;
+    while (said < r->n_up && say(r, "%s %u 0", r->up[said].word, r->up[said].code)) ++said;
+    r->n_up -= said;
+    memmove(r->up, r->up + said, (size_t)r->n_up * sizeof *r->up);
+    return !r->n_up;
+}
+
+// A button or key (`word`: "button", "key", "peerkey") goes down or up.
+static void say_press(struct remote *r, const char *word, uint32_t code, bool pressed) {
+    if (say_up(r) && say(r, "%s %u %d", word, code, pressed ? 1 : 0)) return;
+    if (pressed || r->fd < 0 || r->n_up == (int)(sizeof r->up / sizeof *r->up)) return;
+    for (int i = 0; i < r->n_up; ++i)
+        if (r->up[i].code == code && !strcmp(r->up[i].word, word)) return;
+    r->up[r->n_up].word = word, r->up[r->n_up++].code = code;
+}
+
 static void disconnect(struct remote *r) {
-    r->owed = 0;
+    r->owed = 0, r->n_up = 0;
     if (r->source) wl_event_source_remove(r->source);
     r->source = NULL;
     if (r->fd >= 0) close(r->fd);
@@ -424,8 +445,9 @@ const char *ft_remote_app(int index) {
 
 // The remote screen the pointer is on (its index), -1 none. A room's panel hears when the
 // pointer has left it ("leave"), because the others in the room see where it points
-// (together/local/panelhand.h), and so does an app panel, which draws what's hovered. SteamVR's own word for that doesn't always come (a 3D mouse or
-// a gaze that moves on says none), so the pointer turning up anywhere else counts too.
+// (together/local/panelhand.h), and so does an app panel, which draws what's hovered. SteamVR's
+// own word for that doesn't always come (a 3D mouse or a gaze that moves on says none), so the
+// pointer turning up anywhere else counts too.
 static int g_pointer_on = -1;
 
 static void pointer_on(int index) {
@@ -466,7 +488,7 @@ void ft_remote_event(const struct ft_event *e) {
                     if (on == kGone) return;
                 }
             }
-            say(by, "button %u %d", e->button, e->pressed ? 1 : 0);
+            say_press(by, "button", e->button, e->pressed);
             wlr_log(WLR_INFO, "remote %d: button %u %s at %.0f,%.0f%s", r->index + 1, e->button, e->pressed ? "down" : "up",
                     e->x, e->y, by != r ? " (through the stream it went down on)" : "");
             break;
@@ -481,7 +503,7 @@ void ft_remote_event(const struct ft_event *e) {
 
 void ft_remote_key(int index, uint32_t code, bool pressed) {
     struct remote *r = find(index);
-    if (r) say(r, "key %u %d", code, pressed ? 1 : 0);
+    if (r) say_press(r, "key", code, pressed);
 }
 
 void ft_remote_focus(int index) {
@@ -523,7 +545,7 @@ void ft_remote_peer_event(const struct ft_event *e) {
     if (!r) return;
     if (e->type == FT_MOTION || e->type == FT_BUTTON) say(r, "move %.1f %.1f", e->x, e->y);
     if (e->type == FT_BUTTON) {
-        say(r, "button %u %d", e->button, e->pressed ? 1 : 0);
+        say_press(r, "button", e->button, e->pressed);
         wlr_log(WLR_INFO, "remote %d: someone else's button %u %s at %.0f,%.0f", r->index + 1, e->button, e->pressed ? "down" : "up", e->x, e->y);
     } else if (e->type == FT_SCROLL) {
         say(r, "scroll %.3f %.3f", e->dx, e->dy);
@@ -532,7 +554,7 @@ void ft_remote_peer_event(const struct ft_event *e) {
 
 void ft_remote_peer_key(int index, uint32_t code, bool pressed) {
     struct remote *r = peer_stream(index);
-    if (r) say(r, "peerkey %u %d", code, pressed ? 1 : 0);
+    if (r) say_press(r, "peerkey", code, pressed);
 }
 
 bool ft_remote_held(void) {
@@ -559,6 +581,7 @@ void ft_remote_tick(void) {
             schedule_restart(r);
         if (!r->used || r->fd < 0) continue;
         say_released(r);
+        say_up(r);
         if (r->attached) say_away(r);
         const enum ft_attention a = ft_vr_screen_attention(r->index);
         if ((int)a == r->attention) continue;

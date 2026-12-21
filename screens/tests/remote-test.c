@@ -602,6 +602,50 @@ static bool app_panel_buffers(void) {
     return true;
 }
 
+// Nor does it miss a button or a key coming up: the host would hold it for good.
+static bool app_panel_releases(void) {
+    int pair[2];
+    char msg[128];
+    EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair));
+    const int i = ft_remote_attach("helioglass", "display-1", 1920, 1080, 1.6, "Test", pair[0], msg, sizeof msg) - 1;
+    struct ft_event button = {.type = FT_BUTTON, .screen = i, .x = -1, .y = -1, .button = 0x110, .pressed = true};
+    ft_remote_event(&button);
+    ft_remote_key(i, 30, true);
+    for (int k = 0; k < 2000; ++k) ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = i, .x = k, .y = 1});
+    button.pressed = false, ft_remote_event(&button);
+    ft_remote_key(i, 30, false);
+    ft_remote_key(i, 31, true);   // it hears nothing of this one: not its release either, before the others'
+    ft_remote_key(i, 31, false);
+    run(20);
+    int downs = 0;
+    for (const char *m; *(m = told(pair[1]));) {
+        downs += !strcmp(m, "button 272 1") || !strcmp(m, "key 30 1");
+        EXPECT(strcmp(m, "button 272 0") && strcmp(m, "key 30 0") && strcmp(m, "key 31 1"));
+    }
+    EXPECT(downs == 2);
+    ft_remote_key(i, 32, true);   // the ones that came up go first
+    EXPECT(!strcmp(told(pair[1]), "button 272 0") && !strcmp(told(pair[1]), "key 30 0") &&
+           !strcmp(told(pair[1]), "key 31 0") && !strcmp(told(pair[1]), "key 32 1"));
+    run(20);
+    EXPECT(!strncmp(told(pair[1]), "attention", 9) && !*told(pair[1]));   // (each said once)
+    // A laser's drag from one panel to another, let go there (vr.cpp, UpdateRemoteDrag): the first
+    // hears its button come up, and the pointer stays on the one it's on.
+    int other[2];
+    EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, other));
+    const int j = ft_remote_attach("helioglass", "display-2", 1920, 1080, 1.6, "Test", other[0], msg, sizeof msg) - 1;
+    run(20);
+    button.pressed = true, button.x = 5, button.y = 5, ft_remote_event(&button);
+    ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = j, .x = 7, .y = 7});
+    while (*told(pair[1])) {}
+    while (*told(other[1])) {}
+    button.pressed = false, button.screen = j, button.x = 7, button.y = 7, ft_remote_event(&button);
+    EXPECT(!strcmp(told(pair[1]), "button 272 0") && !*told(pair[1]));
+    EXPECT(!strcmp(told(other[1]), "move 7.0 7.0") && !*told(other[1]));
+    close(pair[1]), close(other[1]);
+    run(20);
+    return true;
+}
+
 // Its numbers are its own: every remote display and room's panel there can be, and a command that
 // names one of theirs, leaves it alone (a layout may have a display saved with any of theirs).
 static bool app_panel_number(void) {
@@ -740,7 +784,7 @@ int main(int argc, char **argv) {
         {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
         {"named for its tile", named},
         {"apple backend", apple_backend}, {"app panel resize and focus", app_panel},
-        {"app panel buffers", app_panel_buffers}, {"app panel number", app_panel_number},
+        {"app panel buffers", app_panel_buffers}, {"app panel releases", app_panel_releases}, {"app panel number", app_panel_number},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

@@ -670,6 +670,7 @@ try:
     # The player started connecting by itself, for its primary profile, since FRunner last looked.
     host.update(state="connected", ticket=7, items=[dict(name="Sketchpad", id="draw.desktop", kind="App", detail="")])
     before = len(sent)
+    helioglass.start = lambda: sys.exit("the player isn't this test's to start")   # (it reads the Frame's private key)
     fields, catalog = helioglass.Launcher.connect(helioglass.Launcher, dict(host="GlassPC", instance="first", state="offline",
                                                                             ticket=2))
     check("a connection the player made itself is waited for", (fields["ticket"], bool(catalog), len(sent) - before),

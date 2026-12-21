@@ -47,14 +47,16 @@ ft-screens answers `ok <N>` with the screen number the panel got (117 to 132: 10
 | `shortcuts local` or `shortcuts desktop` | Keep Frametop bindings and tiling keys local, or allow the user's Remote PC shortcuts for a focused whole desktop. Ordinary typing still goes to the panel. Applies only to this connection |
 | `buffers W H FORMAT MODIFIER OFFSET STRIDE` with three dmabuf fds | Its ring, after each change of size |
 | `frame I` | Buffer I holds a new picture |
-| `state connecting\|live\|lost ...` | Shown in the panel's info and in `remotes` |
+| `state connecting\|live\|lost ...` | Shown in the panel's info and, its first word (letters, digits, `_` and `-`), in `remotes` |
 
 | From ft-screens | Meaning |
 | --- | --- |
 | `modifiers M ...` | What SteamVR imports, sent right after `ok <N>` |
-| `release I` | Buffer I is off the panel. Said until the program takes it, so one that read nothing for a while still gets its buffers back |
+| `release I` | Buffer I is off the panel. |
 | `attention focused\|view\|hidden` | How much of the panel the wearer sees, when that changes. It goes on during `away`, and `away off` doesn't repeat it: an app keeps the two apart, and streams a panel that is seen while it isn't away |
 | `move X Y`, `button B 0\|1`, `scroll DX DY`, `key CODE 0\|1`, `focus`, `blur`, `leave`, `pad ...` | Input in the panel's pixels, as a remote screen gets it |
+
+A program that reads nothing for a while loses what doesn't fit in its socket. `release`, `attention`, `away` and a button or key coming up are said again until they are taken, so once it reads it has its buffers back, knows where things stand and holds nothing down.
 
 New words, which remote screens don't have:
 

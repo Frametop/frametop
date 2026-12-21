@@ -333,11 +333,12 @@ int main() {
                     }
                 const tiling::Layout k = fit ? tilefit::Fit(cols, t) : tiling::Arrange(cols, t);
                 const Wall q = For(k, 10 * (rows - 1) + 1, t, rs, 0);
-                if (q.Sides()) side = q.rs;
+                side = q.Sides() ? q.rs : 0;
                 least = 9;
+                double top = -90;   // (the highest of a row it compared)
                 for (const auto &a : k.tiles)
                     for (const auto &b : k.tiles) {
-                        if (std::fabs(a.elDeg - b.elDeg) > 1 || b.azDeg <= a.azDeg || b.azDeg - a.azDeg > 0.75 * (a.az1 - a.az0 + b.az1 - b.az0)) continue;
+                        if (std::min(a.el1, b.el1) - std::max(a.el0, b.el0) < 0.5 * (a.el1 - a.el0) || b.azDeg <= a.azDeg || b.azDeg - a.azDeg > 0.75 * (a.az1 - a.az0 + b.az1 - b.az0)) continue;
                         const auto corner = [&](const tiling::Placed &o, int way) {
                             const tilebend::Bend n = set < 0 ? tilebend::Bend{0, o.widthM * Fit(q, o), 0} : Bent(q, o, set, 100);
                             const double turn = n.radius > 0 ? n.width / 2 / n.radius : 0, h = n.width * 9 / 32;
@@ -348,8 +349,9 @@ int main() {
                         };
                         const V l = corner(a, 1), r = corner(b, -1);
                         const double face = Rad((q.Heading(a.azDeg) + q.Heading(b.azDeg)) / 2);
-                        least = std::min(least, (r.x - l.x) * std::cos(face) + (r.z - l.z) * std::sin(face));
+                        least = std::min(least, (r.x - l.x) * std::cos(face) + (r.z - l.z) * std::sin(face)), top = std::max(top, a.el1);
                     }
+                if (!fit && top < k.el1 - 10) check("...its top row compared", false);
             }
             return least;
         };

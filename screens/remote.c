@@ -73,6 +73,7 @@ struct remote {
     struct ft_dmabuf ring[3];  // its buffers; each is also the key its SteamVR import is kept under
     bool have_ring;
     int shown;             // the ring buffer on the panel, -1 none
+    unsigned owed;         // a bit for each ring buffer it hasn't heard is free (its socket was full)
     char state[96];        // as ft-stream last said
     int attention;         // what it was last told, -1 nothing yet
     uint32_t restart_at;   // ms: start it then (0: not waiting to)
@@ -138,9 +139,18 @@ static void forget_ring(struct remote *r) {
     }
     r->have_ring = false;
     r->shown = -1;
+    r->owed = 0;
+}
+
+// Ring buffers off the panel, said again every tick until each is heard: a program that never
+// hears of one can't draw in it again.
+static void say_released(struct remote *r) {
+    for (int i = 0; i < 3; ++i)
+        if (r->owed & 1u << i && say(r, "release %d", i)) r->owed &= ~(1u << i);
 }
 
 static void disconnect(struct remote *r) {
+    r->owed = 0;
     if (r->source) wl_event_source_remove(r->source);
     r->source = NULL;
     if (r->fd >= 0) close(r->fd);
@@ -180,12 +190,14 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
         wlr_log(WLR_INFO, "remote %d: %ux%u buffers, modifier 0x%llx", r->index + 1, w, h, modifier);
         return;  // the fds are the ring's now
     } else if (sscanf(msg, "frame %d", &i) == 1 && r->have_ring && i >= 0 && i < 3) {
+        r->owed &= ~(1u << i);  // drawn in again: it isn't free now
         if (ft_vr_screen_present(r->index, &r->ring[i], &r->ring[i])) {
-            if (r->shown >= 0 && r->shown != i) say(r, "release %d", r->shown);
+            if (r->shown >= 0 && r->shown != i) r->owed |= 1u << r->shown;
             r->shown = i;
         } else {
-            say(r, "release %d", i);
+            r->owed |= 1u << i;
         }
+        say_released(r);
     }
     for (int k = 0; k < nfds; ++k) close(fds[k]);
 }
@@ -546,6 +558,7 @@ void ft_remote_tick(void) {
             (!g_hold || is_peer(r)) && !host_busy(r) && !start_stream(r))
             schedule_restart(r);
         if (!r->used || r->fd < 0) continue;
+        say_released(r);
         if (r->attached) say_away(r);
         const enum ft_attention a = ft_vr_screen_attention(r->index);
         if ((int)a == r->attention) continue;
@@ -621,12 +634,12 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
     int number;
     char word[16];
     if (sscanf(cmd, "remote %d %15s", &number, word) != 2) return false;
-    if (number < FT_REMOTE_FIRST || number >= FT_REMOTE_FIRST + FT_REMOTE_MAX) {
+    const int index = number - 1;
+    struct remote *r = find(index);
+    if (!r && (number < FT_REMOTE_FIRST || number >= FT_REMOTE_FIRST + FT_REMOTE_MAX)) {
         snprintf(reply, size, "error remote screens are %d to %d", FT_REMOTE_FIRST, FT_REMOTE_FIRST + FT_REMOTE_MAX - 1);
         return true;
     }
-    const int index = number - 1;
-    struct remote *r = find(index);
     if (strcmp(word, "stop") == 0) {
         if (!r) return snprintf(reply, size, "error no remote screen %d", number), true;
         if (r->attached) return snprintf(reply, size, "error remote %d is an app panel (%s)", number, r->app), true;
@@ -724,9 +737,9 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
 }
 
 // An app panel (apppanels.c, docs/app-panels.md): a program that runs by itself connected to
-// @ft_panels and named its panel. It gets the highest free number, clear of the ones ft-layout
-// gives remote displays from FT_REMOTE_FIRST up, and from then on speaks ft-stream's words on
-// `fd`, which is the remote's now. The answer "ok <N>" goes first, then "modifiers".
+// @ft_panels and named its panel. It gets the first free number from FT_APP_PANEL_FIRST, and from
+// then on speaks ft-stream's words on `fd`, which is the remote's now. The answer "ok <N>" goes
+// first, then "modifiers".
 int ft_remote_attach(const char *app, const char *key, int width, int height, double metres, const char *label,
                      int fd, char *why, int size) {
     if (!g_vr) return snprintf(why, size, "no SteamVR"), -1;
@@ -742,8 +755,8 @@ int ft_remote_attach(const char *app, const char *key, int width, int height, do
         if (!slot && !o->used && o->pid == 0 && o->fd < 0) slot = &g_remotes[i];
     }
     int index = -1;
-    for (int number = FT_REMOTE_FIRST + FT_REMOTE_MAX - 1; number >= FT_REMOTE_FIRST && index < 0; --number)
-        if (!find(number - 1)) index = number - 1;
+    for (int k = 0; k < FT_REMOTE_MAX && index < 0; ++k)   // (no more panels than slots)
+        if (!find(FT_APP_PANEL_FIRST - 1 + k)) index = FT_APP_PANEL_FIRST - 1 + k;
     if (!slot || index < 0) return snprintf(why, size, "too many remote screens"), -1;
     bool restored = false;
     if (!ft_vr_remote_create(index, label, metres, &restored))

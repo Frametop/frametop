@@ -82,7 +82,7 @@ int main(void) {
     ft_apppanels_init(g_loop, g_name);
 
     const int one = dial("panel helioglass display-1 1920x1080 1.6 Studio");
-    check("a panel gets its number, then what SteamVR imports", hears(one, "ok 116") && hears(one, "modifiers 0"));
+    check("a panel gets its number, then what SteamVR imports", hears(one, "ok 117") && hears(one, "modifiers 0"));
     check("...and how much of it is seen", hears(one, "attention hidden"));
     const int twice = dial("panel helioglass display-1 1920x1080 1.6 Studio");
     check("the same panel twice is refused", hears(twice, "no app:helioglass/display-1 is open already") && closed(twice));
@@ -105,13 +105,13 @@ int main(void) {
     ft_remote_hold("paused", true);
     check("away for a game", hears(one, "away on game"));
     const int late = dial("panel other-app main 800x600 1.0");
-    check("a panel that comes meanwhile hears it too", hears(late, "ok 115") && hears(late, "modifiers") && hears(late, "away on game"));
+    check("a panel that comes meanwhile hears it too", hears(late, "ok 118") && hears(late, "modifiers") && hears(late, "away on game"));
     ft_remote_hold(NULL, false);
     check("...and when it ends", hears(one, "away off"));
 
     close(late);
     run(30);
-    check("a closed connection takes its panel", !ft_remote_is(114) && ft_remote_is(115));
+    check("a closed connection takes its panel", !ft_remote_is(117) && ft_remote_is(116));
     ft_apppanels_shutdown();
     ft_remote_shutdown();
     wl_display_destroy(display);

@@ -1151,7 +1151,8 @@ def plan_remotes(layout, count, displays):
 
 
 def remotes_running(sock):
-    """ft-screens' remote screens, {number: state}; None from an ft-screens without them.
+    """ft-screens' remote screens, {number: state}; None from an ft-screens without them. App panels
+    (docs/app-panels.md) have the numbers after them: another program's, so nothing here is told of them.
     Raises NoAnswer when ft-screens isn't running: that's no sign of an old build."""
     try:
         fields = sock.ask("remotes").split()[2:]
@@ -1159,23 +1160,8 @@ def remotes_running(sock):
         raise
     except RuntimeError:
         return None
-    return {int(e.split(":")[0]): e.split(":")[2] for e in fields}
-
-
-def remote_clients(sock):
-    """Whose stream or panel each remote screen of ft-screens' is, {number: client}; {} if it can't say."""
-    try:
-        return {int(e.split(":")[0]): e.split(":")[1] for e in sock.ask("remotes").split()[2:]}
-    except NoAnswer:
-        raise
-    except (RuntimeError, ValueError, IndexError):
-        return {}
-
-
-def someone_elses(clients, n, d):
-    """Whether a display's number has gone to an app panel (docs/app-panels.md): nothing the
-    layout has to say of the display is meant for that one."""
-    return n in clients and clients[n] != d.get("client")
+    return {n: e.split(":")[2] for e in fields
+            if REMOTE_FIRST <= (n := int(e.split(":")[0])) < REMOTE_FIRST + REMOTE_MAX}
 
 
 def is_apple_app(app):
@@ -1345,12 +1331,7 @@ def start_remotes(sock, layout, only=None):
         return False
     stopped = set(running) - {n for n, _, d in displays if not d.get("off")} if only is None else set()
     for n in stopped:
-        try:
-            sock.ask(f"remote {n} stop")
-        except NoAnswer:
-            raise
-        except RuntimeError:
-            pass   # an app panel (docs/app-panels.md): its own program's, never the layout's to stop
+        sock.ask(f"remote {n} stop")
     starting = [h for _, h, d in displays if not d.get("off") and (only is None or d.get("id") in only)]
     sync_monitors(starting)
     for n, host, d in displays:
@@ -1369,11 +1350,11 @@ def start_remotes(sock, layout, only=None):
 
 def place_remotes(sock, layout, count, eye, heading, only=None):
     """The remote displays (those in `only`, or all) round this head. How many it placed."""
-    displays, clients = remote_displays(layout), remote_clients(sock)
+    displays = remote_displays(layout)
     placed = 0
     for (n, host, d), t in zip(displays, plan_remotes(layout, count, displays)):
-        if d.get("off") or someone_elses(clients, n, d):
-            continue  # disconnected, or its number taken: no panel
+        if d.get("off"):
+            continue  # disconnected: no panel
         if only is None or d.get("id") in only:
             try:
                 place_remote(sock, n, d, t, eye, heading)
@@ -1387,10 +1368,7 @@ def place_remotes(sock, layout, count, eye, heading, only=None):
 
 def capture_remotes(sock, layout, eye, heading):
     """Where the remote displays are now (each one running) into their entries."""
-    clients = remote_clients(sock)
     for n, _, d in remote_displays(layout):
-        if someone_elses(clients, n, d):
-            continue
         try:
             g = parse_get(sock.ask(f"get {n}"))
         except RuntimeError:

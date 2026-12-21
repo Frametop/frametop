@@ -14,6 +14,9 @@
 // and spare outputs, so their numbers don't move when the desktop's screens change.
 #define FT_REMOTE_FIRST 101
 #define FT_REMOTE_MAX 16
+// App panels (apppanels.c) are numbered after those: what ft-layout or a room says of a remote
+// screen by its number, one saved long ago too, never reaches another program's panel.
+#define FT_APP_PANEL_FIRST (FT_REMOTE_FIRST + FT_REMOTE_MAX)
 
 // vr: connected to SteamVR (without it, no stream starts: there'd be no panel).
 void ft_remote_init(struct wl_event_loop *loop, bool vr);
@@ -56,6 +59,6 @@ bool ft_remote_child(pid_t pid, int status);
 // "remote ..." and "remotes" commands; false for anything else.
 bool ft_remote_command(const char *cmd, char *reply, int size);
 // An app panel's program connected (apppanels.c): gives it a remote screen of its own, the
-// highest number free, and takes `fd`. The number, or -1 with `why`.
+// first number free from FT_APP_PANEL_FIRST, and takes `fd`. The number, or -1 with `why`.
 int ft_remote_attach(const char *app, const char *key, int width, int height, double metres, const char *label,
                      int fd, char *why, int size);

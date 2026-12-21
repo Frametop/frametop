@@ -18,7 +18,7 @@
 
 namespace gsapps {
 
-constexpr int kFirst = 199;           // panel indices kFirst.. (screen numbers 200..; remote displays are 100..115)
+constexpr int kFirst = 199;           // panel indices kFirst.. (screen numbers 200..; remote displays are 100..115, app panels 116..131)
 constexpr int kMax = 8;               // panels at most (SteamVR's 128 overlays are shared by everything)
 constexpr int64_t kMapWaitMs = 5000;  // created or unmapped, not mapped (again) by then: dropped
 constexpr int kMaxPopups = 8;         // popups' overlays at most, all apps' (more keep gamescope's)

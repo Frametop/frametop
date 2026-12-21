@@ -10,6 +10,7 @@
 // the same, with "room" (or the room's socket it was given) for its host.
 // Built by `just test-c` (justfile): remote.c with -DFT_REMOTE_QUIT_MS=600, so the SIGKILL comes soon.
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
@@ -25,7 +26,8 @@
 #include "remote.h"
 
 int ft_vr_modifiers(uint32_t f, uint64_t *o, int m) { (void)f, (void)o, (void)m; return 0; }
-bool ft_vr_screen_present(int i, const void *k, const struct ft_dmabuf *b) { (void)i, (void)k, (void)b; return true; }
+static bool g_present = true;
+bool ft_vr_screen_present(int i, const void *k, const struct ft_dmabuf *b) { (void)i, (void)k, (void)b; return g_present; }
 void ft_vr_forget(const void *k) { (void)k; }
 enum ft_attention ft_vr_screen_attention(int i) { (void)i; return FT_HIDDEN; }
 static int g_destroyed;
@@ -542,26 +544,106 @@ static bool apple_backend(void) {
     return true;
 }
 
+// `text` with three buffers' fds, as an app panel's program hands its ring over.
+static bool send_ring(int to, const char *text) {
+    int fds[3];
+    for (int k = 0; k < 3; ++k) fds[k] = open("/dev/null", O_RDONLY);
+    char control[CMSG_SPACE(sizeof fds)] = {0};
+    struct iovec v = {.iov_base = (void *)text, .iov_len = strlen(text)};
+    struct msghdr m = {.msg_iov = &v, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
+    struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+    c->cmsg_level = SOL_SOCKET, c->cmsg_type = SCM_RIGHTS, c->cmsg_len = CMSG_LEN(sizeof fds);
+    memcpy(CMSG_DATA(c), fds, sizeof fds);
+    const bool ok = sendmsg(to, &m, 0) == (ssize_t)strlen(text);
+    for (int k = 0; k < 3; ++k) close(fds[k]);
+    return ok;
+}
+
+// The next word it's told, "" for none.
+static const char *told(int fd) {
+    static char m[128];
+    const ssize_t n = recv(fd, m, sizeof m - 1, 0);
+    m[n > 0 ? n : 0] = 0;
+    return m;
+}
+
+// A program that reads nothing for a while still gets its buffers back: without them it can't draw again.
+static bool app_panel_buffers(void) {
+    int pair[2];
+    char msg[128];
+    EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair));
+    const int i = ft_remote_attach("helioglass", "display-1", 1920, 1080, 1.6, "Test", pair[0], msg, sizeof msg) - 1;
+    EXPECT(i == 116 && send_ring(pair[1], "buffers 640 480 0 0 0 2560"));
+    run(20);
+    while (*told(pair[1])) {}
+    EXPECT(send(pair[1], "frame 0", 7, 0) == 7 && send(pair[1], "frame 1", 7, 0) == 7);
+    run(20);
+    EXPECT(!strcmp(told(pair[1]), "release 0") && !*told(pair[1]));
+    for (int k = 0; k < 2000; ++k) ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = i, .x = k, .y = 1});
+    EXPECT(send(pair[1], "frame 0", 7, 0) == 7);   // 1 is free, and SteamVR doesn't take 2
+    run(20);
+    g_present = false;
+    EXPECT(send(pair[1], "frame 2", 7, 0) == 7);
+    run(20);
+    g_present = true;
+    for (const char *m; *(m = told(pair[1]));) EXPECT(strncmp(m, "release", 7));
+    run(20);
+    EXPECT(!strcmp(told(pair[1]), "release 1") && !strcmp(told(pair[1]), "release 2") && !*told(pair[1]));
+    // A new ring's buffers are all its own: nothing of the old one's is said.
+    for (int k = 0; k < 2000; ++k) ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = i, .x = k, .y = 1});
+    EXPECT(send(pair[1], "frame 1", 7, 0) == 7 && send_ring(pair[1], "buffers 800 600 0 0 0 3200"));
+    run(20);
+    while (*told(pair[1])) {}
+    run(20);
+    EXPECT(!*told(pair[1]));
+    close(pair[1]);
+    run(20);
+    EXPECT(!ft_remote_is(i));
+    return true;
+}
+
+// Its numbers are its own: every remote display and room's panel there can be, and a command that
+// names one of theirs, leaves it alone (a layout may have a display saved with any of theirs).
+static bool app_panel_number(void) {
+    int pair[2];
+    char msg[128], reply[256];
+    EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair));
+    EXPECT(ft_remote_attach("helioglass", "display-1", 1920, 1080, 1.6, "Test", pair[0], msg, sizeof msg) == 117);
+    cmd("remote 116 peer 9 1280x720 1.5");
+    cmd("remote 116 stop");
+    EXPECT(ft_remote_is(116) && !ft_remote_is(115));
+    const char *refused[] = {"remote 117 stop", "remote 117 peer 9 1280x720 1.5", "remote 118 peer 9 1280x720 1.5",
+                             "remote 117 start helioglass 192.0.2.7 primary 1920x1080 60 0 1.0"};
+    for (size_t k = 0; k < sizeof refused / sizeof *refused; ++k)
+        EXPECT(ft_remote_command(refused[k], reply, sizeof reply) && !strncmp(reply, "error", 5));
+    EXPECT(ft_remote_command("remote 117 info", reply, sizeof reply) && !strcmp(reply, "ok connecting"));
+    EXPECT(ft_remote_is(116) && !ft_remote_is(117));
+    close(pair[1]);
+    run(700);
+    EXPECT(!ft_remote_is(116));
+    return true;
+}
+
 static bool app_panel(void) {
     int pair[2];
     char msg[128];
     EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair));
     int i = ft_remote_attach("helioglass", "display-1", 1920, 1080, 1.6, "Test", pair[0], msg, sizeof msg) - 1;
-    EXPECT(i >= 100 && !ft_remote_free_size(i) && !ft_remote_local_shortcuts(i));
+    EXPECT(i == 116 && !ft_remote_free_size(i) && !ft_remote_local_shortcuts(i));
     EXPECT(send(pair[1], "resize free", 11, 0) == 11);
     EXPECT(send(pair[1], "shortcuts local", 15, 0) == 15);
     run(20);
     EXPECT(ft_remote_free_size(i) && ft_remote_local_shortcuts(i));
     while (recv(pair[1], msg, sizeof msg, 0) > 0) {}  // hello, modifiers and attention
     char reply[256], stop[32];
-    snprintf(stop, sizeof stop, "remote %d stop", i + 1);  // (its own program's: a layout stops what isn't listed in it)
+    snprintf(stop, sizeof stop, "remote %d stop", i + 1);  // (its own program's to end)
     EXPECT(ft_remote_command(stop, reply, sizeof reply) && !strncmp(reply, "error", 5) && ft_remote_is(i));
     EXPECT(send(pair[1], "state ", 6, 0) == 6);
     run(20);
-    EXPECT(ft_remote_command("remotes", reply, sizeof reply) && !strcmp(reply, "ok 1 116:helioglass:-:1920x1080"));
+    EXPECT(ft_remote_command("remotes", reply, sizeof reply) && !strcmp(reply, "ok 1 117:helioglass:-:1920x1080"));
     EXPECT(send(pair[1], "state live\fhere", 15, 0) == 15);
     run(20);
-    EXPECT(ft_remote_command("remotes", reply, sizeof reply) && !strcmp(reply, "ok 1 116:helioglass:live:1920x1080"));
+    EXPECT(ft_remote_command("remotes", reply, sizeof reply) && !strcmp(reply, "ok 1 117:helioglass:live:1920x1080"));
     ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = i, .x = 10, .y = 15});
     ft_remote_event(&(struct ft_event){.type = FT_LEAVE, .screen = i});
     EXPECT(recv(pair[1], msg, sizeof msg, 0) == 14 && !memcmp(msg, "move 10.0 15.0", 14));
@@ -598,7 +680,7 @@ static bool app_panel(void) {
     int other[2];
     EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, other));
     const int j = ft_remote_attach("helioglass", "display-9", 1920, 1080, 1.6, "Test", other[0], msg, sizeof msg) - 1;
-    EXPECT(j >= 100 && j != i);
+    EXPECT(j == 117);
     run(20);
     ft_remote_event(&(struct ft_event){.type = FT_BUTTON, .screen = i, .x = 5, .y = 5, .button = 0x110, .pressed = true});
     ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = j, .x = 7, .y = 7});
@@ -658,6 +740,7 @@ int main(int argc, char **argv) {
         {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
         {"named for its tile", named},
         {"apple backend", apple_backend}, {"app panel resize and focus", app_panel},
+        {"app panel buffers", app_panel_buffers}, {"app panel number", app_panel_number},
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {

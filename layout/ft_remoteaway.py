@@ -45,15 +45,9 @@ def away(L, game=False):
         sock = L.screens_socket()
         running = L.remotes_running(sock) or {}
         for n, _, d in on:
-            if n not in running:
-                continue
-            try:
+            if n in running:
                 sock.ask(f"remote {n} stop")
                 L.log(f"{d['id']}: stopped while {why}")
-            except L.NoAnswer:
-                raise
-            except RuntimeError as e:   # (an app panel has its number: the others still stop)
-                L.log(f"{d['id']}: {e}")
     except RuntimeError as e:
         L.log(f"not stopped now: {e}")
     if game:

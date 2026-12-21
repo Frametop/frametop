@@ -38,7 +38,7 @@ panel <app> <key> <W>x<H> <metres> [label]
 - `key`: the panel's id within the app, kept by the app, such as `display-2`. Frametop remembers a panel's place, size, pin and hidden state under `app/key`, for this run and in profiles.
 - `W`x`H`: the picture's size in pixels. `metres`: its width in the room, until the layout says otherwise.
 
-ft-screens answers `ok <N>` with the remote screen number the panel got (101 and up), or `no <why>`. From then on both sides speak the words a remote screen's child speaks: `remotes` lists the panel with the other remote screens, and `remote N start` and `stop` refuse it: only its own program ends it, so applying a layout leaves it alone.
+ft-screens answers `ok <N>` with the screen number the panel got (117 to 132: 101 to 116 are the remote displays' and a room's), or `no <why>`. From then on both sides speak the words a remote screen's child speaks: `remotes` lists the panel with the remote screens, and `remote N start` and `stop` refuse it: only its own program ends it. A layout or a profile knows remote displays by number, and none of theirs is ever an app panel's.
 
 | From the app | Meaning |
 | --- | --- |
@@ -52,7 +52,7 @@ ft-screens answers `ok <N>` with the remote screen number the panel got (101 and
 | From ft-screens | Meaning |
 | --- | --- |
 | `modifiers M ...` | What SteamVR imports, sent right after `ok <N>` |
-| `release I` | Buffer I is off the panel |
+| `release I` | Buffer I is off the panel. Said until the program takes it, so one that read nothing for a while still gets its buffers back |
 | `attention focused\|view\|hidden` | How much of the panel the wearer sees, when that changes. It goes on during `away`, and `away off` doesn't repeat it: an app keeps the two apart, and streams a panel that is seen while it isn't away |
 | `move X Y`, `button B 0\|1`, `scroll DX DY`, `key CODE 0\|1`, `focus`, `blur`, `leave`, `pad ...` | Input in the panel's pixels, as a remote screen gets it |
 

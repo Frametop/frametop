@@ -85,6 +85,19 @@ class Away(unittest.TestCase):
         self.assertEqual(self.layout(), before, "they stay connected: off is the user's")
         self.assertIn("pc-edp: stopped while the headset is off", self.said)
 
+    def test_one_ft_screens_wont_stop_doesnt_keep_the_others_running(self):
+        ask = self.screens.ask
+
+        def refuse(text, timeout=10.0):
+            reply = ask(text, timeout)
+            if text == "remote 101 stop":
+                raise RuntimeError("remote 101 is an app panel (app:helioglass/display-1)")
+            return reply
+        self.screens.ask = refuse
+        self.m.remote_command(["away", "on"])
+        self.assertEqual(self.screens.asked[1:], ["remote 101 stop", "remote 103 stop", "remote 104 stop"])
+        self.assertEqual(self.put_back, [["PC"]])
+
     def test_a_game_stops_them_and_keeps_the_monitors(self):
         before = self.layout()
         self.m.remote_command(["away", "on", "game"])

@@ -559,7 +559,7 @@ static bool app_panel(void) {
     EXPECT(send(pair[1], "state ", 6, 0) == 6);
     run(20);
     EXPECT(ft_remote_command("remotes", reply, sizeof reply) && !strcmp(reply, "ok 1 116:helioglass:-:1920x1080"));
-    EXPECT(send(pair[1], "state live: here", 16, 0) == 16);
+    EXPECT(send(pair[1], "state live\fhere", 15, 0) == 15);
     run(20);
     EXPECT(ft_remote_command("remotes", reply, sizeof reply) && !strcmp(reply, "ok 1 116:helioglass:live:1920x1080"));
     ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = i, .x = 10, .y = 15});
@@ -581,6 +581,33 @@ static bool app_panel(void) {
     EXPECT(send(pair[1], "resize free", 11, 0) == 11);
     run(20);
     EXPECT(ft_remote_free_size(i));
+    // It reads nothing for a while, and its socket is full when a game takes over: it hears that once it reads.
+    for (int k = 0; k < 2000; ++k) ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = i, .x = k, .y = 1});
+    ft_remote_hold("paused", true);
+    run(20);
+    bool heard = false;
+    while (recv(pair[1], msg, sizeof msg, 0) > 0) heard |= !memcmp(msg, "away", 4);
+    EXPECT(!heard);
+    run(20);
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 12 && !memcmp(msg, "away on game", 12));
+    ft_remote_hold(NULL, false);
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 8 && !memcmp(msg, "away off", 8));
+    run(20);
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) < 0);  // each said once
+    // A release that names no place, for a panel the pointer has left: the one it's on keeps it.
+    int other[2];
+    EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, other));
+    const int j = ft_remote_attach("helioglass", "display-9", 1920, 1080, 1.6, "Test", other[0], msg, sizeof msg) - 1;
+    EXPECT(j >= 100 && j != i);
+    run(20);
+    ft_remote_event(&(struct ft_event){.type = FT_BUTTON, .screen = i, .x = 5, .y = 5, .button = 0x110, .pressed = true});
+    ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = j, .x = 7, .y = 7});
+    while (recv(other[1], msg, sizeof msg, 0) > 0 || recv(pair[1], msg, sizeof msg, 0) > 0) {}
+    ft_remote_event(&(struct ft_event){.type = FT_BUTTON, .screen = i, .x = -1, .y = -1, .button = 0x110});
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 12 && !memcmp(msg, "button 272 0", 12));
+    EXPECT(recv(other[1], msg, sizeof msg, 0) < 0);
+    close(other[1]);
+    run(20);
     // It closes with a button down on it: nobody holds one, and the next panel of its number hears no release.
     ft_remote_event(&(struct ft_event){.type = FT_BUTTON, .screen = i, .x = -1, .button = 0x110, .pressed = true});
     EXPECT(ft_remote_held());

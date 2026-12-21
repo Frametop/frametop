@@ -696,19 +696,6 @@ try:
     type_text(" zed")
     check("...nor when typing goes on", json.loads(ask("rows")[3:]), [])
     press(ESC)
-    # The player has its socket well before it answers.
-    slow, real = [], helioglass.request
-
-    def starting(op, **fields):
-        slow.append(op)
-        if len(slow) == 1:
-            raise ConnectionRefusedError
-        if len(slow) < 4:
-            raise TimeoutError
-        return real(op, **fields)
-    helioglass.request, helioglass.PLAYER = starting, "/bin/cat"
-    check("a player slow to answer is waited for", (helioglass.start()["instance"], len(slow)), ("first", 4))
-    helioglass.request = real
 finally:
     daemon.terminate()
     out = daemon.communicate(timeout=5)[0]

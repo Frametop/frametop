@@ -1162,6 +1162,22 @@ def remotes_running(sock):
     return {int(e.split(":")[0]): e.split(":")[2] for e in fields}
 
 
+def remote_clients(sock):
+    """Whose stream or panel each remote screen of ft-screens' is, {number: client}; {} if it can't say."""
+    try:
+        return {int(e.split(":")[0]): e.split(":")[1] for e in sock.ask("remotes").split()[2:]}
+    except NoAnswer:
+        raise
+    except (RuntimeError, ValueError, IndexError):
+        return {}
+
+
+def someone_elses(clients, n, d):
+    """Whether a display's number has gone to an app panel (docs/app-panels.md): nothing the
+    layout has to say of the display is meant for that one."""
+    return n in clients and clients[n] != d.get("client")
+
+
 def is_apple_app(app):
     return isinstance(app, str) and app.startswith("apple:")
 
@@ -1353,11 +1369,11 @@ def start_remotes(sock, layout, only=None):
 
 def place_remotes(sock, layout, count, eye, heading, only=None):
     """The remote displays (those in `only`, or all) round this head. How many it placed."""
-    displays = remote_displays(layout)
+    displays, clients = remote_displays(layout), remote_clients(sock)
     placed = 0
     for (n, host, d), t in zip(displays, plan_remotes(layout, count, displays)):
-        if d.get("off"):
-            continue  # disconnected: no panel
+        if d.get("off") or someone_elses(clients, n, d):
+            continue  # disconnected, or its number taken: no panel
         if only is None or d.get("id") in only:
             try:
                 place_remote(sock, n, d, t, eye, heading)
@@ -1371,7 +1387,10 @@ def place_remotes(sock, layout, count, eye, heading, only=None):
 
 def capture_remotes(sock, layout, eye, heading):
     """Where the remote displays are now (each one running) into their entries."""
+    clients = remote_clients(sock)
     for n, _, d in remote_displays(layout):
+        if someone_elses(clients, n, d):
+            continue
         try:
             g = parse_get(sock.ask(f"get {n}"))
         except RuntimeError:

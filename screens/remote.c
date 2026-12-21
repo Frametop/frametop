@@ -80,6 +80,7 @@ struct remote {
     int failures;          // quick ends in a row, for the back-off
     uint32_t quit_at;      // ms: it was asked to end then (0: it wasn't), for the SIGKILL
     bool free_size, local_shortcuts;  // opt-in, per app panel connection
+    const char *away;      // the last word an app panel took of ft_remote_hold, NULL none yet
     bool attached;         // an app panel (apppanels.c): its program connected itself, so it never
                            // restarts here, and the panel goes when the connection closes
 };
@@ -116,15 +117,16 @@ static struct remote *find(int index) {
     return NULL;
 }
 
-static void say(struct remote *r, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void say(struct remote *r, const char *fmt, ...) {
-    if (r->fd < 0) return;
+// False: it didn't go (a program that reads nothing for a while has a full socket).
+static bool say(struct remote *r, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static bool say(struct remote *r, const char *fmt, ...) {
+    if (r->fd < 0) return false;
     char msg[600];
     va_list a;
     va_start(a, fmt);
     const int n = vsnprintf(msg, sizeof msg, fmt, a);
     va_end(a);
-    if (n > 0 && n < (int)sizeof msg) send(r->fd, msg, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT);
+    return n > 0 && n < (int)sizeof msg && send(r->fd, msg, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) == n;
 }
 
 // Drops the ring's imports and closes its buffers (a new ring came, or the screen went).
@@ -368,9 +370,12 @@ bool ft_remote_is(int index) { return find(index) != NULL; }
 static const char *g_hold;
 static bool g_hold_game;
 
-// What an app panel hears of it (docs/app-panels.md): its program stops its streams too.
+// What an app panel hears of it (docs/app-panels.md): its program stops its streams too. Asked
+// every tick, so one whose socket was full hears how things stand once it reads again.
 static void say_away(struct remote *r) {
-    say(r, "%s", !g_hold ? "away off" : g_hold_game ? "away on game" : "away on");
+    const char *now = g_hold ? g_hold_game ? "away on game" : "away on" : "away off";
+    if (!r->away && !g_hold) return;  // a new panel isn't away
+    if ((!r->away || strcmp(r->away, now)) && say(r, "%s", now)) r->away = now;
 }
 
 void ft_remote_hold(const char *why, bool game) {
@@ -427,7 +432,8 @@ void ft_remote_event(const struct ft_event *e) {
         if (g_pointer_on == r->index) pointer_on(-1);
         return;
     }
-    if (e->type == FT_MOTION || e->type == FT_BUTTON || e->type == FT_SCROLL) pointer_on(r->index);
+    // (a button that names no place isn't where the pointer is: a release goes to the panel it was pressed on)
+    if (e->type == FT_MOTION || (e->type == FT_BUTTON && e->x >= 0) || e->type == FT_SCROLL) pointer_on(r->index);
     const int w = r->have_ring ? r->ring[0].width : r->width, h = r->have_ring ? r->ring[0].height : r->height;
     switch (e->type) {
         case FT_MOTION:
@@ -540,10 +546,10 @@ void ft_remote_tick(void) {
             (!g_hold || is_peer(r)) && !host_busy(r) && !start_stream(r))
             schedule_restart(r);
         if (!r->used || r->fd < 0) continue;
+        if (r->attached) say_away(r);
         const enum ft_attention a = ft_vr_screen_attention(r->index);
         if ((int)a == r->attention) continue;
-        r->attention = (int)a;
-        say(r, "attention %s", names[a]);
+        if (say(r, "attention %s", names[a])) r->attention = (int)a;
     }
 }
 
@@ -606,7 +612,7 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
             const struct remote *r = &g_remotes[i];
             if (!r->used) continue;
             char state[32] = "-";  // (an app panel can say a state with no word in it)
-            sscanf(r->state, " %31[^: \t\r\n]", state);
+            sscanf(r->state, " %31[A-Za-z0-9_-]", state);
             at += snprintf(reply + at, size - at, " %d:%s:%s:%dx%d", r->index + 1, r->client, state,
                            r->have_ring ? r->ring[0].width : r->width, r->have_ring ? r->ring[0].height : r->height);
         }
@@ -754,7 +760,7 @@ int ft_remote_attach(const char *app, const char *key, int width, int height, do
     r->source = wl_event_loop_add_fd(g_loop, r->fd, WL_EVENT_READABLE, readable, r);
     say(r, "ok %d", index + 1);
     say_modifiers(r);
-    if (g_hold) say_away(r);
+    say_away(r);
     wlr_log(WLR_INFO, "remote %d: app panel %s (%dx%d, %.2f m)%s", index + 1, name, width, height, metres,
             restored ? ", back where it was" : "");
     return index + 1;

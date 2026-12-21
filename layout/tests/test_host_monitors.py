@@ -477,6 +477,25 @@ class Layout(unittest.TestCase):
         self.assertIn("remote 116 stop", asked)
         self.assertTrue(any(e.startswith("start ") for e in self.synced), "its own displays still start")
 
+    def test_a_number_gone_to_an_app_panel_is_left_alone(self):
+        """A display saved with the number an app panel has now: it is neither placed nor hidden."""
+        place = self.m.place_remotes
+        self.m.save_layout({"hosts": [pc(monitors=True)]})
+        self.with_screens()
+        layout = self.m.load_layout()
+        (first, _, own), (second, _, _) = self.m.remote_displays(layout)[:2]
+        asked = []
+
+        class Sock:
+            def ask(self, line, *a, **kw):
+                asked.append(line)
+                if line == "remotes":
+                    return f"ok 2 {first}:{own['client']}:live:1x1 {second}:helioglass:live:1x1"
+                return "ok"
+        self.assertEqual(place(Sock(), layout, 1, (0, 1.6, 0), 0.0), len(self.m.remote_displays(layout)) - 1)
+        self.assertTrue(any(line.startswith(f"place {first} ") for line in asked))
+        self.assertFalse([line for line in asked if str(second) in line.split()], "nothing for the app panel")
+
     def test_without_the_switch_nothing_is_sent(self):
         self.m.remote_command(["disconnect", "pc-edp"])
         self.m.remote_command(["set", "pc-dp", "fps=30"])

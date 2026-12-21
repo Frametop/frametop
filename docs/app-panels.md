@@ -43,6 +43,7 @@ ft-screens answers `ok <N>` with the remote screen number the panel got (101 and
 | From the app | Meaning |
 | --- | --- |
 | `resize free` | Opt into independent width and height. With Resolution Lock off, dragging an edge changes one axis and a corner changes both. On release, ft-screens sends `size W H` (320–4096 wide, 240–4096 high). The app reflows its contents and sends new buffers. The old picture stretches until the first frame at that size |
+| `resize locked` | Back to the start: dragging an edge or corner makes the panel bigger or smaller in the shape its picture has, and no `size` is sent. The app can still change its picture's size with new `buffers`; the panel keeps its width. HelioGlass says it while a display shows a whole monitor |
 | `shortcuts local` or `shortcuts desktop` | Keep Frametop bindings and tiling keys local, or allow the user's Remote PC shortcuts for a focused whole desktop. Ordinary typing still goes to the panel. Applies only to this connection |
 | `buffers W H FORMAT MODIFIER OFFSET STRIDE` with three dmabuf fds | Its ring, after each change of size |
 | `frame I` | Buffer I holds a new picture |
@@ -110,7 +111,7 @@ responses to 4 MiB. The player owns placement and host admission.
 - `{"op":"catalog"}` returns a player instance ID, displays with panel numbers and
   named workspaces, and hosts with connection state and current items. Each
   display has a name and each workspace reports whether it is empty or holds
-  a monitor. `new_display` is the Enter preference for host monitors. Only the local
+  a monitor. Only the local
   pairing list supplies host names. Catalog strings are data, never commands.
 - `{"op":"display"}` adds a display and returns its ID.
 - `{"op":"connect","host":"name"}` asks a configured host for a session. A busy
@@ -119,12 +120,14 @@ responses to 4 MiB. The player owns placement and host admission.
 - `launch` takes the instance, host, item kind and ID, display and workspace.
   Use `display:"new"` to create a panel for this launch. A numeric display
   without a workspace selects a fresh workspace there. Numeric IDs select
-  the exact workspace. A monitor needs a workspace of its own. The player
+  the exact workspace. A monitor always gets a display of its own, whatever
+  the request names. One that already has a display is brought to the front
+  there. The player
   verifies the current ticket and item before creating any destination and
   captures the workspace ID when sending the request.
 - `settings` returns the instance, active profile, saved profiles and live
   preferences. `configure` takes that instance, a profile name, the new
-  display size, `new_display`, and the ordered display and workspace names
+  display size, and the ordered display and workspace names
   with their current IDs. It saves and activates a local profile. Recalling
   one matches displays by stable one-based `number` and workspaces in order.
   Optional profile object `controls` has `grip` (near, always, arrange),

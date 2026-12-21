@@ -33,13 +33,17 @@ host, **Cancel** keeps it connected. **Switch client** hands the session to this
 Frame. A prompt expires after 30 seconds.
 
 Search for a monitor, app or window by name. **Enter** opens a streamed
-desktop on a new HelioGlass display. Apps and windows open in the front
+desktop on a HelioGlass display of its own, or goes to the one it has. Apps and windows open in the front
 workspace on the HelioGlass display you face. If that workspace contains
 a whole desktop, HelioGlass adds a workspace for the app.
 
-**Shift+Return** or **right-click** offers a new display, a fresh workspace
-on a named display, or a compatible existing workspace. A whole desktop
-needs an empty workspace. The display name appears under each workspace
+A streamed desktop stays on the first workspace of its display and can't be
+moved. The panel has the desktop's shape, with the HelioGlass bar on top, so
+dragging an edge or corner only makes it bigger or smaller. **+** adds
+workspaces for apps beside it. A second desktop always gets another display.
+
+For an app or window, **Shift+Return** or **right-click** offers a new display, a fresh workspace
+on a named display, or a compatible existing workspace. The display name appears under each workspace
 choice. The same choices on a matching local app start the host's copy.
 Use **+** on the panel to add a workspace. Search for **New HelioGlass
 display** to open a blank panel. To release a host, right-click its
@@ -50,6 +54,12 @@ choose **Connect to** and the host name, then select the app or window.
 The **×** on an offline tile removes its saved place on the Frame.
 To close a live window, select **Arrange** and press **×**. The host can
 still ask you to save changes. Choose **Done** to interact with that prompt.
+On a streamed desktop, **×** stops showing it on the Frame.
+
+Right-click a workspace's name for its menu, to rename the workspace or
+close it. Closing a workspace leaves its app windows open on their
+computers. Find one in FRunner to bring it back. Closing a display's only
+workspace closes the display.
 
 A display closes when its last tile across all workspaces is gone. Saved
 offline tiles count. **New HelioGlass display** keeps a blank display open
@@ -89,10 +99,9 @@ Outside Arrange, arrows and Space go to the focused app.
 ### HelioGlass Settings
 
 Press Meta+Space and search for **HelioGlass Settings**. The separate
-window lets you choose the pixel dimensions for future displays, turn off
-opening streamed desktops on new displays, and rename displays and workspaces.
-Names start at **Display 1** and **Workspace 1**. Right-click a workspace
-in the panel to rename it directly.
+window lets you choose the pixel dimensions for future displays, and rename
+displays and workspaces. A streamed desktop's display takes the desktop's
+size instead. Names start at **Display 1** and **Workspace 1**.
 
 Under **Tile Controls**, choose when the grip appears. It can show near
 the pointer, always, or only in Arrange mode. Pick a function key to toggle

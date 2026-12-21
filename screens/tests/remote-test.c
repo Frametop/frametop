@@ -560,6 +560,14 @@ static bool app_panel(void) {
     EXPECT(send(pair[1], "shortcuts desktop", 17, 0) == 17);
     run(20);
     EXPECT(!ft_remote_local_shortcuts(i) && ft_remote_free_size(i));
+    EXPECT(send(pair[1], "resize locked", 13, 0) == 13);
+    run(20);
+    EXPECT(!ft_remote_free_size(i));
+    ft_remote_resize(i, 926, 1720);  // no size word: only the panel's width in the room changes
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) < 0);
+    EXPECT(send(pair[1], "resize free", 11, 0) == 11);
+    run(20);
+    EXPECT(ft_remote_free_size(i));
     close(pair[1]);
     run(20);
     EXPECT(!ft_remote_is(i) && !ft_remote_free_size(i));

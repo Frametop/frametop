@@ -149,6 +149,8 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
     int i;
     if (r->attached && !strcmp(msg, "resize free")) {
         r->free_size = true;
+    } else if (r->attached && !strcmp(msg, "resize locked")) {
+        r->free_size = false;  // (a drag scales the picture in its own shape, as a remote display's)
     } else if (r->attached && !strcmp(msg, "shortcuts local")) {
         r->local_shortcuts = true;
     } else if (r->attached && !strcmp(msg, "shortcuts desktop")) {

@@ -223,7 +223,10 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
         case Item::Scale: l.icon = Icon::Scale, l.value = appscale::Label(appscale::Percent(AppScale(i))); break;
         case Item::ScaleStep: break;
         case Item::LockSize: l.icon = Icon::Lock; break;
-        case Item::GameFloat: l.icon = Icon::World, l.value = "In games"; break;
+        case Item::GameFloat:   // (its value only while it's on: "In games" on one that's off read as on)
+            l.icon = Icon::World;
+            if (s.gameFloat) l.value = "In games", l.valueBlue = true;
+            break;
         case Item::ResolutionLock: l.icon = Icon::Scale; break;
         case Item::CurveRadius: {
             const double radius = RadiusShown(s);

@@ -132,6 +132,9 @@ void CloseMenu(const char *why) {
     if (it != g_screens.end()) ApplyAlpha(it->second), PaintBar(it->second);
 }
 
+// The radius the menu's slider shows: as set by hand, though a wide tile may bend less (tilebend.h), else as it is.
+double RadiusShown(const Screen &s) { return s.curveSet > 0 ? s.curveSet : s.curve; }
+
 panelmenu::Kind KindOf(const Screen &s, int i) {
     panelmenu::Kind k;
     k.floating = s.floating, k.gsapp = s.gsapp;
@@ -220,7 +223,7 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
         case Item::LockSize: l.icon = Icon::Lock; break;
         case Item::ResolutionLock: l.icon = Icon::Scale; break;
         case Item::CurveRadius: {
-            const double radius = s.curveSet > 0 ? s.curveSet : s.curve;   // (as set: a wide tile may bend less, tilebend.h)
+            const double radius = RadiusShown(s);
             l.icon = Icon::Curved, l.value = panelmenu::RadiusLabel(radius), l.slider = panelmenu::RadiusShare(radius);
             l.valueBlue = s.curveSet > 0;   // (one set by hand, as a placement that isn't the room's)
             break;
@@ -250,7 +253,7 @@ void DrawMenu(const Screen &s, int i) {
     const int n = int(g_menu.rows.size()), lit = g_menu.hover >= 0 ? g_menu.hover : g_menu.handHover;
     const bool pressed = g_menu.holding != kNone;
     std::string page = std::to_string(int(s.barSide)) + "/" + std::to_string(int(Placed(s, i))) + "/" +
-                       std::to_string(appscale::Percent(AppScale(i))) + "/" + std::to_string(std::lround(s.curve * 100)) + "/";
+                       std::to_string(appscale::Percent(AppScale(i))) + "/" + std::to_string(std::lround(RadiusShown(s) * 100)) + "/";
     for (const auto &r : g_menu.rows) page += char('a' + int(r.item)), page += On(r, s, i) ? '1' : '0';
     const std::string what = std::to_string(lit) + "/" + (pressed ? "p" : "") + page;
     if (what == g_menu.drawn) return;

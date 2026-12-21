@@ -175,15 +175,32 @@ inline double Fit(const Wall &w, const tiling::Placed &p) {
     return on > 0 ? std::min(f.At(p.elDeg).fit, std::hypot(t.rho - b.rho, t.y - b.y) / on) : 1;
 }
 
-// Where a tile stands on the wall's circle in its section: its middle's distance from that circle's middle, flat, its
-// nearest edge just as wide as its share of the turn (so corners meet corners), and the circle's radius there (at
-// Fit's size). What a curved one bends by (tilebend.h's Of).
-struct Seat { double distM, wallM; };
+// Where a tile stands: its middle's distance from its section's axis along the ground, flat, its nearest edge just as wide
+// as its share of the turn (so corners meet corners). And what a curved one bends by (tilebend.h's Of): that distance and
+// the wall's radius there as for the tile level with your eyes, at Fit's size, so it's as big curved in one row as in
+// another (council, 2026-12-20: with its own distance, nearer up the wall, and the level radius it came out a tenth too big).
+struct Seat { double outM, distM, wallM; };
 inline Seat SeatOf(const Wall &w, const tiling::Placed &p) {
-    if (detail::Plain(w, p)) return {p.distM, w.rc};
-    const double radius = w.Radius(w.SideOf(p.azDeg)), fit = Fit(w, p);
-    const double turn = std::clamp((p.az1 - p.az0) * w.rc / radius, 1e-6, kMaxTileDeg);
-    return {p.widthM * fit / 2 / std::tan(Rad(turn) / 2), radius * fit};
+    if (detail::Plain(w, p)) return {p.distM, p.distM, w.rc};
+    const double radius = w.Radius(w.SideOf(p.azDeg)), half = p.widthM * Fit(w, p) / 2;
+    const auto dist = [&](double turnDeg) { return half / std::tan(Rad(std::clamp(turnDeg * w.rc / radius, 1e-6, kMaxTileDeg)) / 2); };
+    return {dist(p.az1 - p.az0), dist(2 * Deg(std::atan2(p.widthM / 2, p.distM))), radius * Fit(w, p)};
+}
+
+// A curved tile on the wall: at the radius set by hand (`setM`, bent no farther than `maxDeg`), or the wall's there (0).
+inline tilebend::Curve CurveAt(const Seat &seat, double setM, double maxDeg) {
+    return setM > 0 ? tilebend::Curve{setM, maxDeg} : tilebend::Curve{seat.wallM};
+}
+inline tilebend::Bend Bent(const Wall &w, const tiling::Placed &p, double setM, double maxDeg) {
+    const Seat seat = SeatOf(w, p);
+    return tilebend::Of(p.widthM * Fit(w, p), seat.distM, seat.wallM, CurveAt(seat, setM, maxDeg));
+}
+// Of the other way, for a resize let go at `arcM` along the curve: how many times its size the tile is on the grid.
+inline double Grown(const Wall &w, const tiling::Placed &p, double setM, double maxDeg, double arcM) {
+    const Seat seat = SeatOf(w, p);
+    const double was = std::atan2(p.widthM * Fit(w, p) / 2, seat.distM), now = tilebend::HalfTurn(arcM, seat.wallM, CurveAt(seat, setM, maxDeg));
+    const double layout = std::atan2(p.widthM / 2, p.distM);   // (the same share of the turn it has in the layout)
+    return std::tan(std::min(layout * now / was, Rad(89))) / std::tan(layout);
 }
 
 // The pose of a tile on the wall, its middle (group frame, as tiling::Pose's; `dist` from the sphere's
@@ -194,7 +211,7 @@ inline void Place(const Wall &w, const tiling::Placed &p, double dist, double m[
     const Profile &f = w.Slope(s);
     const Point b = f.At(p.el0), t = f.At(p.el1);
     const double pitch = std::atan2(b.rho - t.rho, t.y - b.y), fit = Fit(w, p);   // (flat from its bottom on the slope to its top)
-    const double out = SeatOf(w, p).distM + p.heightM * fit / 2 * std::fabs(std::sin(pitch));
+    const double out = SeatOf(w, p).outM + p.heightM * fit / 2 * std::fabs(std::sin(pitch));
     const double sag = w.rc * std::cos(Rad(p.el1 - p.el0) / 2) - dist;   // (nearer than its edges' chord, by its width)
     double x, z;
     detail::Axis(w, s, &x, &z);

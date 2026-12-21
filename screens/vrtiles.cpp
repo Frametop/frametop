@@ -225,17 +225,16 @@ namespace {
 // curve it had in the room is kept aside, as a flat tile's is.
 std::set<int> g_tileArcOn;
 bool ArcTile(int i) { return g_tiles.ArcNow(i) && GluedPx(i) == 0; }
-// How a curved tile is curved (tilebend.h): at the radius set by hand for it (Curve Radius: the one it has in the
-// room too), no farther round than a curved screen's automatic one; else at the wall's where it stands (`wallM`),
-// whatever that takes.
+// How a curved tile is curved (tilebend.h), for the layout: at the radius set by hand for it (Curve Radius: the one
+// it has in the room too), no farther round than a curved screen's automatic one; else at the wall's where it stands
+// (`wallM`), whatever that takes.
 tilebend::Curve TileCurve(const Screen &s, double wallM) {
     if (s.curveSet > 0) return {s.curveSet, tiling::Deg(CurveCap(s)), wallM};
     return {wallM, tilebend::kMaxDeg, wallM};
 }
-// ...where it's laid out: on the wall's circle in its section, smaller in a row that leans in (tilecurve::SeatOf).
+// ...where it's laid out.
 tilebend::Bend TileBend(const tilecurve::Wall &wall, const tiling::Placed &p, const Screen &s) {
-    const tilecurve::Seat seat = tilecurve::SeatOf(wall, p);
-    return tilebend::Of(p.widthM * tilecurve::Fit(wall, p), seat.distM, seat.wallM, TileCurve(s, wall.Radius(wall.SideOf(p.azDeg))));
+    return tilecurve::Bent(wall, p, s.curveSet, tiling::Deg(CurveCap(s)));
 }
 void BendTile(Screen &s, double radius) {
     if (std::fabs(s.curve - radius) < 1e-6) return;
@@ -317,7 +316,7 @@ void RetileDash() {
     // (again when what the tiles' sizes went by has moved: the desk line, or the wall's sections with a side curve)
     if (std::fabs(g_tiles.params.deskDeg - desk) > 1e-3 || std::fabs(g_tileSideAt - side) > 1e-3 ||
         (g_tileSideAt > 0 && g_tiles.WallCentre() != centre))
-        g_tiles.Arrange(TileInfo), wall = TileWall();
+        g_tiles.Arrange(TileInfo), wall = TileWall(), g_tileSideAt = wall.Sides() ? wall.rs : 0;
     const auto &l = g_tiles.Last();
     for (const tiling::Placed &p : l.tiles) {
         auto it = g_screens.find(p.id);
@@ -678,6 +677,19 @@ void TileGlowTarget(int *on, bool *hot) {
     }
     if (vr::VROverlay()->IsDashboardVisible()) *on = c;
 }
+// Tile i curved, or flat again. False for one that stays flat, its menu glued beside it: not kept for later, since
+// nothing would show it was on.
+static bool CurveTile(int i) {
+    if (GluedPx(i) > 0) {
+        std::printf("%s: its tile stays flat while its menu is beside it\n", TileLabel(i).c_str());
+        return false;
+    }
+    if (!g_tiles.ToggleArc(i)) return false;
+    std::printf("%s: its tile %s\n", TileLabel(i).c_str(), g_tiles.Arc(i) ? "curved" : "flat");
+    RetileDash();
+    RememberTiles();
+    return true;
+}
 // The curve button, or the menu's Curved, on a tile: curved (tilebend.h) or flat (user, 2026-11-23:
 // "toggle the curve on a per display basis for just that center display"; 2026-12-20: "all of them
 // should be able to be curved"). False for a panel that isn't one. The curve it has in the room is its
@@ -685,15 +697,8 @@ void TileGlowTarget(int *on, bool *hot) {
 bool TileCurveToggle(const Screen &s) {
     for (const auto &[i, t] : g_screens) {
         if (&t != &s) continue;
-        if (g_tiles.Tiled(i) && GluedPx(i) > 0) {   // (said, not kept for later: nothing would show it was on)
-            std::printf("%s: its tile stays flat while its menu is beside it\n", TileLabel(i).c_str());
-            ft_vr_notice("3 Steam stays flat here|Its menu beside it can't curve with it");
-            return true;
-        }
-        if (!g_tiles.ToggleArc(i)) return false;
-        std::printf("%s: its tile %s\n", TileLabel(i).c_str(), g_tiles.Arc(i) ? "curved" : "flat");
-        RetileDash();
-        RememberTiles();
+        if (!g_tiles.Tiled(i)) return false;
+        if (!CurveTile(i)) ft_vr_notice("3 Steam stays flat here|Its menu beside it can't curve with it");
         return true;
     }
     return false;
@@ -758,12 +763,7 @@ void TileResized(Screen &s, int i) {
     if (!s.resolutionLocked && (s.floating || IsWindowPanel(s)))
         std::printf("%s: resized to %dx%d px on the grid, its scale kept\n", TileLabel(i).c_str(), TilePxW(s), TilePxH(s));
     else if (ArcTile(i)) {   // (along its curve it's not as wide as its cell, the picture's shape kept: tilebend.h)
-        const tilecurve::Wall wall = TileWall();
-        const tilecurve::Seat seat = tilecurve::SeatOf(wall, *p);
-        const double radius = wall.Radius(wall.SideOf(p->azDeg));
-        // (its turn round the wall's circle there, as that much of the layout's: as long along the wall)
-        const double turn = tilebend::HalfTurn(s.metres, seat.wallM, TileCurve(s, radius)) * radius / wall.rc;
-        const double k = std::tan(std::min(turn, tiling::Rad(89))) * p->distM / (p->widthM / 2);
+        const double k = tilecurve::Grown(TileWall(), *p, s.curveSet, tiling::Deg(CurveCap(s)), s.metres);
         std::printf("%s: resized along its curve to %.2f m, %.3f times its tile\n", TileLabel(i).c_str(), s.metres, k);
         g_tiles.Resized(i, k);
     } else g_tiles.Resized(i, std::sqrt(s.metres / p->widthM * s.heightMetres() / p->heightM) / tilecurve::Fit(TileWall(), *p));
@@ -1132,9 +1132,7 @@ void TileCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *re
                 if (!TileTakeCentre(i, "ft-screens' socket")) return (void)std::snprintf(reply, size, "ok nothing to do");
                 return (void)std::snprintf(reply, size, "ok centre %d", i + 1);
             }
-            if (!g_tiles.ToggleArc(i)) return (void)std::snprintf(reply, size, "ok nothing to do");
-            RetileDash();
-            RememberTiles();
+            if (!CurveTile(i)) return (void)std::snprintf(reply, size, "error tile %d stays flat while its menu is beside it", i + 1);
             return (void)std::snprintf(reply, size, "ok arc %d %s", i + 1, g_tiles.Arc(i) ? "on" : "off");
         }
         if (!std::strcmp(parsed.rest, "recentre")) {   // (a reset: the group round you, each tile as it is in it)

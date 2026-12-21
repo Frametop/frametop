@@ -2,6 +2,7 @@
 #include "../tilebend.h"
 #include "../tilecurve.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -234,9 +235,7 @@ int main() {
                     // they stand on (the centre's and its neighbour meet where the two circles do)
                     const auto edge = [&](int id, int side) {
                         const tiling::Placed &o = k.tiles[size_t(id)];
-                        const double wall = q.Radius(q.SideOf(o.azDeg));
-                        const Seat seat = SeatOf(q, o);
-                        const tilebend::Bend b = tilebend::Of(o.widthM * Fit(q, o), seat.distM, seat.wallM, {set > 0 ? set : wall, 100});
+                        const tilebend::Bend b = Bent(q, o, set, 100);
                         const double a = b.width / 2 / b.radius, x = side * b.radius * std::sin(a), z = b.radius * (1 - std::cos(a)) - b.back;
                         double m[3][4];
                         Place(q, o, o.distM, m);
@@ -251,6 +250,70 @@ int main() {
                 std::snprintf(what, sizeof what, "curved side by side, sides %.1f m, %s: gaps %.3f to %.3f m", rs, set > 0 ? "1 m set by hand" : "the wall's", least, most);
                 check(what, least > 0.01 && most < 0.08);
             }
+    }
+    {   // curved tiles in rows, on sides and rows with a curve of their own: as big in one row as in another, a resize let go
+        // where it was changes nothing, and the rows keep apart (council, 2026-12-20: upper ones came out a tenth to
+        // a quarter too big, 5 degrees into the row under them, and grew each time they were let go)
+        tiling::Params t;
+        t.radius = 2.7, t.deskDeg = -9.6;
+        const auto layout = [&](double rs, double set) {
+            std::vector<tiling::Column> rows(5);
+            for (int i = 0; i < 5; ++i) {
+                rows[size_t(i)].base = 1;
+                const double wall = i == 2 || rs <= 0 ? t.radius : rs;
+                for (int r = 0; r < 3; ++r) {
+                    tiling::Tile o{10 * r + i, 1.6, 0.9};
+                    o.curve = {set > 0 ? set : wall, set > 0 ? 100 : tilebend::kMaxDeg, wall};
+                    rows[size_t(i)].tiles.push_back(o);
+                }
+            }
+            return tiling::Arrange(rows, t);
+        };
+        // a point of a tile's top (1) or bottom (-1) edge, `u` along it (-1..1): its elevation from the wall's centre
+        const auto el = [&](const Wall &q, const tiling::Placed &o, const tilebend::Bend &b, int top, double u) {
+            const double a = b.radius > 0 ? u * b.width / 2 / b.radius : 0, h = b.width * 0.9 / 1.6 * top / 2;
+            const double x = b.radius > 0 ? b.radius * std::sin(a) : u * b.width / 2, z = b.radius > 0 ? b.radius * (1 - std::cos(a)) - b.back : 0;
+            double m[3][4];
+            Place(q, o, o.distM, m);
+            V at{};
+            at.x = m[0][0] * x + m[0][1] * h + m[0][2] * z + m[0][3], at.y = m[1][0] * x + m[1][1] * h + m[1][2] * z + m[1][3];
+            at.z = m[2][0] * x + m[2][1] * h + m[2][2] * z + m[2][3];
+            return Deg(std::atan2(at.y, std::hypot(at.x, at.z)));
+        };
+        // the least room between a column's rows, against the same in one curve all round
+        const auto room = [&](double rs, double rh, double set, double *size, double *grown, double *shrunk) {
+            tiling::Layout k = layout(rs, set);
+            const double loosened = For(k, 12, t, rs, rh).rs;   // (laid out again for it, as vrtiles.cpp's RetileDash does)
+            if (rs > 0) k = layout(loosened, set);
+            const Wall q = For(k, 12, t, rs, rh);
+            double least = 90;
+            *size = *grown = *shrunk = 0;
+            for (const auto &o : k.tiles) {
+                const tilebend::Bend b = Bent(q, o, set, 100);
+                const auto level = std::find_if(k.tiles.begin(), k.tiles.end(), [&](const auto &e) { return e.id == 10 + o.id % 10; });
+                *size = std::max(*size, std::fabs(b.width / Fit(q, o) / (Bent(q, *level, set, 100).width / Fit(q, *level)) - 1));
+                *grown = std::max(*grown, std::fabs(Grown(q, o, set, 100, b.width) - 1));
+                *shrunk = std::max(*shrunk, Grown(q, o, set, 100, 0.95 * b.width));
+                for (const auto &under : k.tiles)
+                    if (under.id == o.id + 10)
+                        for (const double u : {-1.0, 0.0, 1.0})
+                            least = std::min(least, el(q, o, b, -1, u) - el(q, under, Bent(q, under, set, 100), 1, u));
+            }
+            return least;
+        };
+        for (const double set : {0.0, 1.0}) {
+            double size, grown, shrunk;
+            const double one = room(0, 0, set, &size, &grown, &shrunk);
+            for (const double rs : {0.0, 6.0, 1.5})
+                for (const double rh : {0.0, 3.0}) {
+                    const double least = room(rs, rh, set, &size, &grown, &shrunk);
+                    char what[200];
+                    std::snprintf(what, sizeof what, "curved in rows, sides %.1f m, rows leaning %.1f m, %s: %.2f degrees apart at least (one curve: %.2f), sizes within %.1f%%",
+                                  rs, rh, set > 0 ? "1 m set by hand" : "the wall's", least, one, 100 * size);
+                    check(what, least > one - 0.3 && size < 0.02);
+                    check("...let go where it was: as big; smaller: smaller", grown < 1e-9 && shrunk < 0.97);
+                }
+        }
     }
     check("a tight side curve stops before it closes behind you", For(l, centre, p, 0.2, 0).rs > 0.2 &&
               For(l, centre, p, 0.2, 0).Heading(l.az1) <= kMaxHeadingDeg + 1e-6 && For(l, centre, p, 0.2, 0).Heading(l.az0) >= -kMaxHeadingDeg - 1e-6);

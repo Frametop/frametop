@@ -674,6 +674,41 @@ try:
                                                                             ticket=2))
     check("a connection the player made itself is waited for", (fields["ticket"], bool(catalog), len(sent) - before),
           (7, True, 0))
+    # Two computers whose names begin alike: browsing one never lands on the other's apps.
+    app = dict(name="Desk Browser", id="browser", kind="App", detail="")
+    desktop["hosts"] = [dict(name="Desk", state="connected", ticket=1, items=[dict(app, name="Zed", id="zed")]),
+                        dict(name="Desk2", state="connected", ticket=1, items=[app]),
+                        dict(name="Bare", state="connected", ticket=1, items=[])]
+    ask("open")
+    time.sleep(.15)
+    type_text("launcher desk")
+    rows = json.loads(ask("rows")[3:])
+    for _ in range(rows.index("Launcher · Desk")):
+        press(DOWN)
+    press(ENTER)
+    check("a computer's launcher lists its own apps", json.loads(ask("rows")[3:]), ["Zed", "Launcher · Desk"])
+    press(ENTER)
+    time.sleep(.15)
+    check("...and Return opens one there", (sent[-1].get("host"), sent[-1].get("id")), ("Desk", "zed"))
+    find_hg("launcher bare")
+    press(ENTER)
+    check("a computer with nothing to open offers no other's", json.loads(ask("rows")[3:]), ["Launcher · Bare"])
+    type_text(" zed")
+    check("...nor when typing goes on", json.loads(ask("rows")[3:]), [])
+    press(ESC)
+    # The player has its socket well before it answers.
+    slow, real = [], helioglass.request
+
+    def starting(op, **fields):
+        slow.append(op)
+        if len(slow) == 1:
+            raise ConnectionRefusedError
+        if len(slow) < 4:
+            raise TimeoutError
+        return real(op, **fields)
+    helioglass.request, helioglass.PLAYER = starting, "/bin/cat"
+    check("a player slow to answer is waited for", (helioglass.start()["instance"], len(slow)), ("first", 4))
+    helioglass.request = real
 finally:
     daemon.terminate()
     out = daemon.communicate(timeout=5)[0]

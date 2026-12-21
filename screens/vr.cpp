@@ -2073,6 +2073,7 @@ void SendStretch(Screen &s) {
         s.stretchUntil = g_tick + kDesktopSizeTicks, s.keepUntil = s.stretchUntil + 15;
         return ft_remote_resize(ScreenIndexOf(s), s.stretchW, s.stretchH);
     }
+    if (s.remote && !IsWindowPanel(s)) return Stretch(s, 0, 0);   // (an app panel that keeps its shape since: its own size again)
     if (s.remote) {
         // A PC window's panel: the window gets the pixels and its stream starts over at that size
         // (ft-layout window resize); the stretch stays till a picture of a new size comes.
@@ -7354,8 +7355,9 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         }
         BarHold(s);
         if (s.drag != Drag::None) UpdateDrag(s, index);
-        else if (s.stretchW > 0 && g_far.panel != index && g_tick > s.stretchUntil) {
-            s.keepUntil = std::max(s.keepUntil, g_tick + 1);   // no answer to its resize: its own size again, the same corner kept
+        // (no answer to its resize, or an app panel that says "resize locked" since: its own size again, the same corner kept)
+        else if (s.stretchW > 0 && g_far.panel != index && (g_tick > s.stretchUntil || (s.remote && !FreeResizeRemote(s)))) {
+            s.keepUntil = std::max(s.keepUntil, g_tick + 1);
             Stretch(s, 0, 0);
             if (TileAnchored(index)) RetileDash();   // (the strip made room for the stretch: TileInfo)
         }

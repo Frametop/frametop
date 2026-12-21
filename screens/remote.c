@@ -100,7 +100,9 @@ static char g_stream[PATH_MAX], g_appless[PATH_MAX], g_peerpanel[PATH_MAX];
 // so a window carried onto another of the host's displays is dropped through the stream it was
 // picked up on: the release there went to the display under the laser, and the window stayed
 // on the pointer (2026-10-07). The pointer's moves still go to the display it's on.
+// kGone: that screen went with the button down. Its release is nobody's: another panel can have the number by then.
 static int g_pressed_on[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+enum { kGone = -2 };
 
 static uint32_t now_ms(void) {
     struct timespec t;
@@ -405,14 +407,14 @@ const char *ft_remote_app(int index) {
 
 // The remote screen the pointer is on (its index), -1 none. A room's panel hears when the
 // pointer has left it ("leave"), because the others in the room see where it points
-// (together/local/panelhand.h). SteamVR's own word for that doesn't always come (a 3D mouse or
+// (together/local/panelhand.h), and so does an app panel, which draws what's hovered. SteamVR's own word for that doesn't always come (a 3D mouse or
 // a gaze that moves on says none), so the pointer turning up anywhere else counts too.
 static int g_pointer_on = -1;
 
 static void pointer_on(int index) {
     if (g_pointer_on == index) return;
     struct remote *was = find(g_pointer_on);
-    if (was && is_peer(was)) say(was, "leave");
+    if (was && (is_peer(was) || was->attached)) say(was, "leave");
     g_pointer_on = index;
 }
 
@@ -439,9 +441,11 @@ void ft_remote_event(const struct ft_event *e) {
                 if (e->pressed) {
                     g_pressed_on[b] = r->index;
                 } else {
-                    struct remote *p = find(g_pressed_on[b]);
+                    const int on = g_pressed_on[b];
+                    struct remote *p = find(on);
                     if (p && p->fd >= 0) by = p;
                     g_pressed_on[b] = -1;
+                    if (on == kGone) return;
                 }
             }
             say(by, "button %u %d", e->button, e->pressed ? 1 : 0);
@@ -555,6 +559,9 @@ static void drop(struct remote *r) {
     stop_stream(r);
     ft_vr_screen_destroy(r->index);
     forget_ring(r);
+    for (int b = 0; b < 8; ++b)
+        if (g_pressed_on[b] == r->index) g_pressed_on[b] = kGone;
+    if (g_pointer_on == r->index) g_pointer_on = -1;
     r->used = false;
     r->restart_at = 0;
 }
@@ -598,8 +605,8 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
         for (int i = 0; i < FT_REMOTE_MAX && at < size; ++i) {
             const struct remote *r = &g_remotes[i];
             if (!r->used) continue;
-            char state[32];
-            sscanf(r->state, "%31s", state);
+            char state[32] = "-";  // (an app panel can say a state with no word in it)
+            sscanf(r->state, " %31[^: \t\r\n]", state);
             at += snprintf(reply + at, size - at, " %d:%s:%s:%dx%d", r->index + 1, r->client, state,
                            r->have_ring ? r->ring[0].width : r->width, r->have_ring ? r->ring[0].height : r->height);
         }
@@ -616,6 +623,7 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
     struct remote *r = find(index);
     if (strcmp(word, "stop") == 0) {
         if (!r) return snprintf(reply, size, "error no remote screen %d", number), true;
+        if (r->attached) return snprintf(reply, size, "error remote %d is an app panel (%s)", number, r->app), true;
         drop(r);
         wlr_log(WLR_INFO, "remote %d: stopped", number);
         return snprintf(reply, size, "ok"), true;

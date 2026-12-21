@@ -553,6 +553,19 @@ static bool app_panel(void) {
     run(20);
     EXPECT(ft_remote_free_size(i) && ft_remote_local_shortcuts(i));
     while (recv(pair[1], msg, sizeof msg, 0) > 0) {}  // hello, modifiers and attention
+    char reply[256], stop[32];
+    snprintf(stop, sizeof stop, "remote %d stop", i + 1);  // (its own program's: a layout stops what isn't listed in it)
+    EXPECT(ft_remote_command(stop, reply, sizeof reply) && !strncmp(reply, "error", 5) && ft_remote_is(i));
+    EXPECT(send(pair[1], "state ", 6, 0) == 6);
+    run(20);
+    EXPECT(ft_remote_command("remotes", reply, sizeof reply) && !strcmp(reply, "ok 1 116:helioglass:-:1920x1080"));
+    EXPECT(send(pair[1], "state live: here", 16, 0) == 16);
+    run(20);
+    EXPECT(ft_remote_command("remotes", reply, sizeof reply) && !strcmp(reply, "ok 1 116:helioglass:live:1920x1080"));
+    ft_remote_event(&(struct ft_event){.type = FT_MOTION, .screen = i, .x = 10, .y = 15});
+    ft_remote_event(&(struct ft_event){.type = FT_LEAVE, .screen = i});
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 14 && !memcmp(msg, "move 10.0 15.0", 14));
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 5 && !memcmp(msg, "leave", 5));
     ft_remote_resize(i, 926, 1720);
     EXPECT(recv(pair[1], msg, sizeof msg, 0) == 13 && !memcmp(msg, "size 926 1720", 13));
     ft_remote_key(i, 30, true);
@@ -568,9 +581,24 @@ static bool app_panel(void) {
     EXPECT(send(pair[1], "resize free", 11, 0) == 11);
     run(20);
     EXPECT(ft_remote_free_size(i));
+    // It closes with a button down on it: nobody holds one, and the next panel of its number hears no release.
+    ft_remote_event(&(struct ft_event){.type = FT_BUTTON, .screen = i, .x = -1, .button = 0x110, .pressed = true});
+    EXPECT(ft_remote_held());
     close(pair[1]);
     run(20);
-    EXPECT(!ft_remote_is(i) && !ft_remote_free_size(i));
+    EXPECT(!ft_remote_is(i) && !ft_remote_free_size(i) && !ft_remote_held());
+    EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair));
+    EXPECT(ft_remote_attach("helioglass", "display-2", 1920, 1080, 1.6, "Test", pair[0], msg, sizeof msg) - 1 == i);
+    run(20);
+    while (recv(pair[1], msg, sizeof msg, 0) > 0) {}
+    ft_remote_event(&(struct ft_event){.type = FT_BUTTON, .screen = i, .x = -1, .button = 0x110});
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) < 0);
+    ft_remote_event(&(struct ft_event){.type = FT_BUTTON, .screen = i, .x = -1, .button = 0x110, .pressed = true});
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 12 && !memcmp(msg, "button 272 1", 12));
+    ft_remote_event(&(struct ft_event){.type = FT_BUTTON, .screen = i, .x = -1, .button = 0x110});
+    EXPECT(recv(pair[1], msg, sizeof msg, 0) == 12 && !memcmp(msg, "button 272 0", 12));
+    close(pair[1]);
+    run(20);
     return true;
 }
 

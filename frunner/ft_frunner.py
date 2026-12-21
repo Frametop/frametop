@@ -729,6 +729,8 @@ class Frunner:
             found = spotsearch.search(self.key_items, q, self.usage) if q else list(self.key_items)
         elif self.actions_menu and not self.query.strip():
             found = list(self.actions)  # the OS menu, in its own order
+        elif (scoped := self.hg.scoped(self.query)) is not None:
+            found = scoped
         else:
             found = spotsearch.search(self.apps + self.profiles + self.remotes + self.commands + self.actions +
                                       self.pc_items + self.hg.items, self.query, self.usage)

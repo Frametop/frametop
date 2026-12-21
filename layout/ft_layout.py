@@ -1329,7 +1329,12 @@ def start_remotes(sock, layout, only=None):
         return False
     stopped = set(running) - {n for n, _, d in displays if not d.get("off")} if only is None else set()
     for n in stopped:
-        sock.ask(f"remote {n} stop")
+        try:
+            sock.ask(f"remote {n} stop")
+        except NoAnswer:
+            raise
+        except RuntimeError:
+            pass   # an app panel (docs/app-panels.md): its own program's, never the layout's to stop
     starting = [h for _, h, d in displays if not d.get("off") and (only is None or d.get("id") in only)]
     sync_monitors(starting)
     for n, host, d in displays:

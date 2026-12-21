@@ -458,6 +458,25 @@ class Layout(unittest.TestCase):
         self.assertEqual((plans[0], plans[-1], plans.count("Other")), ("PC", "Other", 1))
         self.assertTrue(all(e.startswith("start ") for e in plans[1:-1]))
 
+    def test_an_app_panel_isnt_the_layouts_to_stop(self):
+        """ft-screens lists app panels among its remote screens and refuses to stop them (docs/app-panels.md):
+        a layout applied goes on to its own displays."""
+        self.m.save_layout({"hosts": [pc(monitors=True)]})
+        self.with_screens()
+        layout, sock, asked = self.m.load_layout(), self.m.screens_socket(), []
+        self.m.remotes_running = lambda sock: {116: "live"}
+
+        class Refuses:
+            def ask(self, text, *a, **kw):
+                asked.append(text)
+                if text == "remote 116 stop":
+                    raise RuntimeError("error remote 116 is an app panel (app:helioglass/display-1)")
+                return sock.ask(text, *a, **kw)
+        self.synced.clear()
+        self.assertTrue(self.m.start_remotes(Refuses(), layout))
+        self.assertIn("remote 116 stop", asked)
+        self.assertTrue(any(e.startswith("start ") for e in self.synced), "its own displays still start")
+
     def test_without_the_switch_nothing_is_sent(self):
         self.m.remote_command(["disconnect", "pc-edp"])
         self.m.remote_command(["set", "pc-dp", "fps=30"])

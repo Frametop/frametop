@@ -27,7 +27,9 @@
 #include <wlr/util/log.h>
 
 #define WAITING_MAX 8
+#ifndef HELLO_MS
 #define HELLO_MS 5000
+#endif
 
 struct waiting {
     int fd;
@@ -145,17 +147,19 @@ void ft_apppanels_init(struct wl_event_loop *loop, const char *name) {
 }
 
 void ft_apppanels_tick(void) {
+    if (!g_loop) return;  // no SteamVR: never set up, and the slots' fds are all 0
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     for (int i = 0; i < WAITING_MAX; ++i) {
         struct waiting *w = &g_waiting[i];
         if (w->fd < 0) continue;
         const long ms = (now.tv_sec - w->since.tv_sec) * 1000 + (now.tv_nsec - w->since.tv_nsec) / 1000000;
-        if (ms > HELLO_MS) refuse(w, "no panel message in time");
+        if (ms > HELLO_MS) refuse(w, "the panel message didn't come in time");
     }
 }
 
 void ft_apppanels_shutdown(void) {
+    if (!g_loop) return;
     for (int i = 0; i < WAITING_MAX; ++i)
         if (g_waiting[i].fd >= 0) forget(&g_waiting[i], true);
     if (g_listen_source) wl_event_source_remove(g_listen_source);

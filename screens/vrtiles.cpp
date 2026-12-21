@@ -326,7 +326,6 @@ void RetileDash() {
         // (a floating window or an app with a stretch on its way: its width once its pixels are there)
         const bool waits = (s.floating || s.gsapp || FreeResizeRemote(s)) && !s.steamDash && s.stretchW > 0;
         const double fit = tilecurve::Fit(wall, p), share = OwnShare(p.id, s), flat = p.widthM * fit;
-        // (the centre curved round the arc: its middle on it, as wide along it as it spans flat)
         const bool arc = ArcTile(p.id);
         const tilebend::Bend bend = arc ? TileBend(wall, p, s) : tilebend::Bend{};
         const double width = arc ? bend.width : flat * share;

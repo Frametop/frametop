@@ -25,6 +25,21 @@ class LaserFloor(unittest.TestCase):
         self.assertEqual(floor.read({floor.OLD_KEY: "35"}), (True, 35))
         self.assertEqual(floor.read({floor.OLD_KEY: "35", floor.ON_KEY: "0"}), (False, 30))
 
+    def test_the_helper_reads_an_old_limit_the_same_way(self):
+        # on, at its own height, only until POINTER_LASER_FLOOR is set
+        self.assertRegex(HELPER, rf'raised = ConfDouble\(conf, "{floor.OLD_KEY}", 0\);\s+'
+                         rf'if \(raised > 0 && !conf.count\("{floor.ON_KEY}"\)\)\s+'
+                         rf'floorParams.on = true, floorParams.below = std::clamp\(raised, {floor.CM_MIN}.0, {floor.CM_MAX}.0\) / 100;')
+        self.assertEqual(floor.read({floor.OLD_KEY: "30.5"}), (True, 30.5))
+        self.assertEqual(floor.read({floor.OLD_KEY: "5", floor.CM_KEY: "50"}), (True, 10))
+
+    def test_writes_only_what_is_asked(self):
+        conf = {floor.ON_KEY: "0", floor.CM_KEY: "40"}
+        self.assertEqual(floor.writes(conf, cm=45), {floor.CM_KEY: "45"})
+        self.assertEqual(floor.writes(conf, on=True), {floor.ON_KEY: "1"})
+        self.assertEqual(floor.writes({floor.OLD_KEY: "30.5"}, on=False), {floor.CM_KEY: "30.5", floor.ON_KEY: "0"})
+        self.assertEqual(floor.writes({floor.OLD_KEY: "35"}, cm=50), {floor.CM_KEY: "50", floor.ON_KEY: "1"})
+
     def test_toggle(self):
         with tempfile.TemporaryDirectory() as d:
             path = str(Path(d) / "frametop.conf")

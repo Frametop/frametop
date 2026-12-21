@@ -221,9 +221,10 @@ void HandControllers::CheckMap(double now) {
     for (int r = 0; r < 2; ++r) side_[r].chords.SetMapped(map_.Chords(r));
 }
 
-// The hands typing holds back (typinggate.h), ten times a second: the helper's file and its age.
+// The hands typing holds back (typinggate.h), as often as the cameras see the hands: the helper's file and its age.
+// (Ten times a second until 2026-12-20: a hand going down to the keys could pinch once before it was held back.)
 void HandControllers::CheckTyping(double now) {
-    if (now - typingAt_ < 0.1) return;
+    if (now - typingAt_ < 0.03) return;
     typingAt_ = now;
     std::string text;
     const double age = HelperFile("typing", &text);

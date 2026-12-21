@@ -35,12 +35,14 @@ class Floor {
 public:
     void SetParams(const Params &p) { p_ = p; }
     // Side s's hand in a hands frame: its palm this far under the level eyes, holding a pinch or grip or not.
-    // True when that took its laser or gave it back (with the limit on).
+    // True when that took its laser or gave it back. With the limit off nothing's kept, so a hand has the limit
+    // itself, not the way back over it, when it's switched on.
     bool Hand(int s, double belowM, bool holding) {
+        if (!p_.on) return low_[s] = false;
         const bool was = low_[s];
         if (!was && holding) return false;
         low_[s] = belowM >= (was ? p_.below - p_.back : p_.below);
-        return p_.on && low_[s] != was;
+        return low_[s] != was;
     }
     // Side s's hand may have no laser now.
     bool Low(int s) const { return p_.on && s >= 0 && s <= 1 && low_[s]; }

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HOME = tempfile.mkdtemp()
 os.environ["HOME"] = HOME
@@ -46,6 +47,15 @@ class View(unittest.TestCase):
         self.v.refresh()
         self.assertEqual((self.v.on, self.changes, self.reloads), (True, [1], []))
 
+    def test_a_toggle_the_poll_has_not_seen_stays(self):
+        self.v.setOn(True)
+        self.conf["POINTER_LASER_FLOOR"] = "0"   # (the palm tile, since the last poll)
+        self.v.setCm(40)
+        self.assertEqual((self.conf["POINTER_LASER_FLOOR"], self.v.on, self.v.cm), ("0", False, 40))
+        self.conf["POINTER_LASER_FLOOR_CM"] = "55"
+        self.v.setOn(True)
+        self.assertEqual((self.v.on, self.v.cm), (True, 55))
+
 
 class Page(unittest.TestCase):
     def test_page_loads(self):
@@ -54,8 +64,10 @@ class Page(unittest.TestCase):
         class Done:
             returncode, stdout, stderr = 1, "", ""
         fis.host = lambda *cmd, timeout=20: Done()
-        b = fis.Backend()
-        b._send = lambda text, to=fis.RELAY: True
+        with mock.patch.object(fis.Backend, "_send", lambda self, text, to=fis.RELAY: True):   # (its constructor asks the relay too)
+            self.page(app, fis.Backend())
+
+    def page(self, app, b):
         errors = []
         engine = QQmlApplicationEngine()
         engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))

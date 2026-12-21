@@ -35,7 +35,7 @@ int main() {
     CHECK(!f.Low(1), "off: a low hand keeps its laser");
     p.on = true;
     f.SetParams(p);
-    CHECK(f.Low(1), "switched on: a hand already low loses it, without moving");
+    CHECK(f.Hand(1, 0.50, false) && f.Low(1), "switched on: a hand already low loses it at the next frame, without moving");
     CHECK(!f.Low(0), "...not the other one");
     CHECK(!f.Hand(0, 0.29, false) && !f.Low(0), "just over the limit: a laser");
     CHECK(f.Hand(0, 0.30, false) && f.Low(0), "at the limit: none, at once");
@@ -48,6 +48,13 @@ int main() {
     f.SetParams(p);
     CHECK(f.Hand(0, 0.45, false) && !f.Low(0), "the limit moved lower: the laser's back");
     CHECK(!f.Low(-1) && !f.Low(2), "no such side: not low");
+    p.on = false, p.below = 0.30;
+    f.SetParams(p);
+    f.Hand(0, 0.40, false), f.Hand(1, 0.40, true);
+    p.on = true;
+    f.SetParams(p);
+    CHECK(!f.Hand(0, 0.28, false) && !f.Low(0), "low while it was off, over the limit now: a laser");
+    CHECK(!f.Hand(1, 0.40, true) && !f.Low(1), "switched on in the middle of a drag: it goes on");
     p.on = false;
     f.SetParams(p);
     CHECK(!f.Low(1) && !f.Hand(1, 0.9, false), "off again: nothing is low, nothing to log");

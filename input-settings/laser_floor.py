@@ -33,7 +33,7 @@ class LaserFloor(QObject):
 
     @Property(int, notify=changed)
     def cm(self):
-        return self._now[1]
+        return round(self._now[1])
 
     @Slot()
     def refresh(self):
@@ -44,14 +44,15 @@ class LaserFloor(QObject):
 
     @Slot(bool)
     def setOn(self, on):
-        self._write(on, self._now[1])
+        self._write(on=on)
 
     @Slot(int)
     def setCm(self, cm):
-        self._write(self._now[0], cm)
+        self._write(cm=cm)
 
-    def _write(self, on, cm):
-        for key, value in floor.writes(on, cm).items():
+    def _write(self, **what):
+        # (frametop.conf as it is now, not as the last poll saw it: the switch may have been turned elsewhere since)
+        for key, value in floor.writes(self._read_conf(), **what).items():
             self._write_conf(key, value)
         self._reload()
         self.refresh()

@@ -422,7 +422,8 @@ try:
     ask("open")
     check("an empty query lists nothing", json.loads(ask("rows")[3:]), [])
     type_text("hand")
-    check("Frametop's actions are found by name", json.loads(ask("rows")[3:]), ["Hand tracking on or off"])
+    check("Frametop's actions are found by name", json.loads(ask("rows")[3:]),
+          ["Hand tracking on or off", "Laser height limit on or off"])
     relay.take()
     press(ENTER)
     check("Enter asks the input relay to do it", relay.take(), ["action hands_toggle"])
@@ -433,13 +434,14 @@ try:
     check("...Frametop's keyboard too, from a controller", "searchfield 1" in relay.take(), True)
     check("...with every action listed, in the menu's order", json.loads(ask("rows")[3:]),
           ["Steam menu", "Hide or show the screens", "Spin to the next panel", "Spin to the previous panel",
-           "Put every floating window back", "Desktopless mode on or off", "Hand tracking on or off", "Pause for a VR game", "Let go of every key"])
+           "Put every floating window back", "Desktopless mode on or off", "Hand tracking on or off", "Laser height limit on or off",
+           "Pause for a VR game", "Let go of every key"])
     type_text("spin")
     check("typing searches as usual", json.loads(ask("rows")[3:]),
           ["Spin to the next panel", "Spin to the previous panel"])
     for _ in range(4):
         press(BACKSPACE)
-    check("...and back to an empty query, the menu again", len(json.loads(ask("rows")[3:])), 9)
+    check("...and back to an empty query, the menu again", len(json.loads(ask("rows")[3:])), 10)
     press(SHIFT, ENTER)
     check("Shift+Enter: its menu", json.loads(ask("rows")[3:]), ["Steam menu", "Do it"])
     press(ESC)
@@ -452,7 +454,7 @@ try:
     check("toggle again closes it", ask("toggle keyboard actions"), "ok closed")
 
     ask("open mouse actions")
-    for _ in range(7):
+    for _ in range(8):
         press(DOWN)
     relay.take()
     press(ENTER)

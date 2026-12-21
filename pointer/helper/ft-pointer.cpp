@@ -1248,9 +1248,12 @@ struct Pointer {
     bool LeftToControllers() const { return SteamVRHands() && inGame && framePaused; }
     // POINTER_GAZE_PINCH: in gaze mode, a hand with no ray up clicks at the gaze (see "Gaze pinch").
     // HANDS_NEAR=on: ft-screens' direct touch without POINTER_HANDS, so the handoff runs and its
-    // "hands" word goes out for it (handsTrack) while the pointer takes no gestures (see "Hands").
+    // "hands" word goes out for it (HandsTrack) while the pointer takes no gestures (see "Hands").
     // palmOn: the same for ft-screens' palm menu, with hand tracking installed.
-    bool gazePinchOn = true, nearOn = false, palmOn = false, handsTrack = false;
+    bool gazePinchOn = true, nearOn = false, palmOn = false;
+    // The hands are followed (the handoff, typing, the laser's height limit): for any of those, or for the limit
+    // alone with the hand controllers on (QuietHands; UmeFrame's own don't read it).
+    bool HandsTrack() const { return handsOn || nearOn || palmOn || (floorParams.on && handControllers); }
     // POINTER_PINCH_NO_RAY (0): without gaze mode, a pinch or a fist with no laser up presses where the
     // pointer is and drags it (the air mouse; "Hands" at the top). Off since the user's 2026-10-11 test:
     // most accidental clicks were these ("no ray up: a press where the pointer is", a dozen in 2 minutes,
@@ -1534,7 +1537,6 @@ struct Pointer {
     Vec3 rayOrigin, rayDir{0, 0, -1};  // the driving ray this frame (standing universe)
     std::vector<PendingBegin> pendingBegins;
     bool gripDown[2] = {false, false};  // a grip is down on that side (the gestures file, last read)
-    bool gestureDown[2] = {false, false};  // a pinch, a middle pinch or a grip is
     bool rayHoldCancel = false;  // the driving ray went mid-hold: the hold ends, as lost
     Clock::time_point handOkAt{};  // the gestures file last read whole
     // Gaze mode outside games, and its dot (see the top): lastMove/lastHeld/pulseAt.
@@ -1617,7 +1619,6 @@ struct Pointer {
         nearOn = hn != conf.end() && hn->second == "on";
         const auto pm = conf.find("HANDS_PALM_MENU"), hm = conf.find("HANDS_MODE");
         palmOn = (pm == conf.end() || pm->second != "0") && hm != conf.end() && (hm->second == "frametop" || hm->second == "always");
-        handsTrack = handsOn || nearOn || palmOn;
         pinchGain = std::clamp(ConfDouble(conf, "POINTER_PINCH_GAIN", 0.5), 0.05, 3.0);
         pinchDeadzone = std::clamp(ConfDouble(conf, "POINTER_PINCH_DEADZONE", 1.5), 0.0, 10.0);
         gripGain = std::clamp(ConfDouble(conf, "POINTER_GRIP_GAIN", 1.0), 0.05, 3.0);
@@ -2548,7 +2549,8 @@ struct Pointer {
         const int r = raySlots.SideOf(g.hand_id);
         return r >= 0 ? r : s;
     }
-    auto canRay(int rs) { return rays[rs].CanShowForPinch(secsOf(fr.tnow), rayGrace); }
+    // (one just hidden doesn't come back for a pinch under the laser's height limit: that's the gaze's, if any's)
+    auto canRay(int rs) { return !floorLimit.Low(rs) && rays[rs].CanShowForPinch(secsOf(fr.tnow), rayGrace); }
     // Ray rs is up and lands on a panel.
     auto aimsAtPanel(int rs) {
         if (!rays[rs].Shown()) return false;
@@ -3508,13 +3510,26 @@ void Pointer::RecenterAndGaze() {
     }
 }
 
+// A line for the hand controllers' driver, written aside and renamed over, so it never reads half of one.
+static void WriteWhole(const std::string &path, const std::string &line) {
+    const std::string tmp = path + ".new";
+    if (FILE *f = std::fopen(tmp.c_str(), "w")) {
+        std::fprintf(f, "%s\n", line.c_str());
+        if (std::fclose(f) == 0) std::rename(tmp.c_str(), path.c_str());
+    }
+}
+
 void Pointer::Handoff() {
     // Handoff (see the top): per side, a controller in use or the bare hand.
-    if (!handsTrack) {
+    if (!HandsTrack()) {
         if (raySide >= 0 || rayOwner.Side() >= 0) {
             rayOwner.Drop("hand input off");
             ownerChanges(false);
             rayLeave(false);
+        }
+        if (!typingSent.empty()) {   // (no hand's held back or quiet from here: the hand controllers' file says so now, not once it's stale)
+            typingSent.clear();
+            WriteWhole(typingPath, "typing 0 0 quiet 0 0");
         }
         return;
     }
@@ -3683,11 +3698,18 @@ void Pointer::TypingHands(bool newHands, bool live) {
 
 // The laser's height limit (laserfloor.h): each hand seen this frame, its palm's height against the level eyes'.
 void Pointer::LaserFloor(const typing::Hand th[2], double eyeY) {
-    const bool fresh = fr.tnow - handOkAt < std::chrono::milliseconds(300);  // the gestures file's still written
+    // What each hand holds goes on under the limit: a pinch or a grip as ft-hands has it (read here, so with
+    // POINTER_HANDS off too: a hand controller's drag), and a gesture of ours that outlasts it (threeLoose).
+    fh_gestures_t g;
+    const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(fr.tnow.time_since_epoch()).count());
+    const bool live = handFile.Read(g) && hin::AgeNs(ns, g.publish_ns) < 300'000'000;
     for (int s = 0; s < 2; ++s) {
         if (!th[s].seen) continue;
+        const bool holding = (live && ((g.pinch[s].flags | g.grip[s].flags | g.pinch2[s].flags) & FH_PINCH_DOWN)) ||
+                             (hold.side == s && (hold.src == Src::Hand || hold.src == Src::Ray)) ||
+                             (chordBtn.On() && chordSide == s) || (turning.On() && turning.Side() == s);
         const double below = eyeY - th[s].palm.y;
-        if (!floorLimit.Hand(s, below, fresh && gestureDown[s])) continue;
+        if (!floorLimit.Hand(s, below, holding)) continue;
         std::printf("laser height limit: %s hand %s (%.2f m under the eyes)%s\n", s ? "right" : "left",
                     floorLimit.Low(s) ? "low" : "raised", below, floorLimit.Low(s) ? ": no laser" : "");
     }
@@ -3726,15 +3748,6 @@ void Pointer::QuietHands(bool quiet[2]) {
     if (handsOn && fr.tnow - nearAt < std::chrono::milliseconds(200))
         for (int s = 0; s < 2; ++s) quiet[s] = quiet[s] || nearClaim[s];
     for (int s = 0; s < 2; ++s) quiet[s] = quiet[s] || floorLimit.Low(s);
-}
-
-// A line for the hand controllers' driver, written aside and renamed over, so it never reads half of one.
-static void WriteWhole(const std::string &path, const std::string &line) {
-    const std::string tmp = path + ".new";
-    if (FILE *f = std::fopen(tmp.c_str(), "w")) {
-        std::fprintf(f, "%s\n", line.c_str());
-        if (std::fclose(f) == 0) std::rename(tmp.c_str(), path.c_str());
-    }
 }
 
 // The chord buttons the driver keeps from SteamVR, on a change and every second while there are any.
@@ -3913,7 +3926,7 @@ void Pointer::NearClaims() {
     if (!active && gazeOn && !pointerOff && !inGame && !framePaused && !headsetOff &&
         fr.tnow - gz.at < GAZE_WAKE_FRESH && fr.tnow - nearBusyAt > GAZE_WAKE_NEAR && touch.side < 0 &&
         fr.tnow - gazeWokeAt > GAZE_WAKE_EVERY && !controllerBusy(fr.tnow) &&
-        (handsTrack ? !arbiter.IsController(0) && !arbiter.IsController(1)
+        (HandsTrack() ? !arbiter.IsController(0) && !arbiter.IsController(1)
                     : fr.tnow - controllerTookAt > GAZE_WAKE_CONTROLLER)) {
         gazeWokeAt = fr.tnow;
         wake(fr.tnow);
@@ -4040,7 +4053,7 @@ void Pointer::ReadHands() {
             const char *why = nullptr;
             vr::HmdMatrix34_t head;
             // (handsAllowed and the arbiter keep up only with hand interaction on)
-            if (!(handsTrack ? handsAllowed : !headsetOff && !inGame)) why = "hands not allowed: a VR game, or the headset off";
+            if (!(HandsTrack() ? handsAllowed : !headsetOff && !inGame)) why = "hands not allowed: a VR game, or the headset off";
             else if (const char *t = typist.Why(s, secsOf(fr.tnow))) why = t;
             else if (arbiter.IsController(s)) why = "at a controller";
             else if (poses.At(cg.pinch[s].begin_ns, head)) {
@@ -4086,10 +4099,7 @@ void Pointer::HandFrame() {
     handPublished = fr.hg.publish_ns;
     // [pinch, grip, middle pinch][side]
     const fh_pinch_t *slots[3] = {fr.hg.pinch, fr.hg.grip, fr.hg.pinch2};
-    for (int s = 0; s < 2; ++s) {
-        gripDown[s] = fr.hg.grip[s].flags & FH_PINCH_DOWN;
-        gestureDown[s] = (slots[0][s].flags | slots[1][s].flags | slots[2][s].flags) & FH_PINCH_DOWN;
-    }
+    for (int s = 0; s < 2; ++s) gripDown[s] = fr.hg.grip[s].flags & FH_PINCH_DOWN;
     // A new file, or a tracker whose counters went back: start counting from here.
     bool rebase = !handBaseline || handFile.opens != handOpens;
     for (int k = 0; k < 3; ++k)
@@ -5053,7 +5063,7 @@ bool Pointer::Events() {
 void Pointer::Idle() {
     // Idle (see the top): wait for a command instead. Not with anything still to finish (the
     // claim pulse, a click's release, a press).
-    const bool idle = !active && !handsTrack && !claimPending && !claimHeld && !clickRelease && !leftHeld &&
+    const bool idle = !active && !HandsTrack() && !claimPending && !claimHeld && !clickRelease && !leftHeld &&
                       hold.src == Src::None && !chordBtn.On();
     if (idle) {
         pollfd p{in, POLLIN, 0};

@@ -1636,7 +1636,7 @@ class Relay:
                 self.screens_sock.sendto(message.encode(), to)
             except OSError:
                 pass  # not running: ft-pointer reads the file when it starts
-        log(f"laser_floor_toggle: {'on, ' + str(cm) + ' cm under the eyes' if on else 'off'}")
+        log(f"laser_floor_toggle: {f'on, {cm:g} cm under the eyes' if on else 'off'}")
 
     def steamctl_free(self, now):
         """Nothing of Steam's needs a Steam Controller now, so the desktop may have it."""

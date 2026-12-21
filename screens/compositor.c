@@ -85,6 +85,7 @@
 #include "screen-scale.h"
 #include "controller-click.h"
 #include "remote.h"
+#include "apppanels.h"
 #include "share.h"
 #include "../conf/ft_pinlock.h"
 #include "logfile.h"
@@ -895,7 +896,10 @@ static void keys_update(struct server *s) {
                         ft_remote_is(s->key_remote);
     // (a 3D mouse parked on another panel while a hand's tap took typing there counts as on it: the
     // letters go to the PC, so Meta does too)
-    const int pc = !remote ? 0 : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
+    // Keep the remote typing target (3) so Meta waits for its chord. Ordinary
+    // keys still reach the app, but the relay resolves shortcuts on the Frame.
+    const int pc = !remote ? 0 : ft_remote_local_shortcuts(s->key_remote) ? 3
+                 : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
                  : mouse < 0 && (s->mouse_last == s->key_remote || s->mouse_parked) ? 2 : 3;
     if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel &&
         pc == s->keys_pc && t - s->relay_sent < 1000)
@@ -1003,6 +1007,7 @@ static int tick(int fd, uint32_t mask, void *data) {
     }
     ft_vr_poll(handle_vr_event, s);
     ft_remote_tick();
+    ft_apppanels_tick();
     ft_share_tick();
     if (s->relay_buttons.held && !relay_can_press(s))
         release_relay_buttons(s, ft_vr_paused() ? "paused" : "its screen hid");
@@ -1919,6 +1924,7 @@ int main(int argc, char **argv) {
     s.display = wl_display_create();
     s.loop = wl_display_get_event_loop(s.display);
     ft_remote_init(s.loop, s.vr);
+    if (s.vr) ft_apppanels_init(s.loop, FT_SOCK_PANELS);
     ft_share_init(s.loop, &share_buffers, &s);
     wl_list_init(&s.buffers);
     struct wlr_compositor *comp = wlr_compositor_create(s.display, 6, NULL);
@@ -2009,6 +2015,7 @@ int main(int argc, char **argv) {
     // streams'): vrcompositor leaves standby the moment we disconnect, and twice it drew a
     // remote panel's texture that was already gone (SIGBUS, 2026-10-07).
     ft_vr_shutdown();
+    ft_apppanels_shutdown();
     ft_remote_shutdown();
     ft_share_shutdown();
     if (s.child > 0) kill(s.child, SIGTERM);

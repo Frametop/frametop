@@ -18,6 +18,7 @@ gaze/bench/tests/test_*.py
 pack/test/*.py
 voice/test/*.py
 frunner/test/*.py
+helioglass/test/*.py
 tour/test/*.py
 avatar/tests/test_*.py
 together/tests/test_*.py

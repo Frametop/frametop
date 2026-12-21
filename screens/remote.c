@@ -79,6 +79,9 @@ struct remote {
     uint32_t started_ms;
     int failures;          // quick ends in a row, for the back-off
     uint32_t quit_at;      // ms: it was asked to end then (0: it wasn't), for the SIGKILL
+    bool free_size, local_shortcuts;  // opt-in, per app panel connection
+    bool attached;         // an app panel (apppanels.c): its program connected itself, so it never
+                           // restarts here, and the panel goes when the connection closes
 };
 
 // How long an ft-stream asked to end gets before SIGKILL: its way out stops the connection, then
@@ -144,7 +147,15 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
     unsigned w, h, format, offset, stride;
     unsigned long long modifier;
     int i;
-    if (strncmp(msg, "state ", 6) == 0) {
+    if (r->attached && !strcmp(msg, "resize free")) {
+        r->free_size = true;
+    } else if (r->attached && !strcmp(msg, "resize locked")) {
+        r->free_size = false;  // (a drag scales the picture in its own shape, as a remote display's)
+    } else if (r->attached && !strcmp(msg, "shortcuts local")) {
+        r->local_shortcuts = true;
+    } else if (r->attached && !strcmp(msg, "shortcuts desktop")) {
+        r->local_shortcuts = false;
+    } else if (strncmp(msg, "state ", 6) == 0) {
         snprintf(r->state, sizeof r->state, "%.95s", msg + 6);
         wlr_log(WLR_INFO, "remote %d (%s): %s", r->index + 1, r->client, r->state);
         if (strncmp(r->state, "live", 4) == 0) r->failures = 0;
@@ -161,6 +172,7 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
             r->ring[k].offset[0] = offset, r->ring[k].stride[0] = stride, r->ring[k].fd[0] = fds[k];
         }
         r->have_ring = true;
+        if (r->attached) r->width = (int)w, r->height = (int)h;
         wlr_log(WLR_INFO, "remote %d: %ux%u buffers, modifier 0x%llx", r->index + 1, w, h, modifier);
         return;  // the fds are the ring's now
     } else if (sscanf(msg, "frame %d", &i) == 1 && r->have_ring && i >= 0 && i < 3) {
@@ -198,6 +210,8 @@ static void schedule_restart(struct remote *r) {
     wlr_log(WLR_INFO, "remote %d: starting it again in %.1f s", r->index + 1, wait / 1000.0);
 }
 
+static void drop(struct remote *r);
+
 static int readable(int fd, uint32_t mask, void *data) {
     struct remote *r = data;
     for (;;) {
@@ -207,6 +221,11 @@ static int readable(int fd, uint32_t mask, void *data) {
         struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
         const ssize_t n = recvmsg(fd, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
+        if (n <= 0 && r->attached) {  // an app panel's program closed it, or ended: the panel goes
+            wlr_log(WLR_INFO, "remote %d: app panel %s closed", r->index + 1, r->app);
+            drop(r);
+            return 0;
+        }
         if (n <= 0) {  // ft-stream is gone: its exit (SIGCHLD) sets up the restart
             wlr_log(WLR_INFO, "remote %d: stream closed", r->index + 1);
             if (strncmp(r->state, "lost", 4) != 0) snprintf(r->state, sizeof r->state, "lost");  // keeps the why
@@ -240,6 +259,16 @@ static void log_path(const struct remote *r, char *out, size_t size) {
     snprintf(out, size, "%s/frametop-remote-%d.log", runtime && *runtime ? runtime : "/tmp", r->index + 1);
 }
 
+// What SteamVR imports: the program allocates its ring with one of these.
+static void say_modifiers(struct remote *r) {
+    uint64_t mods[32];
+    const int n = ft_vr_modifiers(DRM_FORMAT_ABGR8888, mods, 32);
+    char msg[600];
+    int at = snprintf(msg, sizeof msg, "modifiers");
+    for (int k = 0; k < n && at < (int)sizeof msg - 20; ++k) at += snprintf(msg + at, sizeof msg - at, " %llx", (unsigned long long)mods[k]);
+    send(r->fd, msg, (size_t)at, MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
 static bool start_stream(struct remote *r) {
     r->restart_at = 0;
     r->quit_at = 0;
@@ -266,13 +295,7 @@ static bool start_stream(struct remote *r) {
     r->source = wl_event_loop_add_fd(g_loop, r->fd, WL_EVENT_READABLE, readable, r);
     r->attention = -1;
     snprintf(r->state, sizeof r->state, "starting");
-    // What SteamVR imports: ft-stream allocates its ring with one of these.
-    uint64_t mods[32];
-    const int n = ft_vr_modifiers(DRM_FORMAT_ABGR8888, mods, 32);
-    char msg[600];
-    int at = snprintf(msg, sizeof msg, "modifiers");
-    for (int k = 0; k < n && at < (int)sizeof msg - 20; ++k) at += snprintf(msg + at, sizeof msg - at, " %llx", (unsigned long long)mods[k]);
-    send(r->fd, msg, (size_t)at, MSG_NOSIGNAL | MSG_DONTWAIT);
+    say_modifiers(r);
     wlr_log(WLR_INFO, "remote %d: started %s (pid %d) for %s on %s, %s at %d fps (log %s)", r->index + 1,
             is_peer(r) ? "ft-peerpanel" : is_apple(r) ? "ft-appless" : "ft-stream",
             r->pid, r->app, *r->host ? r->host : "the room", size, r->fps, log);
@@ -322,8 +345,6 @@ void ft_remote_init(struct wl_event_loop *loop, bool vr) {
     for (int i = 0; i < FT_REMOTE_MAX; ++i) g_remotes[i].fd = -1, g_remotes[i].shown = -1;
 }
 
-static void drop(struct remote *r);
-
 // Every stream ends and none starts again: a remote stays unused, so a restart that was waiting
 // (a display given new settings, its old stream not reaped yet) doesn't start one after this.
 void ft_remote_shutdown(void) {
@@ -343,7 +364,34 @@ bool ft_remote_is(int index) { return find(index) != NULL; }
 // The headset is off, or Frametop is paused for a VR game (vr.cpp, remoteaway.h): a display's stream
 // doesn't start until that ends. Why, as the start command's error says it; NULL: they start.
 static const char *g_hold;
-void ft_remote_hold(const char *why) { g_hold = why; }
+static bool g_hold_game;
+
+// What an app panel hears of it (docs/app-panels.md): its program stops its streams too.
+static void say_away(struct remote *r) {
+    say(r, "%s", !g_hold ? "away off" : g_hold_game ? "away on game" : "away on");
+}
+
+void ft_remote_hold(const char *why, bool game) {
+    g_hold = why;
+    g_hold_game = why && game;
+    for (int i = 0; i < FT_REMOTE_MAX; ++i)
+        if (g_remotes[i].used && g_remotes[i].attached) say_away(&g_remotes[i]);
+}
+
+bool ft_remote_free_size(int index) {
+    const struct remote *r = find(index);
+    return r && r->attached && r->free_size;
+}
+
+void ft_remote_resize(int index, int width, int height) {
+    struct remote *r = find(index);
+    if (r && r->attached && r->free_size) say(r, "size %d %d", width, height);
+}
+
+bool ft_remote_local_shortcuts(int index) {
+    const struct remote *r = find(index);
+    return r && r->attached && r->local_shortcuts;
+}
 
 const char *ft_remote_host(int index) {
     const struct remote *r = find(index);
@@ -626,6 +674,7 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
         while (cmd[label_at] == ' ') ++label_at;
     }
     snprintf(c.label, sizeof c.label, "%s", label_at && cmd[label_at] ? cmd + label_at : c.client);
+    if (r && r->attached) return snprintf(reply, size, "error remote %d is an app panel (%s)", number, r->app), true;
     const bool same = r && !strcmp(r->client, c.client) && !strcmp(r->host, c.host) && !strcmp(r->app, c.app) &&
                       r->width == c.width && r->height == c.height && r->fps == c.fps && r->bitrate == c.bitrate;
     if (same) return snprintf(reply, size, "ok running"), true;
@@ -658,4 +707,47 @@ bool ft_remote_command(const char *cmd, char *reply, int size) {
     r->restart_at = now_ms() | 1;
     snprintf(r->state, sizeof r->state, "queued");
     return snprintf(reply, size, restored ? "ok restored" : "ok"), true;
+}
+
+// An app panel (apppanels.c, docs/app-panels.md): a program that runs by itself connected to
+// @ft_panels and named its panel. It gets the highest free number, clear of the ones ft-layout
+// gives remote displays from FT_REMOTE_FIRST up, and from then on speaks ft-stream's words on
+// `fd`, which is the remote's now. The answer "ok <N>" goes first, then "modifiers".
+int ft_remote_attach(const char *app, const char *key, int width, int height, double metres, const char *label,
+                     int fd, char *why, int size) {
+    if (!g_vr) return snprintf(why, size, "no SteamVR"), -1;
+    if (width < 64 || height < 64 || width > 8192 || height > 8192 || !(metres >= 0.15 && metres <= 20))
+        return snprintf(why, size, "size or width out of range"), -1;
+    char name[sizeof ((struct remote *)0)->key];  // the tile memory's name: fits both app and key
+    if (snprintf(name, sizeof name, "app:%s/%s", app, key) >= (int)sizeof name)
+        return snprintf(why, size, "app and key too long together"), -1;
+    struct remote *slot = NULL;
+    for (int i = 0; i < FT_REMOTE_MAX; ++i) {
+        const struct remote *o = &g_remotes[i];
+        if (o->used && o->attached && !strcmp(o->app, name)) return snprintf(why, size, "%s is open already", name), -1;
+        if (!slot && !o->used && o->pid == 0 && o->fd < 0) slot = &g_remotes[i];
+    }
+    int index = -1;
+    for (int number = FT_REMOTE_FIRST + FT_REMOTE_MAX - 1; number >= FT_REMOTE_FIRST && index < 0; --number)
+        if (!find(number - 1)) index = number - 1;
+    if (!slot || index < 0) return snprintf(why, size, "too many remote screens"), -1;
+    bool restored = false;
+    if (!ft_vr_remote_create(index, label, metres, &restored))
+        return snprintf(why, size, "SteamVR made no panel (too many overlays?)"), -1;
+    struct remote *r = slot;
+    *r = (struct remote){.used = true, .attached = true, .index = index, .fd = fd, .shown = -1, .attention = -1,
+                         .width = width, .height = height, .metres = metres};
+    snprintf(r->client, sizeof r->client, "%s", app);
+    snprintf(r->app, sizeof r->app, "%s", name);
+    snprintf(r->label, sizeof r->label, "%s", label);
+    memcpy(r->key, name, sizeof r->key);
+    snprintf(r->state, sizeof r->state, "connecting");
+    ft_vr_remote_named(index, "", r->key);
+    r->source = wl_event_loop_add_fd(g_loop, r->fd, WL_EVENT_READABLE, readable, r);
+    say(r, "ok %d", index + 1);
+    say_modifiers(r);
+    if (g_hold) say_away(r);
+    wlr_log(WLR_INFO, "remote %d: app panel %s (%dx%d, %.2f m)%s", index + 1, name, width, height, metres,
+            restored ? ", back where it was" : "");
+    return index + 1;
 }

@@ -365,6 +365,9 @@ def check_host():
     else:
         report("ok", "frunner", "GdkPixbuf with SVG, and libxkbcommon")
 
+    if run("python3", "-c", "import gi; gi.require_version('Gtk', '4.0'); from gi.repository import Gtk")[0]:
+        report("warn", "HelioGlass Settings", "the host's Python needs GTK 4 bindings")
+
     # ft-notifyfwd uses Plasma's notification watcher API, which no spec covers, and PyGObject.
     plasma = b""
     for lib in ("/usr/lib/libnotificationmanager.so.1", "/usr/lib/libnotificationmanager.so"):

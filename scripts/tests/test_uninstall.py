@@ -59,6 +59,8 @@ class Uninstall(unittest.TestCase):
                  r'local settings=\([^)#]*"\$HOME/\.local/share/frametop/wallpaper"\)'),
                 ("distrobox, while no other container uses it",
                  r'others=\$\(other_boxes "\$kept_releases" "\$kept_dev"(?:.*\n)*\s*run rm -rf "\$\{dbx\[@\]\}"'),
+                ("HelioGlass's pairings, key and layouts, with the settings",
+                 r'local settings=\([^)#]*"\$HOME/\.local/share/hg-frame" "\$HOME/\.local/state/hg-frame"[^)#]*\)'),
                 ("the trial's saved files, with the settings",
                  r'local settings=\([^)#]*"\$HOME/\.local/state/frametop-trial"[^)#]*\)'),
                 ("the gaze bench's runs, with the recordings",

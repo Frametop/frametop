@@ -83,6 +83,7 @@ from ft_input_actions import MENU_ACTIONS  # noqa: E402  (Frametop's own actions
 from ft_desktopapps import DesktopAppInfo  # noqa: E402  (GioUnix's or Gio's; conf/ too)
 sys.path.insert(0, os.path.join(REPO, "commands"))
 import ft_commands  # noqa: E402  (your commands)
+import helioglass  # noqa: E402
 import spotsearch  # noqa: E402
 import keylist  # noqa: E402  (the key list)
 
@@ -381,6 +382,7 @@ class Frunner:
         self.pc = {}            # host name -> its last catalog
         self.pc_asking = set()  # hosts asked, not answered yet
         self.pc_items = []
+        self.hg = helioglass.Launcher(self, Entry)
         # Frametop's own actions, kind "action"; data: {"name"}, the input relay's action.
         # No "Frametop" among their words: a search for frame-anything would list them all.
         self.actions = [spotsearch.Item("action", "action:" + name, title, "", keywords, "", {"name": name})
@@ -643,14 +645,16 @@ class Frunner:
         reply = self.screens("screens")
         return int(reply.split()[1]) if reply.startswith("ok") and len(reply.split()) > 1 else 0
 
-    def front_screen(self):
+    def front_screen(self, panels=None):
         """The screen nearest where your head points (1-based), or None."""
         head = self.screens("head").split()
         if len(head) < 5 or head[0] != "ok":
             return None
         x, z, yaw = float(head[1]), float(head[3]), float(head[4])
         best, best_n = 181.0, None
-        for n in range(1, self.screen_count() + 1):
+        if panels is None:
+            panels = range(1, self.screen_count() + 1)
+        for n in panels:
             g = self.screens(f"get {n}").split()
             if len(g) < 4 or g[0] != "ok":
                 continue
@@ -672,6 +676,10 @@ class Frunner:
     # ------------------------------------------------------------ the rows
 
     def result_entry(self, item):
+        if item.kind == "hg":
+            icon = SETTINGS_ICON if item.data["op"] == "settings" else REMOTE_ICON
+            return Entry("item", item.title, item.generic, icon, "Open",
+                         run=lambda: self.hg.activate(item), item=item)
         if item.kind == "keybind":
             if item.key == keylist.REBIND_KEY:
                 return Entry("item", item.title, item.generic, SETTINGS_ICON, "Open", run=self.open_key_settings, item=item)
@@ -723,7 +731,7 @@ class Frunner:
             found = list(self.actions)  # the OS menu, in its own order
         else:
             found = spotsearch.search(self.apps + self.profiles + self.remotes + self.commands + self.actions +
-                                      self.pc_items, self.query, self.usage)
+                                      self.pc_items + self.hg.items, self.query, self.usage)
         self.entries = [self.result_entry(it) for it in found]
         self.sel = next((i for i, e in enumerate(self.entries) if e.item is was), 0) if was else 0
         self.top = 0
@@ -732,6 +740,8 @@ class Frunner:
     def menu_for(self, entry):
         item = entry.item
         rows = [Entry("header", item.title, "", entry.icon)]  # (a click on it goes back)
+        if item.kind == "hg":
+            return rows + list(self.hg.menu(item))
         if item.kind == "action":
             rows.append(Entry("item", "Do it", "Frametop", run=lambda: self.run_action(item)))
             return rows
@@ -750,6 +760,7 @@ class Frunner:
             return rows
         if item.kind == "pcapp":
             rows.append(Entry("item", "Open as a panel", item.generic, run=lambda: self.launch_pc(item)))
+            rows.extend(self.hg.menu(item))
             return rows
         if item.kind == "pcwindow":
             host = item.data["host"]
@@ -779,6 +790,7 @@ class Frunner:
         if screen:
             rows.append(Entry("item", "Open docked on this screen", f"Screen {screen}",
                               run=lambda: self.launch(item, screen=screen)))
+        rows.extend(self.hg.menu(item))
         wins = self.windows_of(item)
         if wins:
             rows.append(Entry("section", "Windows"))
@@ -855,6 +867,8 @@ class Frunner:
         self.load_remotes()
         self.load_commands()
         self.load_pc()
+        if not keys:
+            self.hg.load()
         self.actions_menu = actions
         self.keys_menu = keys
         self.key_items = keylist.items(keylist.bindings()) if keys else []
@@ -884,6 +898,7 @@ class Frunner:
     def close(self, why, tell=True):
         if not self.is_open:
             return
+        self.hg.cancel()
         self.is_open = False
         self.to_panel("hide")
         if self.renew:
@@ -1148,6 +1163,7 @@ class Frunner:
     def back(self):
         if self.mode != "menu":
             return
+        self.hg.cancel()
         self.mode, self.entries, self.sel, self.top = "list", self.results, self.list_sel, 0
         self.render()
 

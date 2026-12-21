@@ -118,6 +118,7 @@ import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
 import remote_keys  # noqa: E402  (the Remote display keys page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
 import tap_distances  # noqa: E402  (the Hands page's Finger taps: each finger's press and release distances)
+import laser_floor  # noqa: E402  (the Hands page's Laser height limit)
 import game_poses  # noqa: E402  (the Hands page's Hand pose per game and its game keys)
 import device_tuning  # noqa: E402  (the Pointer page's speed and pad tuning per device)
 import pinch_scroll  # noqa: E402  (the Hands page's pinch scroll: its direction and speed)
@@ -222,9 +223,6 @@ HAND_INTERACTIONS = [
      "Shows the full beam extending from your hand instead of just the cursor dot."),
     ("POINTER_RAY_READY", True, "6", "Hand pointer ray", "Show ray only when ready to pinch",
      "Only shows the hand ray once your thumb and index finger come within 6 cm of each other."),
-    ("POINTER_RAY_RAISED", False, "30", "Hand pointer ray", "Hide ray when hand is lowered",
-     "Shows the ray while your hand is within 30 cm below eye level, and hides it once it drops past 40 cm. "
-     "Hands typing on a keyboard never trigger rays."),
     ("POINTER_RAY_FORWARD", False, "25", "Hand pointer ray", "Hide ray when hand is close to body",
      "Only shows the ray when your hand is held at least 25 cm in front of your face."),
     ("POINTER_RAY_FIST_CURL", True, "1.1", "Hand pointer ray", "Hide ray & block clicks in a fist",
@@ -649,6 +647,9 @@ class Backend(QObject):
             say=self.message.emit, parent=self)
         self._finger_taps = tap_distances.TapDistances(
             read_conf=read_conf, write_conf=write_conf_value, say=self.message.emit, parent=self)
+        self.floor_timer = QTimer(singleShot=True, interval=200, timeout=lambda: self._send("reload", HELPER))
+        self._laser_floor = laser_floor.LaserFloor(
+            read_conf=read_conf, write_conf=write_conf_value, reload=self.floor_timer.start, parent=self)
         self._camera_hands = camera_hands.CameraHands(
             read_conf=read_conf, write_conf=write_conf_value, send_view=lambda text: self._send(text, HANDVIEW),
             send_screens=lambda text: self._send(text, SCREENS), parent=self)
@@ -684,6 +685,7 @@ class Backend(QObject):
         self._send("pause ?")
         self._send("vrstatus", HELPER)
         self._send("gaze ?", HELPER)
+        self._laser_floor.refresh()  # (the laser_floor_toggle action writes it too)
         if not self._send("status", GAZED) and self._gaze:
             self._gaze, self._gaze_prev = {}, None
             self.gazeChanged.emit()
@@ -1739,6 +1741,11 @@ class Backend(QObject):
     def fingerTaps(self):
         """The Hands page's Finger taps (tap_distances.py)."""
         return self._finger_taps
+
+    @Property(QObject, constant=True)
+    def laserFloor(self):
+        """The Hands page's Laser height limit (laser_floor.py)."""
+        return self._laser_floor
 
     @Property(QObject, constant=True)
     def gamePoses(self):

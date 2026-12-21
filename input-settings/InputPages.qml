@@ -2200,6 +2200,11 @@ Item {
                         text: "Raise your hand to point a ray at distant screens — index pinch to click, middle pinch to "
                             + "right-click (hold and move to scroll)."
                     }
+                    // laser_floor.py: the ray's, and the hand controllers' SteamVR laser's.
+                    LaserFloor {
+                        Kirigami.FormData.label: "Laser height limit:"
+                        view: root.backend.laserFloor
+                    }
                     Controls.Switch {
                         Kirigami.FormData.label: "Pinch scroll:"
                         text: "Invert scroll direction"

@@ -110,3 +110,13 @@ flags have no keys, so a key a minute before the window was assumed):
 | desk take, no keys | the posture alone: typing 84-100%, mouse phase: the mouse hand free (0.41 m from the other hand) |
 | gestures take (pinches, grabs, pointing) | nothing held back |
 | touch take (low dots) | the posture took both hands while they waited low; the touching hand freed by its first raise, then held back 9% |
+
+## The laser's height limit (2026-12-20)
+
+The guard above works from keys, the hands' posture and the mouse, so it misses a keyboard Frametop
+never hears from (another computer's, say) until the posture shows. The user, 2026-12-20: "the typing
+is still being stolen by laser pointers when we don't properly detect a keyboard", and asked for a
+toggle that turns the laser off under a depth of their choosing. `POINTER_LASER_FLOOR=1` is that:
+nothing but the palm's height counts (`pointer/helper/laserfloor.h`). The default depth, 30 cm under the
+eyes, comes from the flags above: typing palms sat 0.29-0.42 m under them, deliberate pointing 0-0.30 m.
+[hands/tracking.md](../hands/tracking.md) has the settings.

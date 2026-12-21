@@ -456,6 +456,12 @@
 // the keyboard or the mouse (POINTER_DESK_MIN, 0.8) coming down there is held back the same way, keys
 // and mouse or not ("typing: right hand at the desk (the desk model, 0.93)").
 //
+// Laser height limit (laserfloor.h; POINTER_LASER_FLOOR=1, the input relay's laser_floor_toggle): a hand
+// whose palm is POINTER_LASER_FLOOR_CM (30) or more under the eyes has no laser, typing noticed or not:
+// no hand ray, and as a hand controller it's quiet (SteamVR's laser gone, its trigger with it), but in a
+// VR game. A pinch from there with gaze mode off does nothing. Gaze pinches, pokes and grabs are as they
+// were. "laser height limit: right hand low (0.34 m under the eyes): no laser".
+//
 // Gaze pinch (gaze mode with POINTER_HANDS; gazehand.h has the rules and the timings): the eyes aim
 // and the hands click, Vision Pro style. In gaze mode the hand ray stays off unless
 // POINTER_GAZE_HAND_RAY=1 (then a raised, pointing hand's pinches are still ray pinches, as above),
@@ -584,7 +590,7 @@
 // POINTER_PINCH_HANG_FOREARM (20 deg): hands, above. POINTER_PINCH_TYPING (2 s; 0 off),
 // POINTER_TYPING_RAISE (0.08 m), POINTER_TYPING_BELOW (0.2 m: the keyboard zone's palms at least this
 // far under the eyes), POINTER_TYPING_POSTURE (0.3 s; 0 keys only), POINTER_TYPING_RECENT (600 s; 0
-// always): typing, above.
+// always): typing, above. POINTER_LASER_FLOOR (0), POINTER_LASER_FLOOR_CM (30): the laser height limit, above.
 // POINTER_HAND_RAY (1), POINTER_RAY_DEADZONE (2.5 deg), POINTER_RAY_PUSH (1), POINTER_RAY_SCROLL (1),
 // POINTER_RAY_RELEASE (2 s), POINTER_RAY_GRACE (0.5 s), POINTER_RAY_SMOOTH_MINCUTOFF (0.8 Hz),
 // POINTER_RAY_SMOOTH_BETA (0.06), POINTER_RAY_SMOOTH_HOLD (0.5 Hz), POINTER_RAY_STEADY (1),
@@ -615,6 +621,7 @@
 #include "../common/overlayregion.h"
 #include "handoff.h"
 #include "hanging.h"
+#include "laserfloor.h"
 #include "handsin.h"
 #include "mousehas.h"
 #include "poseguide.h"
@@ -1292,6 +1299,7 @@ struct Pointer {
     std::string deskModelPath;  // as configured ("": none)
     std::pair<int64_t, int64_t> deskModelStamp{0, 0};  // the file's mtime (ns) and size when loaded: a retrained one loads on the next reload
     desk::Model deskModel;
+    laserfloor::Params floorParams;  // see "Laser height limit" at the top
     // The hand ray (see "Hand ray" at the top): POINTER_HAND_RAY, POINTER_RAY_DEADZONE, POINTER_RAY_PUSH,
     // POINTER_RAY_SCROLL, POINTER_RAY_RELEASE, POINTER_RAY_GRACE.
     bool rayOn = true, rayPush = true;
@@ -1474,6 +1482,7 @@ struct Pointer {
     Clock::time_point handUsed{};  // a gesture began then (keeps the pointer, like gaze mode)
     typing::Typing typist;  // the relay's "typing" (a key) and the hands: which hands typing holds back
     desk::Features deskFeatures;  // the desk model's features, per side, over the hands frames
+    laserfloor::Floor floorLimit;  // which hands are too low for a laser (see "Laser height limit" at the top)
     std::string typingSent;  // "typing L R quiet L R" as last written (ft-screens gets its "typing L R")
     Clock::time_point typingSentAt{};
     std::string raySent;  // "ray L R" as last sent to ft-screens
@@ -1525,6 +1534,7 @@ struct Pointer {
     Vec3 rayOrigin, rayDir{0, 0, -1};  // the driving ray this frame (standing universe)
     std::vector<PendingBegin> pendingBegins;
     bool gripDown[2] = {false, false};  // a grip is down on that side (the gestures file, last read)
+    bool gestureDown[2] = {false, false};  // a pinch, a middle pinch or a grip is
     bool rayHoldCancel = false;  // the driving ray went mid-hold: the hold ends, as lost
     Clock::time_point handOkAt{};  // the gestures file last read whole
     // Gaze mode outside games, and its dot (see the top): lastMove/lastHeld/pulseAt.
@@ -1666,12 +1676,18 @@ struct Pointer {
         rayParams.readyShow = std::clamp(ConfDouble(conf, "POINTER_RAY_READY", 6), 0.0, 30.0) / 100;
         rayParams.readyHide = rayParams.readyShow > 0 ? std::max(rayParams.readyShow, std::clamp(ConfDouble(conf, "POINTER_RAY_READY_HIDE", 10), 0.0, 40.0) / 100) : 0;
         rayParams.fistCurl = std::clamp(ConfDouble(conf, "POINTER_RAY_FIST_CURL", 1.1), 0.0, 2.0);
-        // the laser only for a raised hand: its knuckles within this far under the eyes, and gone 10 cm
-        // past it (cm; 0, the default: a low hand points too, and a hand typing is held back by the
-        // typing guard instead; 30 until 2026-10-19, when aiming at a keyboard below lost the laser)
-        rayParams.raisedShow = std::clamp(ConfDouble(conf, "POINTER_RAY_RAISED", 0), 0.0, 100.0) / 100;
-        rayParams.raisedHide = rayParams.raisedShow > 0 ? rayParams.raisedShow + 0.10 : 0;
-        // ...and only held out in front: its knuckles at least this far ahead of the eyes, gone 5 cm
+        // the laser only for a raised hand (laserfloor.h; off by default: a low hand points too, and a hand
+        // typing is held back by the typing guard). fh_ray.h's own height test stays off: this one also
+        // counts for the hand controllers' SteamVR laser.
+        rayParams.raisedShow = rayParams.raisedHide = 0;
+        floorParams.on = ConfDouble(conf, "POINTER_LASER_FLOOR", 0) != 0;
+        floorParams.below = std::clamp(ConfDouble(conf, "POINTER_LASER_FLOOR_CM", 30), 10.0, 80.0) / 100;
+        // an older conf's own limit for the hand ray (until 2026-12-20): this one, until it's set itself
+        // (conf/ft_laser_floor.py reads it the same way)
+        const double raised = ConfDouble(conf, "POINTER_RAY_RAISED", 0);
+        if (raised > 0 && !conf.count("POINTER_LASER_FLOOR"))
+            floorParams.on = true, floorParams.below = std::clamp(raised, 10.0, 80.0) / 100;
+        // the ray only held out in front: its knuckles at least this far ahead of the eyes, gone 5 cm
         // closer (cm; 0, the default: a hand lowered toward the body keeps its laser, and a hand typing
         // is held back by the typing guard; 25 until 2026-10-22, when a low hand lost the laser)
         rayParams.forwardShow = std::clamp(ConfDouble(conf, "POINTER_RAY_FORWARD", 0), 0.0, 100.0) / 100;
@@ -2704,6 +2720,7 @@ struct Pointer {
     std::vector<handoff::Controller> Controllers();
     bool ArbitrateHands(), FingerAtOverlay(const hin::RoomHand &hand), mayPoint(int s, const bool typingSide[2]), mayTake(int s, const bool typingSide[2]);
     void TypingHands(bool newHands, bool live), DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]),
+        LaserFloor(const typing::Hand th[2], double eyeY),
         SendTypingAndRays(const bool typingSide[2]), SendTakenButtons(), QuietHands(bool quiet[2]),
         HandRays(bool newHands, bool live, const bool typingSide[2]),
         PickRayOwner(const bool typingSide[2]);
@@ -3637,6 +3654,7 @@ bool Pointer::ArbitrateHands() {
 // holds back now, for the ray below, the gestures, and ft-screens.
 void Pointer::TypingHands(bool newHands, bool live) {
     typist.SetParams(typingParams);
+    floorLimit.SetParams(floorParams);
     vr::HmdMatrix34_t typingHead;
     if (newHands && live && handsRoom.CaptureHead(poses, typingHead)) {
         typing::Hand th[2];
@@ -3659,6 +3677,19 @@ void Pointer::TypingHands(bool newHands, bool live) {
         typist.Frame(double(handsRoom.capture_ns) / 1e9, th0, th);
         for (const std::string &l : typist.log) std::printf("%s\n", l.c_str());
         typist.log.clear();
+        LaserFloor(th, laserfloor::LevelEyeY(hp.y, hf.y, Rotate(typingHead, Vec3{0, 1, 0}).y));
+    }
+}
+
+// The laser's height limit (laserfloor.h): each hand seen this frame, its palm's height against the level eyes'.
+void Pointer::LaserFloor(const typing::Hand th[2], double eyeY) {
+    const bool fresh = fr.tnow - handOkAt < std::chrono::milliseconds(300);  // the gestures file's still written
+    for (int s = 0; s < 2; ++s) {
+        if (!th[s].seen) continue;
+        const double below = eyeY - th[s].palm.y;
+        if (!floorLimit.Hand(s, below, fresh && gestureDown[s])) continue;
+        std::printf("laser height limit: %s hand %s (%.2f m under the eyes)%s\n", s ? "right" : "left",
+                    floorLimit.Low(s) ? "low" : "raised", below, floorLimit.Low(s) ? ": no laser" : "");
     }
 }
 
@@ -3684,8 +3715,8 @@ void Pointer::DeskHands(const Vec3 &hp, const Vec3 &hf, typing::Hand th[2]) {
 
 // The hands whose SteamVR laser goes (the hand controllers' quiet hands, typinggate.h; user,
 // 2026-12-07), never in a game: both in gaze mode with gaze pinches (a pinch clicks at the gaze, so
-// the hand's trigger would click twice), a hand whose Frametop ray drives the pointer or holds a pinch, and a hand at a Frametop panel or with the palm menu
-// (ft-screens' claim: its pokes and pinches are ft-screens').
+// the hand's trigger would click twice), a hand whose Frametop ray drives the pointer or holds a pinch, a hand at a Frametop panel or with the palm menu
+// (ft-screens' claim: its pokes and pinches are ft-screens'), and a hand under the laser's height limit (laserfloor.h).
 void Pointer::QuietHands(bool quiet[2]) {
     quiet[0] = quiet[1] = false;
     if (inGame) return;
@@ -3694,6 +3725,7 @@ void Pointer::QuietHands(bool quiet[2]) {
     if (hold.src == Src::Ray && hold.raySlot >= 0 && hold.raySlot <= 1) quiet[hold.raySlot] = true;
     if (handsOn && fr.tnow - nearAt < std::chrono::milliseconds(200))
         for (int s = 0; s < 2; ++s) quiet[s] = quiet[s] || nearClaim[s];
+    for (int s = 0; s < 2; ++s) quiet[s] = quiet[s] || floorLimit.Low(s);
 }
 
 // A line for the hand controllers' driver, written aside and renamed over, so it never reads half of one.
@@ -3809,11 +3841,11 @@ bool Pointer::FingerAtOverlay(const hin::RoomHand &hand) {
 }
 
 // Side s's hand ray may point: hands on and allowed (not left to the hand controllers), the side the hand's,
-// not typing, the mouse idle 1 s.
+// not typing nor under the height limit, the mouse idle 1 s.
 bool Pointer::mayPoint(int s, const bool typingSide[2]) {
     const bool mouseIdle = fr.tnow - lastMouse >= std::chrono::seconds(1);
     return handsOn && gazehand::RayAllowed(rayOn, gazeOn, gazeHandRay) && handsAllowed && !LeftToControllers() && mouseIdle &&
-           arbiter.State(s) == handoff::Owner::Hand && !typingSide[s];
+           arbiter.State(s) == handoff::Owner::Hand && !typingSide[s] && !floorLimit.Low(s);
 }
 
 // Side s's hand ray may have the pointer: wherever it may point, unless the hands' laser is SteamVR's.
@@ -3827,6 +3859,7 @@ void Pointer::PickRayOwner(const bool typingSide[2]) {
     rayOwner.SetParams(op);
     // typing: the owner lets the pointer go to the mouse or the gaze, not to the controllers (an "off")
     if (rayOwner.Side() >= 0 && typingSide[rayOwner.Side()]) rayOwner.Drop("typing");
+    if (rayOwner.Side() >= 0 && floorLimit.Low(rayOwner.Side())) rayOwner.Drop("under the height limit");
     const bool may[2] = {mayTake(0, typingSide), mayTake(1, typingSide)};
     const bool shown[2] = {rays[0].Shown() && (may[0] || !HandsUseSteamVRLaser()),
                            rays[1].Shown() && (may[1] || !HandsUseSteamVRLaser())};
@@ -4053,7 +4086,10 @@ void Pointer::HandFrame() {
     handPublished = fr.hg.publish_ns;
     // [pinch, grip, middle pinch][side]
     const fh_pinch_t *slots[3] = {fr.hg.pinch, fr.hg.grip, fr.hg.pinch2};
-    for (int s = 0; s < 2; ++s) gripDown[s] = fr.hg.grip[s].flags & FH_PINCH_DOWN;
+    for (int s = 0; s < 2; ++s) {
+        gripDown[s] = fr.hg.grip[s].flags & FH_PINCH_DOWN;
+        gestureDown[s] = (slots[0][s].flags | slots[1][s].flags | slots[2][s].flags) & FH_PINCH_DOWN;
+    }
     // A new file, or a tracker whose counters went back: start counting from here.
     bool rebase = !handBaseline || handFile.opens != handOpens;
     for (int k = 0; k < 3; ++k)
@@ -4130,6 +4166,11 @@ void Pointer::GestureEdges(const fh_pinch_t *const slots[3], bool allowed, bool 
                 if (k != 1)
                     pinchLog(s, k, LeftToControllers() ? "left to the hand controller (SteamVR's menu over a VR game)"
                                                        : "ignored (hands not allowed: a VR game, or the headset off)");
+                continue;
+            }
+            // Under the laser's height limit (laserfloor.h), and no gaze to click at: nothing, not even a wake.
+            if (!gazeOn && floorLimit.Low(s)) {
+                if (k != 1) pinchLog(s, k, "ignored (the hand is under the laser's height limit)");
                 continue;
             }
             // The hands' laser is SteamVR's (HandsUseSteamVRLaser): its trigger clicks, not our pointer, which

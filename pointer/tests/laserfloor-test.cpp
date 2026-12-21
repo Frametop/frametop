@@ -1,0 +1,56 @@
+// The laser's height limit (pointer/helper/laserfloor.h): the level eyes' height, the limit and its way
+// back, a gesture let finish, and the switch.
+// Run: g++ -std=c++17 -Wall -Wextra -Werror -o /tmp/t pointer/tests/laserfloor-test.cpp && /tmp/t
+#include "../helper/laserfloor.h"
+
+#include <cmath>
+#include <cstdio>
+#include <initializer_list>
+
+static int failed = 0;
+#define CHECK(c, what)                                     \
+    do {                                                   \
+        const bool ok_ = (c);                              \
+        std::printf("%s %s\n", ok_ ? "ok  " : "FAIL", what); \
+        if (!ok_) ++failed;                                \
+    } while (0)
+
+int main() {
+    using namespace laserfloor;
+    const auto near = [](double a, double b) { return std::fabs(a - b) < 1e-9; };
+    CHECK(near(LevelEyeY(1.6, 0, 1), 1.6), "level: the headset's own height");
+    {   // a nod about the neck moves the headset, not the level eyes
+        const double neckY = 1.5;
+        bool same = true;
+        for (const double deg : {-30.0, 20.0, 45.0, 70.0}) {   // (down positive)
+            const double a = deg * M_PI / 180, fwdY = -std::sin(a), upY = std::cos(a);
+            const double headY = neckY + 0.10 * upY + 0.08 * fwdY;
+            same = same && near(LevelEyeY(headY, fwdY, upY), neckY + 0.10);
+        }
+        CHECK(same, "nodding down or up: the same height as level");
+    }
+    Floor f;
+    Params p;
+    f.Hand(1, 0.50, false);
+    CHECK(!f.Low(1), "off: a low hand keeps its laser");
+    p.on = true;
+    f.SetParams(p);
+    CHECK(f.Low(1), "switched on: a hand already low loses it, without moving");
+    CHECK(!f.Low(0), "...not the other one");
+    CHECK(!f.Hand(0, 0.29, false) && !f.Low(0), "just over the limit: a laser");
+    CHECK(f.Hand(0, 0.30, false) && f.Low(0), "at the limit: none, at once");
+    CHECK(!f.Hand(0, 0.27, false) && f.Low(0), "back over it by less than 4 cm: still none");
+    CHECK(f.Hand(0, 0.25, false) && !f.Low(0), "4 cm and more over it: back");
+    CHECK(!f.Hand(0, 0.45, true) && !f.Low(0), "a drag begun over it goes on under it");
+    CHECK(f.Hand(0, 0.45, false) && f.Low(0), "...let go: no laser");
+    CHECK(!f.Hand(0, 0.45, true) && f.Low(0), "a pinch begun low (a thumb on the keys): still none");
+    p.below = 0.60;
+    f.SetParams(p);
+    CHECK(f.Hand(0, 0.45, false) && !f.Low(0), "the limit moved lower: the laser's back");
+    CHECK(!f.Low(-1) && !f.Low(2), "no such side: not low");
+    p.on = false;
+    f.SetParams(p);
+    CHECK(!f.Low(1) && !f.Hand(1, 0.9, false), "off again: nothing is low, nothing to log");
+    std::printf("%s\n", failed ? "FAILED" : "all passed");
+    return failed ? 1 : 0;
+}

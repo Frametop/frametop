@@ -110,6 +110,7 @@ MENU_ACTIONS = (
     ("dock_all", "Put every floating window back", ("dock", "float", "windows")),
     ("desktopless_toggle", "Desktopless mode on or off", ("desktopless", "desktop", "windows", "apps", "panels")),
     ("hands_toggle", "Hand tracking on or off", ("hands", "tracking")),
+    ("laser_floor_toggle", "Laser height limit on or off", ("laser", "hands", "typing", "low", "ray", "pointer")),
     ("pause_toggle", "Pause for a VR game", ("pause", "game")),
     ("release_keys", "Let go of every key", ("release", "stuck", "keys", "modifier")),
 )
@@ -142,6 +143,7 @@ ACTION_LABELS = MappingProxyType({
     "frunner": "Frunner: search apps and remote displays",
     "os_menu": "OS menu: Frametop's actions in frunner",
     "hands_toggle": "Hand tracking on/off",
+    "laser_floor_toggle": "Laser height limit on/off (no laser from a low hand)",
     "release_keys": "Release all keys (a stuck modifier)",
     "desktopless_toggle": "Desktopless mode on/off",
     "close_app": "Close app",

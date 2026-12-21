@@ -51,6 +51,7 @@ CATALOGUE = (
     ("steam_menu", "Steam Menu"), ("screens_toggle", "Hide Screens"), ("layout_reset", "Reset Layout…"),
     ("spin_prev", "Spin Left"), ("spin_next", "Spin Right"), ("dock_all", "Dock Windows"),
     ("keyboard_toggle", "Keyboard"), ("desktopless_toggle", "Desktopless"), ("hands_toggle", "Hand Tracking"),
+    ("laser_floor_toggle", "Laser Height Limit"),
     ("pause_toggle", "Game Pause"), ("dictate", "Dictation"), ("gaze_quickcal", "Quick Eye Calibrate"),
     ("gaze_toggle", "Gaze Pointer"), ("pointer_toggle", "Pointer"), ("recenter", "Recenter Pointer"),
     ("follow_toggle", "Head Follow"), ("sens_up", "Faster Pointer"), ("sens_down", "Slower Pointer"),

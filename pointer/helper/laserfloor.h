@@ -1,0 +1,53 @@
+// The laser's height limit: a hand low enough has no laser, whatever it's doing. The pointer helper's
+// side of "Laser height limit" in ft-pointer.cpp. Header-only and free of OpenVR, so
+// pointer/tests/laserfloor-test.cpp can drive it with made-up hands.
+//
+// User, 2026-12-20: "the typing is still being stolen by laser pointers when we don't properly detect a
+// keyboard ... a toggle (which can be bound to quick actions) that disables the laser at a certain Y
+// depth that the user can configure". typing.h works out who is typing from keys, the posture and the
+// mouse; this asks nothing but the height, so it holds for a keyboard Frametop never hears from.
+//
+// The height is the palm's under the eyes as they'd be with the head level (LevelEyeY): looking down at
+// the keys drops the headset 5 to 10 cm, which would bring the hands on them back over the limit.
+//
+// A hand at the limit or lower has no laser at once, and gets it back once it's `back` over the limit, so
+// one resting right at it doesn't flicker. A pinch or grip begun over the limit is let finish under it
+// (a panel dragged low stays held). A hand the cameras lose keeps what it had until it's seen again.
+#pragma once
+
+namespace laserfloor {
+
+struct Params {
+    bool on = false;       // POINTER_LASER_FLOOR
+    double below = 0.30;   // POINTER_LASER_FLOOR_CM: the limit, this far under the level eyes (m)
+    double back = 0.04;    // a hand gets its laser back this far over it (m)
+};
+
+// How high the eyes would be with the head level: the headset's height, its tilt about the neck (10 cm
+// under the eyes and 8 cm behind them, fh_ray.h's Params::neck) taken out. fwdY, upY: the vertical parts
+// of the head's forward and up.
+inline double LevelEyeY(double headY, double fwdY, double upY) {
+    constexpr double kDown = 0.10, kBehind = 0.08;
+    return headY - upY * kDown - fwdY * kBehind + kDown;
+}
+
+class Floor {
+public:
+    void SetParams(const Params &p) { p_ = p; }
+    // Side s's hand in a hands frame: its palm this far under the level eyes, holding a pinch or grip or not.
+    // True when that took its laser or gave it back (with the limit on).
+    bool Hand(int s, double belowM, bool holding) {
+        const bool was = low_[s];
+        if (!was && holding) return false;
+        low_[s] = belowM >= (was ? p_.below - p_.back : p_.below);
+        return p_.on && low_[s] != was;
+    }
+    // Side s's hand may have no laser now.
+    bool Low(int s) const { return p_.on && s >= 0 && s <= 1 && low_[s]; }
+
+private:
+    Params p_;
+    bool low_[2] = {false, false};
+};
+
+}  // namespace laserfloor

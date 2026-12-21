@@ -1397,6 +1397,29 @@ def tests():
     check("Meta+H toggles hand tracking by default", (relay.known_action("hands_toggle"),
                                                       relay.DEFAULT_KEY_BINDINGS.get("125+35")), (True, "hands_toggle"))
 
+    # laser_floor_toggle: frametop.conf's POINTER_LASER_FLOOR, ft-pointer told to read it, a pill saying which
+    floor_conf, real_conf, before = os.path.join(OUT, "floor.conf"), relay.ft_conf.PATH, bindings["now"]
+    relay.ft_conf.PATH = floor_conf
+
+    def told_to_reload():
+        got = []
+        while True:
+            try:
+                got.append(helper.recv(256))
+            except socket.timeout:
+                return got.count(b"reload")
+    use({"125+38": "laser_floor_toggle"})
+    told_to_reload()
+    L = 38
+    for want, title in (("1", "Laser height limit on|No laser from a hand more than 30 cm under your eyes"),
+                        ("0", "Laser height limit off|A low hand has its laser too")):
+        key(META, 1); key(L, 1); key(L, 0); key(META, 0)
+        check(f"laser_floor_toggle: POINTER_LASER_FLOOR={want}", relay.ft_conf.read(floor_conf).get("POINTER_LASER_FLOOR"), want)
+        check("... ft-pointer reads it again", told_to_reload(), 1)
+        check("... and a pill says so", [m for m in typed() if m.startswith("notice ")], [f"notice 3 {title}"])
+    relay.ft_conf.PATH = real_conf
+    use(before)
+
     # A text field on the desktop got focus (ft-textinput): Frametop's keyboard by the Keyboard
     # setting, and a log line saying why, once per decision (scripts/report.sh reads them).
     def text_field():

@@ -82,7 +82,9 @@ SETTINGS = [
     ("POINTER_RAY_READY", 6, (0.0, 30.0)),
     ("POINTER_RAY_READY_HIDE", 10, (0.0, 40.0)),
     ("POINTER_RAY_FIST_CURL", 1.1, (0.0, 2.0)),
-    ("POINTER_RAY_RAISED", 0, (0.0, 100.0)),
+    ("POINTER_LASER_FLOOR", 0, "on"),
+    ("POINTER_LASER_FLOOR_CM", 30, (10.0, 80.0)),
+    ("POINTER_RAY_RAISED", 0, None),
     ("POINTER_RAY_FORWARD", 0, (0.0, 100.0)),
     ("POINTER_RAY_TAP", 0.3, (0.0, 2.0)),
     ("POINTER_RAY_TAP_DEADZONE", 6.0, (0.0, 30.0)),
@@ -95,7 +97,7 @@ SETTINGS = [
 
 # Settings whose clamped value is then divided (milliseconds, percent).
 SCALED = {"POINTER_RAY_THREE_WAIT": 1000, "POINTER_RAY_READY": 100, "POINTER_RAY_READY_HIDE": 100,
-          "POINTER_RAY_RAISED": 100, "POINTER_RAY_FORWARD": 100}
+          "POINTER_LASER_FLOOR_CM": 100, "POINTER_RAY_FORWARD": 100}
 # Settings read as text (conf.find), in their order.
 TEXT = ["POINTER_GAZE_DOT", "HANDS_SOURCE", "HANDS_NEAR", "HANDS_PALM_MENU", "HANDS_MODE", "POINTER_DESK_MODEL",
         "POINTER_GAZE_MOUSE", "POINTER_GAZE_MOUSE_MOVE", "POINTER_ROLE", "POINTER_IGNORE"]
@@ -202,7 +204,7 @@ class PointerShape(unittest.TestCase):
         steps = helpers()
         for name in ("PointerInput", "HandCommand", "TouchCommand", "SettingCommand", "NoteMouseInput",
                      "PanelCommand", "ButtonCommand", "reply", "Controllers", "ArbitrateHands", "TypingHands",
-                     "DeskHands", "SendTypingAndRays", "HandRays", "FingerAtOverlay", "mayPoint", "PickRayOwner",
+                     "DeskHands", "LaserFloor", "SendTypingAndRays", "HandRays", "FingerAtOverlay", "mayPoint", "PickRayOwner",
                      "EndCancelledHolds", "HandFrame", "GestureEdges", "SteerHolds", "StartPendingBegins",
                      "RayPress", "EndStaleHolds", "AimAndPose", "nearest", "FindTarget", "OnVrSettingsPage",
                      "PlaceDots"):

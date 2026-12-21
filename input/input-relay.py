@@ -56,7 +56,8 @@ to @frametop_voice), frunner = open or close frunner's search for apps and remot
 ("toggle <source>" to @ft_frunner; Meta+Space by default), os_menu = open frunner with Frametop's
 own actions listed, its OS menu ("toggle <source> actions"; no default), hands_toggle = stop hand tracking if
 it runs, else start it, until the next desktop or SteamVR start (hands/handsmode.py toggle; Meta+H
-by default), release_keys = let go of every key held anywhere: what the desktop, a remote
+by default), laser_floor_toggle = the laser's height limit on or off: with it on, a hand lower than the depth set
+in Frametop Settings has no laser (conf/ft_laser_floor.py; ft-pointer applies it; no default), release_keys = let go of every key held anywhere: what the desktop, a remote
 display and this relay hold, and every modifier in KWin, known to be held or not ("keys
 release" to ft-screens; Ctrl+Alt+Shift+Esc by default), desktopless_toggle = desktopless mode on or off
 (ft-layout desktopless toggle, docs/desktopless.md; Meta+Shift+D by default), close_app = close the app
@@ -417,6 +418,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ft_device_tuning  # noqa: E402  (each pointer device's own speed and pad tuning, on the Pointer page)
 import ft_hand_chords  # noqa: E402  (what a mapped finger chord does: HANDS_MAPPED)
+import ft_laser_floor  # noqa: E402  (the laser's height limit, laser_floor_toggle)
 import ft_palm_menu  # noqa: E402  (the palm menu's tiles)
 import ft_pinlock  # noqa: E402
 import kwin_ei  # noqa: E402  (the desktop's wheel through KWin's EIS, issue 108)
@@ -473,7 +475,8 @@ ACTIONS = ("left", "right", "middle", "back", "scroll_up", "scroll_down", "dashb
            "pointer_toggle", "follow_toggle", "gaze_toggle", "gaze_precision", "gaze_drag", "gaze_left", "gaze_right",
            "gaze_quickcal", "sens_up", "sens_down", "layout_reset", "screens_toggle", "keyboard_toggle", "float_toggle",
            "dock_all", "spin_next", "spin_prev", "carry_toggle", "steam_menu", "pause_toggle", "dictate", "dictate_hold",
-           "frunner", "os_menu", "hands_toggle", "release_keys", "desktopless_toggle", "close_app", *TILE_ACTIONS,
+           "frunner", "os_menu", "hands_toggle", "laser_floor_toggle", "release_keys", "desktopless_toggle", "close_app",
+           *TILE_ACTIONS,
            "keys_list", "desktop_start", "key", "none")
 # GAZE_ACTIONS (mouse and keyboard only) and DEFAULT_KEY_BINDINGS, the key combinations a rules
 # file without "key_bindings" gets, are ft_input_actions'.
@@ -585,7 +588,7 @@ def known_action(a):
 
 def needs_pointer(a):
     return (a not in FLOAT_ACTIONS and not game_pose_keys.is_action(a) and a not in SCREENS_ACTIONS and a not in VOICE_ACTIONS and a not in TILE_ACTIONS
-            and a not in ("steam_menu", "pause_toggle", "frunner", "os_menu", "keys_list", "hands_toggle", "release_keys",
+            and a not in ("steam_menu", "pause_toggle", "frunner", "os_menu", "keys_list", "hands_toggle", "laser_floor_toggle", "release_keys",
                           "desktopless_toggle", "close_app", "gaze_quickcal", "desktop_start")
             and not a.startswith((PROFILE, COMMAND, RUN, KEYS)))
 
@@ -1621,6 +1624,20 @@ class Relay:
         except OSError:
             pass  # not running
 
+    def toggle_laser_floor(self):
+        """The laser's height limit on or off: frametop.conf, ft-pointer told to read it again, and a pill that says which."""
+        try:
+            on, cm = ft_laser_floor.toggle()
+        except OSError as e:
+            log(f"laser_floor_toggle: frametop.conf couldn't be written: {e}")
+            return
+        for message, to in (("reload", HELPER), (f"notice 3 {ft_laser_floor.notice(on, cm)}", SCREENS)):
+            try:
+                self.screens_sock.sendto(message.encode(), to)
+            except OSError:
+                pass  # not running: ft-pointer reads the file when it starts
+        log(f"laser_floor_toggle: {'on, ' + str(cm) + ' cm under the eyes' if on else 'off'}")
+
     def steamctl_free(self, now):
         """Nothing of Steam's needs a Steam Controller now, so the desktop may have it."""
         return bool(self.steamctl_on and self.lease.current and now < self.screens_until
@@ -1922,6 +1939,9 @@ class Relay:
                 subprocess.Popen(["python3", HANDSMODE, "toggle", *(["--sound"] if self.pause.settings["sound"] else [])],
                                  stdin=subprocess.DEVNULL, start_new_session=True)
                 log(action)
+        elif action == "laser_floor_toggle":
+            if value == 1:
+                self.toggle_laser_floor()
         elif action == "gaze_quickcal":
             if value == 1:
                 # (no pointer needed: the gaze service runs the check, from a key or the palm menu)

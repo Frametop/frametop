@@ -31,6 +31,18 @@ int main() {
     }
     Floor f;
     Params p;
+    {   // (council, 2026-12-20: it kept its laser until it let go)
+        Floor first;
+        Params on;
+        on.on = true, first.SetParams(on);
+        CHECK(first.Hand(0, 0.42, true) && first.Low(0), "first seen low and pinching (typing): no laser");
+        Floor chord;
+        chord.SetParams(on);
+        chord.Hand(0, 0.29, false), chord.Holds(0);
+        CHECK(!chord.Hand(0, 0.31, true) && !chord.Low(0), "a hand controller's button down since the frame over it: goes on under it");
+        chord.Hand(0, 0.31, false), chord.Holds(0);
+        CHECK(!chord.Hand(0, 0.31, true) && chord.Low(0), "...one that comes once it's low: still none");
+    }
     f.Hand(1, 0.50, false);
     CHECK(!f.Low(1), "off: a low hand keeps its laser");
     p.on = true;
@@ -54,8 +66,9 @@ int main() {
     p.below = 0.30;
     f.SetParams(p);
     CHECK(f.Hand(0, 0.40, false) && f.Low(0) && f.Low(1), "both low");
-    p.on = false;   // (and no hand seen, or followed, while it's off)
+    p.on = false;   // (the left hand not seen while it's off)
     f.SetParams(p);
+    CHECK(!f.Hand(1, 0.40, true) && !f.Low(1), "off: a drag down low");
     p.on = true;
     f.SetParams(p);
     CHECK(!f.Hand(0, 0.28, false) && !f.Low(0), "low while it was off, over the limit now: a laser");

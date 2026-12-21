@@ -5040,6 +5040,8 @@ bool Pointer::Events() {
             SendTo(out, FT_SOCK_RELAY, std::string("vrbtn ") + button + (down ? " 1" : " 0"));
         },
         sceneNeedsInput, secsOf(Clock::now()));
+    for (int s = 0; s < 2; ++s)
+        if (controllerButtons.HandHolds(s == 1)) floorLimit.Holds(s);   // (LaserFloor's next frame may be under the limit)
     SendTakenButtons();
 
     vr::VREvent_t ev;

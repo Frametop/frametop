@@ -34,29 +34,30 @@ inline double LevelEyeY(double headY, double fwdY, double upY) {
 
 class Floor {
 public:
-    // With the limit off nothing's kept, so a hand has the limit itself, not the way back over it, when it's switched
-    // on, and what it holds by then goes on.
+    // With the limit off no hand is low, so it has the limit itself, not the way back over it, when it's switched on.
     void SetParams(const Params &p) {
         p_ = p;
-        if (!p.on) low_[0] = low_[1] = false, held_[0] = held_[1] = true;
+        if (!p.on) low_[0] = low_[1] = false;
     }
     // Side s's hand in a hands frame: its palm this far under the level eyes, holding a pinch or grip or not.
     // True when that took its laser or gave it back.
     bool Hand(int s, double belowM, bool holding) {
-        if (!p_.on) return false;
         const bool was = low_[s], held = held_[s] && holding;   // (since the last frame at least, which had a laser)
-        held_[s] = holding;
-        if (!was && held) return false;
+        held_[s] = holding;   // (with the limit off too: a drag goes on when it's switched on)
+        if (!p_.on || (!was && held)) return false;
         low_[s] = belowM >= (was ? p_.below - p_.back : p_.below);
         return low_[s] != was;
     }
+    // Side s's hand is holding something between hands frames (a hand controller's button comes on its own): begun
+    // where the last frame saw the hand, so over the limit unless it was low.
+    void Holds(int s) { held_[s] = held_[s] || !low_[s]; }
     // Side s's hand may have no laser now.
     bool Low(int s) const { return p_.on && s >= 0 && s <= 1 && low_[s]; }
 
 private:
     Params p_;
     bool low_[2] = {false, false};
-    bool held_[2] = {true, true};   // it held something the last frame, or the limit was off
+    bool held_[2] = {false, false};   // it held something the last frame, or since
 };
 
 }  // namespace laserfloor

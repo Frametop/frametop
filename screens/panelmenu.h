@@ -62,9 +62,9 @@ struct Kind {
     bool anchored = false;   // on the dashboard now
     bool scales = false;     // a PC app window's panel whose PC takes a scale for it
     bool rides = false;      // pinned to the head or a wrist: it goes with that, not with the others
-    bool tiled = false;      // a dashboard tile: flat, or the centre display on the tiles' arc (no curve of its own)
+    bool tiled = false;      // a dashboard tile
     bool centres = false;    // a tile that can be the centre display (on the grid, not Steam's page)
-    bool curved = false;     // curved now with a curve of its own (not a tile's: tiles are flat, the centre the arc's)
+    bool curved = false;     // curved now
 };
 
 // Desktop screens and remote displays have the layout's own rows (in view, reset).
@@ -201,11 +201,9 @@ inline bool RuleAbove(const std::vector<Row> &rows, size_t at) {
 // A slider row (drawn taller, with a track: menulayout.h, barmenuart.h): a press on it sets its value at
 // the point pressed and a drag follows; the menu stays open.
 inline bool Slider(Item i) { return i == Item::CurveRadius; }
-// These rows change what the menu shows and leave it open: the radius's rows, and Curved on a panel
-// that isn't a tile (its radius rows come or go under it; a tile's curve is the grid's).
-inline bool StaysOpen(Item i, const Kind &k) {
-    return Slider(i) || i == Item::CurveAuto || (i == Item::Curve && !k.tiled);
-}
+// These rows change what the menu shows and leave it open: the radius's rows, and Curved (they come or
+// go under it).
+inline bool StaysOpen(Item i) { return Slider(i) || i == Item::CurveAuto || i == Item::Curve; }
 
 // The slider's ends, as Frametop Settings' Curve radius has them (0.3 to 10 m), on a log scale: the
 // radii that matter up close (0.5 to 2 m) get most of the track.

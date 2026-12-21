@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -120,7 +121,7 @@ struct TileBorder {
     vr::VROverlayHandle_t overlay = vr::k_ulOverlayHandleInvalid;
     int on = -1;                  // the panel it's round, or -1 (hidden)
     int texW = 0, texH = 0;       // its texture now (made again when the panel's shape changes)
-    double width = 0;             // its width and place as last set (set again only when they change)
+    double width = 0, curvature = 0;   // its width, curve and place as last set (set again only when they change)
     Mat at = {};
 } g_tileBorder;
 
@@ -185,6 +186,7 @@ namespace {
 int TilePxW(const Screen &s) { return s.stretchW > 0 ? s.stretchW : PictureW(s); }
 int TilePxH(const Screen &s) { return s.stretchW > 0 ? s.stretchH : PictureH(s); }
 bool ArcTile(int i);   // (below)
+tilebend::Curve TileCurve(int i, const Screen &s);
 dashtiles::Info TileInfo(int id) {
     dashtiles::Info info;
     const auto it = g_screens.find(id);
@@ -194,7 +196,7 @@ dashtiles::Info TileInfo(int id) {
     at.radius = g_tileEyes.radius;   // (as big as it was with the wall round your eyes: the arc's centre is further)
     const double mpp = tiling::MetresPerPx(at);
     if (pw > 0 && ph > 0) info.widthM = pw * mpp, info.heightM = ph * mpp;
-    info.arc = ArcTile(id);   // (as tall as it shows round the arc: tiling::ArcHeight)
+    if (ArcTile(id)) info.curve = TileCurve(id, it->second);   // (as tall as it shows curved)
     return info;
 }
 // A tile being dragged: the others stay as they are under it (no gap filled, nothing settled) till
@@ -217,13 +219,31 @@ double OwnShare(int id, const Screen &s) {
 }  // namespace
 
 namespace {
-// The centre display curved round the arc now (Board::ArcNow; not with something glued to it: its
-// glue is a flat panel's): its curve the arc's radius, its own kept aside as a flat tile's is.
+// A tile curved now (Board::ArcNow; not with something glued to it: its glue is a flat panel's). The
+// curve it had in the room is kept aside, as a flat tile's is.
 std::set<int> g_tileArcOn;
 bool ArcTile(int i) { return g_tiles.ArcNow(i) && GluedPx(i) == 0; }
-// Tiled panels flat but the centre curved round the arc, the others with their own curves back
-// (tiling.h's FlatWhileTiled).
+// How a curved tile is curved (tilebend.h): at the radius set by hand for it (Curve Radius: the one it has in the
+// room too), no farther round than a curved screen's automatic one; else at the wall's where it stands, whatever
+// that takes.
+tilebend::Curve TileCurve(int i, const Screen &s) {
+    if (s.curveSet > 0) return {s.curveSet, tiling::Deg(CurveCap(s))};
+    return {g_tileSideM > 0 && !g_tiles.InCentre(i) ? g_tileSideM : g_tiles.params.radius};
+}
+// ...where it's laid out (smaller in a row that leans in: tilecurve::Fit).
+tilebend::Bend TileBend(const tiling::Placed &p, double fit, const Screen &s) {
+    return tilebend::Of(p.widthM * fit, p.distM * fit, g_tiles.params.radius * fit, TileCurve(p.id, s));
+}
+void BendTile(Screen &s, double radius) {
+    if (std::fabs(s.curve - radius) < 1e-6) return;
+    s.curve = radius;
+    ApplyCurve(s);   // (not CapCurve'd: TileCurve's cap)
+    PlaceChrome(s);
+}
+// Tiled panels flat or curved as their tiles are, the others with their own curves back (tiling.h's
+// FlatWhileTiled).
 void FlattenTiles() {
+    std::optional<tilecurve::Wall> wall;   // (worked out only with a curved tile: every tick comes here)
     for (auto &[i, s] : g_screens) {
         if (s.overlay == vr::k_ulOverlayHandleInvalid) continue;
         bool changed = false;
@@ -233,11 +253,9 @@ void FlattenTiles() {
                 if (s.curve > 0) s.tileCurve = s.curve;
                 s.curve = 0;
             }
-            const double arc = g_tiles.params.radius;
-            if (std::fabs(s.curve - arc) < 1e-6) continue;
-            s.curve = arc;
-            ApplyCurve(s);   // (not CapCurve'd: the arc's, however far round it reaches)
-            PlaceChrome(s);
+            const tiling::Placed *p = g_tiles.PlacedOf(i);   // (not laid out yet: RetileDash curves it as it places it)
+            if (!wall) wall = TileWall();
+            BendTile(s, p && p->widthM > 0 ? TileBend(*p, tilecurve::Fit(*wall, *p), s).radius : TileCurve(i, s).radius);
             continue;
         }
         if (g_tileArcOn.erase(i)) s.curve = 0, changed = true;
@@ -300,19 +318,20 @@ void RetileDash() {
         if (s.drag != Drag::None) continue;
         // (a floating window or an app with a stretch on its way: its width once its pixels are there)
         const bool waits = (s.floating || s.gsapp || IsWindowPanel(s)) && !s.steamDash && s.stretchW > 0;
-        // (the centre curved round the arc: its middle on it, as wide along it as it spans flat)
+        const double fit = tilecurve::Fit(wall, p), share = OwnShare(p.id, s), flat = p.widthM * fit;
         const bool arc = ArcTile(p.id);
-        const double dist = arc ? g_tiles.params.radius : p.distM;
-        const double share = OwnShare(p.id, s), flat = p.widthM * tilecurve::Fit(wall, p);
-        const double width = arc ? centreglow::ArcWidth(p.widthM, p.distM, dist) : flat * share;
+        const tilebend::Bend bend = arc ? TileBend(p, fit, s) : tilebend::Bend{};
+        const double width = arc ? bend.width : flat * share;
         if (!waits && std::fabs(s.metres - width) > 0.002) {
             if ((s.floating || (s.gsapp && s.resolutionLocked)) && PictureW(s) > 0) s.mpp = width / PictureW(s);
             SetWidth(s, width);
         }
         double m[3][4];
-        tilecurve::Place(wall, p, dist, m);
-        // (the right of the tile: what's glued to it goes left of it, steamglue.h; the tile is flat)
-        for (int r = 0; r < 3; ++r) m[r][3] += m[r][0] * flat * (1 - share) / 2;
+        tilecurve::Place(wall, p, p.distM, m);
+        // (curved: its edges where the flat one's are, its middle back from them. Flat, the right of the tile:
+        // what's glued to it goes left of it, steamglue.h)
+        if (arc) BendTile(s, bend.radius);
+        for (int r = 0; r < 3; ++r) m[r][3] += arc ? -m[r][2] * bend.back : m[r][0] * flat * (1 - share) / 2;
         PinIn(s, kDashboard, Mul(g_tileGroupRel, ToMat(m)), levelpin::Rigid);
     }
     for (const int id : g_tiles.Ids()) {
@@ -651,16 +670,30 @@ void TileGlowTarget(int *on, bool *hot) {
     }
     if (vr::VROverlay()->IsDashboardVisible()) *on = c;
 }
-// The curve button, or the menu's Curved, on the centre display: curved round the arc or flat (user,
-// 2026-11-23: "toggle the curve on a per display basis for just that center display"). False for
-// any other panel (its own curve, kept for when it leaves the tiles: FlatWhileTiled).
+// The curve button, or the menu's Curved, on a tile: curved (tilebend.h) or flat (user, 2026-11-23:
+// "toggle the curve on a per display basis for just that center display"; 2026-12-20: "all of them
+// should be able to be curved"). False for a panel that isn't one. The curve it has in the room is its
+// own, kept for when it leaves the tiles (FlatWhileTiled); the radius set by hand is the same for both.
 bool TileCurveToggle(const Screen &s) {
     for (const auto &[i, t] : g_screens) {
         if (&t != &s) continue;
-        if (i != g_tiles.Centre() || !g_tiles.ToggleArc(i)) return false;
-        std::printf("%s: the centre display %s\n", TileLabel(i).c_str(), g_tiles.Arc(i) ? "curved round the arc" : "flat");
+        if (!g_tiles.ToggleArc(i)) return false;
+        std::printf("%s: its tile %s%s\n", TileLabel(i).c_str(), g_tiles.Arc(i) ? "curved" : "flat",
+                    g_tiles.Arc(i) && GluedPx(i) > 0 ? " (flat while its menu is beside it)" : "");
         RetileDash();
         RememberTiles();
+        return true;
+    }
+    return false;
+}
+// The radius set for a panel by hand (s.curveSet, 0 automatic: SetCurveRadius) while it's a tile: a curved one
+// laid out again at it. The curve it goes back to the room with has it too.
+bool TileCurveRadius(Screen &s) {
+    for (const auto &[i, t] : g_screens) {
+        if (&t != &s) continue;
+        if (!g_tiles.Tiled(i)) return false;
+        if (s.tileCurve > 0 && s.curveSet > 0) s.tileCurve = s.curveSet;
+        if (ArcTile(i)) RetileDash();
         return true;
     }
     return false;
@@ -712,9 +745,10 @@ void TileResized(Screen &s, int i) {
     if (!p || p->widthM <= 0 || p->heightM <= 0) return;
     if (!s.resolutionLocked && (s.floating || IsWindowPanel(s)))
         std::printf("%s: resized to %dx%d px on the grid, its scale kept\n", TileLabel(i).c_str(), TilePxW(s), TilePxH(s));
-    else if (ArcTile(i)) {   // (round the arc it's wider than its cell: RetileDash's ArcWidth, the picture's shape kept)
-        const double k = centreglow::FlatWidth(s.metres, p->distM, g_tiles.params.radius) / p->widthM;
-        std::printf("%s: resized round the arc to %.2f m, %.3f times its tile\n", TileLabel(i).c_str(), s.metres, k);
+    else if (ArcTile(i)) {   // (along its curve it's not as wide as its cell, the picture's shape kept: tilebend.h)
+        const double fit = tilecurve::Fit(TileWall(), *p);
+        const double k = tilebend::FlatWidth(s.metres, p->distM * fit, g_tiles.params.radius * fit, TileCurve(i, s)) / (p->widthM * fit);
+        std::printf("%s: resized along its curve to %.2f m, %.3f times its tile\n", TileLabel(i).c_str(), s.metres, k);
         g_tiles.Resized(i, k);
     } else g_tiles.Resized(i, std::sqrt(s.metres / p->widthM * s.heightMetres() / p->heightM) / tilecurve::Fit(TileWall(), *p));
     if (g_tileBatch > 0) {
@@ -837,7 +871,10 @@ void PlaceTileBorder() {
         b.texW = tw, b.texH = th;
     }
     if (std::fabs(w - b.width) > 1e-4) vr::VROverlay()->SetOverlayWidthInMeters(b.overlay, float(w)), b.width = w;
-    const Mat at = Mul(p, Translation(0, 0, -0.002));
+    constexpr double kBehind = 0.002;   // (round the same axis as its panel when that's curved)
+    const double curvature = s.curve > 0 ? std::clamp(w / (2 * M_PI * (s.curve + kBehind)), 0.0, 1.0) : 0;
+    if (std::fabs(curvature - b.curvature) > 1e-6) vr::VROverlay()->SetOverlayCurvature(b.overlay, float(curvature)), b.curvature = curvature;
+    const Mat at = Mul(p, Translation(0, 0, -kBehind));
     if (b.on != f || std::memcmp(&at, &b.at, sizeof at) != 0) {
         vr::VROverlay()->SetOverlayTransformAbsolute(b.overlay, vr::TrackingUniverseStanding, &at);
         b.at = at;
@@ -1067,7 +1104,7 @@ void TileCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *re
         }
         if (!std::strcmp(parsed.rest, "gaps")) return TileGaps(reply, size);
         // "centre N": panel N the centre display, as a drop on the one before does; "centre": which it is.
-        // "arc N": the centre display N curved round the arc, or flat again.
+        // "arc N": tile N curved, or flat again.
         if (!std::strncmp(parsed.rest, "centre", 6) || !std::strncmp(parsed.rest, "arc ", 4)) {
             const bool arc = parsed.rest[0] == 'a';
             const char *n = parsed.rest + (arc ? 4 : 6);
@@ -1079,7 +1116,6 @@ void TileCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *re
                 if (!TileTakeCentre(i, "ft-screens' socket")) return (void)std::snprintf(reply, size, "ok nothing to do");
                 return (void)std::snprintf(reply, size, "ok centre %d", i + 1);
             }
-            if (i != g_tiles.Centre()) return (void)std::snprintf(reply, size, "error not the centre display");
             if (!g_tiles.ToggleArc(i)) return (void)std::snprintf(reply, size, "ok nothing to do");
             RetileDash();
             RememberTiles();

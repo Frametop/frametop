@@ -22,9 +22,9 @@
 // widest that isn't hidden. It's its column's base, on the desk line (tilegrid.h's Pin; user, 2026-11-27: "We want the
 // desk line to be the display that is in the main slot", chosen or the widest by default: "keep it
 // consistent"): what's let go under it hangs under it, and it and the row it stands in stay where
-// they are. It alone may curve (ToggleArc: round the tiles' arc, vrtiles.cpp). Any tile may be nudged
-// up or down on its own (Key::NudgeUp, NudgeDown), the others staying where they are. All three are
-// in its remembered state, so per app and in profiles.
+// they are. Any tile may curve (ToggleArc; the centre alone until 2026-12-20, when each display had a
+// radius of its own: tilebend.h), and be nudged up or down on its own (Key::NudgeUp, NudgeDown), the
+// others staying where they are. All three are in its remembered state, so per app and in profiles.
 //
 // The group frame (tileframe.h): at your head when the dashboard opened, level, -Z toward Steam's bar
 // (AtBar) or the way you faced (GroupFrame).
@@ -318,7 +318,7 @@ public:
         for (tiling::Placed &p : l->tiles)
             if (const double n = Nudge(p.id); n != 0 && p.id != except) p.elDeg += n, p.el0 += n, p.el1 += n;
     }
-    // The centre display as laid out last (-1: none), and whether it's curved round the arc now.
+    // The centre display as laid out last (-1: none).
     int Centre() const { return centreNow_; }
     // ...the one the wall's middle section is (tilecurve.h): it, or while it's hidden (no size) the shown
     // one nearest straight ahead.
@@ -330,12 +330,17 @@ public:
             if (!absent.count(p.id) && std::fabs(p.azDeg) < off - 1e-9) off = std::fabs(p.azDeg), best = p.id;
         return best;
     }
-    bool ArcNow(int id) const { return id >= 0 && id == centreNow_ && arc_.count(id) && !absent.count(id); }
+    // On the grid's middle section, whose curve is the centre display's (tilecurve.h): it, or one in its column.
+    bool InCentre(int id) const {
+        const int c = WallCentre();
+        return id == c || (!params.fit && grid_.Find(id).ok() && grid_.Find(id).col == grid_.Find(c).col);
+    }
+    // A tile curved, and one shown so now (a hidden one takes no room).
     bool Arc(int id) const { return arc_.count(id) != 0; }
-    // The centre display's curve round the tiles' arc on or off (kept if another takes the centre:
-    // it curves again when it's the centre again). False for any other panel.
+    bool ArcNow(int id) const { return Arc(id) && grid_.Has(id) && !absent.count(id); }
+    // A tile's curve on or off. False for a panel that isn't one.
     bool ToggleArc(int id) {
-        if (id < 0 || id != centreNow_ || !grid_.Has(id)) return false;
+        if (!grid_.Has(id)) return false;
         EndBatch();
         if (!arc_.erase(id)) arc_.insert(id);
         return true;
@@ -374,7 +379,7 @@ public:
         for (const tilegrid::Col &col : grid_.Cols())
             for (const tilegrid::Cell &cell : col.cells) {
                 const Info i = absent.count(cell.id) ? Info{0, 0} : info(cell.id);   // (not shown: a column of its own)
-                items.push_back(ItemOf({cell.id, i.widthM * cell.scale, i.heightM * cell.scale, 0, false, i.arc}));
+                items.push_back(ItemOf({cell.id, i.widthM * cell.scale, i.heightM * cell.scale, 0, false, i.curve}));
                 scales[cell.id] = cell.scale;
             }
         if (items.empty()) return;
@@ -396,7 +401,7 @@ public:
 
 private:
     tilepack::Item ItemOf(const tiling::Tile &t) const {
-        const double h = t.arc ? tiling::ArcHeight(params.radius, t.widthM, t.heightM) : t.heightM;   // (one not shown: no size)
+        const double h = tilebend::Height(t.widthM, t.heightM, params.radius, t.curve);   // (one not shown: no size)
         return {t.id, SpanDeg(params, t.widthM), SpanDeg(params, h), tiling::Wide(params, t.widthM, t.heightM), t.row};
     }
     bool Changed(bool changed) {
@@ -414,7 +419,7 @@ public:
             c.base = gc.base;
             for (const tilegrid::Cell &cell : gc.cells) {
                 const Info i = absent.count(cell.id) ? Info{0, 0} : info(cell.id);
-                c.tiles.push_back({cell.id, i.widthM * cell.scale, i.heightM * cell.scale, cell.align, cell.row, i.arc});
+                c.tiles.push_back({cell.id, i.widthM * cell.scale, i.heightM * cell.scale, cell.align, cell.row, i.curve});
             }
             cols.push_back(c);
         }
@@ -441,7 +446,7 @@ public:
                 if (absent.count(t.id)) {
                     const Info own = info(t.id);
                     const double scale = grid_.Cols()[ci].cells[size_t(r)].scale;   // (cells and tiles row for row)
-                    shown.back() = ItemOf({t.id, own.widthM * scale, own.heightM * scale, t.align, t.row, own.arc});
+                    shown.back() = ItemOf({t.id, own.widthM * scale, own.heightM * scale, t.align, t.row, own.curve});
                 }
             }
             fills_.push_back(tilepack::FillOf(deskUp, params.gapDeg, widest, wideRow >= 0));
@@ -691,7 +696,7 @@ private:
     int centre_ = -1;             // the centre display chosen (-1: none: CentreOf's default)
     bool centreOfProfile_ = false;   // ...by the profile in use (profileCentre)
     int centreNow_ = -1;          // ...the one laid out last
-    std::set<int> arc_;           // curved round the arc while the centre
+    std::set<int> arc_;           // curved while tiles
     std::map<int, double> nudge_; // moved up (down: negative), degrees
     double pan_ = 0;              // the strip turned this far from centred
     turnkeep::Turns turns_;       // ...each way it has been laid out (what shows) since a move or a Recentre

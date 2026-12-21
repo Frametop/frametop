@@ -46,10 +46,9 @@ int main() {
     check("Steam's tile: View in Theater and the layout's rows", has(st, Item::Theater) && has(st, Item::MoveAll) && has(st, Item::Reset));
     // A curved display's radius: a slider and its Automatic row under the tiles, only while it's curved.
     {
-        panelmenu::Kind curved, curvedWindow = floating, curvedTile, steamTile;
+        panelmenu::Kind curved, curvedWindow = floating, curvedTile;
         curved.curved = curvedWindow.curved = true;
-        curvedTile.tiled = curvedTile.centres = curvedTile.anchored = true;
-        steamTile.tiled = steamTile.anchored = true;   // (Steam's page tiled: a tile, never the centre display)
+        curvedTile.curved = curvedTile.tiled = curvedTile.centres = curvedTile.anchored = true;
         const auto c = panelmenu::Main(curved);
         check("a flat display: no radius rows", !has(d, Item::CurveRadius) && !has(d, Item::CurveAuto));
         check("a curved display: the radius slider and Automatic Radius, right under the tiles",
@@ -64,12 +63,13 @@ int main() {
               panelmenu::Slider(Item::CurveRadius) && !panelmenu::Slider(Item::CurveAuto) && panelmenu::Toggle(Item::CurveAuto) &&
                   !panelmenu::Toggle(Item::CurveRadius) && !panelmenu::Opens(Item::CurveRadius) && !panelmenu::Held(Item::CurveRadius) &&
                   !panelmenu::Tile(Item::CurveRadius) && panelmenu::Label({Item::CurveRadius}) == "Curve Radius");
-        check("they leave the menu open, and so does Curved on a display", panelmenu::StaysOpen(Item::CurveRadius, curved) &&
-              panelmenu::StaysOpen(Item::CurveAuto, curved) && panelmenu::StaysOpen(Item::Curve, desktop) && panelmenu::StaysOpen(Item::Curve, curved) &&
-              panelmenu::StaysOpen(Item::Curve, floating) && panelmenu::StaysOpen(Item::Curve, curvedWindow));
-        check("Curved on a tile closes it as before, and so does every other row",
-              !panelmenu::StaysOpen(Item::Curve, curvedTile) && !panelmenu::StaysOpen(Item::Curve, steamTile) &&
-                  !panelmenu::StaysOpen(Item::LockSize, desktop) && !panelmenu::StaysOpen(Item::Placement, desktop));
+        {   // (a tile too: user, 2026-12-20, "all of them should be able to be curved now that we can set our own custom curve radii")
+            const auto t = panelmenu::Main(curvedTile);
+            check("a curved tile: the same rows", has(t, Item::CurveRadius) && has(t, Item::CurveAuto) && has(t, Item::CentreDisplay));
+        }
+        check("they leave the menu open, and so does Curved", panelmenu::StaysOpen(Item::CurveRadius) &&
+              panelmenu::StaysOpen(Item::CurveAuto) && panelmenu::StaysOpen(Item::Curve));
+        check("...every other row closes it", !panelmenu::StaysOpen(Item::LockSize) && !panelmenu::StaysOpen(Item::Placement));
         check("the track's ends are 0.3 and 10 m", panelmenu::RadiusAt(0) == 0.3 && panelmenu::RadiusAt(1) == 10 &&
               panelmenu::RadiusAt(-1) == 0.3 && panelmenu::RadiusAt(2) == 10);
         bool rises = true, back = true;

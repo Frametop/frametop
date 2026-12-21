@@ -1861,7 +1861,9 @@ int main() {
         b.Arrange(wide);
         check("centre: ...the new one straight ahead", b.Centre() == 1 && near(b.PlacedOf(1)->azDeg, 0, 1e-9));
         check("centre: ...taking it again: nothing", !b.TakeCentre(1));
-        check("arc: only the centre display", !b.ToggleArc(2) && b.ToggleArc(1) && b.ArcNow(1) && b.Arc(1));
+        check("arc: the centre display, or any other tile", b.ToggleArc(1) && b.ArcNow(1) && b.ToggleArc(2) && b.ArcNow(2) && !b.ArcNow(3));
+        check("arc: ...flat again; not a panel that isn't a tile", b.ToggleArc(2) && !b.Arc(2) && !b.ToggleArc(77));
+        check("arc: ...the centre's section is its column", b.InCentre(1) && !b.InCentre(2) && !b.InCentre(77));
         b.absent = {1};
         check("arc: ...not while it's hidden", !b.ArcNow(1));
         b.absent.clear();
@@ -1959,7 +1961,7 @@ int main() {
         b.TakeCentre(3);
         b.Anchor(1, -1, dashtiles::Stay::Default);
         b.Arrange(wide);
-        check("centre: ...another chosen meanwhile: that one", b.Centre() == 3 && !b.ArcNow(1));
+        check("centre: ...another chosen meanwhile: that one, and this one curved still", b.Centre() == 3 && b.ArcNow(1) && !b.ArcNow(3));
         b.TakeCentre(1);
         b.Unanchor(1);
         b.Arrange(wide);

@@ -1276,6 +1276,7 @@ void SetCurveRadius(Screen &s, double radius) {
     SettleCurve(s);
     const bool was = s.curveSet > 0;
     s.curveSet = radius > 0 ? std::clamp(radius, kCurveSetMin, kCurveSetMax) : 0;
+    if (TileCurveRadius(s)) return;   // (a dashboard tile: tilebend.h's)
     if (s.curve <= 0) return;   // flat: the radius it gets when it's curved
     // Automatic again: its distance from the head now. One that was automatic already keeps the curve it
     // has: ft-layout says "automatic" each time a remote display's stream starts, which is no move.
@@ -1287,7 +1288,7 @@ void SetCurveRadius(Screen &s, double radius) {
 
 // Curve toward the head: the radius is the head's distance to the screen now, or the one set by hand.
 void ToggleCurve(Screen &s) {
-    if (TileCurveToggle(s)) return;   // (the centre dashboard tile: round the tiles' arc)
+    if (TileCurveToggle(s)) return;   // (a dashboard tile's: tilebend.h)
     SettleCurve(s);
     Mat head, p;
     if (s.curve > 0) {
@@ -6745,7 +6746,7 @@ void ft_vr_screen_destroy(int index) {
     if (g_cutterState == 1) g_cutter.DropPanel(index);
     Mat p;
     const Screen &s = it->second;
-    if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, s.tileCurve > 0 ? s.tileCurve : EndCurve(index, s), s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
+    if (s.remote && ScreenPose(s, &p)) g_parked[index] = {p, s.metres, TileTiled(index) || s.tileCurve > 0 ? s.tileCurve : EndCurve(index, s), s.pinned, s.pinRel, s.alone, s.pinMode, s.universe,
                                                         s.dashWait, s.dashHasRel, s.dashRel, s.from, s.curveSet};
     TileGone(index);
     ForgetAppScale(index);

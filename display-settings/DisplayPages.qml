@@ -1454,6 +1454,10 @@ Item {
                               ? "Smaller values angle top and bottom rows more steeply toward you."
                               : "Turn on to angle stacked top and bottom rows separately from the horizontal curve."
                     }
+                    Ft.Hint {
+                        visible: tileLayout.expanded
+                        text: "To curve one tile, open the menu on its grab bar and turn on Curved. Curve Radius there sets how tightly, for that display."
+                    }
                 }
 
                 Ft.Disclosure {

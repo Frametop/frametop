@@ -141,7 +141,7 @@ panelmenu::Kind KindOf(const Screen &s, int i) {
     k.rides = s.pinned != kNone && !TileAnchored(i);   // (a dashboard pin of its own too: it stays on it, as a wrist's does)
     k.tiled = TileTiled(i);
     k.centres = k.tiled && i != SteamDashIndex();
-    k.curved = s.curve > 0 && !k.tiled;
+    k.curved = s.curve > 0;
     return k;
 }
 
@@ -301,7 +301,6 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
             g_menu.usedMs = NowMs();
             return KeepCurveRadius(i);
         case Item::Curve:
-            if (!panelmenu::StaysOpen(r.item, KindOf(s, i))) break;
             ToggleCurve(s);
             g_menu.usedMs = NowMs();
             return;
@@ -319,7 +318,6 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
     }
     CloseMenu(panelmenu::Label(r).c_str());
     switch (r.item) {
-        case Item::Curve: ToggleCurve(s); break;
         case Item::Rotate: LevelScreen(s, i, by); break;
         case Item::InRoom: PlaceInRoom(s, i, by); break;
         case Item::KeepInView:

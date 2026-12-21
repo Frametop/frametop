@@ -557,14 +557,14 @@ int main() {
         const tiling::Layout fm = tilefit::Fit(many, q);
         check("fit: forty screens shrink to fit in a turn", fm.shrink < 1 && fm.az1 - fm.az0 <= q.maxSpanDeg);
     }
-    {   // A centre curved round the arc (Tile::arc) takes the height it shows there: the rows over and under
+    {   // A centre curved at the wall's radius (Tile::curve) takes the height it shows there: the rows over and under
         // it a gap off it, however wide it is and however big it's made (user, 2026-12-06: gaps of 5 degrees).
         tiling::Params a;
         for (const double wide : {60.0, 100.0, 140.0})
             for (const double scale : {1.0, 1.85}) {
                 const double w = 2 * a.radius * std::tan(tiling::Rad(wide / 2)) * scale, h = w * 9 / 32;
                 tiling::Column c;
-                c.tiles = {{1, 1.0, 0.5}, {2, w, h, 0, false, true}, {3, 0.8, 0.45}};
+                c.tiles = {{1, 1.0, 0.5}, {2, w, h, 0, false, {a.radius}}, {3, 0.8, 0.45}};
                 c.base = 1;
                 const tiling::Layout l = tiling::Arrange({c}, a);
                 const auto of = [&](int id) { for (const auto &t : l.tiles) if (t.id == id) return t; return tiling::Placed{}; };

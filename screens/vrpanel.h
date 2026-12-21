@@ -340,6 +340,7 @@ void ApplyCurve(const Screen &s);
 void CapCurve(Screen &s);
 void FitCurve(Screen &s);
 void SettleCurve(Screen &s);   // on its way somewhere, its curve half bent: the one it was going to, before it's read or set
+double CurveCap(const Screen &s);                    // how far round a curved panel may bend, radians (SCREEN_CURVE_MAX_DEG)
 void SetCurveRadius(Screen &s, double radius);        // a radius set by hand, 0 = automatic (`curveset`)
 double CurveFor(const Screen &s, double automatic);   // the radius a curve of `automatic` gets: the one set by hand, if any
 void KeepCorner(Screen &s, double oldW, double oldH);
@@ -434,7 +435,8 @@ void ReleaseTiles();
 void UpdateDashTiles();
 void PlaceTileBorder();
 void TileGlowTarget(int *on, bool *hot);   // the panel the centre's glow is round now, and whether it's a drop onto it (vrtilecentre.cpp)
-bool TileCurveToggle(const Screen &s);     // the centre display's curve round the arc on or off (false: not the centre)
+bool TileCurveToggle(const Screen &s);     // a tile's curve on or off (false: not one)
+bool TileCurveRadius(Screen &s);           // its radius set by hand, or automatic again: laid out again (false: not a tile)
 bool TileIsCentre(int i);                  // the tiles' centre display now
 bool TileTakeCentre(int i, const char *by);   // the centre display now, the one before in its place (false: nothing to do)
 // ---------------------------------------------------------------- vrtilecentre.cpp's

@@ -41,16 +41,21 @@ int main() {
     CHECK(f.Hand(0, 0.30, false) && f.Low(0), "at the limit: none, at once");
     CHECK(!f.Hand(0, 0.27, false) && f.Low(0), "back over it by less than 4 cm: still none");
     CHECK(f.Hand(0, 0.25, false) && !f.Low(0), "4 cm and more over it: back");
-    CHECK(!f.Hand(0, 0.45, true) && !f.Low(0), "a drag begun over it goes on under it");
+    CHECK(!f.Hand(0, 0.25, true), "a drag begun over it");
+    CHECK(!f.Hand(0, 0.45, true) && !f.Hand(0, 0.50, true) && !f.Low(0), "...goes on under it");
     CHECK(f.Hand(0, 0.45, false) && f.Low(0), "...let go: no laser");
     CHECK(!f.Hand(0, 0.45, true) && f.Low(0), "a pinch begun low (a thumb on the keys): still none");
+    f.Hand(0, 0.20, false);
+    CHECK(f.Hand(0, 0.33, true) && f.Low(0), "a pinch that begins as the hand comes under it (typing): none");
     p.below = 0.60;
     f.SetParams(p);
     CHECK(f.Hand(0, 0.45, false) && !f.Low(0), "the limit moved lower: the laser's back");
     CHECK(!f.Low(-1) && !f.Low(2), "no such side: not low");
-    p.on = false, p.below = 0.30;
+    p.below = 0.30;
     f.SetParams(p);
-    f.Hand(0, 0.40, false), f.Hand(1, 0.40, true);
+    CHECK(f.Hand(0, 0.40, false) && f.Low(0) && f.Low(1), "both low");
+    p.on = false;   // (and no hand seen, or followed, while it's off)
+    f.SetParams(p);
     p.on = true;
     f.SetParams(p);
     CHECK(!f.Hand(0, 0.28, false) && !f.Low(0), "low while it was off, over the limit now: a laser");

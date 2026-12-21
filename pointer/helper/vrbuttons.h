@@ -58,6 +58,7 @@ class ControllerButtons {
 
     // "handbtn" arguments at now (s): a hand controller's button (mappedbuttons.h).
     bool Hand(const char *args, double now) { return mapped_.Hand(args, now); }
+    bool HandHolds(bool right) const { return mapped_.HandHolds(right); }
 
     // Every frame, at now (s). send(button, pressed) for each change (mappedbuttons.h). inGame: a
     // scene application is running.

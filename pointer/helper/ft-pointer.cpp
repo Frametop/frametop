@@ -1688,6 +1688,7 @@ struct Pointer {
         const double raised = ConfDouble(conf, "POINTER_RAY_RAISED", 0);
         if (raised > 0 && !conf.count("POINTER_LASER_FLOOR"))
             floorParams.on = true, floorParams.below = std::clamp(raised, 10.0, 80.0) / 100;
+        floorLimit.SetParams(floorParams);
         // the ray only held out in front: its knuckles at least this far ahead of the eyes, gone 5 cm
         // closer (cm; 0, the default: a hand lowered toward the body keeps its laser, and a hand typing
         // is held back by the typing guard; 25 until 2026-10-22, when a low hand lost the laser)
@@ -3669,7 +3670,6 @@ bool Pointer::ArbitrateHands() {
 // holds back now, for the ray below, the gestures, and ft-screens.
 void Pointer::TypingHands(bool newHands, bool live) {
     typist.SetParams(typingParams);
-    floorLimit.SetParams(floorParams);
     vr::HmdMatrix34_t typingHead;
     if (newHands && live && handsRoom.CaptureHead(poses, typingHead)) {
         typing::Hand th[2];
@@ -3699,14 +3699,15 @@ void Pointer::TypingHands(bool newHands, bool live) {
 // The laser's height limit (laserfloor.h): each hand seen this frame, its palm's height against the level eyes'.
 void Pointer::LaserFloor(const typing::Hand th[2], double eyeY) {
     // What each hand holds goes on under the limit: a pinch or a grip as ft-hands has it (read here, so with
-    // POINTER_HANDS off too: a hand controller's drag), and a gesture of ours that outlasts it (threeLoose).
+    // POINTER_HANDS off too), a hand controller's button (its chords are its own: chords.h), and a gesture of ours
+    // that outlasts ft-hands' (threeLoose).
     fh_gestures_t g;
     const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(fr.tnow.time_since_epoch()).count());
     const bool live = handFile.Read(g) && hin::AgeNs(ns, g.publish_ns) < 300'000'000;
     for (int s = 0; s < 2; ++s) {
         if (!th[s].seen) continue;
         const bool holding = (live && ((g.pinch[s].flags | g.grip[s].flags | g.pinch2[s].flags) & FH_PINCH_DOWN)) ||
-                             (hold.side == s && (hold.src == Src::Hand || hold.src == Src::Ray)) ||
+                             controllerButtons.HandHolds(s == 1) || (hold.side == s && (hold.src == Src::Hand || hold.src == Src::Ray)) ||
                              (chordBtn.On() && chordSide == s) || (turning.On() && turning.Side() == s);
         const double below = eyeY - th[s].palm.y;
         if (!floorLimit.Hand(s, below, holding)) continue;

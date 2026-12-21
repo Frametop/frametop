@@ -84,6 +84,12 @@ class Buttons {
     bool Reads(int i, bool inGame) const { return real_.bound[i] && (!inGame || real_.games || capture_); }
     // A hand controller holds button i (its last "handbtn" said so).
     bool HandDown(int i) const { return hand_[i]; }
+    // A hand controller holds any button: a chord of the hand's, though ft-hands may not see a pinch in it.
+    bool HandHolds(bool right) const {
+        for (int i = 0; i < kCount; ++i)
+            if (hand_[i] && (std::strncmp(kButtons[i], "right/", 6) == 0) == right) return true;
+        return false;
+    }
 
     // "handbtn" arguments at now (s): a hand controller's button down or up, for the next Update. False
     // for one that doesn't parse or isn't a button here.

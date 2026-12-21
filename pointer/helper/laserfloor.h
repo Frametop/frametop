@@ -12,7 +12,8 @@
 //
 // A hand at the limit or lower has no laser at once, and gets it back once it's `back` over the limit, so
 // one resting right at it doesn't flicker. A pinch or grip begun over the limit is let finish under it
-// (a panel dragged low stays held). A hand the cameras lose keeps what it had until it's seen again.
+// (a panel dragged low stays held); one that begins as the hand gets there is a thumb on the keys. A hand the
+// cameras lose keeps what it had until it's seen again.
 #pragma once
 
 namespace laserfloor {
@@ -33,14 +34,19 @@ inline double LevelEyeY(double headY, double fwdY, double upY) {
 
 class Floor {
 public:
-    void SetParams(const Params &p) { p_ = p; }
+    // With the limit off nothing's kept, so a hand has the limit itself, not the way back over it, when it's switched
+    // on, and what it holds by then goes on.
+    void SetParams(const Params &p) {
+        p_ = p;
+        if (!p.on) low_[0] = low_[1] = false, held_[0] = held_[1] = true;
+    }
     // Side s's hand in a hands frame: its palm this far under the level eyes, holding a pinch or grip or not.
-    // True when that took its laser or gave it back. With the limit off nothing's kept, so a hand has the limit
-    // itself, not the way back over it, when it's switched on.
+    // True when that took its laser or gave it back.
     bool Hand(int s, double belowM, bool holding) {
-        if (!p_.on) return low_[s] = false;
-        const bool was = low_[s];
-        if (!was && holding) return false;
+        if (!p_.on) return false;
+        const bool was = low_[s], held = held_[s] && holding;   // (since the last frame at least, which had a laser)
+        held_[s] = holding;
+        if (!was && held) return false;
         low_[s] = belowM >= (was ? p_.below - p_.back : p_.below);
         return low_[s] != was;
     }
@@ -50,6 +56,7 @@ public:
 private:
     Params p_;
     bool low_[2] = {false, false};
+    bool held_[2] = {true, true};   // it held something the last frame, or the limit was off
 };
 
 }  // namespace laserfloor

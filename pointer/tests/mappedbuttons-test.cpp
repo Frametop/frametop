@@ -210,6 +210,20 @@ void Capture() {
     CHECK(h.Frame(2).empty(), "capture over: an unmapped button is nothing again");
 }
 
+// What a hand holds, for the laser's height limit: any of its own buttons, mapped or not.
+void HandHolding() {
+    Helper h;
+    CHECK(!h.buttons.HandHolds(true) && !h.buttons.HandHolds(false), "nothing held");
+    h.buttons.Hand("right/y 1", 1);
+    h.Frame(1);
+    CHECK(h.buttons.HandHolds(true) && !h.buttons.HandHolds(false), "an unmapped button of the right hand's: that hand only");
+    h.buttons.Hand("left/dpad_left 1", 1.1), h.buttons.Hand("right/y 0", 1.1);
+    h.Frame(1.1);
+    CHECK(!h.buttons.HandHolds(true) && h.buttons.HandHolds(false), "let go, and the left hand's down");
+    h.Frame(9);
+    CHECK(!h.buttons.HandHolds(false), "not said again: its release was lost, so not held for good");
+}
+
 void SteamVROrigins() {
     Helper h;
     h.buttons.Bind("right/b right/a");
@@ -340,6 +354,7 @@ int main() {
     OneSource();
     Taken();
     Capture();
+    HandHolding();
     SteamVROrigins();
     DriverMessages();
     if (failures) {

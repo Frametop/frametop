@@ -1,4 +1,5 @@
 // One curve for the centre display, another beside it and another over and under it (screens/tilecurve.h): where the tiles go.
+#include "../tilebend.h"
 #include "../tilecurve.h"
 
 #include <cstdio>
@@ -216,6 +217,40 @@ int main() {
         const double pt[3] = {n[0][3], n[1][3], n[2][3]};
         Direction(q, pt, &az, &el);
         check("...and its place back to its own", std::fabs(tiling::WrapNear(az, hi.azDeg) - hi.azDeg) < 1 && std::fabs(el - hi.elDeg) < 2);
+    }
+    {   // curved tiles side by side, tall ones, on sides flatter and tighter than the centre: they don't cross
+        // (council, 2026-12-20: bent round the centre's circle they ran 8 cm into each other at 6 m)
+        tiling::Params t;
+        t.radius = 2.7, t.deskDeg = -30;
+        std::vector<tiling::Column> tall(5);
+        for (int i = 0; i < 5; ++i) tall[size_t(i)].tiles.push_back({i, 1.8, 3.2});
+        const tiling::Layout k = tiling::Arrange(tall, t);
+        for (const double rs : {6.0, 2.7, 1.8, 1.0})
+            for (const double set : {0.0, 1.0}) {   // (the wall's radius, and one set by hand)
+                const Wall q = For(k, 2, t, rs, 0);
+                double least = 1, most = -1;
+                for (int i = 0; i < 4; ++i) {
+                    // each one's edge toward the other, at its middle's height, seen from the middle of the circle
+                    // they stand on (the centre's and its neighbour meet where the two circles do)
+                    const auto edge = [&](int id, int side) {
+                        const tiling::Placed &o = k.tiles[size_t(id)];
+                        const double wall = q.Radius(q.SideOf(o.azDeg));
+                        const Seat seat = SeatOf(q, o);
+                        const tilebend::Bend b = tilebend::Of(o.widthM * Fit(q, o), seat.distM, seat.wallM, {set > 0 ? set : wall, 100});
+                        const double a = b.width / 2 / b.radius, x = side * b.radius * std::sin(a), z = b.radius * (1 - std::cos(a)) - b.back;
+                        double m[3][4];
+                        Place(q, o, o.distM, m);
+                        return V{m[0][0] * x + m[0][2] * z + m[0][3], 0, m[2][0] * x + m[2][2] * z + m[2][3]};
+                    };
+                    const V a = edge(i, 1), b = edge(i + 1, -1);
+                    const double h = Rad((q.Heading(k.tiles[size_t(i)].azDeg) + q.Heading(k.tiles[size_t(i) + 1].azDeg)) / 2);
+                    const double gap = (b.x - a.x) * std::cos(h) + (b.z - a.z) * std::sin(h);
+                    least = std::min(least, gap), most = std::max(most, gap);
+                }
+                char what[160];
+                std::snprintf(what, sizeof what, "curved side by side, sides %.1f m, %s: gaps %.3f to %.3f m", rs, set > 0 ? "1 m set by hand" : "the wall's", least, most);
+                check(what, least > 0.01 && most < 0.08);
+            }
     }
     check("a tight side curve stops before it closes behind you", For(l, centre, p, 0.2, 0).rs > 0.2 &&
               For(l, centre, p, 0.2, 0).Heading(l.az1) <= kMaxHeadingDeg + 1e-6 && For(l, centre, p, 0.2, 0).Heading(l.az0) >= -kMaxHeadingDeg - 1e-6);

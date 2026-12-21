@@ -104,6 +104,7 @@ void ApplyWall() {
 tilecurve::Wall TileWall() {
     return tilecurve::For(g_tiles.Last(), g_tiles.WallCentre(), g_tiles.params, g_tileSideM, g_tileHeightCurveM);
 }
+double g_tileSideAt = 0;                  // the sides' radius as last laid out (g_tileSideM or more: tilecurve::For); 0: the centre's
 int g_tileFocus = -1;                     // the panel the tiling keys act on (UpdateTileFocus)
 int g_tileHold = -1;                      // ...the one a tiling key moved, until the 3D mouse is back on a panel or you look away
 int64_t g_tileHoldMs = 0;
@@ -186,7 +187,7 @@ namespace {
 int TilePxW(const Screen &s) { return s.stretchW > 0 ? s.stretchW : PictureW(s); }
 int TilePxH(const Screen &s) { return s.stretchW > 0 ? s.stretchH : PictureH(s); }
 bool ArcTile(int i);   // (below)
-tilebend::Curve TileCurve(int i, const Screen &s);
+tilebend::Curve TileCurve(const Screen &s, double wallM);
 dashtiles::Info TileInfo(int id) {
     dashtiles::Info info;
     const auto it = g_screens.find(id);
@@ -196,7 +197,8 @@ dashtiles::Info TileInfo(int id) {
     at.radius = g_tileEyes.radius;   // (as big as it was with the wall round your eyes: the arc's centre is further)
     const double mpp = tiling::MetresPerPx(at);
     if (pw > 0 && ph > 0) info.widthM = pw * mpp, info.heightM = ph * mpp;
-    if (ArcTile(id)) info.curve = TileCurve(id, it->second);   // (as tall as it shows curved)
+    if (ArcTile(id))   // (as tall as it shows curved)
+        info.curve = TileCurve(it->second, g_tileSideAt > 0 && !g_tiles.InCentre(id) ? g_tileSideAt : g_tiles.params.radius);
     return info;
 }
 // A tile being dragged: the others stay as they are under it (no gap filled, nothing settled) till
@@ -224,15 +226,16 @@ namespace {
 std::set<int> g_tileArcOn;
 bool ArcTile(int i) { return g_tiles.ArcNow(i) && GluedPx(i) == 0; }
 // How a curved tile is curved (tilebend.h): at the radius set by hand for it (Curve Radius: the one it has in the
-// room too), no farther round than a curved screen's automatic one; else at the wall's where it stands, whatever
-// that takes.
-tilebend::Curve TileCurve(int i, const Screen &s) {
-    if (s.curveSet > 0) return {s.curveSet, tiling::Deg(CurveCap(s))};
-    return {g_tileSideM > 0 && !g_tiles.InCentre(i) ? g_tileSideM : g_tiles.params.radius};
+// room too), no farther round than a curved screen's automatic one; else at the wall's where it stands (`wallM`),
+// whatever that takes.
+tilebend::Curve TileCurve(const Screen &s, double wallM) {
+    if (s.curveSet > 0) return {s.curveSet, tiling::Deg(CurveCap(s)), wallM};
+    return {wallM, tilebend::kMaxDeg, wallM};
 }
-// ...where it's laid out (smaller in a row that leans in: tilecurve::Fit).
-tilebend::Bend TileBend(const tiling::Placed &p, double fit, const Screen &s) {
-    return tilebend::Of(p.widthM * fit, p.distM * fit, g_tiles.params.radius * fit, TileCurve(p.id, s));
+// ...where it's laid out: on the wall's circle in its section, smaller in a row that leans in (tilecurve::SeatOf).
+tilebend::Bend TileBend(const tilecurve::Wall &wall, const tiling::Placed &p, const Screen &s) {
+    const tilecurve::Seat seat = tilecurve::SeatOf(wall, p);
+    return tilebend::Of(p.widthM * tilecurve::Fit(wall, p), seat.distM, seat.wallM, TileCurve(s, wall.Radius(wall.SideOf(p.azDeg))));
 }
 void BendTile(Screen &s, double radius) {
     if (std::fabs(s.curve - radius) < 1e-6) return;
@@ -255,7 +258,7 @@ void FlattenTiles() {
             }
             const tiling::Placed *p = g_tiles.PlacedOf(i);   // (not laid out yet: RetileDash curves it as it places it)
             if (!wall) wall = TileWall();
-            BendTile(s, p && p->widthM > 0 ? TileBend(*p, tilecurve::Fit(*wall, *p), s).radius : TileCurve(i, s).radius);
+            BendTile(s, p && p->widthM > 0 ? TileBend(*wall, *p, s).radius : TileCurve(s, g_tiles.params.radius).radius);
             continue;
         }
         if (g_tileArcOn.erase(i)) s.curve = 0, changed = true;
@@ -305,12 +308,17 @@ void RetileDash() {
     ApplyWall();
     FlattenTiles();
     if (!g_tileGroupSet || !Dash().Framed()) return;
-    const double desk = g_tiles.params.deskDeg;
+    const double desk = g_tiles.params.deskDeg, side = g_tileSideAt;
+    const int centre = g_tiles.WallCentre();
     g_tiles.Arrange(TileInfo);
     ApplyWall();   // (the wall as set: level round the centre display as it is now, tilelift.h)
-    if (std::fabs(g_tiles.params.deskDeg - desk) > 1e-3) g_tiles.Arrange(TileInfo);
+    tilecurve::Wall wall = TileWall();
+    g_tileSideAt = wall.Sides() ? wall.rs : 0;
+    // (again when what the tiles' sizes went by has moved: the desk line, or the wall's sections with a side curve)
+    if (std::fabs(g_tiles.params.deskDeg - desk) > 1e-3 || std::fabs(g_tileSideAt - side) > 1e-3 ||
+        (g_tileSideAt > 0 && g_tiles.WallCentre() != centre))
+        g_tiles.Arrange(TileInfo), wall = TileWall();
     const auto &l = g_tiles.Last();
-    const tilecurve::Wall wall = TileWall();
     for (const tiling::Placed &p : l.tiles) {
         auto it = g_screens.find(p.id);
         if (g_tiles.absent.count(p.id) || it == g_screens.end() || it->second.overlay == vr::k_ulOverlayHandleInvalid) continue;
@@ -320,7 +328,7 @@ void RetileDash() {
         const bool waits = (s.floating || s.gsapp || IsWindowPanel(s)) && !s.steamDash && s.stretchW > 0;
         const double fit = tilecurve::Fit(wall, p), share = OwnShare(p.id, s), flat = p.widthM * fit;
         const bool arc = ArcTile(p.id);
-        const tilebend::Bend bend = arc ? TileBend(p, fit, s) : tilebend::Bend{};
+        const tilebend::Bend bend = arc ? TileBend(wall, p, s) : tilebend::Bend{};
         const double width = arc ? bend.width : flat * share;
         if (!waits && std::fabs(s.metres - width) > 0.002) {
             if ((s.floating || (s.gsapp && s.resolutionLocked)) && PictureW(s) > 0) s.mpp = width / PictureW(s);
@@ -677,9 +685,13 @@ void TileGlowTarget(int *on, bool *hot) {
 bool TileCurveToggle(const Screen &s) {
     for (const auto &[i, t] : g_screens) {
         if (&t != &s) continue;
+        if (g_tiles.Tiled(i) && GluedPx(i) > 0) {   // (said, not kept for later: nothing would show it was on)
+            std::printf("%s: its tile stays flat while its menu is beside it\n", TileLabel(i).c_str());
+            ft_vr_notice("3 Steam stays flat here|Its menu beside it can't curve with it");
+            return true;
+        }
         if (!g_tiles.ToggleArc(i)) return false;
-        std::printf("%s: its tile %s%s\n", TileLabel(i).c_str(), g_tiles.Arc(i) ? "curved" : "flat",
-                    g_tiles.Arc(i) && GluedPx(i) > 0 ? " (flat while its menu is beside it)" : "");
+        std::printf("%s: its tile %s\n", TileLabel(i).c_str(), g_tiles.Arc(i) ? "curved" : "flat");
         RetileDash();
         RememberTiles();
         return true;
@@ -746,8 +758,12 @@ void TileResized(Screen &s, int i) {
     if (!s.resolutionLocked && (s.floating || IsWindowPanel(s)))
         std::printf("%s: resized to %dx%d px on the grid, its scale kept\n", TileLabel(i).c_str(), TilePxW(s), TilePxH(s));
     else if (ArcTile(i)) {   // (along its curve it's not as wide as its cell, the picture's shape kept: tilebend.h)
-        const double fit = tilecurve::Fit(TileWall(), *p);
-        const double k = tilebend::FlatWidth(s.metres, p->distM * fit, g_tiles.params.radius * fit, TileCurve(i, s)) / (p->widthM * fit);
+        const tilecurve::Wall wall = TileWall();
+        const tilecurve::Seat seat = tilecurve::SeatOf(wall, *p);
+        const double radius = wall.Radius(wall.SideOf(p->azDeg));
+        // (its turn round the wall's circle there, as that much of the layout's: as long along the wall)
+        const double turn = tilebend::HalfTurn(s.metres, seat.wallM, TileCurve(s, radius)) * radius / wall.rc;
+        const double k = std::tan(std::min(turn, tiling::Rad(89))) * p->distM / (p->widthM / 2);
         std::printf("%s: resized along its curve to %.2f m, %.3f times its tile\n", TileLabel(i).c_str(), s.metres, k);
         g_tiles.Resized(i, k);
     } else g_tiles.Resized(i, std::sqrt(s.metres / p->widthM * s.heightMetres() / p->heightM) / tilecurve::Fit(TileWall(), *p));

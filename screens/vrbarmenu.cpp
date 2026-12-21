@@ -219,10 +219,12 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
         case Item::ScaleStep: break;
         case Item::LockSize: l.icon = Icon::Lock; break;
         case Item::ResolutionLock: l.icon = Icon::Scale; break;
-        case Item::CurveRadius:
-            l.icon = Icon::Curved, l.value = panelmenu::RadiusLabel(s.curve), l.slider = panelmenu::RadiusShare(s.curve);
+        case Item::CurveRadius: {
+            const double radius = s.curveSet > 0 ? s.curveSet : s.curve;   // (as set: a wide tile may bend less, tilebend.h)
+            l.icon = Icon::Curved, l.value = panelmenu::RadiusLabel(radius), l.slider = panelmenu::RadiusShare(radius);
             l.valueBlue = s.curveSet > 0;   // (one set by hand, as a placement that isn't the room's)
             break;
+        }
         case Item::CurveAuto: l.icon = Icon::InView; break;   // (round the head: its distance from it)
     }
     l.chevron = panelmenu::Opens(r.item);

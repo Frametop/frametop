@@ -175,6 +175,17 @@ inline double Fit(const Wall &w, const tiling::Placed &p) {
     return on > 0 ? std::min(f.At(p.elDeg).fit, std::hypot(t.rho - b.rho, t.y - b.y) / on) : 1;
 }
 
+// Where a tile stands on the wall's circle in its section: its middle's distance from that circle's middle, flat, its
+// nearest edge just as wide as its share of the turn (so corners meet corners), and the circle's radius there (at
+// Fit's size). What a curved one bends by (tilebend.h's Of).
+struct Seat { double distM, wallM; };
+inline Seat SeatOf(const Wall &w, const tiling::Placed &p) {
+    if (detail::Plain(w, p)) return {p.distM, w.rc};
+    const double radius = w.Radius(w.SideOf(p.azDeg)), fit = Fit(w, p);
+    const double turn = std::clamp((p.az1 - p.az0) * w.rc / radius, 1e-6, kMaxTileDeg);
+    return {p.widthM * fit / 2 / std::tan(Rad(turn) / 2), radius * fit};
+}
+
 // The pose of a tile on the wall, its middle (group frame, as tiling::Pose's; `dist` from the sphere's
 // centre where the layout put it: Placed::distM). Its size there is Fit's.
 inline void Place(const Wall &w, const tiling::Placed &p, double dist, double m[3][4]) {
@@ -183,9 +194,7 @@ inline void Place(const Wall &w, const tiling::Placed &p, double dist, double m[
     const Profile &f = w.Slope(s);
     const Point b = f.At(p.el0), t = f.At(p.el1);
     const double pitch = std::atan2(b.rho - t.rho, t.y - b.y), fit = Fit(w, p);   // (flat from its bottom on the slope to its top)
-    // round you: its nearest edge just as wide as its share of the turn, so corners meet corners
-    const double turn = std::clamp((p.az1 - p.az0) * w.rc / w.Radius(s), 1e-6, kMaxTileDeg);
-    const double out = p.widthM * fit / 2 / std::tan(Rad(turn) / 2) + p.heightM * fit / 2 * std::fabs(std::sin(pitch));
+    const double out = SeatOf(w, p).distM + p.heightM * fit / 2 * std::fabs(std::sin(pitch));
     const double sag = w.rc * std::cos(Rad(p.el1 - p.el0) / 2) - dist;   // (nearer than its edges' chord, by its width)
     double x, z;
     detail::Axis(w, s, &x, &z);

@@ -19,7 +19,7 @@ int main() {
     {
         const Bend b = Of(w, d, wall, {});
         check("flat: as it is", b.radius == 0 && b.width == w && b.back == 0 && Height(w, 0.9, wall, {}) == 0.9 &&
-                                    FlatWidth(w, d, wall, {}) == w);
+                                    HalfTurn(w, wall, {}) == 0);
     }
     {
         const Bend b = Of(w, d, wall, {wall});
@@ -47,15 +47,28 @@ int main() {
     {
         bool undone = true;
         for (const Curve c : {Curve{wall}, Curve{1.2, 100}, Curve{0.3, 100}, Curve{12}})
-            for (const double wide : {0.4, 1.6, 4.0}) undone = undone && near(FlatWidth(Of(wide, d, wall, c).width, d, wall, c), wide, 1e-9);
-        check("a resize: Of undone, capped or not", undone);
-        const double far = FlatWidth(100, d, wall, {wall});
-        check("...past what the wall holds: held there", std::isfinite(far) && far > 0 && near(far, FlatWidth(90, d, wall, {wall})));
+            for (const double wide : {0.4, 1.6, 4.0, 50.0})   // (50: 163 degrees round, past what one may bend)
+                undone = undone && near(HalfTurn(Of(wide, d, wall, c).width, wall, c), std::atan2(wide / 2, d), 1e-6);
+        check("a resize: Of undone, capped or not, however wide", undone);
+        const double far = HalfTurn(100, wall, {wall});
+        check("...past what the wall holds: held there", std::isfinite(far) && far > 0 && near(far, HalfTurn(90, wall, {wall})));
     }
     {
         const double flat = Height(w, 0.9, wall, {1000}), tight = Height(w, 0.9, wall, {0.9});
         check("height: hardly curved, about its flat one", near(flat, 0.9, 0.001));
         check("height: tight, taller (its picture is wider along the curve)", tight > flat);
+    }
+    {   // on a side of the wall with a radius of its own (tilecurve.h) the tile's as long along it as on the sphere
+        bool same = true, tall = true;
+        for (const double side : {1.2, 2.0, 8.0}) {
+            same = same && near(Height(w, 0.9, wall, {side, kMaxDeg, side}), Height(w, 0.9, wall, {wall}));
+            const double turn = std::atan2(w / 2, wall) * wall / side, dist = w / 2 / std::tan(turn);   // (Place's)
+            const Curve c{0.9, 100, side};
+            const Bend b = Of(w, dist, side, c);
+            tall = tall && near(Height(w, 0.9, wall, c), 0.9 * b.width / w * side / std::min(side, dist + b.back));
+        }
+        check("height at the side: round the wall, as tall as at the centre", same);
+        check("...at a radius of its own, as tall as it's bent there", tall);
     }
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed ? 1 : 0;

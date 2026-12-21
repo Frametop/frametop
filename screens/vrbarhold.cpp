@@ -117,7 +117,7 @@ void BarHold(Screen &s) {
     const bool posed = BarPressDrift(s, &moved, &turned);
     const int64_t held = NowMs() - s.barPressMs;
     const int holds = IsHandController(s.barPressDevice) ? ControllerHolds(s.barPressDevice) : -1;
-    switch (panelmenu::HoldStep(held, moved, turned, s.drag != Drag::None, posed, s.visible && !g_paused, holds)) {
+    switch (panelmenu::HoldStep(held, moved, turned, s.drag != Drag::None, posed, s.visible, holds)) {
         case panelmenu::Wait::Keep: return;
         case panelmenu::Wait::Drop:
             if (holds == 0) std::printf("screen %d: its bar's release was lost (the controller holds nothing): no move\n", ScreenIndexOf(s) + 1);

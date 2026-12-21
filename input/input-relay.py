@@ -2851,11 +2851,11 @@ class Relay:
         the sender's address (empty for an unbound one); pid and uid, the sender's, from the kernel."""
         if cmd == "keyboard":
             # From ft-screens (unbound, no reply): where typing goes, repeated every second.
-            # "keyboard desktop|steam 1|0 1|0 1|0 0|1|2|3": the third word, whether the screens
+            # "keyboard desktop|steam 1|0 1|0 1|0 0|1|2|3 N": the third word, whether the screens
             # show; the fourth, whether it's paused, the fifth whether the 3D mouse's laser is on a
             # panel so ft-screens takes its wheel, the sixth whether a PC has the typing (pc_typing:
-            # 1 to 3) and its desktop the key combinations the rules give it (pc_keys: 1, 2)
-            # (an older ft-screens leaves them out).
+            # 1 to 3) and its desktop the key combinations the rules give it (pc_keys: 1, 2), the
+            # seventh how many panels float in games (an older ft-screens leaves them out).
             desktop = len(words) > 1 and words[1] == "desktop" and not self.pause.paused
             self.desktop_until = now + 3.0 if desktop else 0.0
             if uid == os.getuid():
@@ -2867,6 +2867,8 @@ class Relay:
                 self.pause.screens_seen(pid)  # a desktop started while paused hides too
                 if len(words) > 3 and words[3] in ("0", "1"):
                     self.pause.screens_report(words[3] == "1")
+                if len(words) > 6:
+                    self.pause.screens_float(words[6] != "0")
             return
         if cmd == "notap" and len(words) == 1:
             # From ft-screens (no reply): a laser clicked with a modifier held (Super+drag, say).

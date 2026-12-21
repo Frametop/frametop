@@ -109,6 +109,8 @@ struct Screen {
     double tileCurve = 0;         // its own curve while it's tiled flat (tiling::FlatWhileTiled)
     const void *shown = nullptr;  // a frame arrived
     bool visible = false;         // shown in VR right now
+    bool gameFloat = false;       // Float in World: it stays shown inside a game (vrgamefloat.cpp)
+    bool onlyFloats = false;      // ...and that alone shows it now (UpdateVisibility)
     bool alone = false;           // hidden on its own (conceal <screen>), whatever the mode
     float alpha = 1;
     vr::TrackedDeviceIndex_t pinned = kNone;  // riding on this controller
@@ -319,7 +321,7 @@ extern Press g_press;
 extern bool g_vr;
 extern bool g_ctrl, g_alt, g_meta, g_shift;   // held on a keyboard (ft_vr_key)
 extern bool g_manual;   // the hide key's switch
-extern bool g_paused;   // Frametop paused for a VR game: everything hidden
+extern bool g_paused;   // Frametop paused for a VR game: everything hidden but the panels that float in it (gamefloat.h)
 extern bool g_quickOnly;   // Quick Access alone, the desktop closed (--quick-only)
 extern bool g_gameRunning;   // a VR game Frametop gives way to
 extern InGames g_inGames;    // whether the panels hide in one
@@ -351,6 +353,8 @@ void EndDrag(Screen &s);
 void EndDragsBy(vr::TrackedDeviceIndex_t dev);
 void EndBarCarriesBy(vr::TrackedDeviceIndex_t dev);   // only bar carries: a carry_toggle carry stays
 void UpdateVisibility();
+bool VrGameOn();    // a VR game runs, or its pause goes on just after it (gamefloat.h)
+void CheckGame();   // whether a VR game runs, asked now (UpdateGame asks twice a second)
 Mode EffectiveMode();
 int ScreenIndexOf(const Screen &s);
 Screen *Find(int one_based);
@@ -488,6 +492,15 @@ void BarSideKnown(int i, const std::string &key);   // its key now: its remember
 void BarSideGone(int i);
 bool SetBarSide(int i, barside::Side side, const char *by);   // false: no such panel
 bool SetBarInset(int i, barside::Inset inset, const char *by);   // inside its edge, past it, or as the setting says
+
+// ---------------------------------------------------------------- vrgamefloat.cpp's
+
+// Float in World (gamefloat.h), remembered by each panel's key (TileKnown's) in ~/.config/frametop-gamefloat.txt.
+void LoadGameFloats();
+bool GameFloatOffered(const Screen &s);   // false: it stops for a game (a remote display, Steam's window)
+void GameFloatKnown(int i, const std::string &key);   // its key now: on, if it's remembered so
+void GameFloatGone(int i);
+bool SetGameFloat(int i, bool on, const char *by);   // false: no such panel, or it isn't offered there
 
 // ---------------------------------------------------------------- vrsizelock.cpp's
 

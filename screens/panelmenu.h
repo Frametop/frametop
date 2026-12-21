@@ -43,6 +43,7 @@ enum class Item {
     LockSize,      // its size locked: no resize handle, corner or edge (checked when on; vrsizelock.cpp)
     CurveRadius,   // a curved display's radius: a slider, dragged or tapped along (not a click: it stays open)
     CurveAuto,     // ...automatic, its distance from the head each time it's moved (checked when it is)
+    GameFloat,     // Float in World: it stays shown inside a game (checked when on; vrgamefloat.cpp)
 };
 
 struct Row {
@@ -65,6 +66,7 @@ struct Kind {
     bool tiled = false;      // a dashboard tile
     bool centres = false;    // a tile that can be the centre display (on the grid, not Steam's page)
     bool curved = false;     // curved now
+    bool gameFloats = false; // it can stay shown in a game (GameFloatOffered)
 };
 
 // Desktop screens and remote displays have the layout's own rows (in view, reset).
@@ -80,7 +82,7 @@ inline bool Tile(Item i) { return i == Item::Curve || i == Item::Rotate || i == 
 
 inline std::vector<Row> Main(const Kind &k) {
     std::vector<Row> r;  // (reserved, then pushed: GCC 16's -O2 -Warray-bounds misreads growing an initializer list)
-    r.reserve(14);
+    r.reserve(15);
     r.push_back({Item::Curve}), r.push_back({Item::Rotate});
     if (k.floating) r.push_back({Item::Dock}), r.push_back({Item::Close});
     // (user, 2026-11-29: "if the user selectes curve on the display it should display the curve radius
@@ -91,6 +93,8 @@ inline std::vector<Row> Main(const Kind &k) {
     // (here, not on Placement's page: Tiled there closes the menu, so it took a second trip to find:
     // user, 2026-12-09, "our tiled windows don't have a main display, and so it's impossible to set one")
     if (k.anchored && k.centres) r.push_back({Item::CentreDisplay});
+    // (user, 2026-12-21: "a new setting for float in world ... that specific window stays showing while they are inside of a game")
+    if (k.gameFloats) r.push_back({Item::GameFloat});
     if (k.scales) r.push_back({Item::Scale});
     if (k.theater) r.push_back({Item::Theater});
     if (!k.rides) r.push_back({Item::MoveAll});
@@ -167,6 +171,7 @@ inline std::string Label(const Row &r) {
         case Item::ResolutionLock: return "Resolution Lock";
         case Item::CurveRadius: return "Curve Radius";
         case Item::CurveAuto: return "Automatic Radius";
+        case Item::GameFloat: return "Float in World";
     }
     return "";
 }
@@ -180,7 +185,7 @@ inline bool Choice(Item i) {
 // on is turned off only by choosing another).
 inline bool Toggle(Item i) {
     return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay || i == Item::LockSize ||
-           i == Item::ResolutionLock || i == Item::CurveAuto;
+           i == Item::ResolutionLock || i == Item::CurveAuto || i == Item::GameFloat;
 }
 // It opens a page (a chevron at its right).
 inline bool Opens(Item i) { return i == Item::Placement || i == Item::BarPosition || i == Item::Scale; }

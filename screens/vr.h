@@ -36,8 +36,13 @@ void ft_vr_shutdown(void);
 int ft_vr_modifiers(uint32_t format, uint64_t *out, int max);
 // The screens are showing (by the visibility mode; not counting a wrist-pinned screen).
 bool ft_vr_screens_shown(void);
-// Frametop is paused for a VR game ("pause on"): everything is hidden, and KWin slows down.
+// Frametop is paused for a VR game ("pause on"): everything is hidden, and KWin slows down, but for
+// the panels that float in the game (gamefloat.h).
 bool ft_vr_paused(void);
+// ...with no panel shown: nothing needs the display's rate.
+bool ft_vr_idle(void);
+// How many panels are set to float in games.
+int ft_vr_game_floats(void);
 // Screen (or floating window) `index` shows now. True without SteamVR (--no-vr).
 bool ft_vr_screen_visible(int index);
 // How much of a screen you see, for its frame rate (compositor.c): hidden (or out of view),

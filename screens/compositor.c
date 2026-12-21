@@ -181,6 +181,7 @@ struct server {
     bool keys_desktop;    // ...and the screens are showing: typing goes to the desktop
     bool keys_shown;      // the relay was told the screens show (see keys_update)
     bool keys_paused;     // ...and that we're paused ("pause on" from it)
+    int keys_floats;      // ...and how many panels float in games (see keys_update)
     bool keys_wheel;      // ...and that the 3D mouse's wheel comes here (see keys_update)
     int keys_pc;          // ...and whether a PC's desktop has the keys, Meta's too (see keys_update)
     int key_remote;       // the last click was on this remote screen (index): typing goes to it; -1 not
@@ -901,7 +902,10 @@ static void keys_update(struct server *s) {
     const int pc = !remote ? 0 : ft_remote_local_shortcuts(s->key_remote) ? 3
                  : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
                  : mouse < 0 && (s->mouse_last == s->key_remote || s->mouse_parked) ? 2 : 3;
-    if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel &&
+    // The seventh: how many panels float in games, for which the relay hides the desktop for a game
+    // where it would close it (game_pause.py).
+    const int floats = ft_vr_game_floats();
+    if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel && floats == s->keys_floats &&
         pc == s->keys_pc && t - s->relay_sent < 1000)
         return;
     if (desktop != s->keys_desktop) wlr_log(WLR_INFO, "typing goes to %s", desktop ? "the desktop" : "Steam");
@@ -909,13 +913,14 @@ static void keys_update(struct server *s) {
     s->keys_shown = shown;
     s->keys_paused = paused;
     s->keys_wheel = wheel;
+    s->keys_floats = floats;
     if ((pc == 1 || pc == 2) != (s->keys_pc == 1 || s->keys_pc == 2))
         wlr_log(WLR_INFO, "Meta goes to %s", pc == 1 || pc == 2 ? "the PC" : "Frametop");
     s->keys_pc = pc;
     s->relay_sent = t;
     char msg[40];
-    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
-             wheel ? 1 : 0, pc);
+    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
+             wheel ? 1 : 0, pc, floats);
     relay_send(s, msg);
 }
 
@@ -949,11 +954,12 @@ static int64_t mono_ns(void) {
 // The vsync is read from SteamVR once a second, and the ticks run at absolute times between
 // reads, so they keep their place (a timer set again after each tick, as before, slid
 // through the frame and came about 85 times a second at 90 Hz). Without SteamVR's timing
-// they still come at the display's rate (90 Hz until known). While paused, every 100 ms.
+// they still come at the display's rate (90 Hz until known). While paused, every 100 ms, unless a
+// panel floats in the game: its video wants every frame.
 static void schedule(struct server *s) {
     const int64_t now = mono_ns();
     int64_t next;
-    if (ft_vr_paused()) {
+    if (ft_vr_idle()) {
         next = now + 100000000LL;
     } else {
         double since, hz;
@@ -1034,7 +1040,7 @@ static int tick(int fd, uint32_t mask, void *data) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     const uint32_t t = now_ms();
     // Due within half a tick counts as due, so 15 Hz is every 6th tick at 90 Hz, not 7th.
-    const uint32_t slack = ft_vr_paused() ? 50 : (uint32_t)(s->period_ns / 2000000);
+    const uint32_t slack = ft_vr_idle() ? 50 : (uint32_t)(s->period_ns / 2000000);
     for (int i = 0; i < MAX_SCREENS; ++i) {
         struct screen *sc = s->screens[i];
         if (!sc || !sc->frame_pending || t - sc->frame_sent + slack < frame_interval(s, sc, t)) continue;

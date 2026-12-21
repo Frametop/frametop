@@ -73,6 +73,9 @@
 //     hotkey, or the dashboard says, and compositor.c gives KWin a frame callback once a
 //     second, as for any hidden screen, so KWin and its apps hardly draw. "pause off" undoes
 //     it.
+//   - Float in World (gamefloat.h, a panel's own choice in its bar's menu): it stays shown inside a
+//     game, paused or not, at its usual frame rate. The controllers stay the game's until the
+//     dashboard opens.
 //   - hand cutouts (handcut.cpp): where ft-hands (hands/) tracks a hand between an eye and a
 //     screen, that eye sees through the screen (to Room View). Only then is the screen
 //     drawn by us, into a side-by-side buffer (one half per eye); otherwise its client
@@ -133,6 +136,7 @@
 #include "handbacking.h"
 #include "handcut.h"
 #include "wallimage.h"
+#include "gamefloat.h"
 #include "grabmove.h"
 #include "grabthat.h"
 #include "handinput.h"
@@ -1346,20 +1350,26 @@ Mode EffectiveMode() {
 // meaning depends on the mode in effect.
 // Steam Link's client is a scene app for the whole session, so it counts only while the relay says
 // a PC game runs that Frametop gives way to (conf/vrscene.h, DEE-346).
-void UpdateGame() {
-    if (g_tick % 45) return;
+int64_t g_gameEndedMs = -1;   // when the last VR game ended (NowMs), -1 for none yet
+void CheckGame() {
     const ftscene::Kind kind = ftscene::Classify();
     if (kind != g_scene) std::printf("scene app: %s\n", ftscene::Name(kind));
     g_scene = kind;
     g_sceneApp = kind != ftscene::Kind::None;
-    PcStreamStep(kind == ftscene::Kind::Link);   // (before the early return below: a stream is one whether or not Frametop gives way)
     const bool running = ftscene::GivesWay(kind, kind == ftscene::Kind::Link && ftscene::PcGame());
     if (running == g_gameRunning) return;
     g_gameRunning = running;
+    if (!running) g_gameEndedMs = NowMs();
     g_manual = false;
     ++g_switchGen;
     std::printf("%s\n", running ? (kind == ftscene::Kind::Link ? "a PC game started over Steam Link" : "a VR game started")
                                  : "the VR game ended");
+}
+bool VrGameOn() { return gamefloat::VrGameOn(g_gameRunning, g_paused, g_gameEndedMs < 0 ? -1 : NowMs() - g_gameEndedMs); }
+void UpdateGame() {
+    if (g_tick % 45) return;
+    CheckGame();
+    PcStreamStep(g_scene == ftscene::Kind::Link);   // (a stream is one whether or not Frametop gives way)
 }
 
 bool ModeVisible() {
@@ -1424,9 +1434,12 @@ void SetVisible(Screen &s, bool visible, float alpha) {
 }
 
 bool CalPanelUp();   // (below: the gaze calibration panel's lease)
+bool TheaterGame();  // (below: a flat game in SteamVR's theater)
 
 void UpdateVisibility() {
     const bool shared = ModeVisible();
+    const bool inGame = VrGameOn() || TheaterGame() || GsInTheater();
+    const bool keyHides = EffectiveMode() == Mode::Always && g_manual;   // (the hide key pressed, with the screens up over games)
     const bool calUp = CalPanelUp();
     const bool dashUp = vr::VROverlay()->IsDashboardVisible();
     Mat head;
@@ -1435,6 +1448,9 @@ void UpdateVisibility() {
         if (s.glueTo >= 0) continue;   // (with what it's glued to, below)
         bool visible = TileAnchored(i) ? TileShown(s, i, dashUp)
                                        : !g_paused && s.shown && (shared || s.drag != Drag::None || i == PadPanel()) && !s.alone;
+        // Float in World: up in the game whatever hides the rest, the pause too (gamefloat.h).
+        s.onlyFloats = !visible && s.shown && !s.alone && gamefloat::Floats(s.gameFloat, inGame, keyHides);
+        visible = visible || s.onlyFloats;
         // Steam paints its window only while its tab shows: out in the room too, it goes with the
         // dashboard (user, 2026-12-06: "it will remain in place but be black").
         if (s.steamDash && !dashUp && s.drag == Drag::None) visible = false;
@@ -1544,13 +1560,22 @@ bool LasersByMode() {
            (g_lasers == Lasers::OutsideGames && !ftscene::SceneNeedsInput(g_scene, g_gameRunning) && !TheaterGame());
 }
 
+// A panel that floats in a game with the dashboard closed: to look at, the controllers are the game's.
+bool LeftToGame(const Screen &s, int index) {
+    return gamefloat::LeftToGame(s.onlyFloats, vr::VROverlay()->IsDashboardVisible(),
+                                 s.drag != Drag::None || (g_press.buttons && g_press.screen == index));
+}
+
 void UpdateLasers() {
     const bool byMode = LasersByMode();
     for (auto &[i, s] : g_screens) {
-        const bool want = byMode || (s.visible && g_tick < s.aimUntil);
+        const bool want = (byMode || (s.visible && g_tick < s.aimUntil)) && !LeftToGame(s, i);
         if (s.lasers == want) continue;
         s.lasers = want;
         vr::VROverlay()->SetOverlayFlag(s.overlay, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, want);
+        // (its popups too: one left open as a game starts would keep the controllers from it)
+        for (const auto &[k, sub] : s.subs)
+            vr::VROverlay()->SetOverlayFlag(sub.overlay, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, want);
     }
 }
 
@@ -1717,7 +1742,7 @@ void UpdateControls() {
         Mat p;
         if (!s.visible) s.barBuzz.Leave();
         if (!s.visible) s.resizeBuzz.Leave();
-        if (s.visible && ScreenPose(s, &p)) {
+        if (s.visible && !LeftToGame(s, i) && ScreenPose(s, &p)) {   // (no bar lights up under a game's controllers)
             if (!s.resizeRegionMessage.empty() && NowMs() - s.resizeAnnouncedMs > 2000) {
                 SendPointer(s.resizeRegionMessage);  // helper restart/lost datagram recovery
                 s.resizeAnnouncedMs = NowMs();
@@ -2972,7 +2997,7 @@ void ReleaseStuck(void (*handle)(const struct ft_event *, void *), void *data) {
     }
     const char *why = nullptr;
     const auto it = g_screens.find(g_press.screen);
-    if (g_paused) why = "paused";
+    if (g_paused && (it == g_screens.end() || !it->second.visible)) why = "paused";   // (not on one that floats in the game)
     else if (g_press.screen >= 0 && (it == g_screens.end() || !it->second.visible)) why = "its screen hid";
     else if (IsHandController(g_press.device)) {
         const int64_t now = NowMs();
@@ -3503,7 +3528,7 @@ void UpdateAim() {
     }
     for (auto &[index, s] : g_screens) {
         Mat p;
-        if (!s.visible || !ScreenPose(s, &p)) continue;
+        if (!s.visible || LeftToGame(s, index) || !ScreenPose(s, &p)) continue;
         if (s.drag != Drag::None || (g_press.buttons && g_press.screen == index)) {
             s.aimUntil = g_tick + kAimLinger;
             continue;
@@ -6242,6 +6267,7 @@ bool ft_vr_init(void) {
     LoadTileMemory();
     LoadBarSides();
     LoadSizeLocks();
+    LoadGameFloats();
     LoadCurveRadii();
     // the gamescope apps as panels of ours, and Steam's dashboard window as one (Display Settings); never
     // for Quick Access alone, with no desktop to put them on: they stay gamescope's and Steam's own.
@@ -6433,6 +6459,9 @@ int ft_vr_modifiers(uint32_t format, uint64_t *out, int max) {
 
 bool ft_vr_screens_shown(void) { return g_vr && ft_pin_allowed() && ModeVisible(); }
 bool ft_vr_paused(void) { return g_paused; }
+bool ft_vr_idle(void) {
+    return g_paused && std::none_of(g_screens.begin(), g_screens.end(), [](const auto &e) { return e.second.visible; });
+}
 
 // The panel ft_pointer's laser went on last (its content or a popup), -1 after it left. Set in
 // ft_vr_poll from the panels' events.

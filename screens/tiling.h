@@ -27,10 +27,11 @@
 // span and gap is the same), but a wider panel comes nearer, and neighbours' corners meet at the
 // same depth.
 //
-// Every tiled panel is flat: the spans here are a flat panel's, and a curved one reaches further
-// round you than its column (user, 2026-11-17: tiles "should stay the same distance around each
-// other, not overlap"; a desktop curved 1.5 m round ran 9 degrees into its neighbour).
-// FlatWhileTiled keeps a panel's own curve while it's tiled and gives it back when it leaves.
+// The spans here are a flat panel's. A panel with the curve it has in the room reaches further round
+// you than its column (user, 2026-11-17: tiles "should stay the same distance around each other, not
+// overlap"; a desktop curved 1.5 m round ran 9 degrees into its neighbour), so FlatWhileTiled keeps
+// that curve while it's tiled and gives it back when it leaves. A tile that's curved (Tile::curve)
+// takes the span it takes flat (tilebend.h).
 //
 // Angles in degrees. Azimuth is round you, 0 in front, positive to the right; elevation is up
 // from your eyes' height. The group frame: origin at the sphere's centre (your head when the

@@ -176,8 +176,7 @@ inline double Fit(const Wall &w, const tiling::Placed &p) {
 }
 
 // The pose of a tile on the wall, its middle (group frame, as tiling::Pose's; `dist` from the sphere's
-// centre where the layout put it: Placed::distM, or the radius for the centre curved round the arc).
-// Its size there is Fit's.
+// centre where the layout put it: Placed::distM). Its size there is Fit's.
 inline void Place(const Wall &w, const tiling::Placed &p, double dist, double m[3][4]) {
     if (detail::Plain(w, p)) return tiling::Pose(p.azDeg, p.elDeg, dist, m);
     const int s = w.SideOf(p.azDeg);

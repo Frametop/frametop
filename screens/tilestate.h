@@ -4,8 +4,8 @@
 // Room), "tile STAY COL ROW ALONE SCALE [PLACE]" (PLACE: u or d, above the desk line or under it, then
 // l, c or r, the way it leans; left out: "uc") or "sat STAY" and the satellite's 12 numbers. STAY: 0 as DASH_TILE_STAY says, 1 shown with the dashboard closed, 2 hidden then (any
 // other number is 1, as it was when STAY was a yes or no: its 0 was "no", the default then). A tile's
-// line may end with any of "centre" (the centre display you chose), "arc" (curved round the tiles'
-// arc while it's the centre), "row" (it starts a shelf of its own: tilewide.h) and "nudge=DEG"
+// line may end with any of "centre" (the centre display you chose), "arc" (curved while it's a tile:
+// tilebend.h), "row" (it starts a shelf of its own: tilewide.h) and "nudge=DEG"
 // (moved up, or down when negative, on its own). Parse takes any whitespace between the words and
 // nothing else, and the sphere's older "tile STAY COL ROW ALONE WEIGHT SCALE WIDTH" (its scale taken
 // as the size, the rest dropped).
@@ -44,7 +44,7 @@ struct State {
     double rel[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};   // a satellite's: group frame -> panel
     bool room = false;      // off: put in the room on purpose (a window stays there next time: TileWhenKnown)
     bool centre = false;    // the centre display, chosen (a drop onto the one before: Board::TakeCentre)
-    bool arc = false;       // ...curved round the tiles' arc while it's the centre
+    bool arc = false;       // curved while it's a tile (tilebend.h)
     bool ownRow = false;    // starts a shelf (tilegrid.h's Cell::row)
     double nudgeDeg = 0;    // moved up (down: negative) on its own, degrees (Key::NudgeUp, NudgeDown)
 

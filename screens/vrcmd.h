@@ -178,7 +178,7 @@ inline Verb Parse(const char *cmd, Cmd &c) {
         (!std::strncmp(cmd, "tiles centre", 12) && (!cmd[12] || cmd[12] == ' ')) || !std::strncmp(cmd, "tiles arc ", 10) ||
         (!std::strncmp(cmd, "tiles remember", 14) && (!cmd[14] || cmd[14] == ' ')))
         return c.rest = cmd + 6, Tiles;   // "clear", or "set N STATE; N STATE..." ("add": more of the same set);
-                                          // "centre [N]", "arc N": the centre display; "remember [KEY STATE]": a profile's (vrtiles.cpp)
+                                          // "centre [N]": the centre display; "arc N": tile N curved or flat; "remember [KEY STATE]": a profile's (vrtiles.cpp)
     if (std::sscanf(cmd, "tile %15s", c.word) == 1) return Tile;
     // "floatapp N APP [asked]": asked, the user floated it off the desktop just now (it stays in the room)
     if (const int got = std::sscanf(cmd, "floatapp %d %127s %15s", &c.n, c.appId, c.word); got >= 2)

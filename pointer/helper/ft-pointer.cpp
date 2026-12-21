@@ -457,10 +457,10 @@
 // and mouse or not ("typing: right hand at the desk (the desk model, 0.93)").
 //
 // Laser height limit (laserfloor.h; POINTER_LASER_FLOOR=1, the input relay's laser_floor_toggle): a hand
-// whose palm is POINTER_LASER_FLOOR_CM (30) or more under the eyes has no laser, typing noticed or not:
+// whose palm is POINTER_LASER_FLOOR_CM (50) or more under the eyes has no laser, typing noticed or not:
 // no hand ray, and as a hand controller it's quiet (SteamVR's laser gone, its trigger with it), but in a
 // VR game. A pinch from there with gaze mode off does nothing. Gaze pinches, pokes and grabs are as they
-// were. "laser height limit: right hand low (0.34 m under the eyes): no laser".
+// were. "laser height limit: right hand low (0.54 m under the eyes): no laser".
 //
 // Gaze pinch (gaze mode with POINTER_HANDS; gazehand.h has the rules and the timings): the eyes aim
 // and the hands click, Vision Pro style. In gaze mode the hand ray stays off unless
@@ -590,7 +590,7 @@
 // POINTER_PINCH_HANG_FOREARM (20 deg): hands, above. POINTER_PINCH_TYPING (2 s; 0 off),
 // POINTER_TYPING_RAISE (0.08 m), POINTER_TYPING_BELOW (0.2 m: the keyboard zone's palms at least this
 // far under the eyes), POINTER_TYPING_POSTURE (0.3 s; 0 keys only), POINTER_TYPING_RECENT (600 s; 0
-// always): typing, above. POINTER_LASER_FLOOR (0), POINTER_LASER_FLOOR_CM (30): the laser height limit, above.
+// always): typing, above. POINTER_LASER_FLOOR (0), POINTER_LASER_FLOOR_CM (50): the laser height limit, above.
 // POINTER_HAND_RAY (1), POINTER_RAY_DEADZONE (2.5 deg), POINTER_RAY_PUSH (1), POINTER_RAY_SCROLL (1),
 // POINTER_RAY_RELEASE (2 s), POINTER_RAY_GRACE (0.5 s), POINTER_RAY_SMOOTH_MINCUTOFF (0.8 Hz),
 // POINTER_RAY_SMOOTH_BETA (0.06), POINTER_RAY_SMOOTH_HOLD (0.5 Hz), POINTER_RAY_STEADY (1),
@@ -1682,7 +1682,7 @@ struct Pointer {
         // counts for the hand controllers' SteamVR laser.
         rayParams.raisedShow = rayParams.raisedHide = 0;
         floorParams.on = ConfDouble(conf, "POINTER_LASER_FLOOR", 0) != 0;
-        floorParams.below = std::clamp(ConfDouble(conf, "POINTER_LASER_FLOOR_CM", 30), 10.0, 80.0) / 100;
+        floorParams.below = std::clamp(ConfDouble(conf, "POINTER_LASER_FLOOR_CM", 50), 10.0, 80.0) / 100;
         // an older conf's own limit for the hand ray (until 2026-12-20): this one, until it's set itself
         // (conf/ft_laser_floor.py reads it the same way)
         const double raised = ConfDouble(conf, "POINTER_RAY_RAISED", 0);

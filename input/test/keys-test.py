@@ -1411,7 +1411,7 @@ def tests():
     use({"125+38": "laser_floor_toggle"})
     told_to_reload()
     L = 38
-    for want, title in (("1", "Laser height limit on|No laser from a hand more than 30 cm under your eyes"),
+    for want, title in (("1", "Laser height limit on|No laser from a hand more than 50 cm under your eyes"),
                         ("0", "Laser height limit off|A low hand has its laser too")):
         key(META, 1); key(L, 1); key(L, 0); key(META, 0)
         check(f"laser_floor_toggle: POINTER_LASER_FLOOR={want}", relay.ft_conf.read(floor_conf).get("POINTER_LASER_FLOOR"), want)

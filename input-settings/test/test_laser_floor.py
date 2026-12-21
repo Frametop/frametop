@@ -32,7 +32,7 @@ class View(unittest.TestCase):
         self.v.changed.connect(lambda: self.changes.append(1))
 
     def test_set(self):
-        self.assertEqual((self.v.on, self.v.cm), (False, 30))
+        self.assertEqual((self.v.on, self.v.cm), (False, 50))
         self.v.setOn(True)
         self.v.setCm(45)
         self.assertEqual(self.conf, {"POINTER_LASER_FLOOR": "1", "POINTER_LASER_FLOOR_CM": "45"})
@@ -80,7 +80,7 @@ class Page(unittest.TestCase):
         window = engine.rootObjects()[0]
         switch = window.findChild(QObject, "laserFloorSwitch")
         slider = window.findChild(QObject, "laserFloorSlider")
-        self.assertEqual((switch.property("checked"), slider.property("value"), slider.property("enabled")), (False, 30, False))
+        self.assertEqual((switch.property("checked"), slider.property("value"), slider.property("enabled")), (False, 50, False))
         b.laserFloor.setOn(True)
         b.laserFloor.setCm(42)
         self.assertEqual((switch.property("checked"), slider.property("value"), slider.property("enabled")), (True, 42, True))

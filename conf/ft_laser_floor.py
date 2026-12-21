@@ -3,7 +3,7 @@ Frametop Settings' Hands page (input-settings/laser_floor.py). ft-pointer applie
 (pointer/helper/laserfloor.h): with it on, a hand lower than it has no laser.
 
   POINTER_LASER_FLOOR=1       on (0, the default: off)
-  POINTER_LASER_FLOOR_CM=30   how far under your eyes it is
+  POINTER_LASER_FLOOR_CM=50   how far under your eyes it is
 
 With no POINTER_LASER_FLOOR, an older frametop.conf's POINTER_RAY_RAISED above 0 (the hand ray's own
 limit until 2026-12-20) is the limit, on: the helper reads it the same way.
@@ -17,7 +17,7 @@ import ft_conf  # noqa: E402
 
 ON_KEY, CM_KEY, OLD_KEY = "POINTER_LASER_FLOOR", "POINTER_LASER_FLOOR_CM", "POINTER_RAY_RAISED"
 # ft-pointer's loadConfig has the same (pointer/tests/test_laser_floor.py checks it).
-CM_DEFAULT, CM_MIN, CM_MAX = 30, 10, 80
+CM_DEFAULT, CM_MIN, CM_MAX = 50, 10, 80
 
 
 def _clamp(cm):

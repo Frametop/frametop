@@ -34,7 +34,7 @@ int main() {
     {   // (council, 2026-12-20: it kept its laser until it let go)
         Floor first;
         Params on;
-        on.on = true, first.SetParams(on);
+        on.on = true, on.below = 0.30, first.SetParams(on);
         CHECK(first.Hand(0, 0.42, true) && first.Low(0), "first seen low and pinching (typing): no laser");
         Floor chord;
         chord.SetParams(on);
@@ -60,7 +60,7 @@ int main() {
     }
     f.Hand(1, 0.50, false);
     CHECK(!f.Low(1), "off: a low hand keeps its laser");
-    p.on = true;
+    p.on = true, p.below = 0.30;
     f.SetParams(p);
     CHECK(f.Hand(1, 0.50, false) && f.Low(1), "switched on: a hand already low loses it at the next frame, without moving");
     CHECK(!f.Low(0), "...not the other one");

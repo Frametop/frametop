@@ -228,7 +228,7 @@ POINTER_TYPING_MOUSE=10    # hands: this many seconds after the mouse was used, 
 POINTER_DESK_MIN=0.8       # hands: how sure the desk model must be (0.5-1)
 POINTER_HAND_RAY=1         # hands: a bare hand raised and pointing shows a ray that drives the pointer like a controller's laser (pinch = click, middle pinch = right click or scroll); 0 = gaze pinches only
 POINTER_LASER_FLOOR=0      # hands: 1 = a hand this far under your eyes (POINTER_LASER_FLOOR_CM) or lower has no laser, hand ray or SteamVR's, and doesn't click where one aims: for a keyboard Frametop doesn't notice | 0 = a low hand points too. The laser_floor_toggle action switches it
-POINTER_LASER_FLOOR_CM=30  # hands: ... how far, in cm (10-80); the palm, measured from where the eyes are with the head level, so looking down at the keys doesn't change it
+POINTER_LASER_FLOOR_CM=50  # hands: ... how far, in cm (10-80); the palm, measured from where the eyes are with the head level, so looking down at the keys doesn't change it
 POINTER_RAY_DEADZONE=2.5   # hand ray: degrees the ray turns during a pinch before the press drags (a click's own wobble stays inside)
 POINTER_RAY_PUSH=1         # hand ray: while carrying a panel, reaching out pushes it away and pulling in brings it near
 POINTER_RAY_SCROLL=1       # hand ray: scroll speed for a held middle or three-finger pinch moved up or down (-1 turns the direction round, as Frametop Settings' Hands page > Pinch scroll does; 0 = no ray scrolling, a three-finger pinch is then a pinch)

@@ -20,7 +20,7 @@ namespace laserfloor {
 
 struct Params {
     bool on = false;       // POINTER_LASER_FLOOR
-    double below = 0.30;   // POINTER_LASER_FLOOR_CM: the limit, this far under the level eyes (m)
+    double below = 0.50;   // POINTER_LASER_FLOOR_CM: the limit, this far under the level eyes (m)
     double back = 0.04;    // a hand gets its laser back this far over it (m)
 };
 

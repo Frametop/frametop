@@ -83,7 +83,7 @@ SETTINGS = [
     ("POINTER_RAY_READY_HIDE", 10, (0.0, 40.0)),
     ("POINTER_RAY_FIST_CURL", 1.1, (0.0, 2.0)),
     ("POINTER_LASER_FLOOR", 0, "on"),
-    ("POINTER_LASER_FLOOR_CM", 30, (10.0, 80.0)),
+    ("POINTER_LASER_FLOOR_CM", 50, (10.0, 80.0)),
     ("POINTER_RAY_RAISED", 0, None),
     ("POINTER_RAY_FORWARD", 0, (0.0, 100.0)),
     ("POINTER_RAY_TAP", 0.3, (0.0, 2.0)),

@@ -117,6 +117,8 @@ The guard above works from keys, the hands' posture and the mouse, so it misses 
 never hears from (another computer's, say) until the posture shows. The user, 2026-12-20: "the typing
 is still being stolen by laser pointers when we don't properly detect a keyboard", and asked for a
 toggle that turns the laser off under a depth of their choosing. `POINTER_LASER_FLOOR=1` is that:
-nothing but the palm's height counts (`pointer/helper/laserfloor.h`). The default depth, 30 cm under the
-eyes, comes from the flags above: typing palms sat 0.29-0.42 m under them, deliberate pointing 0-0.30 m.
+nothing but the palm's height counts (`pointer/helper/laserfloor.h`). The default depth is 50 cm under
+the eyes, the one the user chose wearing it (2026-12-20). It was 30 cm at first, from the flags above:
+typing palms sat 0.29-0.42 m under the eyes there, deliberate pointing 0-0.30 m. So a keyboard held or set
+that high needs a smaller number.
 [hands/tracking.md](../hands/tracking.md) has the settings.

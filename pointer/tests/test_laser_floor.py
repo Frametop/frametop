@@ -20,10 +20,10 @@ class LaserFloor(unittest.TestCase):
         self.assertEqual([float(x) for x in m.groups()], [floor.CM_DEFAULT, floor.CM_MIN, floor.CM_MAX])
 
     def test_read(self):
-        self.assertEqual(floor.read({}), (False, 30))
+        self.assertEqual(floor.read({}), (False, 50))
         self.assertEqual(floor.read({floor.ON_KEY: "1", floor.CM_KEY: "900"}), (True, 80))
         self.assertEqual(floor.read({floor.OLD_KEY: "35"}), (True, 35))
-        self.assertEqual(floor.read({floor.OLD_KEY: "35", floor.ON_KEY: "0"}), (False, 30))
+        self.assertEqual(floor.read({floor.OLD_KEY: "35", floor.ON_KEY: "0"}), (False, 50))
 
     def test_the_helper_reads_an_old_limit_the_same_way(self):
         # on, at its own height, only until POINTER_LASER_FLOOR is set

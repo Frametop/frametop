@@ -3705,7 +3705,10 @@ void Pointer::LaserFloor(const typing::Hand th[2], double eyeY) {
     const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(fr.tnow.time_since_epoch()).count());
     const bool live = handFile.Read(g) && hin::AgeNs(ns, g.publish_ns) < 300'000'000;
     for (int s = 0; s < 2; ++s) {
-        if (!th[s].seen) continue;
+        if (!th[s].seen) {
+            floorLimit.Unseen(s);
+            continue;
+        }
         const bool holding = (live && ((g.pinch[s].flags | g.grip[s].flags | g.pinch2[s].flags) & FH_PINCH_DOWN)) ||
                              controllerButtons.HandHolds(s == 1) || (hold.side == s && (hold.src == Src::Hand || hold.src == Src::Ray)) ||
                              (chordBtn.On() && chordSide == s) || (turning.On() && turning.Side() == s);
@@ -5040,8 +5043,7 @@ bool Pointer::Events() {
             SendTo(out, FT_SOCK_RELAY, std::string("vrbtn ") + button + (down ? " 1" : " 0"));
         },
         sceneNeedsInput, secsOf(Clock::now()));
-    for (int s = 0; s < 2; ++s)
-        if (controllerButtons.HandHolds(s == 1)) floorLimit.Holds(s);   // (LaserFloor's next frame may be under the limit)
+    for (int s = 0; s < 2; ++s) floorLimit.Button(s, controllerButtons.HandHolds(s == 1));   // (LaserFloor's next frame may be under the limit)
     SendTakenButtons();
 
     vr::VREvent_t ev;

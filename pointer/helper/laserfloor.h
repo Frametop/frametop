@@ -42,22 +42,30 @@ public:
     // Side s's hand in a hands frame: its palm this far under the level eyes, holding a pinch or grip or not.
     // True when that took its laser or gave it back.
     bool Hand(int s, double belowM, bool holding) {
-        const bool was = low_[s], held = held_[s] && holding;   // (since the last frame at least, which had a laser)
+        const bool was = low_[s], held = (held_[s] || button_[s]) && holding;   // (since the last frame at least, which had a laser)
+        unseen_[s] = 0;
         held_[s] = holding;   // (with the limit off too: a drag goes on when it's switched on)
         if (!p_.on || (!was && held)) return false;
         low_[s] = belowM >= (was ? p_.below - p_.back : p_.below);
         return low_[s] != was;
     }
-    // Side s's hand is holding something between hands frames (a hand controller's button comes on its own): begun
-    // where the last frame saw the hand, so over the limit unless it was low.
-    void Holds(int s) { held_[s] = held_[s] || !low_[s]; }
+    // ...not in this one. Gone this long, what it held is over: seen again down on the keys, a pinch is a new one.
+    void Unseen(int s) {
+        if (unseen_[s] < kGoneFrames && ++unseen_[s] == kGoneFrames) held_[s] = button_[s] = false;
+    }
+    // Side s's hand controller has a button down or not, between hands frames (it comes on its own): begun where the
+    // last frame saw the hand, so over the limit unless it was low.
+    void Button(int s, bool down) { button_[s] = down && (button_[s] || (!low_[s] && unseen_[s] < kGoneFrames)); }
     // Side s's hand may have no laser now.
     bool Low(int s) const { return p_.on && s >= 0 && s <= 1 && low_[s]; }
 
 private:
+    static constexpr int kGoneFrames = 10;   // (a few lost in the middle of a drag don't end it)
     Params p_;
     bool low_[2] = {false, false};
-    bool held_[2] = {false, false};   // it held something the last frame, or since
+    bool held_[2] = {false, false};     // it held something in the last frame that saw it
+    bool button_[2] = {false, false};   // a button of its has been down since it was over the limit
+    int unseen_[2] = {kGoneFrames, kGoneFrames};   // hands frames since one saw it
 };
 
 }  // namespace laserfloor

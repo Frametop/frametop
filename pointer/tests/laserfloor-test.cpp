@@ -38,10 +38,25 @@ int main() {
         CHECK(first.Hand(0, 0.42, true) && first.Low(0), "first seen low and pinching (typing): no laser");
         Floor chord;
         chord.SetParams(on);
-        chord.Hand(0, 0.29, false), chord.Holds(0);
+        chord.Hand(0, 0.29, false), chord.Button(0, true);
         CHECK(!chord.Hand(0, 0.31, true) && !chord.Low(0), "a hand controller's button down since the frame over it: goes on under it");
-        chord.Hand(0, 0.31, false), chord.Holds(0);
+        chord.Button(0, false), chord.Hand(0, 0.31, false), chord.Button(0, true);
         CHECK(!chord.Hand(0, 0.31, true) && chord.Low(0), "...one that comes once it's low: still none");
+        Floor tap;
+        tap.SetParams(on);
+        tap.Hand(0, 0.29, false), tap.Button(0, true), tap.Button(0, false);
+        CHECK(tap.Hand(0, 0.31, true) && tap.Low(0), "a button let go before the next frame: a pinch there is a new one");
+        Floor unseen;
+        unseen.SetParams(on);
+        unseen.Button(0, true);
+        CHECK(unseen.Hand(0, 0.42, true) && unseen.Low(0), "a button before the hand was ever seen, low: no laser");
+        Floor lost;
+        lost.SetParams(on);
+        lost.Hand(0, 0.20, false), lost.Hand(0, 0.20, true);
+        for (int i = 0; i < 3; ++i) lost.Unseen(0);
+        CHECK(!lost.Hand(0, 0.35, true) && !lost.Low(0), "lost for a few frames in the middle of a drag: it goes on");
+        for (int i = 0; i < 30; ++i) lost.Unseen(0);
+        CHECK(lost.Hand(0, 0.35, true) && lost.Low(0), "lost for longer, back low and pinching: no laser");
     }
     f.Hand(1, 0.50, false);
     CHECK(!f.Low(1), "off: a low hand keeps its laser");

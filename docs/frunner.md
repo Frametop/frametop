@@ -49,6 +49,10 @@ Use **+** on the panel to add a workspace. Search for **New HelioGlass
 display** to open a blank panel. To release a host, right-click its
 **Launcher** row and select **Disconnect**.
 
+When a computer disconnects or drops out, its tiles stay where they are.
+Connect to it again and each one takes its window back, or has it opened
+again if the computer restarted.
+
 A saved tile marked **Offline** has no live app behind it. Press Meta+Space,
 choose **Connect to** and the host name, then select the app or window.
 The **×** on an offline tile removes its saved place on the Frame.
@@ -58,7 +62,7 @@ On a streamed desktop, **×** stops showing it on the Frame.
 
 Right-click a workspace's name for its menu, to rename the workspace or
 close it. Closing a workspace leaves its app windows open on their
-computers. Find one in FRunner to bring it back. Closing a display's only
+computers. Search FRunner for a window's title to bring it back. Closing a display's only
 workspace closes the display.
 
 A display closes when its last tile across all workspaces is gone. Saved
@@ -131,6 +135,22 @@ public key). The existing private Frame identity stays in that same directory
 as `frame.key`. Pairing data stays outside the release. Only the selected
 computer receives a connection request. Clipboard access depends on that host's
 sharing settings.
+
+### The primary profile
+
+Open the displays, apps and desktops you want to start with. In HelioGlass
+Settings, turn on **Primary profile** and select **Save and apply**. The
+profile keeps that layout. To change it later, select **Save what's open now**.
+
+The first time HelioGlass starts after the Frame reboots, it opens the primary
+profile's layout and connects to the computers in it. A computer that is off
+leaves its tiles marked **Offline** until you connect. HelioGlass starts when
+you first use it in FRunner: search for **Start HelioGlass**, or connect to a
+computer.
+
+If only the Frametop desktop restarts, HelioGlass goes back to what was open
+instead, and you connect to the computers yourself. Without a primary profile
+it does the same after a reboot.
 
 ## The key list
 

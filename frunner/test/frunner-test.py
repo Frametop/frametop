@@ -556,6 +556,14 @@ try:
     press(ENTER)
     check("a launch the PC refuses: tried once", layout_calls(), ["window launch linuxpc broken.desktop"])
     # Same socket protocol as the player. Keep every fixture away from the real desktop.
+    def find_hg(query):
+        ask("open")
+        type_text(query)
+        time.sleep(.15)
+
+    find_hg("start helioglass")
+    check("HelioGlass can be started when it isn't running", json.loads(ask("rows")[3:])[0], "Start HelioGlass")
+    press(ESC)
     hg = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     hg.bind("\0" + env["HG_LAUNCHER"])
     hg.listen()
@@ -588,11 +596,9 @@ try:
 
     threading.Thread(target=player, daemon=True).start()
 
-    def find_hg(query):
-        ask("open")
-        type_text(query)
-        time.sleep(.15)
-
+    find_hg("start helioglass")
+    check("...and not when it is", "Start HelioGlass" in json.loads(ask("rows")[3:]), False)
+    press(ESC)
     find_hg("sketchpad")
     press(SHIFT, ENTER)
     expected = ["Sketchpad", "Open on a new display", "New workspace on Studio",
@@ -655,6 +661,17 @@ try:
     press(ENTER)
     time.sleep(.15)
     check("switch uses the pending attempt", sent[-1], dict(op="switch", host="GlassPC", ticket=2, instance="first"))
+    press(ESC)
+    sys.path.insert(0, os.path.dirname(HERE))
+    os.environ["HG_LAUNCHER"] = env["HG_LAUNCHER"]
+    import helioglass
+    # The player started connecting by itself, for its primary profile, since FRunner last looked.
+    host.update(state="connected", ticket=7, items=[dict(name="Sketchpad", id="draw.desktop", kind="App", detail="")])
+    before = len(sent)
+    fields, catalog = helioglass.Launcher.connect(helioglass.Launcher, dict(host="GlassPC", instance="first", state="offline",
+                                                                            ticket=2))
+    check("a connection the player made itself is waited for", (fields["ticket"], bool(catalog), len(sent) - before),
+          (7, True, 0))
 finally:
     daemon.terminate()
     out = daemon.communicate(timeout=5)[0]

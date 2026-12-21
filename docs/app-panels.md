@@ -138,5 +138,11 @@ responses to 4 MiB. The player owns placement and host admission.
   when the pair is omitted. Other defaults are near, F8, Arrows, Shift,
   Space and HV. Escape ends Arrange.
   A running player may have zero displays. Request `display` to create one.
-  No credentials, connections or running programs are part of a profile.
+  `keep_layout:true` stores what is open now as the profile's layout: its
+  displays, workspaces, tiles and the apps or monitors they came from.
+  `primary:true` makes the profile the one opened, with its computers
+  connected, at the player's first start after a reboot, and gives it what is
+  open now if it has no layout. `primary:false` takes that back. The reply
+  names the `primary` profile and says of a layout only its number of displays
+  and tiles and its hosts. Credentials are never part of a profile.
   A reply with `error` means the request failed.

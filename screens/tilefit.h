@@ -40,7 +40,7 @@ inline bool Clear(const Box &a, const Box &b, double gap) {
 inline tiling::Layout FitAt(const std::vector<tiling::Column> &cols, const tiling::Params &p, double k) {
     struct Item {
         int col, row;
-        double widthM, heightM, hDeg;
+        double widthM, heightM, hDeg, corners;
     };
     std::vector<Item> items;
     for (size_t c = 0; c < cols.size(); ++c)
@@ -48,7 +48,7 @@ inline tiling::Layout FitAt(const std::vector<tiling::Column> &cols, const tilin
             const tiling::Tile &t = cols[c].tiles[r];
             double w, h;
             tiling::SizeAt(t, p.radius, k, &w, &h);
-            items.push_back({int(c), int(r), w, h, tiling::Deg(2 * std::atan2(h / 2, p.radius))});
+            items.push_back({int(c), int(r), w, h, tiling::Deg(2 * std::atan2(h / 2, p.radius)), tilebend::Corners(w, p.radius, t.curve)});
         }
     std::stable_sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.widthM * a.heightM > b.widthM * b.heightM; });
     const double gap = p.gapDeg * k;
@@ -77,7 +77,7 @@ inline tiling::Layout FitAt(const std::vector<tiling::Column> &cols, const tilin
             const Box vert{0, 0, e0, e0 + it.hDeg};
             if (any && (vert.el0 < ref - band - 1e-9 || vert.el1 > ref + band + 1e-9)) continue;
             if (vert.el0 < -tiling::kMaxTopDeg || vert.el1 > tiling::kMaxTopDeg) continue;
-            const double span = tiling::SpanFor(p.radius, it.widthM, it.heightM, e0 + it.hDeg / 2);
+            const double span = tiling::SpanFor(p.radius, it.widthM, it.heightM * it.corners, e0 + it.hDeg / 2);
             azs.clear();
             azs.push_back(-span / 2);
             for (const Box &r : boxes) azs.insert(azs.end(), {r.az1 + gap, r.az0 - gap - span, r.az0, r.az1 - span, (r.az0 + r.az1 - span) / 2});
@@ -98,7 +98,7 @@ inline tiling::Layout FitAt(const std::vector<tiling::Column> &cols, const tilin
             }
         }
         if (best > 1e17) {   // (nowhere in the band: on the desk line past the right end)
-            const double span = tiling::SpanFor(p.radius, it.widthM, it.heightM, p.deskDeg + it.hDeg / 2);
+            const double span = tiling::SpanFor(p.radius, it.widthM, it.heightM * it.corners, p.deskDeg + it.hDeg / 2);
             double right = 0;
             for (const Box &o : boxes) right = std::max(right, o.az1 > 1e8 ? 0 : o.az1);
             pick = {right + gap, right + gap + span, p.deskDeg, p.deskDeg + it.hDeg};

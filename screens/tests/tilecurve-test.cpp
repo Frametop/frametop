@@ -1,6 +1,7 @@
 // One curve for the centre display, another beside it and another over and under it (screens/tilecurve.h): where the tiles go.
 #include "../tilebend.h"
 #include "../tilecurve.h"
+#include "../tilefit.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -128,7 +129,7 @@ int main() {
         const double join = q.a1;   // the wall's own line either side of the join
         double m[3][4], n[3][4];
         tiling::Placed t;
-        t.widthM = t.heightM = 1e-6, t.az0 = join - 1e-5, t.az1 = join + 1e-5;
+        t.widthM = t.heightM = 1e-6, t.distM = q.rc, t.az0 = join - 1e-5, t.az1 = join + 1e-5;
         t.azDeg = join - 1e-5, Place(q, t, q.rc, m);
         t.azDeg = join + 1e-5, t.az1 = t.azDeg + 1e-5, t.az0 = t.azDeg - 1e-5;
         t.widthM = 2 * q.rc * std::tan(Rad(1e-5)), Place(q, t, q.rc, n);
@@ -314,6 +315,55 @@ int main() {
                     check("...let go where it was: as big; smaller: smaller", grown < 1e-9 && shrunk < 0.97);
                 }
         }
+    }
+    {   // wide curved neighbours in a row over your eyes: their top corners, the farthest round, keep apart as flat ones' do
+        // (council, 2026-12-20: 3 to 14 cm into each other), packed in columns and fitted together
+        const auto apart = [&](double wide, int rows, double rs, double set, bool fit) {   // (metres, the least of a row; set < 0: flat)
+            double side = rs, least = 9;
+            for (int pass = 0; pass < 2; ++pass) {   // (again with the sides as they came out, as vrtiles.cpp's RetileDash does)
+                tiling::Params t;
+                t.fit = fit;
+                std::vector<tiling::Column> cols(3);
+                for (int i = 0; i < 3; ++i)
+                    for (int r = 0; r < rows; ++r) {
+                        const double wall = i == 1 || side <= 0 ? t.radius : side;
+                        tiling::Tile o{10 * r + i, wide, wide * 9 / 16};
+                        if (set >= 0) o.curve = {set > 0 ? set : wall, set > 0 ? 100 : tilebend::kMaxDeg, wall};
+                        cols[size_t(i)].base = rows - 1, cols[size_t(i)].tiles.push_back(o);
+                    }
+                const tiling::Layout k = fit ? tilefit::Fit(cols, t) : tiling::Arrange(cols, t);
+                const Wall q = For(k, 10 * (rows - 1) + 1, t, rs, 0);
+                if (q.Sides()) side = q.rs;
+                least = 9;
+                for (const auto &a : k.tiles)
+                    for (const auto &b : k.tiles) {
+                        if (std::fabs(a.elDeg - b.elDeg) > 1 || b.azDeg <= a.azDeg || b.azDeg - a.azDeg > 0.75 * (a.az1 - a.az0 + b.az1 - b.az0)) continue;
+                        const auto corner = [&](const tiling::Placed &o, int way) {
+                            const tilebend::Bend n = set < 0 ? tilebend::Bend{0, o.widthM * Fit(q, o), 0} : Bent(q, o, set, 100);
+                            const double turn = n.radius > 0 ? n.width / 2 / n.radius : 0, h = n.width * 9 / 32;
+                            const double x = way * (n.radius > 0 ? n.radius * std::sin(turn) : n.width / 2), z = n.radius * (1 - std::cos(turn)) - n.back;
+                            double m[3][4];
+                            Place(q, o, o.distM, m);
+                            return V{m[0][0] * x + m[0][1] * h + m[0][2] * z + m[0][3], 0, m[2][0] * x + m[2][1] * h + m[2][2] * z + m[2][3]};
+                        };
+                        const V l = corner(a, 1), r = corner(b, -1);
+                        const double face = Rad((q.Heading(a.azDeg) + q.Heading(b.azDeg)) / 2);
+                        least = std::min(least, (r.x - l.x) * std::cos(face) + (r.z - l.z) * std::sin(face));
+                    }
+            }
+            return least;
+        };
+        for (const bool fit : {false, true})
+            for (const double wide : {1.5, 3.0})
+                for (const int rows : {2, 3})
+                    for (const double rs : {0.0, 2.0, 3.0, 6.0}) {
+                        if (wide * rows > 6) continue;   // (up at the pole: nobody has three rows of these)
+                        const double flat = apart(wide, rows, rs, -1, fit), wall = apart(wide, rows, rs, 0, fit), hand = apart(wide, rows, rs, 1, fit);
+                        char what[200];
+                        std::snprintf(what, sizeof what, "%.1f m wide in %d rows, sides %.1f m%s: top corners %.1f cm apart curved, %.1f at 1 m (flat: %.1f)", wide, rows, rs,
+                                      fit ? ", fitted" : "", 100 * wall, 100 * hand, 100 * flat);
+                        check(what, std::min(wall, hand) > std::min(0.005, flat - 0.02));
+                    }
     }
     check("a tight side curve stops before it closes behind you", For(l, centre, p, 0.2, 0).rs > 0.2 &&
               For(l, centre, p, 0.2, 0).Heading(l.az1) <= kMaxHeadingDeg + 1e-6 && For(l, centre, p, 0.2, 0).Heading(l.az0) >= -kMaxHeadingDeg - 1e-6);

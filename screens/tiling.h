@@ -31,7 +31,7 @@
 // you than its column (user, 2026-11-17: tiles "should stay the same distance around each other, not
 // overlap"; a desktop curved 1.5 m round ran 9 degrees into its neighbour), so FlatWhileTiled keeps
 // that curve while it's tiled and gives it back when it leaves. A tile that's curved (Tile::curve)
-// takes the span it takes flat (tilebend.h).
+// takes the span it takes flat, but for its corners in a row over or under your eyes (tilebend.h).
 //
 // Angles in degrees. Azimuth is round you, 0 in front, positive to the right; elevation is up
 // from your eyes' height. The group frame: origin at the sphere's centre (your head when the
@@ -185,6 +185,7 @@ inline double WrapNear(double az, double centre) { return az - 360 * std::round(
 // tallest, and its panels stand on its bottom (hang from its top, under the desk line).
 struct Stacked {
     double el0 = 0, el1 = 0, widthM = 0, heightM = 0, spanDeg = 0;
+    double corners = 1;      // how much taller it is at its corners, for its span round you (tilebend::Corners)
     double shelfDeg = 0;     // its shelf's span round you, gaps and all
     double inShelfDeg = 0;   // its middle from its shelf's
     double offDeg = 0;       // its middle from its column's, round you (Pack's lean)
@@ -217,6 +218,7 @@ inline std::vector<Stacked> Stack(const Column &c, const Params &p, double k) {
         const Tile &t = c.tiles[size_t(i)];
         Stacked &s = out[size_t(i)];
         SizeAt(t, p.radius, k, &s.widthM, &s.heightM);
+        s.corners = tilebend::Corners(s.widthM, p.radius, t.curve);
         flat[size_t(i)] = Deg(2 * std::atan2(s.widthM / 2, p.radius));
         widest = std::max(widest, flat[size_t(i)]);
         s.below = i > b;
@@ -241,7 +243,7 @@ inline std::vector<Stacked> Stack(const Column &c, const Params &p, double k) {
                 for (size_t m = i; m < j; ++m) {
                     const Stacked &s = out[size_t(order[m])];
                     const double h = Deg(2 * std::atan2(s.heightM / 2, p.radius));
-                    sum += SpanFor(p.radius, s.widthM, s.heightM, el + dir * h / 2);
+                    sum += SpanFor(p.radius, s.widthM, s.heightM * s.corners, el + dir * h / 2);
                 }
                 const double fit = std::min(1.0, (widest - double(j - i - 1) * gap) / std::max(1e-9, sum));
                 const double q = std::max(fit, tilepack::kSqueeze / small);
@@ -257,7 +259,7 @@ inline std::vector<Stacked> Stack(const Column &c, const Params &p, double k) {
                 const double h = Deg(2 * std::atan2(s.heightM / 2, p.radius));
                 if (dir > 0) s.el0 = el, s.el1 = el + h, far = std::max(far, s.el1);
                 else s.el1 = el, s.el0 = el - h, far = std::min(far, s.el0);
-                s.spanDeg = SpanFor(p.radius, s.widthM, s.heightM, (s.el0 + s.el1) / 2);
+                s.spanDeg = SpanFor(p.radius, s.widthM, s.heightM * s.corners, (s.el0 + s.el1) / 2);
                 across += (m > i ? gap : 0) + s.spanDeg;
                 if (align == 0) align = c.tiles[size_t(order[m])].align;
             }

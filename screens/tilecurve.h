@@ -184,7 +184,9 @@ inline Seat SeatOf(const Wall &w, const tiling::Placed &p) {
     if (detail::Plain(w, p)) return {p.distM, p.distM, w.rc};
     const double radius = w.Radius(w.SideOf(p.azDeg)), half = p.widthM * Fit(w, p) / 2;
     const auto dist = [&](double turnDeg) { return half / std::tan(Rad(std::clamp(turnDeg * w.rc / radius, 1e-6, kMaxTileDeg)) / 2); };
-    return {dist(p.az1 - p.az0), dist(2 * Deg(std::atan2(p.widthM / 2, p.distM))), radius * Fit(w, p)};
+    // (its share as it is flat: a curved one's corners reach further round, tilebend::Corners, and have that room as it is)
+    const double flat = tiling::SpanFor(w.rc, p.widthM * w.rc / p.distM, p.heightM * w.rc / p.distM, p.elDeg);
+    return {dist(flat), dist(2 * Deg(std::atan2(p.widthM / 2, p.distM))), radius * Fit(w, p)};
 }
 
 // A curved tile on the wall: at the radius set by hand (`setM`, bent no farther than `maxDeg`), or the wall's there (0).

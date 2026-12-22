@@ -190,6 +190,22 @@ Decisions 22 to 25.
 - **The title bar button.** Breeze can't take a button of its own, and a C++ fork of it would have to match SteamOS's exact KDecoration build (Plasma 6.3 replaces KDecoration2 with KDecoration3). So the Frametop desktop gets its own window decoration, written in QML for KWin's Aurorae engine, which loads it without compiling (`decoration/`, installed to `~/.local/share/kwin/decorations/kwin4_decoration_qml_frametop`, chosen in the session's `kwinrc` only, so Desktop Mode keeps Breeze; `decoration/apply.sh` switches the running desktop to it or back to Breeze). It's drawn to look like Breeze, with a float button left of Close. The button calls `requestToggleKeepBelow()`, the one window request a decoration can make that has no visible effect here, and the KWin script reads the change: keep-below set on a window on the screens floats it, cleared on a floating window docks it. The script keeps keep-below set on every floating window, however it was floated, so the button shows its dock icon there. A window alone on its own output loses nothing by being kept below (only the wallpaper is under it). If the window can't float (every spare is in use), the script clears the flag again. Keep Below Others in a window's menu does the same as the button.
 - **Apps that draw their own title bar** (Chromium and Electron apps, GTK apps) never show KWin's decoration, so they don't get the button. They use the key, or the window menu (Alt+F3).
 
+## Apps with their own shortcuts
+
+An app that has Super shortcuts of its own can keep them. Its desktop file says so:
+
+```
+X-Frametop-Shortcuts=app
+```
+
+While one of its windows has the keyboard, on a screen or floating, every Meta combination and a tap of Meta alone are typed into it, and Frametop's own, Plasma's included, wait until another window has the keyboard. Helioglass, the app, does this: Meta+Space opens its launcher there and frunner everywhere else.
+
+- **What stays Frametop's:** bindings without Meta (Right Ctrl's dictation), and Ctrl+Alt+Shift+Esc, which lets go of stuck keys. A VR game's keys come first, too.
+- **What moves to the app** includes the float key (Meta+Shift+F) and the tiling keys. Its title bar's button floats it, and its panel's bar moves it.
+- **To change it for one app,** copy its desktop file to `~/.local/share/applications` and add the line, or take it out.
+
+The KWin script says which window is active, and ft-floatd reads the line from that app's desktop file and tells the input relay (`appkeys 1`, again every second, `float/ft_appkeys.py`). The relay goes back to Frametop's shortcuts 5 seconds after the last one, so an ft-floatd that stopped can't keep them away. KWin's own shortcuts are the app's to hold back, with Wayland's keyboard shortcuts inhibitor.
+
 ## Launching an app floating
 
 - **In the desktop.** Use "Float in VR" in any window's menu, its title bar button, or the float key.

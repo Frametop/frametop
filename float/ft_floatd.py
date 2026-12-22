@@ -85,6 +85,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "layout"))
 import ft_layout  # noqa: E402  (config and layout)
 from ft_layout import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ft_store  # noqa: E402  (conf/, on the path from ft_layout)
+import ft_appkeys  # noqa: E402  (apps with their own Super shortcuts)
 import ft_apps  # noqa: E402  (Launch as Standalone)
 import ft_floatfit  # noqa: E402  (staying fitted to the spare)
 import ft_floatprompt  # noqa: E402  (password prompts over a floating window)
@@ -386,6 +387,15 @@ def _desktop_name(app, cls):
     return ""
 
 
+def desktop_entry(app, cls):
+    """The desktop file of a window's app (desktop_name), or None."""
+    name = desktop_name(app, cls)
+    try:
+        return DesktopAppInfo.new(name + ".desktop") if name else None
+    except TypeError:  # (gone since)
+        return None
+
+
 class Launch:
     """An app we started: its first window floats, or (for a profile) its windows go to the
     profile's entries for it, in order."""
@@ -481,6 +491,7 @@ class Daemon:
         self.screens = Screens(args.control)
         self.sub_numbers = {}    # popup/dialog id -> (window id, number)
         self.prompt = ft_floatprompt.Prompts(self, log)  # password prompts over a floating window
+        self.app_keys = ft_appkeys.AppKeys(desktop_entry, GLib.timeout_add_seconds, log)
         self.fit = ft_floatfit.Fitter(self, log, lambda *a: kscreen(*a), whole, GLib.timeout_add, GLib.source_remove)
         self.next_sub = 1
         self.launches = []       # Launch: apps we started, waiting for their window
@@ -567,11 +578,16 @@ class Daemon:
                 self.release(self.floats.pop(wid))
             self.drop_sub(wid)
             self.prompt.forget(wid)
+            self.app_keys.closed(wid)
+            return
+        if kind == "inactive":
+            self.app_keys.none()
             return
         if wid:
             self.windows[wid] = ev
         if kind == "activated":
             self.prompt.activated(ev)
+            self.app_keys.activated(ev)
             return
         f = self.floats.get(wid)
         if kind == "reported":

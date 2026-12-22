@@ -346,6 +346,7 @@ workspace.windowRemoved.connect(w => {
     delete activeAt[id];
 });
 workspace.windowActivated.connect(w => {
+    if (!w) send({ev: "inactive"});   // (no window has the keyboard: ft_appkeys.py)
     if (w) activeAt[String(w.internalId)] = Date.now();
     if (w) report("activated", w);   // (any window: a password prompt goes over a floating one only if it was active)
 });

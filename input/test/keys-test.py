@@ -847,6 +847,47 @@ def tests():
     check("Meta+Left bound in the rules (pass through), a tile focused: the rules' own",
           ([m for m in got if m.startswith("tile ")], f"key {LEFT} 1" in got), ([], True))
     use(None)
+    # An app that keeps its own Super shortcuts has the keyboard ("appkeys 1", from ft-floatd, renewed
+    # every second): every Meta combination is typed there, and so is Meta's tap. Not what has no Meta,
+    # and never the way out of stuck keys. Off, or once it lapses, they're Frametop's again.
+    use({**relay.DEFAULT_KEY_BINDINGS, "125+57": "frunner", "125": "frunner"})
+    ALT_KEY, ESC = 56, 1
+    to_relay("keyboard desktop")
+    to_relay("appkeys 1")
+    to_relay("tilefocus 1")
+    time.sleep(0.05)
+    got = [meta(SPACE), meta(SHIFT, LEFT), meta()]
+    check("an app with its own shortcuts: Meta+Space, the tiling keys and Meta's tap are typed there",
+          (frunner_got(), [m for g in got for m in g if m.startswith("tile ")],
+           got[0], f"key {LEFT} 1" in got[1], got[2]),
+          ([], [], ["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], True, ["key 125 1", "key 125 0"]))
+    to_relay("tilefocus 0")
+    for c in (META, CTRL, ALT_KEY, SHIFT):
+        key(c, 1)
+    check("...but not the way out of stuck keys", RELAYS[0].combo_for(ESC)[1], "release_keys")
+    for c in (SHIFT, ALT_KEY, CTRL, META):
+        key(c, 0)
+    to_relay("keyboard desktop 1 0 1 1")
+    time.sleep(0.05)
+    check("...nor on a PC that has the typing", RELAYS[0].app_keys(time.monotonic()), False)
+    to_relay("keyboard steam")
+    time.sleep(0.05)
+    check("...nor while typing goes to Steam", RELAYS[0].app_keys(time.monotonic()), False)
+    to_relay("keyboard desktop")
+    to_relay("appkeys 0")
+    time.sleep(0.05)
+    typed()
+    meta(SPACE)
+    check("appkeys 0: Meta+Space is frunner's again", frunner_got(), ["toggle keyboard"])
+    lapse, relay.APP_KEYS_LAPSE = relay.APP_KEYS_LAPSE, 0.2
+    to_relay("appkeys 1")
+    time.sleep(0.35)
+    typed()
+    meta(SPACE)
+    check("appkeys lapses without renewal", frunner_got(), ["toggle keyboard"])
+    relay.APP_KEYS_LAPSE = lapse
+    use(None)
+    typed()
     # A PC's app window's tile: its desktop has the keys (the sixth "keyboard" word), and the
     # tiling keys are still ft-screens'.
     to_relay("keyboard desktop 1 0 1 1")

@@ -46,6 +46,7 @@ def daemon():
     d.screens_n, d.gone, d.windows, d.launches, d.tear = 1, set(), {}, [], None
     d.sub_numbers, d.next_sub = {}, 1
     d.prompt = floatd.ft_floatprompt.Prompts(d, floatd.log)
+    d.app_keys = mock.MagicMock()  # (what the relay hears: appkeys-test.py)
     d.slots = [types.SimpleNamespace(index=2, output="WL-1", window=None), types.SimpleNamespace(index=3, output="WL-2", window=None)]
     d.asked, d.commands, d.floated = [], [], []
     d.screens = types.SimpleNamespace(ask=lambda text, quiet=False: d.asked.append(text) or "ok")

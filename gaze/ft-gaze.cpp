@@ -73,6 +73,7 @@
 #include <openvr.h>
 
 #include "../conf/ftsock.h"
+#include "../conf/vrscene.h"  // after openvr.h: ftscene::Classify
 #include "vrmath.h"
 
 #include <algorithm>
@@ -708,7 +709,7 @@ int main(int argc, char **argv) {
         const double now = NowRaw();
         if (now >= nextGameCheck) {
             nextGameCheck = now + 0.5;
-            const bool game = vr::VRApplications()->GetCurrentSceneProcessId() != 0;
+            const bool game = ftscene::Classify() != ftscene::Kind::None;
             if (game != inGame)
                 std::fprintf(stderr, "ft-gaze: %s\n",
                              game ? "a VR game is running: SteamVR's gaze action left alone" : "the VR game ended");

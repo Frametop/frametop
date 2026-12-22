@@ -19,6 +19,11 @@ int main() {
     Check("no key, another process: a game", ftscene::IsLink("", "BeatSaber"), false);
     Check("no key, no process: a game", ftscene::IsLink(nullptr, nullptr), false);
 
+    Check("SteamVR's Room View by its key: no scene app", ftscene::SceneKind("system.generated.xrservice", "XRServiceLoopTh") == Kind::None, true);
+    Check("...by its process, without a key", ftscene::SceneKind("", "XRServiceLoopTh") == Kind::None, true);
+    Check("...so Frametop stays, lasers and all",
+          !ftscene::GivesWay(ftscene::SceneKind("system.generated.xrservice", ""), true), true);
+    Check("a game's key beats the process name", ftscene::SceneKind("steam.app.42", "XRService") == Kind::Game, true);
     Check("a game gives way", ftscene::GivesWay(Kind::Game, false), true);
     Check("Steam Link alone: Frametop stays", ftscene::GivesWay(Kind::Link, false), false);
     Check("Steam Link with a PC game: gives way", ftscene::GivesWay(Kind::Link, true), true);

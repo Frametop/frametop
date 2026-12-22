@@ -121,6 +121,7 @@
 #include "rendernode.h"
 #include "roomview.h"
 #include "vroutput.h"
+#include "../conf/vrscene.h"  // after openvr.h: ftscene::Classify
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -1871,7 +1872,7 @@ int main(int argc, char **argv) {
         }
         // Room View
         if (now >= nextScene) {
-            nextScene = now + 500'000'000, scene = vr::VRApplications()->GetCurrentSceneProcessId() != 0;
+            nextScene = now + 500'000'000, scene = ftscene::Classify() != ftscene::Kind::None;
             inGame = access(inGamePath.c_str(), F_OK) == 0;
         }
         if (now >= nextSettings) {

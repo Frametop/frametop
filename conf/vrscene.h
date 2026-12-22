@@ -15,6 +15,11 @@
 // comma-separated, with * and ? wildcards. Frametop doesn't give way to one: nothing pauses or
 // hides, the hands are drawn and keep the dashboard's ray, and the palm menu stays.
 //
+// Nor is SteamVR's own Room View a scene app here. Its XRService draws it, and on one boot SteamVR
+// made that process the scene app for good ("Changing app type from VRApplication_RoomView to
+// VRApplication_Scene", 2026-12-21): Frametop took it for a game and wouldn't start, with nothing
+// running (user: "it looks like frame top got uninstalled").
+//
 // Header only. ftscene::Classify needs <openvr.h> and an initialized VRApplications();
 // the rest is plain C++ so tests can use it.
 #pragma once
@@ -36,6 +41,7 @@ namespace ftscene {
 enum class Kind { None, Game, Link, App };
 
 constexpr const char *kLinkKey = "vrlink.client";
+constexpr const char *kRoomViewKey = "system.generated.xrservice";
 constexpr double kPcGameStale = 15.0;
 
 inline const char *Name(Kind k) {
@@ -47,6 +53,13 @@ inline const char *Name(Kind k) {
 inline bool IsLink(const char *appKey, const char *comm) {
     if (appKey && *appKey) return !std::strcmp(appKey, kLinkKey);
     return comm && !std::strncmp(comm, "vrlink", 6);
+}
+
+// Whether it's SteamVR's Room View: XRService, by the app key SteamVR makes up for it, or (when it
+// has none) by its process name, which its main thread changes to "XRServiceLoopTh".
+inline bool IsRoomView(const char *appKey, const char *comm) {
+    if (appKey && *appKey) return !std::strcmp(appKey, kRoomViewKey);
+    return comm && !std::strncmp(comm, "XRService", 9);
 }
 
 inline std::string ProcComm(uint32_t pid) {
@@ -115,6 +128,7 @@ inline bool NotGame(const char *appKey) {
 }
 
 inline Kind SceneKind(const char *key, const char *comm) {
+    if (IsRoomView(key, comm)) return Kind::None;
     const Kind k = IsLink(key, comm) ? Kind::Link : Kind::Game;
     return k == Kind::Game && NotGame(key) ? Kind::App : k;
 }
@@ -133,8 +147,9 @@ inline Kind Classify(std::string *appKey = nullptr) {
     char key[vr::k_unMaxApplicationKeyLength] = {};
     if (vr::VRApplications()->GetApplicationKeyByProcessId(pid, key, sizeof key) != vr::VRApplicationError_None)
         key[0] = 0;
-    if (appKey) *appKey = key;
-    return SceneKind(key, ProcComm(pid).c_str());
+    const Kind kind = SceneKind(key, ProcComm(pid).c_str());
+    if (appKey && kind != Kind::None) *appKey = key;
+    return kind;
 }
 
 // An app's name as SteamVR shows it ("" when it has none).

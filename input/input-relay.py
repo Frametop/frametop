@@ -313,6 +313,11 @@ Control socket (abstract datagram @frametop_relay, JSON replies to the sender):
                     Ignored from another user
   tilefocus 2       from ft-screens: a screen's or a remote display's tile has the focus: only the
                     nudges (TILE_NUDGE_ACTIONS) are ft-screens' (renewed and lapsing as 1)
+  appkeys 1|0       from ft-floatd: the window with the keyboard on the desktop is of an app that keeps
+                    its own Super shortcuts (float/ft_appkeys.py; renewed every second, lapses
+                    APP_KEYS_LAPSE after the last), so every Meta combination and Meta's tap are
+                    typed there and not Frametop's, all but release_keys. Only while typing goes to
+                    the desktop, and not on a PC. Ignored from another user
   vrbtn, vrhello, gazeawake, gazewoke, mousehas   from the pointer helper (above)
   vrgame 1|0        from the pointer helper: a VR game runs (on a change and every 5 s), for pausing
   vrlink 1|0        from the pointer helper: Steam Link's client is the scene app (on a change and
@@ -538,6 +543,7 @@ TYPE_STEP = 0.004  # seconds from a typed key's press to its release, and on to 
 # reach the app by different ways, so the first gets this long to arrive before the next goes.
 TYPE_SWITCH = 0.05
 TILE_FOCUS_LAPSE = 5.0  # ft-screens renews its "tilefocus 1" every 2 s; the tiling keys go back to the desktop this long after
+APP_KEYS_LAPSE = 5.0  # ft-floatd renews its "appkeys 1" every second; Super's shortcuts are Frametop's again this long after
 TEXT_INPUT_LAPSE = 7.0  # ft-textinput renews its "textfield 1" every 2 s; its address lapses this long after
 KB_POKES = ("hover", "press", "move", "up", "end")  # a fingertip on Full Keyboard (ft-screens' "kbpoke")
 KB_COORD = re.compile(r"-?\d{1,3}(\.\d{1,6})?")
@@ -1555,6 +1561,7 @@ class Relay:
         self.remote_keys = {}  # the rules' "remote_key_bindings" (ft_remote_keys): pressed -> sent
         self.tile_focus_until = 0.0  # ft-screens' "tilefocus 1" or "2": the tiling keys are its until then
         self.tile_focus_app = False  # ...1: an app's tile (every tiling key); 2: a display's (the nudges)
+        self.app_keys_until = 0.0  # ft-floatd's "appkeys 1": Super's shortcuts are the app's until then
         self.text_field_said, self.text_field_said_at = None, 0.0  # text_field's last log line, and when
         self.last_press = LastPress()  # a real mouse or keyboard, or a hand (text_field)
         # ft-textinput's address while a desktop text field is focused (its "textfield 1"), for the
@@ -2175,6 +2182,7 @@ class Relay:
                 log(f"Meta combination {combo}: nothing of Frametop's ("
                     + ("none is bound to it" if not bound
                        else f"{bound}, but Frametop is paused for a VR game" if self.pause.paused
+                       else f"{bound}, but the app typed in keeps its own shortcuts" if self.app_keys(now)
                        else f"{bound}, not now") + ")")
             return value == 2 and code in self.held.combos
         self.held.combos[code] = action
@@ -2254,6 +2262,11 @@ class Relay:
             own = str(mod)
         return self.pc_combo(own, now)
 
+    def app_keys(self, now):
+        """Whether Super's shortcuts are those of the app that's typed in (ft-floatd's "appkeys"): it
+        has a window on the desktop with the keyboard, and typing goes there and not to a PC."""
+        return now < self.app_keys_until and now < self.desktop_until and not self.pc_typing(now)
+
     def combo_for(self, code):
         """The key combination a key's press completes with the modifiers held, and its action:
         (combo, action), the action None when it does nothing now."""
@@ -2278,6 +2291,9 @@ class Relay:
             stuck = release_combo(self.rules["key_bindings"], self.held.modifiers, code)
             if stuck:
                 combo, action = stuck, "release_keys"
+        # An app that keeps its own Super shortcuts gets them, but never the way out of stuck keys.
+        if action != "release_keys" and KEY_LEFTMETA in self.held.modifiers and self.app_keys(time.monotonic()):
+            return combo, None
         # A PC's desktop has the keys and the rules give it this combination: its own, or another
         # one tapped there. It comes before Frametop's action, a tile's keys too (the rules say
         # so by name), but never before the way out of stuck keys (hazards.md).
@@ -2302,6 +2318,8 @@ class Relay:
         action = bindings.get(combo)
         if mod == KEY_LEFTMETA and not self.rules.get("meta_tap", True):
             return combo, None  # Meta taps turned off (Input Settings): Meta as an unbound one
+        if mod == KEY_LEFTMETA and action != "release_keys" and self.app_keys(time.monotonic()):
+            return combo, None  # the app's that's typed in
         if not known_action(action) or action in ("key", "none") or (self.pause.paused and not works_paused(action)):
             return combo, None
         return combo, action
@@ -2976,6 +2994,11 @@ class Relay:
             if uid == os.getuid():
                 self.tile_focus_until = now + TILE_FOCUS_LAPSE if words[1] != "0" else 0.0
                 self.tile_focus_app = words[1] == "1"
+            return
+        if cmd == "appkeys" and words[1:] in (["1"], ["0"]):
+            # From ft-floatd (unbound, no reply): the app that's typed in keeps its own shortcuts.
+            if uid == os.getuid():
+                self.app_keys_until = now + APP_KEYS_LAPSE if words[1] == "1" else 0.0
             return
         if cmd == "pause" and words[1:] in (["enforce"], ["defer", "remote"]):
             # From frametop-session.sh (input/ft-pause enforce|defer-remote) as a desktop

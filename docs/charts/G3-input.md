@@ -40,6 +40,8 @@ Exclusive gamepad mode (Frametop's own) has moved on since the chart, and the mo
 
 The relay's typing has a third target the models don't draw: Native Desktop while it has gamescope's focus (`typing_target`, `GamescopeFocus` in `input/input-relay.py`). Full Keyboard's keys and text come through the relay then, but go on the virtual keyboard like Steam's, and a held key still comes up where it went down (`kb_held`), so the Keys model's two sides cover it.
 
+An app can keep its own Super shortcuts ([floating-windows.md](../floating-windows.md#apps-with-their-own-shortcuts); `appkeys` from ft-floatd, 2026-12-22). Its Meta combinations are typed like ones bound to nothing, so a key still comes up where it went down and the Keys model covers it.
+
 Fixed bugs:
 
 | Id | Ticket | Rule | What happened | Fix |

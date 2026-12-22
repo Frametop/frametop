@@ -1,4 +1,4 @@
-"""The Quest 3 hand model pages (research): where the model comes from (a Quest 3 over USB, or a firmware export
+"""The Quest 3 hand model pages: where the model comes from (a Quest 3 over USB, or a firmware export
 of one), how to turn on USB debugging on the Quest, the acknowledgement, the password, then the progress page
 (progress_page.py, following extract.sh) and how it ended. quest.py says when it's offered and reads extract.sh's
 lines."""
@@ -93,7 +93,6 @@ class QuestPages:
             w.connect(signal, changed)
         changed()
         self.page("quest", label("Quest 3 hand model", css=("title-1",)),
-                  label("Research. Experimental Frametop only.", css=("warning",)),
                   label("Use Meta's Quest 3 hand tracking model on your Frame, taken from your own Quest 3 or "
                         "from its firmware. Frametop doesn't include it."),
                   sources, steps, what, ack_list, self.quest_pick_error,

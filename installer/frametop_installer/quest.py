@@ -1,4 +1,4 @@
-"""The Quest 3 hand model (research): what the window needs to offer it and follow it, without GTK.
+"""The Quest 3 hand model: what the window needs to offer it and follow it, without GTK.
 
 The installed release's hands/quest/extract.sh does the work, in the install's service (job.start_quest), from a
 Quest 3 over USB or from a full firmware ZIP or hand tracking runtime export (ZIP or folder,
@@ -6,12 +6,11 @@ extract.sh --export PATH). It prints a `quest: {json}` line at each step (hands/
 for the progress page: the step, what the user has to do now (plug the Quest in, allow USB debugging), and
 why it stopped.
 
-It's offered only with an experimental Frametop installed whose release has extract.sh (user, 2026-12-07:
-"experimental + acknowledge"): it reads Meta's files off the user's own Quest 3, and Meta's terms may not
-allow that, so the page asks the user to say they understand first.
+It's offered whenever the installed release has extract.sh, stable or experimental (user, 2026-12-22: tested,
+so no longer experimental only). It reads Meta's files off the user's own Quest 3, and Meta's terms may not
+allow that, so the page asks the user to say they understand first (user, 2026-12-07).
 """
 import json
-import os
 
 from . import job
 
@@ -25,12 +24,9 @@ STEPS = ("access", "usb", "host", "pull", "read", "fetch", "build", "split", "in
 PREFIX = "quest: "
 
 
-FORCE = "FRAMETOP_INSTALLER_QUEST"   # 1: offer it with a stable Frametop too, for testing (still needs extract.sh)
-
-
-def available(channel, has_extract, env=os.environ):
-    """Offer it: an experimental Frametop is installed (or FORCE is 1), and its release has extract.sh."""
-    return (channel == "experimental" or env.get(FORCE) == "1") and bool(has_extract)
+def available(has_extract):
+    """Offer it: the installed release has extract.sh."""
+    return bool(has_extract)
 
 
 def parse(line):

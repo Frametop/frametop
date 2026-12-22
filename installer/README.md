@@ -84,9 +84,9 @@ bash "$(flatpak info --show-location io.github.frametop.Installer)/files/share/f
 
 The installer app itself stays installed for future reinstalls; remove it with `flatpak uninstall --delete-data io.github.frametop.Installer`. For worst-case SSH recovery without the GUI, run `curl -fsSL https://frametop.github.io/frametop/uninstall.sh | bash` (see [Uninstall](../README.md#uninstall)).
 
-## Quest 3 hand model (research)
+## Quest 3 hand model
 
-With an experimental Frametop installed whose release has `hands/quest/extract.sh`, the first screen shows **Quest 3 model setup** (`quest_page.py`, `quest.py`): on the version screen, and on the screen after an install that finished or didn't, so taking the model never means installing again. It takes Meta's hand tracking model, for ft-hands' Quest engine, from one of two places:
+With a Frametop installed whose release has `hands/quest/extract.sh`, stable or experimental, the first screen shows **Quest 3 model setup** (`quest_page.py`, `quest.py`): on the version screen, and on the screen after an install that finished or didn't, so taking the model never means installing again. It takes Meta's hand tracking model, for ft-hands' Quest engine, from one of two places:
 
 - **From my Quest 3, over USB**: the user's own Quest 3, plugged into the Frame with Developer mode on.
 - **From a firmware ZIP or runtime export** accepts the original Quest 3 update ZIP or a copy of the hand tracking runtime as a ZIP or folder. Use **Choose .zip** or **Choose folder**, or type the path. See [compatible firmware](../hands/quest/README.md#from-a-firmware-zip-or-runtime-export). The file chooser portal gives a path under `/run/user/UID/doc` that the host and the release container can read.
@@ -97,7 +97,7 @@ When the release includes `questota.py`, the installer runs the release's own re
 2. It asks for the password, then runs the installed release's `hands/quest/extract.sh` (with `--export PATH` for an export) in `frametop-installer.service`, as an install runs, with `state.json`'s `kind` `quest`. Over USB, a udev rule and ft-npud (if it's installed) need sudo; from an export only ft-npud does, so with no ft-npud installed it starts without asking. A path the host can't see stops on the page, before anything starts.
 3. The progress page reads extract.sh's `quest: {json}` lines: each step, what the user has to do now (plug the Quest in, allow USB debugging on it), and why it stopped (an export that isn't one, or is missing a file or holds other firmware). A run that ended with the window closed is shown once when it opens again.
 
-[hands/quest/README.md](../hands/quest/README.md#the-model-files) says what extract.sh does and what it cleans up. `--dry-run` runs `host/fake-quest.sh` instead (with `--export PATH` too). To try it with a stable Frametop: `flatpak run --env=FRAMETOP_INSTALLER_QUEST=1 io.github.frametop.Installer`.
+[hands/quest/README.md](../hands/quest/README.md#the-model-files) says what extract.sh does and what it cleans up. `--dry-run` runs `host/fake-quest.sh` instead (with `--export PATH` too).
 
 ## Debug report
 

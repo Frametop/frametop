@@ -63,7 +63,10 @@ On a streamed desktop, **×** stops showing it on the Frame.
 Right-click a workspace's name for its menu, to rename the workspace or
 close it. Closing a workspace leaves its app windows open on their
 computers. Search FRunner for a window's title to bring it back. Closing a display's only
-workspace closes the display.
+workspace closes the display. The **×** at the right end of a display's top
+bar, beside **Mic off**, closes the display with all its workspaces; their
+windows stay open on their computers, and a streamed monitor goes back to
+FRunner.
 
 A display closes when its last tile across all workspaces is gone. Saved
 offline tiles count. **New HelioGlass display** keeps a blank display open
@@ -102,8 +105,10 @@ Outside Arrange, arrows and Space go to the focused app.
 
 ### HelioGlass Settings
 
-Press Meta+Space and search for **HelioGlass Settings**. The separate
-window lets you choose the pixel dimensions for future displays, and rename
+Press Meta+Space and search for **HelioGlass Settings**. Its **Computers**
+tab lists the paired computers, forgets one, and pairs a new one by the
+six-digit code it shows ([HelioGlass](helioglass.md#2-pair-it)). The
+**Profiles** tab lets you choose the pixel dimensions for future displays, and rename
 displays and workspaces. A streamed desktop's display takes the desktop's
 size instead. Names start at **Display 1** and **Workspace 1**.
 

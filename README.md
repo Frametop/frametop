@@ -233,6 +233,8 @@ Frametop uninstalls in two safe steps so it never kills the desktop, keyboard, o
 1. **Step 1 (disable & revert system changes)**: Restores the stock **Desktop** entry, removes **Native Desktop**, all Frametop user services, menu entries, helper symlinks, `~/.bashrc` alias hooks, and the `ft_pointer` SteamVR driver; reverts SteamVR / `XRServiceSettings.json` tweaks (90 fps eye cameras, dashboard debugger, 60 fps tracking camera mode, full-size colour camera binning); and (with `sudo`) removes all system services/files (`ft-npud`, `frametop-eyegrab`, `steamframe-bt-fixups`, `/etc/atomic-update.conf.d/` entries) and file capabilities (`setcap -r` on `ft-camd` and `ft-camgrab`).
 2. **Step 2 (after reboot)**: Deletes installed releases, containers, images, rebuilt caches, and optionally your settings, voice models, imported avatars, recordings, build container, and distrobox.
 
+A Full Keyboard you installed yourself stays installed. Only Frametop's own copy of it goes.
+
 ### With Frametop Installer
 
 Open **Frametop Installer** and click **Uninstall Frametop** on the first page (works offline too). Choose what to remove, restart the headset when prompted, and reopen the installer after reboot to finish Step 2.

@@ -185,6 +185,38 @@ class Uninstall(unittest.TestCase):
         r = self.bash('dry=1; sudo_ true; SUDO_ASKPASS=/x sudo_ true')
         self.assertEqual(r.stdout, "  would run: sudo true\n  would run: sudo -A true\n", r.stderr)
 
+    def test_only_frametops_own_keyboard_counts_as_running(self):
+        """A Full Keyboard the user installed on its own starts again with every restart: counted as
+        Frametop's, step 2 would ask for a restart forever."""
+        bin_ = self.home / "bin"
+        bin_.mkdir()
+        # pgrep over the command lines in $PROCS: -x takes the program's name, -f an extended regex.
+        (bin_ / "pgrep").write_text(
+            '#!/bin/sh\n'
+            'case $1 in\n'
+            '  -x) sed "s/ .*//; s#.*/##" "$PROCS" | grep -qxF -- "$2" ;;\n'
+            '  -f) grep -qE -- "$2" "$PROCS" ;;\n'
+            'esac\n')
+        (bin_ / "pgrep").chmod(0o755)
+        procs = self.home / "procs"
+        own = "/home/steamos/.local/bin/framekeyboard --vr --input ei --start-enabled"
+        release = "/home/steamos/.local/share/frametop/releases/0.4.3/keyboard/build/release"
+        hosted = (f"{release}/bin/framekeyboard --vr --hosted 7 --input ei --start-enabled --data-dir "
+                  f"{release}/share/framekeyboard --config-dir /home/steamos/.config/frametop-keyboard")
+        old = "/home/steamos/frametop/keyboard/build/frametop/framekeyboard --frametop --data-dir /home/steamos/frametop/keyboard"
+        for name, lines, want in (
+                ("nothing", [], ""),
+                ("their own, started with SteamOS", [f"{own} --autostart --data-dir /home/steamos/.local/share/framekeyboard"], ""),
+                ("their own, hosted by another shell", [f"{own} --hosted 5 --config-dir /home/steamos/.config/other"], ""),
+                ("Frametop's", [hosted], "framekeyboard"),
+                ("Frametop's, before it was hosted", [old], "framekeyboard"),
+                ("both", [own, hosted], "framekeyboard"),
+                ("their own, with Frametop's desktop", [own, "/x/ft-screens"], "ft-screens")):
+            with self.subTest(name):
+                procs.write_text("".join(line + "\n" for line in lines))
+                r = self.bash(f'export PROCS="{procs}"; PATH="$HOME/bin:$PATH"; running')
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, want), r.stderr)
+
     def test_other_boxes(self):
         """distrobox stays while a container besides the ones being deleted uses it."""
         bin_ = self.home / "bin"

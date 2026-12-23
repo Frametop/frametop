@@ -229,10 +229,14 @@ PY
 # Frametop's programs that are running now (step 1 leaves them running until the restart).
 running() {
   local n out=()
-  for n in ft-screens ft-pointer ft-powerd ft-eyegrab ft-camd ft-hands ft-voiced whisper-server framekeyboard ft-kbglass ft-together ft-roomvoice ft-stream ft-appless ft-camgrab ft-handspcvr; do
+  for n in ft-screens ft-pointer ft-powerd ft-eyegrab ft-camd ft-hands ft-voiced whisper-server ft-kbglass ft-together ft-roomvoice ft-stream ft-appless ft-camgrab ft-handspcvr; do
     pgrep -x "$n" >/dev/null && out+=("$n")
   done
   pgrep -f '[i]nput/input-relay\.py' >/dev/null && out+=("input relay")
+  # Full Keyboard, only Frametop's copy of it: hosted, with settings of its own (keyboard/host/hosted.py), or
+  # --frametop before that. One the user installed on its own stays, and starts with every restart
+  # (framekeyboard-autostart.service), so counting it would ask for a restart each time.
+  pgrep -f '[f]ramekeyboard .*--(frametop|config-dir [^ ]*/\.config/frametop-keyboard)( |$)' >/dev/null && out+=("framekeyboard")
   pgrep -f '[k]eyboard/host/ft-kbhost' >/dev/null && out+=("ft-kbhost")
   pgrep -f '[g]aze/ft-gazed' >/dev/null && out+=("gaze service")
   pgrep -f '[f]rametop-session\.sh' >/dev/null && out+=("desktop session")

@@ -1,12 +1,13 @@
 # Controller desktop click stability
 
-Trigger presses reach KDE immediately, but controller motion within 32 logical
+Trigger presses reach KDE (or a remote display's computer) immediately, but controller motion within 32 logical
 pixels of the press stays at that position until release. Releasing without a motion outside this
 zone delivers the click at the original position, even if the hand moved during
 release. Moving outside the zone begins a normal drag immediately; returning to
 the zone does not turn it back into a click. There is no hold-duration timer.
 
-This filters overlay pointer content events on desktop monitors only, and only
+This filters overlay pointer content events on desktop monitors, floating windows and
+remote displays (a remote display's own pixels count, at scale 1), and only
 presses from hand controllers start it. The 3D mouse (whose laser comes from the
 `ft_pointer` virtual controller), SteamVR UI, separate screen grab bars and
 floating-app title-bar carrying are unaffected. Multi-button gestures keep their

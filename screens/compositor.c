@@ -737,6 +737,10 @@ static void waiting_keys_go(struct server *s, int remote) {
     }
 }
 
+static bool panel_there(struct server *s, int screen) {
+    return ft_remote_is(screen) || (screen >= 0 && screen < MAX_SCREENS && s->screens[screen]);
+}
+
 static void handle_vr_event(const struct ft_event *e, void *data) {
     if (e->type != FT_QUIT && !ft_pin_allowed()) return;
     struct server *s = data;
@@ -746,6 +750,16 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
     }
     // The relay's Frametop keyboard goes by what pressed last (input/last_press.py).
     if (e->type == FT_BUTTON && e->pressed && !s->beside) relay_send(s, "panelpress");
+    // Before the event goes to its side: a click's release belongs to the panel it was pressed on.
+    // (one that's gone, a window its own press closed, ends the hold: the release stays where it came up)
+    if (s->controller_click.held && !panel_there(s, s->controller_click.screen))
+        s->controller_click.held = s->controller_click.dragging = false;
+    struct ft_event filtered = *e;
+    if (panel_there(s, e->screen)) {
+        const double scale = remote_index(e->screen) ? 1 : s->scale[e->screen];
+        if (!ft_controller_click_event(&s->controller_click, &filtered, scale, FT_REMOTE_FIRST - 1)) return;
+        e = &filtered;
+    }
     if (ft_remote_is(e->screen)) {
         // Another machine's display: its stream takes the input, and a click or a spin to it
         // takes the typing there too. That machine has one pointer as well, and someone of a
@@ -771,11 +785,6 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
     }
     if (e->screen < 0 || e->screen >= MAX_SCREENS || !s->screens[e->screen]) return;
     if (e->type == FT_MOTION || e->type == FT_BUTTON || e->type == FT_SCROLL) ft_remote_pointer_away();
-    struct ft_event filtered = *e;
-    if (e->screen < s->n_config &&
-        !ft_controller_click_filter(&s->controller_click, &filtered, s->scale[e->screen])) return;
-    e = &filtered;
-    if (e->screen < 0 || e->screen >= MAX_SCREENS || !s->screens[e->screen]) return;
     // The pointer and the keyboard are one seat's, and in a Together room someone else may be
     // at them (peerinput.h): the wearer's hand takes them back, and their pointer only resting
     // on a screen moves nothing meanwhile.

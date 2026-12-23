@@ -89,21 +89,36 @@ bool OrtModel::run(const std::vector<Tensor *> &inputs, const std::vector<Tensor
         err = "model not loaded";
         return false;
     }
-    std::vector<OrtValue *> in(inputs.size(), nullptr), out(outputs.size(), nullptr);
-    std::vector<const char *> in_names, out_names;
+    constexpr size_t kSmall = 16;
+    OrtValue *in_buf[kSmall]{}, *out_buf[kSmall]{};
+    const char *in_names_buf[kSmall]{}, *out_names_buf[kSmall]{};
+    std::vector<OrtValue *> in_vec, out_vec;
+    std::vector<const char *> in_names_vec, out_names_vec;
+    OrtValue **in = in_buf, **out = out_buf;
+    const char **in_names = in_names_buf, **out_names = out_names_buf;
+    if (inputs.size() > kSmall) {
+        in_vec.assign(inputs.size(), nullptr);
+        in_names_vec.resize(inputs.size());
+        in = in_vec.data(), in_names = in_names_vec.data();
+    }
+    if (outputs.size() > kSmall) {
+        out_vec.assign(outputs.size(), nullptr);
+        out_names_vec.resize(outputs.size());
+        out = out_vec.data(), out_names = out_names_vec.data();
+    }
     bool good = true;
     for (size_t i = 0; i < inputs.size() && good; ++i) {
         Tensor *t = inputs[i];
-        in_names.push_back(t->name.c_str());
+        in_names[i] = t->name.c_str();
         good = ok(g_api->CreateTensorWithDataAsOrtValue(impl_->mem, t->data.data(), t->data.size() * sizeof(float),
                                                         t->shape.data(), t->shape.size(),
                                                         ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in[i]),
                   err);
     }
-    for (Tensor *t : outputs) out_names.push_back(t->name.c_str());
+    for (size_t i = 0; i < outputs.size(); ++i) out_names[i] = outputs[i]->name.c_str();
     if (good)
-        good = ok(g_api->Run(impl_->session, nullptr, in_names.data(), in.data(), in.size(), out_names.data(),
-                             out_names.size(), out.data()),
+        good = ok(g_api->Run(impl_->session, nullptr, in_names, in, inputs.size(), out_names,
+                             outputs.size(), out),
                   err);
     for (size_t i = 0; i < outputs.size() && good; ++i) {
         float *data = nullptr;
@@ -113,16 +128,16 @@ bool OrtModel::run(const std::vector<Tensor *> &inputs, const std::vector<Tensor
         if (!good) break;
         size_t dims = 0, count = 0;
         ignore(g_api->GetDimensionsCount(info, &dims));
-        outputs[i]->shape.assign(dims, 0);
+        outputs[i]->shape.resize(dims);
         ignore(g_api->GetDimensions(info, outputs[i]->shape.data(), dims));
         ignore(g_api->GetTensorShapeElementCount(info, &count));
         g_api->ReleaseTensorTypeAndShapeInfo(info);
         outputs[i]->data.assign(data, data + count);
     }
-    for (OrtValue *v : in)
-        if (v) g_api->ReleaseValue(v);
-    for (OrtValue *v : out)
-        if (v) g_api->ReleaseValue(v);
+    for (size_t i = 0; i < inputs.size(); ++i)
+        if (in[i]) g_api->ReleaseValue(in[i]);
+    for (size_t i = 0; i < outputs.size(); ++i)
+        if (out[i]) g_api->ReleaseValue(out[i]);
     return good;
 }
 

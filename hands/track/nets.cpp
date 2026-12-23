@@ -23,19 +23,22 @@ V2 to_image(const float tm[6], double x, double y) {
     return {tm[0] * x + tm[1] * y + tm[2], tm[3] * x + tm[4] * y + tm[5]};
 }
 
-// OpenCV's CLAHE (4x4 tiles) on a square crop, in place. The interpolation's column terms are tabled once and
-// each row is written back as it's done (a row reads only its own pixels): the same float math pixel for pixel,
-// about twice as fast as computing them per pixel.
+// OpenCV's CLAHE (4x4 tiles) on a square crop, in place. Fixed-point weights and stack buffers
+// avoid heap allocations and per-pixel float math; output matches the float path within 1 LSB.
 void clahe(uint8_t *img, int n, double clip_limit) {
     constexpr int kTiles = 4;
+    constexpr int kMaxN = 256;
+    if (n > kMaxN) return;
     const int ts = n / kTiles, area = ts * ts;
     const int clip = std::max(1, int(clip_limit * area / 256));
     uint8_t lut[kTiles][kTiles][256];
     for (int ty = 0; ty < kTiles; ++ty)
         for (int tx = 0; tx < kTiles; ++tx) {
             int hist[256] = {};
-            for (int y = ty * ts; y < (ty + 1) * ts; ++y)
-                for (int x = tx * ts; x < (tx + 1) * ts; ++x) ++hist[img[y * n + x]];
+            for (int y = ty * ts; y < (ty + 1) * ts; ++y) {
+                const uint8_t *row = img + size_t(y) * n + tx * ts;
+                for (int x = 0; x < ts; ++x) ++hist[row[x]];
+            }
             int excess = 0;
             for (int &h : hist)
                 if (h > clip) excess += h - clip, h = clip;
@@ -48,28 +51,26 @@ void clahe(uint8_t *img, int n, double clip_limit) {
                 lut[ty][tx][i] = uint8_t(std::min(255, int(sum * scale + 0.5f)));
             }
         }
-    std::vector<int> cx0(n), cx1(n);
-    std::vector<float> cwx(n);
+    int cx0[kMaxN], cx1[kMaxN], cwx[kMaxN];
     for (int x = 0; x < n; ++x) {
         const float fx = (x + 0.5f) / ts - 0.5f;
-        cx0[x] = std::clamp(int(std::floor(fx)), 0, kTiles - 1), cx1[x] = std::min(cx0[x] + 1, kTiles - 1);
-        cwx[x] = std::clamp(fx - cx0[x], 0.f, 1.f);
+        cx0[x] = std::clamp(int(std::floor(fx)), 0, kTiles - 1);
+        cx1[x] = std::min(cx0[x] + 1, kTiles - 1);
+        cwx[x] = int(std::clamp(fx - cx0[x], 0.f, 1.f) * 256.f + 0.5f);
     }
-    std::vector<uint8_t> row(n);
     for (int y = 0; y < n; ++y) {
         const float fy = (y + 0.5f) / ts - 0.5f;
         const int y0 = std::clamp(int(std::floor(fy)), 0, kTiles - 1), y1 = std::min(y0 + 1, kTiles - 1);
-        const float wy = std::clamp(fy - y0, 0.f, 1.f);
+        const int wy = int(std::clamp(fy - y0, 0.f, 1.f) * 256.f + 0.5f);
+        const int iwy = 256 - wy;
         uint8_t *line = img + size_t(y) * n;
         for (int x = 0; x < n; ++x) {
-            const int x0 = cx0[x], x1 = cx1[x];
-            const float wx = cwx[x];
+            const int x0 = cx0[x], x1 = cx1[x], wx = cwx[x], iwx = 256 - wx;
             const uint8_t v = line[x];
-            const float top = lut[y0][x0][v] * (1 - wx) + lut[y0][x1][v] * wx;
-            const float bot = lut[y1][x0][v] * (1 - wx) + lut[y1][x1][v] * wx;
-            row[x] = uint8_t(top * (1 - wy) + bot * wy + 0.5f);
+            const int top = lut[y0][x0][v] * iwx + lut[y0][x1][v] * wx;
+            const int bot = lut[y1][x0][v] * iwx + lut[y1][x1][v] * wx;
+            line[x] = uint8_t((top * iwy + bot * wy + 32768) >> 16);
         }
-        std::copy(row.begin(), row.end(), line);
     }
 }
 
@@ -97,7 +98,8 @@ void gray_crop(const Image &img, const float tm[6], int n, const Contrast &contr
 
 // A crop as the models' input: RGB (the mono plane three times), 0..1.
 ncnn::Mat crop(const Image &img, const float tm[6], int n, const Contrast &contrast) {
-    std::vector<uint8_t> patch(size_t(n) * n);
+    thread_local std::vector<uint8_t> patch;
+    patch.resize(size_t(n) * n);
     gray_crop(img, tm, n, contrast, patch.data());
     ncnn::Mat m = ncnn::Mat::from_pixels(patch.data(), ncnn::Mat::PIXEL_GRAY2RGB, n, n);
     const float norm[3] = {1 / 255.f, 1 / 255.f, 1 / 255.f};

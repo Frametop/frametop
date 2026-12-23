@@ -13,6 +13,9 @@ from .profile import PROFILE, JOB_MAGIC, JOB_ABI, HMX, DIRECT
 from .transport import Transport
 from .dispatch import DirectDispatcher
 
+_ZERO_256 = bytes(256)
+_ZERO_192 = bytes(192)
+
 
 def _matrix(value, *, fp16=True):
     rows = [list(row) for row in value]
@@ -222,11 +225,21 @@ class Device:
                     *params,
                     *([0] * (6 - len(params))),
                 ]
-                t.memory[p.code : p.code + p.code_size] = job.code.ljust(p.code_size, b"\0")
-                t.memory[p.header : p.header + 256] = bytes(256)
+                padded = getattr(job, "_padded_code", None)
+                if padded is None or len(padded) != p.code_size:
+                    padded = job.code.ljust(p.code_size, b"\0")
+                    try:
+                        object.__setattr__(job, "_padded_code", padded)
+                    except (AttributeError, TypeError):
+                        pass
+                t.memory[p.code : p.code + p.code_size] = padded
+                t.memory[p.header : p.header + 256] = _ZERO_256
                 struct.pack_into("<16I", t.memory, p.header, *words)
-                t.memory[p.status : p.status + 192] = bytes(192)
-                t.memory[p.arena : p.arena + used] = input_data.ljust(used, b"\0")
+                t.memory[p.status : p.status + 192] = _ZERO_192
+                if len(input_data) == used:
+                    t.memory[p.arena : p.arena + used] = input_data
+                else:
+                    t.memory[p.arena : p.arena + used] = input_data.ljust(used, b"\0")
                 mark("job_upload_ms")
                 if job.requires_hmx:
                     if _held_power is not None:

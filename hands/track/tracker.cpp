@@ -8,9 +8,12 @@
 #include <sched.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <set>
 
 namespace {
@@ -60,12 +63,71 @@ double hand_size(const Landmarks &lm) {
     return std::max(hi[0] - lo[0], hi[1] - lo[1]);
 }
 
+// Motion-gating constants for CPU palm-search tiles: sample a 4x4 grid of 4x4-averaged
+// blocks (~0.2 us/tile, ~8 us total) so local hand entry stands out over head jitter/pan.
+constexpr int64_t kTileRefreshNs = 4'000'000'000;   // safety refresh even if blocks look static
+constexpr int64_t kQuietStaticNs = 650'000'000;     // 1 background tile / 0.65 s when static
+constexpr int64_t kQuietDriftNs  = 450'000'000;     // 1 background tile / 0.45 s on uniform head pan
+constexpr int kTileLocalMin = 14;                   // min mean-adjusted block delta for local motion
+constexpr int kTileLocalExcess = 10;                // above camera median (rejects global head pan)
+constexpr int kTileStaticMax = 7;                   // below this across all tiles: scene is static
+constexpr int kQuestThrottleAfter = 4;              // consecutive Quest rejections before 10 Hz pacing
+constexpr int kQuestDropAbsent = 6;                 // consecutive !exists on never-led hand -> drop ghost
+constexpr int64_t kQuestRetryNs = 100'000'000;      // 10 Hz fallback retry while Quest stays unsure
+
+int sample_tile_blocks(const Image &img, V2 center, double size, uint8_t out[16], int &x0, int &y0, int &span_x, int &span_y) {
+    const int half = int(size * 0.5);
+    x0 = std::clamp(int(center[0]) - half, 0, std::max(0, img.width - 1));
+    y0 = std::clamp(int(center[1]) - half, 0, std::max(0, img.height - 1));
+    const int x1 = std::clamp(int(center[0]) + half, x0, std::max(0, img.width - 1));
+    const int y1 = std::clamp(int(center[1]) + half, y0, std::max(0, img.height - 1));
+    span_x = std::max(1, x1 - x0);
+    span_y = std::max(1, y1 - y0);
+    int xs[16], ys[16];
+    for (int i = 0; i < 16; ++i) {
+        xs[i] = x0 + (i * 2 + 1) * span_x / 32;
+        ys[i] = y0 + (i * 2 + 1) * span_y / 32;
+    }
+    int total = 0;
+    for (int by = 0; by < 4; ++by) {
+        const uint8_t *r0 = img.data + size_t(ys[by * 4 + 0]) * img.stride;
+        const uint8_t *r1 = img.data + size_t(ys[by * 4 + 1]) * img.stride;
+        const uint8_t *r2 = img.data + size_t(ys[by * 4 + 2]) * img.stride;
+        const uint8_t *r3 = img.data + size_t(ys[by * 4 + 3]) * img.stride;
+        for (int bx = 0; bx < 4; ++bx) {
+            const int x_0 = xs[bx * 4 + 0], x_1 = xs[bx * 4 + 1], x_2 = xs[bx * 4 + 2], x_3 = xs[bx * 4 + 3];
+            const int s = int(r0[x_0]) + r0[x_1] + r0[x_2] + r0[x_3] +
+                          r1[x_0] + r1[x_1] + r1[x_2] + r1[x_3] +
+                          r2[x_0] + r2[x_1] + r2[x_2] + r2[x_3] +
+                          r3[x_0] + r3[x_1] + r3[x_2] + r3[x_3];
+            const int v = (s + 8) >> 4;
+            out[by * 4 + bx] = uint8_t(v);
+            total += v;
+        }
+    }
+    return total >> 4;
+}
+
+long cpu_max_freq(int cpu) {
+    char path[96];
+    std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu);
+    long f = 0;
+    if (FILE *fp = std::fopen(path, "r")) {
+        if (std::fscanf(fp, "%ld", &f) != 1) f = 0;
+        std::fclose(fp);
+    }
+    return f;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------- pool
 
 Pool::Pool(int threads, const std::vector<int> &cpus) {
-    for (int i = 0; i < threads; ++i) threads_.emplace_back(&Pool::loop, this, cpus[i % cpus.size()]);
+    // Place the fastest core (e.g., Cortex-X4) first so 1- and 2-job batches always land there.
+    std::vector<int> ordered = cpus;
+    std::stable_sort(ordered.begin(), ordered.end(), [](int a, int b) { return cpu_max_freq(a) > cpu_max_freq(b); });
+    for (int i = 0; i < threads; ++i) threads_.emplace_back(&Pool::loop, this, ordered[size_t(i) % ordered.size()], i);
 }
 
 Pool::~Pool() {
@@ -77,14 +139,14 @@ Pool::~Pool() {
     for (auto &t : threads_) t.join();
 }
 
-void Pool::loop(int cpu) {
+void Pool::loop(int cpu, int idx) {
     cpu_set_t set;
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);
     pthread_setaffinity_np(pthread_self(), sizeof set, &set);   // ignored if not allowed
     std::unique_lock<std::mutex> l(mu_);
     for (;;) {
-        wake_.wait(l, [&] { return stop_ || (jobs_ && next_ < jobs_->size()); });
+        wake_.wait(l, [&] { return stop_ || (jobs_ && next_ < jobs_->size() && size_t(idx) < jobs_->size()); });
         if (stop_) return;
         auto &job = (*jobs_)[next_++];
         l.unlock();
@@ -522,9 +584,21 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         drop_stacked(t_ns, led, live, waiting);
     }
 
+    // In Quest-lead mode without fallback, a hand Quest keeps rejecting is never published.
+    // After kQuestThrottleAfter consecutive rejections, pace its CPU MediaPipe+Quest retries to 10 Hz
+    // so a resting/occluded or phantom track doesn't burn 60 Hz CPU landmarks indefinitely.
+    std::set<int> quest_throttled;
+    if (quest_ && quest_lead_ && !quest_fallback_) {
+        for (const auto &[id, hand] : hands_) {
+            if (!led.count(id) && hand.quest_rejects >= kQuestThrottleAfter &&
+                t_ns - hand.quest_retry_ns < kQuestRetryNs)
+                quest_throttled.insert(id);
+        }
+    }
+
     // 1. hand-over: give hands with too few views a crop in other cameras
     for (auto &[id, hand] : hands_) {
-        if (!hand.has_pts || led.count(id)) continue;
+        if (!hand.has_pts || led.count(id) || quest_throttled.count(id)) continue;
         std::set<std::string> have;
         for (View &v : live)
             if (v.hand == id) have.insert(v.cam->name);
@@ -554,7 +628,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     // 2. the landmark model on each hand's best views, within budget
     std::map<int, std::vector<View *>> by_hand;
     for (View &v : live)
-        if (!led.count(v.hand)) by_hand[v.hand].push_back(&v);
+        if (!led.count(v.hand) && !quest_throttled.count(v.hand)) by_hand[v.hand].push_back(&v);
     std::vector<View *> chosen;
     for (auto &[id, vs] : by_hand) {
         std::sort(vs.begin(), vs.end(), [](View *a, View *b) {
@@ -629,6 +703,14 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         if (!dup) next.push_back(*v), next.back().seen_ns = t_ns;
         else ++stats.dups, note("dup %d %s", v->hand, v->cam->name.c_str());
     }
+    // Keep throttled non-led Quest candidates' views alive between 10 Hz retry ticks.
+    if (!quest_throttled.empty()) {
+        for (View &v : live)
+            if (quest_throttled.count(v.hand) && v.has_lm) {
+                v.fresh = false;
+                next.push_back(v);
+            }
+    }
     views_ = next;
     for (const View &v : waiting) {
         if (t_ns - v.seen_ns <= kWaitingNs) views_.push_back(v);
@@ -670,7 +752,19 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     if (tracked.size() == 2 && seen_now.size() == 2)
         search = same_hand_twice(hands_.at(seen_now[0].id), hands_.at(seen_now[1].id));
     const HiddenHand::Seen *cover = look_behind_ && search ? hidden_.around(seen_now, t_ns) : nullptr;
-    const bool due = (t_ns - search_ns_) / 1e9 >= kSearchInterval - 0.01 || (reacquire_fast_ && !targets.empty());
+    const bool rotation_due = (t_ns - search_ns_) / 1e9 >= kSearchInterval - 0.01;
+    // Pace fast re-acquire by elapsed time rather than firing every 60 Hz frame for 1.5 s:
+    // 30 Hz (0.033 s) for the first 0.25 s catches momentary drops immediately, 12.5 Hz (0.08 s)
+    // from 0.25..0.60 s, then normal 5 Hz rotation (with aimed tiles) up to reacquire_s_.
+    bool fast_due = false;
+    if (reacquire_fast_ && !targets.empty()) {
+        const double youngest_age = (t_ns - targets.front().t_ns) / 1e9;
+        if (youngest_age < 0.60) {
+            const double iv = youngest_age < 0.25 ? 0.033 : 0.08;
+            fast_due = (t_ns - reacquire_ns_) / 1e9 >= iv - 0.004;
+        }
+    }
+    const bool due = rotation_due || fast_due;
     if (!search && due && trace_) {
         std::string ids;
         for (int id : tracked) ids += " " + std::to_string(id);
@@ -678,8 +772,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     }
     const bool det_ready = rounds_ && !rounds_->ready().empty();
     if (search && (due || det_ready)) {
-        const bool rotation_due = (t_ns - search_ns_) / 1e9 >= kSearchInterval - 0.01;
         search_ns_ = rotation_due ? t_ns : search_ns_;
+        if (!targets.empty() && due) reacquire_ns_ = t_ns;
         const int budget = tracked.empty() ? search_budget_ : search_budget1_;
         if (cover && rotation_due) {
             targets.push_back({cover->id, cover->palm, {0, 0, 0}, t_ns});
@@ -759,23 +853,135 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
                     t.credit += t.weight * (tile_learning_ ? profile::tile_boost(tile_stats_[i], mean) : 1.0);
             }
         }
-        for (int b = 0; b < rotation; ++b) {
-            Tile *best = nullptr;
-            for (Tile &t : tiles_)
-                if (images.count(t.cam->name) && !by_detector(t.cam) &&
-                    std::find(picked.begin(), picked.end(), &t) == picked.end() && (!best || t.credit > best->credit))
-                    best = &t;
-            if (!best) break;
-            best->credit = 0;
-            picked.push_back(best);
-            if (tile_learning_) {
-                // a try, unless a tracked hand is in the tile: its palm is skipped as that hand's, which
-                // says nothing about whether hands turn up here
-                bool occupied = false;
-                for (const View &v : views_)
-                    occupied = occupied || (v.cam == best->cam && std::fabs(v.roi.center[0] - best->center[0]) < best->size / 2 &&
-                                            std::fabs(v.roi.center[1] - best->center[1]) < best->size / 2);
-                if (!occupied) tile_stats_[size_t(best - tiles_.data())].tries += 1;
+        // Motion-prioritized rotation: score all eligible tiles with cheap 4x4 block means (~1.7 us total),
+        // jump straight to tiles with local unmasked motion above camera-wide head pan, and pace quiet
+        // background sweeps down to 1 tile every 0.45-0.60 s when no new hand motion is present.
+        struct CandTile {
+            Tile *t;
+            std::array<uint8_t, 16> blk;
+            int mean = 0;
+            int max_diff = 0;
+            int unmasked = 0;
+            bool uninit = false;
+            bool overdue = false;
+            bool local_moved = false;
+        };
+        std::vector<std::array<uint8_t, 16>> picked_blks(picked.size());
+        std::vector<int> picked_means(picked.size(), 0);
+        if (rotation > 0) {
+            std::vector<CandTile> cand;
+            cand.reserve(tiles_.size());
+            std::map<const Camera *, std::vector<int>> cam_diffs;
+            bool any_uninit = false;
+            int overall_max_diff = 0;
+            for (Tile &t : tiles_) {
+                if (!images.count(t.cam->name) || by_detector(t.cam) ||
+                    std::find(picked.begin(), picked.end(), &t) != picked.end())
+                    continue;
+                CandTile c;
+                c.t = &t;
+                const Image &im = images.at(t.cam->name);
+                int x0 = 0, y0 = 0, sx = 1, sy = 1;
+                c.mean = sample_tile_blocks(im, t.center, t.size, c.blk.data(), x0, y0, sx, sy);
+                if (!t.has_blk) {
+                    const double full = std::max(t.cam->width, t.cam->height);
+                    if (is_slam(*t.cam) && t.size >= 0.60 * full) {
+                        c.uninit = true;
+                        any_uninit = true;
+                    } else {
+                        // Seed fine/upper tiles from the first frame so startup sweeps the 10 covering
+                        // side-camera tiles in <0.8 s, then relies on local motion + periodic refresh.
+                        std::memcpy(t.blk, c.blk.data(), 16);
+                        t.blk_mean = c.mean;
+                        t.blk_ns = t_ns - kTileRefreshNs / 2;
+                        t.has_blk = true;
+                    }
+                } else {
+                    c.overdue = t_ns - t.blk_ns >= kTileRefreshNs;
+                    bool masked[4][4] = {};
+                    for (const View &v : views_) {
+                        if (v.cam != t.cam) continue;
+                        const double r = 0.625 * v.roi.size;   // ROI + finger/wrist margin
+                        const double vx0 = v.roi.center[0] - r, vx1 = v.roi.center[0] + r;
+                        const double vy0 = v.roi.center[1] - r, vy1 = v.roi.center[1] + r;
+                        for (int by = 0; by < 4; ++by) {
+                            const double b0y = y0 + by * (sy * 0.25), b1y = b0y + sy * 0.25;
+                            if (b1y < vy0 || b0y > vy1) continue;
+                            for (int bx = 0; bx < 4; ++bx) {
+                                const double b0x = x0 + bx * (sx * 0.25), b1x = b0x + sx * 0.25;
+                                if (b1x >= vx0 && b0x <= vx1) masked[by][bx] = true;
+                            }
+                        }
+                    }
+                    const int dm = c.mean - t.blk_mean;
+                    for (int by = 0; by < 4; ++by)
+                        for (int bx = 0; bx < 4; ++bx) {
+                            if (masked[by][bx]) continue;
+                            ++c.unmasked;
+                            const int idx = by * 4 + bx;
+                            const int d = std::abs(int(c.blk[size_t(idx)]) - int(t.blk[idx]) - dm);
+                            if (d > c.max_diff) c.max_diff = d;
+                        }
+                    if (c.unmasked > 0) {
+                        cam_diffs[t.cam].push_back(c.max_diff);
+                        if (c.max_diff > overall_max_diff) overall_max_diff = c.max_diff;
+                    }
+                }
+                cand.push_back(c);
+            }
+            std::map<const Camera *, int> cam_med;
+            for (auto &[cam, ds] : cam_diffs) {
+                if (ds.size() >= 3) {
+                    std::nth_element(ds.begin(), ds.begin() + ds.size() / 2, ds.end());
+                    cam_med[cam] = ds[ds.size() / 2];
+                }
+            }
+            int n_local = 0;
+            for (CandTile &c : cand) {
+                if (!c.uninit && c.unmasked > 0) {
+                    const int med = cam_med.count(c.t->cam) ? cam_med[c.t->cam] : 0;
+                    if (c.max_diff >= kTileLocalMin && c.max_diff >= med + kTileLocalExcess) {
+                        c.local_moved = true;
+                        ++n_local;
+                    }
+                }
+            }
+            const bool active = blinding || !targets.empty() || cover || any_uninit || n_local > 0;
+            int want = 0;
+            if (active) {
+                if (blinding || !targets.empty() || cover || any_uninit)
+                    want = rotation;
+                else
+                    want = std::min(rotation, n_local);
+            } else {
+                const int64_t quiet_iv = overall_max_diff < kTileStaticMax ? kQuietStaticNs : kQuietDriftNs;
+                if (t_ns - quiet_search_ns_ >= quiet_iv) {
+                    want = 1;
+                    quiet_search_ns_ = t_ns;
+                }
+            }
+            if (want > 0 && !cand.empty()) {
+                std::stable_sort(cand.begin(), cand.end(), [](const CandTile &a, const CandTile &b) {
+                    if (a.local_moved != b.local_moved) return a.local_moved;
+                    if (a.local_moved) return a.max_diff * a.t->weight > b.max_diff * b.t->weight;
+                    if (a.uninit != b.uninit) return a.uninit;
+                    if (a.overdue != b.overdue) return a.overdue;
+                    return a.t->credit > b.t->credit;
+                });
+                for (size_t i = 0; i < cand.size() && int(i) < want; ++i) {
+                    Tile *t = cand[i].t;
+                    t->credit = 0;
+                    picked.push_back(t);
+                    picked_blks.push_back(cand[i].blk);
+                    picked_means.push_back(cand[i].mean);
+                    if (tile_learning_) {
+                        bool occupied = false;
+                        for (const View &v : views_)
+                            occupied = occupied || (v.cam == t->cam && std::fabs(v.roi.center[0] - t->center[0]) < t->size / 2 &&
+                                                    std::fabs(v.roi.center[1] - t->center[1]) < t->size / 2);
+                        if (!occupied) tile_stats_[size_t(t - tiles_.data())].tries += 1;
+                    }
+                }
             }
         }
         if (!picked.empty() || !detected.empty()) {
@@ -793,9 +999,16 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
                 stats.palm_ms += ms_since(t0);
                 ++stats.palm_batches;
                 for (size_t i = 0; i < picked.size(); ++i) {
-                    const Tile *t = picked[i];
+                    Tile *t = picked[i];
+                    const bool is_rot = t >= tiles_.data() && t < tiles_.data() + tiles_.size();
+                    if (is_rot && !blinding) {
+                        std::memcpy(t->blk, picked_blks[i].data(), 16);
+                        t->blk_mean = picked_means[i];
+                        t->blk_ns = t_ns;
+                        t->has_blk = true;
+                    }
                     detected.push_back({t->cam, std::move(found[i])});
-                    detected_tile.push_back(t >= tiles_.data() && t < tiles_.data() + tiles_.size() ? int(t - tiles_.data()) : -1);
+                    detected_tile.push_back(is_rot ? int(t - tiles_.data()) : -1);
                 }
             }
             std::vector<View> fresh;
@@ -904,6 +1117,8 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
         if (led.count(h.id) || (!vs.empty() && hand_3d(h, vs, t_ns))) {
             seen.push_back(&h);
             ++it;
+        } else if (quest_throttled.count(h.id)) {
+            ++it;   // waiting for its next 10 Hz retry tick
         } else if (t_ns - h.seen_ns > (h.frames >= 30 ? int64_t(hold_s_ * 1e9) : 300'000'000)) {
             note("forget %d after %d frames", h.id, h.frames);
             if (reacquire_s_ > 0 && h.has_pts && h.frames >= 3)
@@ -919,7 +1134,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     if (quest_) {
         std::vector<QuestHands::Hand> batch;
         for (Hand *h : seen)
-            if (!led.count(h->id) && !quest_ran.count(h->id)) {
+            if (!led.count(h->id) && !quest_ran.count(h->id) && !quest_throttled.count(h->id)) {
                 batch.push_back({h->id, h->right(), {}, false});
                 // kept as the model's filter starts afresh on it, unless the hand is back after a gap (as
                 // Tracker::smooth would start over)
@@ -927,11 +1142,33 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
                 std::copy(h->pts, h->pts + 21, batch.back().pts);
             }
         if (!batch.empty()) quest_->run(batch, images, cams_, t_ns);
-        for (const QuestHands::Hand &q : batch)
+        std::set<int> drop_ghosts;
+        for (const QuestHands::Hand &q : batch) {
+            Hand &h = hands_[q.id];
             if (q.sure) {
-                std::copy(q.pts, q.pts + 21, hands_[q.id].pts), led.insert(q.id);
-                if (q.smoothed) take_quest_smooth(hands_[q.id], q.smooth, q.palm_vel);
+                std::copy(q.pts, q.pts + 21, h.pts), led.insert(q.id);
+                h.quest_rejects = 0;
+                h.quest_absent = 0;
+                h.quest_ever_led = true;
+                if (q.smoothed) take_quest_smooth(h, q.smooth, q.palm_vel);
+            } else {
+                ++h.quest_rejects;
+                h.quest_absent = q.exists ? 0 : h.quest_absent + 1;
+                h.quest_retry_ns = t_ns;
+                if (quest_lead_ && !quest_fallback_ && !h.quest_ever_led && h.quest_absent >= kQuestDropAbsent)
+                    drop_ghosts.insert(q.id);
             }
+        }
+        if (!drop_ghosts.empty()) {
+            seen.erase(std::remove_if(seen.begin(), seen.end(), [&](Hand *h) { return drop_ghosts.count(h->id) > 0; }), seen.end());
+            views_.erase(std::remove_if(views_.begin(), views_.end(), [&](const View &v) { return drop_ghosts.count(v.hand) > 0; }),
+                         views_.end());
+            for (int id : drop_ghosts) {
+                note("quest-drop-ghost %d", id);
+                hands_.erase(id);
+                ++stats.forgotten;
+            }
+        }
     }
     std::vector<const Hand *> out;
     for (Hand *hp : seen) {
@@ -959,7 +1196,7 @@ std::vector<const Hand *> Tracker::step(const std::map<std::string, Image> &imag
     // thumb (headset test, 2026-12-06)
     for (const Hand *p : out) {
         Hand &h = hands_[p->id];
-        if (skeleton_on_ && !led.count(h.id))
+        if (skeleton_on_ && !led.count(h.id) && !(quest_lead_ && !quest_fallback_))
             skel_.update(h.fit, observation(h, t_ns));
         else if (led.count(h.id))
             pointsfit::fill(h.smooth, h.right() ? 1 : -1, t_ns, h.fit);   // its own skeleton, as a record
@@ -1018,6 +1255,8 @@ void Tracker::exchange(const std::string &a, const std::string &b) {
     const Camera *ca = cams_[a], *cb = cams_[b];
     for (View &v : views_) v.cam = v.cam == ca ? cb : v.cam == cb ? ca : v.cam;
     for (auto &[id, h] : hands_) h.has_pts = false, h.frames = 0, h.residual = -1, h.fit.valid = false;
+    for (Tile &t : tiles_) t.has_blk = false;
+    quiet_search_ns_ = 0;
 }
 
 void Tracker::drop_camera(const std::string &name) {

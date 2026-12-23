@@ -144,6 +144,8 @@ class Net:
                          -lo / s_out, COPIES)
         self.gain = s * sw / self.proj.k          # a feature's step, exactly as the FP16 scale makes it
         self.zero = -lo / s_out
+        self._scale32 = (self.gain / COPIES).astype(np.float32).reshape(1, 60, 1)
+        self._bias32 = ((0.5 / COPIES - self.zero) * self.gain).astype(np.float32).reshape(1, 60, 1)
 
     def features(self, total):
         """the copies' summed bytes [60, ...] -> features"""
@@ -293,16 +295,24 @@ class Input:
 
     def __init__(self):
         self.buf = np.zeros(INPUT_VECS * 128, np.uint8)
+        self.view = memoryview(self.buf)
         self.img = self.buf[128:128 + 98 * 97 * 4].reshape(98, 97, 4)[1:97, :96]
 
     def __call__(self, crops):
-        for k in range(LANES):
-            self.img[:, :, k] = crops[k].reshape(-1)[:CROP * CROP].reshape(CROP, CROP) if k < len(crops) else 0
-        return self.buf.tobytes()
+        n = len(crops)
+        for k in range(n):
+            c = crops[k]
+            self.img[:, :, k] = c if c.shape == (CROP, CROP) else c.reshape(-1)[:CROP * CROP].reshape(CROP, CROP)
+        if n < LANES:
+            self.img[:, :, n:] = 0
+        return self.view
 
 
 def read(net, raw, n):
     """the output's window bytes -> the first n crops' features, f32 [n, 960]"""
-    a = np.frombuffer(raw, np.uint8).reshape(COPIES, 2, 16, 32, LANES).astype(np.int32).sum(0)  # group, position, ch, lane
-    total = a.transpose(0, 2, 1, 3).reshape(64, 4, 4, LANES)[:60]
-    return np.ascontiguousarray(net.features(total).transpose(3, 0, 1, 2)[:n]).reshape(n, -1)
+    a = np.frombuffer(raw, np.uint8).reshape(COPIES, 2, 16, 32, LANES)[:, :, :, :, :n]
+    if hasattr(net, '_scale32'):
+        total = a.sum(axis=0, dtype=np.float32).transpose(3, 0, 2, 1).reshape(n, 64, 16)[:, :60, :]
+        return np.ascontiguousarray(total * net._scale32 + net._bias32, dtype=np.float32).reshape(n, -1)
+    total = a.astype(np.int32).sum(0).transpose(0, 2, 1, 3).reshape(64, 4, 4, n)[:60]
+    return np.ascontiguousarray(net.features(total).transpose(3, 0, 1, 2)).reshape(n, -1)

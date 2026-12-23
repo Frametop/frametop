@@ -353,33 +353,88 @@ template <class Put>
 void warp(const Camera &cam, const CropCamera &crop, const uint8_t *image, int width, int height, int stride, Put put) {
     const Mat4 cam_from_eye = head_from_camera(cam).inverse() * crop.world_to_eye.inverse();
     auto ray = [&](double x, double y) { return cam_from_eye.rotate({(x - crop.c) / crop.f, (y - crop.c) / crop.f, 1.0}); };
-    V2 node[kNodes][kNodes];
+    float nx[kNodes][kNodes], ny[kNodes][kNodes];
     bool grid = true;
     for (int j = 0; j < kNodes && grid; ++j)
         for (int i = 0; i < kNodes && grid; ++i) {
             const V3 p = ray(i * kGrid, j * kGrid);
             grid = p[2] > 0;
-            if (grid) node[j][i] = cam.project_cam(p);
-        }
-    auto sample = [&](V2 uv) {
-        if (!(uv[0] >= 0 && uv[1] >= 0 && uv[0] < width - 1 && uv[1] < height - 1)) return 0.0f;
-        const int x0 = int(uv[0]), y0 = int(uv[1]);
-        const float fx = float(uv[0] - x0), fy = float(uv[1] - y0);
-        const uint8_t *r0 = image + size_t(y0) * stride + x0, *r1 = r0 + stride;
-        return (r0[0] * (1 - fx) + r0[1] * fx) * (1 - fy) + (r1[0] * (1 - fx) + r1[1] * fx) * fy;
-    };
-    for (int y = 0; y < kCrop; ++y)
-        for (int x = 0; x < kCrop; ++x) {
             if (grid) {
-                const int i = x / kGrid, j = y / kGrid;
-                const double a = double(x % kGrid) / kGrid, b = double(y % kGrid) / kGrid;
-                put(y * kCrop + x, sample((node[j][i] * (1 - a) + node[j][i + 1] * a) * (1 - b) +
-                                          (node[j + 1][i] * (1 - a) + node[j + 1][i + 1] * a) * b));
-                continue;
+                const V2 uv = cam.project_cam(p);
+                nx[j][i] = float(uv[0]);
+                ny[j][i] = float(uv[1]);
             }
-            const V3 p = ray(x, y);
-            put(y * kCrop + x, p[2] > 0 ? sample(cam.project_cam(p)) : 0.0f);
         }
+    const float wlim = float(width - 1), hlim = float(height - 1);
+    auto sample_checked = [&](float u, float v) -> float {
+        if (!(u >= 0.f && v >= 0.f && u < wlim && v < hlim)) return 0.0f;
+        const int x0 = int(u), y0 = int(v);
+        const float fx = u - float(x0), fy = v - float(y0);
+        const uint8_t *r0 = image + size_t(y0) * stride + x0, *r1 = r0 + stride;
+        return (r0[0] * (1.f - fx) + r0[1] * fx) * (1.f - fy) + (r1[0] * (1.f - fx) + r1[1] * fx) * fy;
+    };
+    if (!grid) {
+        for (int y = 0; y < kCrop; ++y)
+            for (int x = 0; x < kCrop; ++x) {
+                const V3 p = ray(x, y);
+                if (p[2] > 0) {
+                    const V2 uv = cam.project_cam(p);
+                    put(y * kCrop + x, sample_checked(float(uv[0]), float(uv[1])));
+                } else {
+                    put(y * kCrop + x, 0.0f);
+                }
+            }
+        return;
+    }
+    // Cell-based float stepping over the 24x24 grid of 4x4 pixel blocks: no per-pixel
+    // division/modulo, and interior cells whose four corners lie inside the image skip bounds checks.
+    constexpr float kInv = 1.0f / kGrid;
+    for (int j = 0; j < kNodes - 1; ++j) {
+        const int ybase = j * kGrid;
+        for (int i = 0; i < kNodes - 1; ++i) {
+            const int xbase = i * kGrid;
+            const float u00 = nx[j][i], u10 = nx[j][i + 1], u01 = nx[j + 1][i], u11 = nx[j + 1][i + 1];
+            const float v00 = ny[j][i], v10 = ny[j][i + 1], v01 = ny[j + 1][i], v11 = ny[j + 1][i + 1];
+            const float umin = std::min(std::min(u00, u10), std::min(u01, u11));
+            const float umax = std::max(std::max(u00, u10), std::max(u01, u11));
+            const float vmin = std::min(std::min(v00, v10), std::min(v01, v11));
+            const float vmax = std::max(std::max(v00, v10), std::max(v01, v11));
+            const bool inside = (umin >= 0.f && vmin >= 0.f && umax < wlim && vmax < hlim);
+            const float duL = (u01 - u00) * kInv, dvL = (v01 - v00) * kInv;
+            const float duR = (u11 - u10) * kInv, dvR = (v11 - v10) * kInv;
+            float uL = u00, vL = v00, uR = u10, vR = v10;
+            if (inside) {
+                for (int dy = 0; dy < kGrid; ++dy) {
+                    const int row_idx = (ybase + dy) * kCrop + xbase;
+                    const float du = (uR - uL) * kInv, dv = (vR - vL) * kInv;
+                    float u = uL, v = vL;
+                    for (int dx = 0; dx < kGrid; ++dx) {
+                        const int x0 = int(u), y0 = int(v);
+                        const float fx = u - float(x0), fy = v - float(y0);
+                        const uint8_t *r0 = image + size_t(y0) * stride + x0, *r1 = r0 + stride;
+                        const float top = float(r0[0]) + (float(r0[1]) - float(r0[0])) * fx;
+                        const float bot = float(r1[0]) + (float(r1[1]) - float(r1[0])) * fx;
+                        put(row_idx + dx, top + (bot - top) * fy);
+                        u += du;
+                        v += dv;
+                    }
+                    uL += duL; vL += dvL; uR += duR; vR += dvR;
+                }
+            } else {
+                for (int dy = 0; dy < kGrid; ++dy) {
+                    const int row_idx = (ybase + dy) * kCrop + xbase;
+                    const float du = (uR - uL) * kInv, dv = (vR - vL) * kInv;
+                    float u = uL, v = vL;
+                    for (int dx = 0; dx < kGrid; ++dx) {
+                        put(row_idx + dx, sample_checked(u, v));
+                        u += du;
+                        v += dv;
+                    }
+                    uL += duL; vL += dvL; uR += duR; vR += dvR;
+                }
+            }
+        }
+    }
 }
 
 }  // namespace

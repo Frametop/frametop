@@ -27,6 +27,7 @@
 #include <vector>
 
 class QuestFeatures;
+class Pool;
 
 struct QuestSettings {
     std::string dir;       // the model folder
@@ -69,6 +70,8 @@ public:
     // The backbone on the NPU (null: the whole model on the CPU). Used only when the folder has the heads and the
     // backbone's id (has_heads).
     void set_features(QuestFeatures *f) { features_ = f; }
+    // Reuse the tracker's pinned thread pool for concurrent multi-hand head inference instead of spawning threads.
+    void set_pool(Pool *p) { pool_ = p; }
     bool has_heads() const { return heads_; }
     // QuestSettings::filter and its settings
     void set_filter(bool on, const QuestFilterParams &p = {}) { s_.filter = on, s_.filter_params = p; }
@@ -80,6 +83,7 @@ public:
         bool right = false;
         V3 pts[21]{};       // in: where the hand is (head frame, MediaPipe order); out: Meta's points when sure
         bool sure = false;  // out
+        bool exists = false;// out: hand_existence >= existence_min (even if sigma was unsure)
         // out, when sure and QuestSettings::filter: the points smoothed (track/questfilter.h), and their palm's
         // velocity (m/s)
         bool smoothed = false;
@@ -166,6 +170,10 @@ private:
     size_t mem_size_ = 0;
     std::vector<int64_t> mem_shape_;
     quest::Skeleton generic_, skel_;
+    quest::Points neutral_rest_{}, open_rest_{};   // cached skel_.skin(neutral/open, identity)
+    Tensor axes_tensor_{"skel_axes", {1, 22, 3}, {}}, rest_tensor_{"skel_rest", {1, 22, 3}, {}};
+    Pool *pool_ = nullptr;                         // optional pinned pool for 2-hand head inference
+    void update_skel_cache();
     double scale_ = 1.0;
     std::vector<double> sizes_;
     int size_calls_ = 0;

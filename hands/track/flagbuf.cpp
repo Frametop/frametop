@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 namespace {
@@ -77,27 +78,60 @@ CropGeom crop_square(const Image &img, V2 center, double side, int max_px, uint8
             xs[size_t(u) * taps + t] = x >= 0 && x < img.width ? int(x) : -1;
             ys[size_t(u) * taps + t] = y >= 0 && y < img.height ? int(y) : -1;
         }
-    for (int v = 0; v < n; ++v) {
-        uint8_t *o = out + size_t(v) * n;
-        if (!area) {
+    if (!area) {
+        int u_lo = 0, u_hi = n;
+        while (u_lo < n && xs[size_t(u_lo)] < 0) ++u_lo;
+        while (u_hi > u_lo && xs[size_t(u_hi - 1)] < 0) --u_hi;
+        const bool unit_step = (u_hi > u_lo) && std::fabs(g.scale - 1.0) < 1e-6 &&
+                               xs[size_t(u_hi - 1)] - xs[size_t(u_lo)] == (u_hi - u_lo - 1);
+        for (int v = 0; v < n; ++v) {
+            uint8_t *o = out + size_t(v) * n;
             const int y = ys[size_t(v)];
-            if (y < 0) {
-                std::fill(o, o + n, 0);
+            if (y < 0 || u_lo >= u_hi) {
+                std::memset(o, 0, size_t(n));
                 continue;
             }
             const uint8_t *row = img.data + size_t(y) * img.stride;
-            for (int u = 0; u < n; ++u) o[u] = xs[size_t(u)] < 0 ? 0 : row[xs[size_t(u)]];
-            continue;
+            if (u_lo > 0) std::memset(o, 0, size_t(u_lo));
+            if (unit_step) {
+                std::memcpy(o + u_lo, row + xs[size_t(u_lo)], size_t(u_hi - u_lo));
+            } else {
+                for (int u = u_lo; u < u_hi; ++u) o[u] = row[xs[size_t(u)]];
+            }
+            if (u_hi < n) std::memset(o + u_hi, 0, size_t(n - u_hi));
         }
+        return g;
+    }
+    // Area (2x2 tap average): separate interior [u_lo, u_hi) where both x taps are in-bounds.
+    int u_lo = 0, u_hi = n;
+    while (u_lo < n && (xs[size_t(u_lo) * 2] < 0 || xs[size_t(u_lo) * 2 + 1] < 0)) ++u_lo;
+    while (u_hi > u_lo && (xs[size_t(u_hi - 1) * 2] < 0 || xs[size_t(u_hi - 1) * 2 + 1] < 0)) --u_hi;
+    const int *xp = xs.data();
+    for (int v = 0; v < n; ++v) {
+        uint8_t *o = out + size_t(v) * n;
         const int y0 = ys[size_t(v) * 2], y1 = ys[size_t(v) * 2 + 1];
         const uint8_t *r0 = y0 < 0 ? nullptr : img.data + size_t(y0) * img.stride;
         const uint8_t *r1 = y1 < 0 ? nullptr : img.data + size_t(y1) * img.stride;
-        for (int u = 0; u < n; ++u) {
-            const int x0 = xs[size_t(u) * 2], x1 = xs[size_t(u) * 2 + 1];
+        if (!r0 && !r1) {
+            std::memset(o, 0, size_t(n));
+            continue;
+        }
+        auto border_px = [&](int u) {
+            const int x0 = xp[u * 2], x1 = xp[u * 2 + 1];
             unsigned sum = 0;
             if (r0) sum += (x0 < 0 ? 0 : r0[x0]) + (x1 < 0 ? 0 : r0[x1]);
             if (r1) sum += (x0 < 0 ? 0 : r1[x0]) + (x1 < 0 ? 0 : r1[x1]);
-            o[u] = uint8_t((sum + 2) / 4);
+            o[u] = uint8_t((sum + 2) >> 2);
+        };
+        if (r0 && r1) {
+            for (int u = 0; u < u_lo; ++u) border_px(u);
+            for (int u = u_lo; u < u_hi; ++u) {
+                const int x0 = xp[u * 2], x1 = xp[u * 2 + 1];
+                o[u] = uint8_t((unsigned(r0[x0]) + r0[x1] + r1[x0] + r1[x1] + 2) >> 2);
+            }
+            for (int u = u_hi; u < n; ++u) border_px(u);
+        } else {
+            for (int u = 0; u < n; ++u) border_px(u);
         }
     }
     return g;
@@ -138,7 +172,17 @@ void FlagBuffer::evict_front() {
 }
 
 void FlagBuffer::add(int64_t t_raw, int64_t t_mono, int rec_set, const std::map<std::string, Image> &images,
+                     const std::vector<Seen> &views, FlagOutputSnap snap) {
+    add_impl(t_raw, t_mono, rec_set, images, views, std::string{}, &snap);
+}
+
+void FlagBuffer::add(int64_t t_raw, int64_t t_mono, int rec_set, const std::map<std::string, Image> &images,
                      const std::vector<Seen> &views, const std::string &hands_json) {
+    add_impl(t_raw, t_mono, rec_set, images, views, hands_json, nullptr);
+}
+
+void FlagBuffer::add_impl(int64_t t_raw, int64_t t_mono, int rec_set, const std::map<std::string, Image> &images,
+                          const std::vector<Seen> &views, const std::string &hands_json, FlagOutputSnap *snap) {
     if (!arena_) {
         arena_.reset(new uint8_t[size_t(nslots_) * slot_bytes_]);   // not zeroed: untouched pages stay unmapped
         std::lock_guard<std::mutex> l(mu_);
@@ -150,6 +194,7 @@ void FlagBuffer::add(int64_t t_raw, int64_t t_mono, int rec_set, const std::map<
 
     Set set;
     set.t_raw = t_raw, set.t_mono = t_mono, set.rec_set = rec_set, set.out = hands_json;
+    if (snap) set.has_snap = true, set.snap = std::move(*snap);
     set.held = pending_ && t_raw >= flag_t_ - keep_ns;
     auto crop = [&](const std::string &cam, int hand, const Roi &roi, bool ghost) -> int {
         const auto im = images.find(cam);
@@ -269,7 +314,8 @@ void FlagBuffer::write(Dump d) {
             line.clear();
             appendf(line, "{\"i\": %zu, \"t_raw_ns\": %lld, \"t_ns\": %lld", i, (long long)s.t_raw, (long long)s.t_mono);
             if (s.rec_set >= 0) appendf(line, ", \"rec_set\": %d", s.rec_set);
-            if (!s.out.empty()) line += ", " + s.out;
+            const std::string out_json = s.has_snap ? format_output_snap(s.snap) : s.out;
+            if (!out_json.empty()) line += ", " + out_json;
             line += ", \"views\": [";
             for (size_t j = 0; j < s.views.size(); ++j) {
                 const View &v = s.views[j];
@@ -342,30 +388,62 @@ std::string cameras_json(const std::map<std::string, Camera> &cams) {
     return s + "}";
 }
 
-std::string output_json(const std::vector<const Hand *> &hands, const Pinch *pinch, const Pinch *middle, const Grip *grip) {
+FlagOutputSnap output_snap(const std::vector<const Hand *> &hands, const Pinch *pinch, const Pinch *middle, const Grip *grip) {
+    FlagOutputSnap snap;
+    snap.hands.reserve(hands.size());
+    for (const Hand *hp : hands) {
+        const Hand &h = *hp;
+        FlagOutputSnap::HandSnap hs;
+        hs.id = h.id, hs.right = h.right(), hs.right_score = h.right_score, hs.nviews = h.nviews;
+        hs.residual = h.residual, hs.scale = h.scale, hs.speed = h.speed, hs.fit_valid = h.fit.valid;
+        std::copy(h.pts, h.pts + 21, hs.pts);
+        const V3 *pub = h.fit.valid ? h.fit.pts : h.smooth;
+        std::copy(pub, pub + 21, hs.pub);
+        snap.hands.push_back(hs);
+    }
+    if (pinch) {
+        snap.has_pinch = true;
+        for (int k = 0; k < 2; ++k) snap.pinch[k] = {pinch->side(k).flags, pinch->side(k).distance};
+    }
+    if (middle) {
+        snap.has_middle = true;
+        for (int k = 0; k < 2; ++k) snap.middle[k] = {middle->side(k).flags, middle->side(k).distance};
+    }
+    if (grip) {
+        snap.has_grip = true;
+        for (int k = 0; k < 2; ++k) snap.grip[k] = {grip->side(k).flags, grip->side(k).distance};
+    }
+    return snap;
+}
+
+std::string format_output_snap(const FlagOutputSnap &snap) {
     std::string s = "\"hands\": [";
-    for (size_t i = 0; i < hands.size(); ++i) {
-        const Hand &h = *hands[i];
+    for (size_t i = 0; i < snap.hands.size(); ++i) {
+        const auto &h = snap.hands[i];
         appendf(s, "%s{\"id\": %d, \"side\": \"%s\", \"right_score\": %.3f, \"nviews\": %d, \"residual\": %.4f, \"scale\": %.3f, "
                    "\"speed\": %.3f, \"fit\": %s, \"pts\": ",
-                i ? ", " : "", h.id, h.right() ? "R" : "L", h.right_score, h.nviews, h.residual, h.scale, h.speed,
-                h.fit.valid ? "true" : "false");
+                i ? ", " : "", h.id, h.right ? "R" : "L", h.right_score, h.nviews, h.residual, h.scale, h.speed,
+                h.fit_valid ? "true" : "false");
         points_json(s, h.pts, 21);
         s += ", \"pub\": ";
-        points_json(s, h.fit.valid ? h.fit.pts : h.smooth, 21);
+        points_json(s, h.pub, 21);
         s += '}';
     }
     s += ']';
-    if (!pinch && !middle && !grip) return s;
+    if (!snap.has_pinch && !snap.has_middle && !snap.has_grip) return s;
     s += ", \"gestures\": {";
     bool first = true;
-    auto sides = [&](const char *name, const fh_pinch_t &l, const fh_pinch_t &r) {
+    auto sides = [&](const char *name, const FlagOutputSnap::SideSnap l, const FlagOutputSnap::SideSnap r) {
         appendf(s, "%s\"%s\": [{\"flags\": %u, \"d\": %.4f}, {\"flags\": %u, \"d\": %.4f}]", first ? "" : ", ", name, l.flags, l.distance,
                 r.flags, r.distance);
         first = false;
     };
-    if (pinch) sides("pinch", pinch->side(0), pinch->side(1));
-    if (middle) sides("middle", middle->side(0), middle->side(1));
-    if (grip) sides("grip", grip->side(0), grip->side(1));
+    if (snap.has_pinch) sides("pinch", snap.pinch[0], snap.pinch[1]);
+    if (snap.has_middle) sides("middle", snap.middle[0], snap.middle[1]);
+    if (snap.has_grip) sides("grip", snap.grip[0], snap.grip[1]);
     return s + "}";
+}
+
+std::string output_json(const std::vector<const Hand *> &hands, const Pinch *pinch, const Pinch *middle, const Grip *grip) {
+    return format_output_snap(output_snap(hands, pinch, middle, grip));
 }

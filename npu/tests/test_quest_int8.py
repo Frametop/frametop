@@ -137,6 +137,32 @@ class Files(unittest.TestCase):
         self.assertEqual(link["npu_hands"]["sha256"], hashlib.sha256((INT8 / "kernel.c").read_bytes()).hexdigest())
         self.assertEqual(hashlib.sha256((INT8 / "link/teacher_link.bin").read_bytes()).hexdigest(), link["linked"]["sha256"])
 
+    def test_input_and_read_fast_path(self):
+        rng = np.random.default_rng(13)
+        crops = [rng.integers(0, 256, (plan.CROP, plan.CROP), dtype=np.uint8) for _ in range(4)]
+        inp = plan.Input()
+        view = inp(crops[:2])
+        self.assertEqual(len(view), plan.INPUT_VECS * 128)
+        mem = bytearray(plan.INPUT_VECS * 128)
+        mem[:] = view
+        self.assertEqual(bytes(mem[:128]), bytes(128))
+        # Fast float32 read matches float64 Net.features within float32 rounding
+        raw = rng.integers(0, 256, plan.OUTPUT_VECS * 128, dtype=np.uint8).tobytes()
+        net = type("NetStub", (), {})()
+        net.gain = rng.uniform(0.01, 0.2, 60).astype(np.float64)
+        net.zero = rng.uniform(50.0, 150.0, 60).astype(np.float64)
+        net.features = lambda total: plan.Net.features(net, total)
+        for n in (1, 2, 3, 4):
+            ref = plan.read(net, raw, n)
+            net._scale32 = (net.gain / plan.COPIES).astype(np.float32).reshape(1, 60, 1)
+            net._bias32 = ((0.5 / plan.COPIES - net.zero) * net.gain).astype(np.float32).reshape(1, 60, 1)
+            fast = plan.read(net, raw, n)
+            del net._scale32, net._bias32
+            self.assertEqual(fast.shape, (n, 60 * 16))
+            self.assertEqual(fast.dtype, np.float32)
+            self.assertTrue(fast.flags.c_contiguous)
+            np.testing.assert_allclose(fast, ref, rtol=1e-5, atol=1e-5)
+
 
 if __name__ == "__main__":
     unittest.main()

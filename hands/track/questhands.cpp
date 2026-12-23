@@ -1,6 +1,7 @@
 #include "questhands.h"
 #include "npuclient.h"
 #include "questfeatures.h"
+#include "tracker.h"
 
 #include <glob.h>
 #include <limits.h>
@@ -75,6 +76,7 @@ bool QuestHands::load(const QuestSettings &s, std::string &err) {
         !generic_.load(s.dir + "/hand_model.json", err))
         return false;
     skel_ = generic_;
+    update_skel_cache();
     existence_ = net_[0].has_output("hand_existence") && net_[1].has_output("hand_existence");
     // memory: Meta's DPE 18x4x4, UmeTrack's 18x6x6
     mem_shape_ = net_[0].input_shape("mem_in");
@@ -112,6 +114,19 @@ bool QuestHands::load(const QuestSettings &s, std::string &err) {
     return true;
 }
 
+void QuestHands::update_skel_cache() {
+    neutral_rest_ = skel_.skin(skel_.neutral(), Mat4{});
+    open_rest_ = skel_.skin(quest::Angles{}, Mat4{});
+    axes_tensor_.data.clear();
+    rest_tensor_.data.clear();
+    axes_tensor_.data.reserve(quest::kJoints * 3);
+    rest_tensor_.data.reserve(quest::kJoints * 3);
+    for (int j = 0; j < quest::kJoints; ++j) {
+        axes_tensor_.data.insert(axes_tensor_.data.end(), {float(skel_.axes[j][0]), float(skel_.axes[j][1]), float(skel_.axes[j][2])});
+        rest_tensor_.data.insert(rest_tensor_.data.end(), {float(skel_.rest[j][0]), float(skel_.rest[j][1]), float(skel_.rest[j][2])});
+    }
+}
+
 bool QuestHands::holds(int id, int64_t t_ns) const {
     const auto it = state_.find(id);
     return it != state_.end() && it->second.sure && it->second.has_mem && t_ns - it->second.t_ns <= kMemGapNs;
@@ -129,7 +144,7 @@ void QuestHands::run(std::vector<Hand> &hands, const std::map<std::string, Image
         it = t_ns - it->second.t_ns > kForgetNs ? state_.erase(it) : std::next(it);
     std::vector<Job> jobs;
     for (Hand &h : hands) {
-        h.sure = h.smoothed = false;
+        h.sure = h.exists = h.smoothed = false;
         ++stats.calls;
         Job job;
         if (prepare(h, images, cams, t_ns, job)) jobs.push_back(std::move(job));
@@ -170,6 +185,7 @@ void QuestHands::backbone_on_npu(std::vector<Job> &jobs, const std::map<std::str
         for (int at = 0; j < k; ++j) {
             Job &job = jobs[j];
             job.views = {kFeatures, {job.V(), QuestFeatures::kC, QuestFeatures::kH, QuestFeatures::kW}, {}};
+            job.views.data.reserve(size_t(job.V()) * QuestFeatures::kFloats);
             for (int v = 0; v < job.V(); ++v, ++at)
                 job.views.data.insert(job.views.data.end(), features_->features(at),
                                       features_->features(at) + QuestFeatures::kFloats);
@@ -188,10 +204,22 @@ bool QuestHands::prepare(Hand &hand, const std::map<std::string, Image> &images,
     const V3 *pts = hand.pts;
 
     // what the crops must hold: the points, and the skeleton's neutral and open hands at their wrist
-    const Mat4 wrist0 = quest::wrist_from_mediapipe(skel_, pts, hand.right);
-    std::vector<V3> hold(pts, pts + 21);
-    for (const auto &q : {skel_.skin(skel_.neutral(), wrist0), skel_.skin(quest::Angles{}, wrist0)})
-        hold.insert(hold.end(), q.begin(), q.end());
+    // (cached in rest space and rigidly transformed by wrist0 — identical to skel_.skin(..., wrist0))
+    const V3 src[5] = {open_rest_[5], open_rest_[8], open_rest_[11], open_rest_[14], open_rest_[17]};
+    V3 dst[5] = {pts[0], pts[5], pts[9], pts[13], pts[17]};
+    Mat4 wrist0;
+    if (!hand.right) {
+        wrist0 = quest::procrustes(src, dst, 5);
+    } else {
+        for (V3 &p : dst) p[0] = -p[0];
+        wrist0 = Mat4::scale(-1, 1, 1) * quest::procrustes(src, dst, 5);
+    }
+    V3 hold[63];
+    for (int i = 0; i < 21; ++i) {
+        hold[i] = pts[i];
+        hold[21 + i] = wrist0.apply(neutral_rest_[i]);
+        hold[42 + i] = wrist0.apply(open_rest_[i]);
+    }
     // the two cameras that see the most of the hand, in the cameras' order
     std::vector<std::pair<int, const Camera *>> ranked;
     for (const auto &[name, cam] : cams) {
@@ -207,7 +235,7 @@ bool QuestHands::prepare(Hand &hand, const std::map<std::string, Image> &images,
     for (const auto &[name, cam] : cams)
         for (const auto &r : ranked) {
             CropCamera c;
-            if (r.second != cam || !quest::make_crop(*cam, hold.data(), int(hold.size()), hand.right, {0, 1, 0},
+            if (r.second != cam || !quest::make_crop(*cam, hold, 63, hand.right, {0, 1, 0},
                                                      s_.focal, c))
                 continue;
             job.crops.push_back(c), job.cams.push_back(cam);
@@ -247,10 +275,17 @@ void QuestHands::infer(std::vector<Job> &jobs) {
         if (job.V() == 2 && sizes_.size() < kSizeFinal &&
             (sizes_.size() < kSizeQuick || s_.one_view || ++size_calls_ % 8 == 0))
             measure_size(job);
-    Tensor axes{"skel_axes", {1, 22, 3}, {}}, rest{"skel_rest", {1, 22, 3}, {}};
-    for (int j = 0; j < quest::kJoints; ++j) {
-        axes.data.insert(axes.data.end(), {float(skel_.axes[j][0]), float(skel_.axes[j][1]), float(skel_.axes[j][2])});
-        rest.data.insert(rest.data.end(), {float(skel_.rest[j][0]), float(skel_.rest[j][1]), float(skel_.rest[j][2])});
+    const Tensor &axes = axes_tensor_, &rest = rest_tensor_;
+    if (jobs.size() == 1) {
+        infer(jobs[0], axes, rest);
+        return;
+    }
+    if (pool_) {
+        std::vector<std::function<void()>> tasks;
+        tasks.reserve(jobs.size());
+        for (size_t k = 0; k < jobs.size(); ++k) tasks.push_back([&, k] { infer(jobs[k], axes, rest); });
+        pool_->run(tasks);
+        return;
     }
     std::vector<std::thread> others;
     std::vector<size_t> here = {0};   // the jobs run on this thread (a thread that can't start: its job too)
@@ -310,6 +345,7 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
     st.doubt = sigma;
     const double existence = existence_ && !he.data.empty() ? he.data[0] : 1.0;
     const bool exists = existence >= s_.existence_min, sure = exists && sigma <= s_.doubt_sigma;
+    hand.exists = exists;
     // the model's memory goes on only from a view with a hand in it (one without would seed the next)
     st.has_mem = exists;
     if (exists) st.mem = mo.data, st.prev_cam0 = job.E[0];
@@ -378,6 +414,7 @@ void QuestHands::measure_size(const Job &job) {
     std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
     scale_ = v[v.size() / 2];
     skel_ = generic_.scaled(scale_);
+    update_skel_cache();
 }
 
 void QuestHands::log_stats(int64_t t_ns) {

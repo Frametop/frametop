@@ -31,7 +31,7 @@ public:
     void run(std::vector<std::function<void()>> &jobs);
 
 private:
-    void loop(int cpu);
+    void loop(int cpu, int idx);
     std::vector<std::thread> threads_;
     std::mutex mu_;
     std::condition_variable wake_, done_;
@@ -64,6 +64,10 @@ struct Hand {
     V3 cams[skel::kMaxCams]{};  // each of those cameras' centres (ncams of them)
     int ncams = 0;
     skel::Fit fit;              // the skeleton fitted to pts (track/skeleton.h); fit.valid when it fitted this frame
+    int quest_rejects = 0;      // consecutive Quest runs where !sure (reset when sure)
+    int quest_absent = 0;       // consecutive Quest runs where !exists (reset when exists)
+    bool quest_ever_led = false;// true once Quest has ever led this hand
+    int64_t quest_retry_ns = 0; // last step this non-led hand ran fallback landmarks + Quest
     bool right() const { return side >= 0 ? side == 1 : right_score > 0.5; }
 };
 
@@ -256,9 +260,14 @@ private:
         int64_t seen_ns = 0;    // the step its lm last came from (a waiting view expires: kWaitingNs)
     };
     struct Tile {
+        static constexpr int kBlocks = 4;    // 4x4 grid of 2x2-averaged blocks (~0.04 us to sample)
         const Camera *cam;
         V2 center;
         double size, rotation, weight, credit = 0;
+        uint8_t blk[kBlocks * kBlocks]{};    // last scanned block means (for motion gating)
+        int blk_mean = 0;
+        int64_t blk_ns = 0;
+        bool has_blk = false;
     };
     void run_landmarks(const std::map<std::string, Image> &images, std::vector<View *> &views);
     // set_quest's lead: the held hands through Meta's model; LED gets those it was sure of (their pts and views set
@@ -324,5 +333,5 @@ private:
     std::map<int, Hand> hands_;
     std::vector<Tile> tiles_;
     int next_id_ = 1;
-    int64_t last_ns_ = 0, search_ns_ = 0;
+    int64_t last_ns_ = 0, search_ns_ = 0, reacquire_ns_ = 0, quiet_search_ns_ = 0;
 };

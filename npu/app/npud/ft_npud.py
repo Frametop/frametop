@@ -275,6 +275,8 @@ def main():
                         if not os.environ.get('NPUD_NOPACE'):
                             lk.pace = Pace(dev._transport)       # after the self-test: it ran unpaced
                             dev._transport.wait = lk.pace.wait
+                        if not os.environ.get('NPUD_FULL_AUDIT') and hasattr(dev._transport, 'audit_full'):
+                            dev._transport.audit_full = False
                         if phases is not None:
                             lk.stamp = Stamps(dev._transport, phases)
                         log('self-test bit-exact; graph %08x%s; serving %s' % (

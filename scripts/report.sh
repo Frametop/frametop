@@ -130,6 +130,22 @@ if has system; then
 fi
 
 if has desktop; then
+  memory=$HOME/.local/state/frametop/plasmawatch-memory.log
+  if [ -f "$memory" ]; then
+    section "Desktop memory (KiB, * in the sampled group, dma=count/size, shared buffers overlap)"
+    # Include the lead-up to the last stall even after the desktop came back.
+    # A rotation can fall between two samples.
+    cat "$memory.1" "$memory" 2>/dev/null | awk '
+      $2 ~ /^stall=/ { before = last; stall = $0; at = NR }
+      { prev = last; last = $0 }
+      END {
+        if (at && at < NR && before != "") print before
+        if (at && at < NR-1) print stall
+        if (prev != "") print prev
+        if (last != "") print last
+      }' || true
+  fi
+
   section "Screens' layout"
   python3 - <<'PY' 2>/dev/null || echo "no ~/.config/frametop-layout.json"
 import json, os

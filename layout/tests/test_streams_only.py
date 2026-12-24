@@ -119,6 +119,34 @@ class Arrange(unittest.TestCase):
         self.assertEqual(self.m.remote_anchor(screens, self.m.load_layout()), ((0.0, 1.6, 0.0), 30.0))
         self.assertNotIn("get 1", screens.asked)
 
+    def test_a_late_remote_display_goes_where_the_screens_were_arranged_from(self):
+        # Arranged facing one way, the head turned since: a display that connects now goes into
+        # its place in the arrangement (the frame a save counts in), not in front of the head.
+        class Arranged(FakeScreens):
+            def __init__(self, frame, **kw):
+                super().__init__(**kw)
+                self.frame = frame
+
+            def ask(self, text, timeout=10.0):
+                if text == "arrangedfrom":
+                    self.asked.append(text)
+                    if self.frame is None:
+                        raise RuntimeError("error nothing arranged yet")
+                    return self.frame
+                return super().ask(text, timeout)
+
+        layout = self.m.load_layout()
+        screens = Arranged("ok 0.2000 1.6000 -0.1000 30.00", up=1)
+        self.assertEqual(self.m.arranged_anchor(screens, layout), ((0.2, 1.6, -0.1), 30.0))
+        self.assertNotIn("head", screens.asked)
+        # Nothing arranged since ft-screens started: from the head, as before.
+        screens = Arranged(None, up=1)
+        self.assertEqual(self.m.arranged_anchor(screens, layout), ((0.0, 1.6, 0.0), 0.0))
+        self.assertIn("head", screens.asked)
+        # An ft-screens from before the command ("ok" with no pose): the same.
+        screens = FakeScreens(up=1)
+        self.assertEqual(self.m.arranged_anchor(screens, layout), ((0.0, 1.6, 0.0), 0.0))
+
     def test_reset_goes_by_a_remote_display(self):
         # (none of the desktop's screens up to go by)
         self.streams_only()

@@ -1432,13 +1432,23 @@ def remote_anchor(sock, layout):
         return anchor
 
 
+def arranged_anchor(sock, layout):
+    """(eye, heading) to place a remote display from that starts after the screens were arranged
+    (remote add and connect, a PC back from remote away): where they were arranged from
+    (ft_arrangedfrom), the frame a save counts them in, so it lands in its place in the
+    arrangement whichever way you look as it connects. remote_anchor() when nothing was arranged
+    since ft-screens started, or with an ft-screens from before the command."""
+    import ft_arrangedfrom
+    return ft_arrangedfrom.asked(sock) or remote_anchor(sock, layout)
+
+
 def start_remotes_now(layout, only):
     """Start and place remote displays now, if the desktop runs."""
     try:
         sock = screens_socket()
         if not start_remotes(sock, layout, only):
             return
-        eye, heading = remote_anchor(sock, layout)
+        eye, heading = arranged_anchor(sock, layout)
         place_remotes(sock, layout, native_count(layout), eye, heading, only=only)
     except NoAnswer as e:
         log(f"saved; not started now: {e}")
@@ -1580,7 +1590,7 @@ def remote_command(args):
                 log(f"connected {d['id']}" + ("" if d["id"] in unplaced else " (where it was)"))
             if unplaced:
                 try:
-                    eye, heading = remote_anchor(sock, layout)
+                    eye, heading = arranged_anchor(sock, layout)
                     place_remotes(sock, layout, native_count(layout), eye, heading, only=unplaced)
                 except RuntimeError as e:
                     log(f"not placed now: {e}")

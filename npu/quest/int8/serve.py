@@ -29,7 +29,6 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / 'app/npud'), str(HERE.parents[1] / 'app/probe')]
 import plan as P                         # noqa: E402
 import heads_file                        # noqa: E402
-import v30a_io as IO                     # noqa: E402
 import v30a_serve as V                   # noqa: E402
 from synth_plan import C                 # noqa: E402  (framenpu's _mercury_common)
 
@@ -148,7 +147,7 @@ class Service(V.Service):
             at += 1
         mem[P.WIN_LO:P.WIN_LO + len(s.mp.plan.table)] = s.mp.plan.table
 
-    def selftest(self, runner, net, _crops):
+    def selftest(self, runner, net):
         crops = selftest_crops()
         if os.environ.get('INT8_CHECK'):
             self.check(runner, crops)
@@ -169,7 +168,7 @@ class Service(V.Service):
 def main(a, log):
     # v30a_serve's session with this model: its loader, plan, self-test, link, output size and heads file (it
     # writes heads_file.pack_float(gid); this one's is version 4, made by Served)
-    V.load_model, V.Served, V.Service, V.LINK, IO.FLOATS = load, Served, Service, a.link, FLOATS
+    V.load_model, V.Served, V.Service, V.LINK, V.FLOATS = load, Served, Service, a.link, FLOATS
     V.heads_file = SimpleNamespace(pack_float=lambda gid: _HEADS[gid])
     log('Quest backbone in int8: %s, link %s' % (a.graph, a.link))
     return V.main(a, log)
@@ -187,7 +186,6 @@ if __name__ == '__main__':
     ap.add_argument('--require-root-owned', action='store_true', help='refuse to serve unless every file loaded '
                     'is root-only all the way up (trust.py)')
     a = ap.parse_args()
-    a.det = None
     if os.geteuid() != 0:
         ap.error('root required')
     prepare_process(pick_cpus(a.cpus))

@@ -21,7 +21,7 @@ holds a different file.
             byte, OK once the outputs and the header are written, BAD for a malformed request. Replies never
             block: a client that stops reading is dropped.
 """
-import array, fcntl, os, select, socket, struct, mmap
+import fcntl, os, select, socket, struct, mmap
 
 # fcntl's names for the seals, or Linux's own numbers for them (include/uapi/linux/fcntl.h: fixed ABI) where this
 # Python was built without them: the tree's CPython (python-build-standalone, npu/build.sh) has none of them
@@ -48,16 +48,6 @@ PAIR0, PAIR1 = 0x20, 0x40
 HELLO, BUSY, OK, BAD = b'\x00', b'\x02', b'\x00', b'\x01'
 
 
-def fits_slots(shapes):
-    """a landmark graph's (name, ch, h, w) outputs fit the slots: exactly 21 keypoints, no more channels or rows
-    than the 224 graph's, and a two-view graph's pool_pre the shape of its pool, all within one slot's bytes"""
-    if len(shapes) not in (3, 4) or (len(shapes) == 4 and tuple(shapes[3][1:]) != tuple(shapes[2][1:])):
-        return False
-    return shapes[0][1] == OUT_SHAPES[0][1] and all(
-        x[1] <= y[1] and x[2] <= y[2] and x[3] <= y[3] for x, y in zip(shapes, OUT_SHAPES)) and \
-        sum(c * h * w for _, c, h, w in shapes) <= OUT_BYTES
-
-
 def parse(b, served, paired=()):
     """a request's bytes -> (key, n, pairs), or None for a malformed one. served: the graph keys (0, and DET with a
     detector); paired: those whose graph is two-view. pairs: bit 0 for PAIR0, bit 1 for PAIR1."""
@@ -69,11 +59,6 @@ def parse(b, served, paired=()):
     if pairs and (key not in paired or (pairs & 1 and n < 2) or (pairs & 2 and n < 4)):
         return None
     return key, n, pairs
-
-
-def pair_mask(pairs):
-    """the FUSE has2 mask over the crops for a request's pair bits: PAIR0 -> crops 0 and 1, PAIR1 -> 2 and 3"""
-    return (3 if pairs & 1 else 0) | (12 if pairs & 2 else 0)
 
 
 class Memory:
@@ -187,40 +172,3 @@ class Server:
         self.srv.close()
         if self.path.exists():
             self.path.unlink()
-
-
-class Busy(ConnectionError):
-    """the daemon serves another client"""
-
-
-def connect(sock_path, timeout=2.0):
-    """the client's side: (socket, mapping of the memory). Busy while another client is served; ConnectionError
-    when the daemon closes without a HELLO (another UID) or doesn't answer in time"""
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_CLOEXEC)
-    try:
-        s.settimeout(timeout)
-        s.connect(str(sock_path))
-        fds = array.array('i')
-        msg, anc, _, _ = s.recvmsg(1, socket.CMSG_SPACE(fds.itemsize))
-        for level, kind, data in anc:
-            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
-                fds.frombytes(data[:len(data) - len(data) % fds.itemsize])
-        if msg == BUSY:
-            raise Busy('ft-npud serves another client')
-        if msg != HELLO or len(fds) != 1:
-            raise ConnectionError('ft-npud closed the connection without the memory (status %r)' % msg)
-        try:
-            if os.fstat(fds[0]).st_size < SHM_BYTES:
-                raise ConnectionError('ft-npud memory is smaller than this client expects')
-            m = mmap.mmap(fds[0], SHM_BYTES)
-        finally:
-            os.close(fds[0])
-        magic, version = struct.unpack_from('<2I', m, 0)
-        if (magic, version) != (MAGIC, VERSION):
-            m.close()
-            raise ConnectionError('ft-npud protocol %08x/%d, this client speaks %d' % (magic, version, VERSION))
-        s.settimeout(None)
-        return s, m
-    except BaseException:
-        s.close()
-        raise

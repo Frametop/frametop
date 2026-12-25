@@ -33,7 +33,7 @@ ft-npud is a root system service: the DSP's device, `/dev/cdsp`, is root's, and 
 | `app/npud/` | the daemon: `hnet_serve.py` serves the flat H-net, `trust.py` checks the tree | npu-hands and npu-rethink (`70f7f2a`), vendored here |
 | `app/probe/`, `app/spikes/` | the host-side planner and the DSP programs' builders the daemon imports | the same |
 | `app/framenpu/` | the DSP driver library (MIT, [its licence](app/framenpu/LICENSE), [notices](app/framenpu/THIRD_PARTY_NOTICES.md)) | NatTheDyke/framenpu `8c9baee`, vendored without the tests, probes and tools Frametop doesn't use (the ones left in `tests/` and `tools/` are imported at run time, or build and check the DSP programs), with three changes: `power.py`'s HMX clock choice (`HmxPower(mhz=...)`) and its cache of the power program (it was read and hashed again at every power on, 70 to 110 ms), and `transport.py`'s `claim`, which waits out another DSP user's callback rather than failing at once |
-| the four `.so` helpers | built from `app/npud/deguard.c`, `ticks.c`, `v30a_hostc.c` and `app/probe/hostc.c`, for `armv8.2-a` | `npu/build.sh` |
+| `app/work/hostc.so` | the landmark model's host side in C, built from `app/probe/hostc.c` for `armv8.2-a` | `npu/build.sh` |
 | `python/` | CPython 3.14.10 (python-build-standalone `20261026`) with numpy 2.5.5, without its tests, Tk, IDLE and pip | downloads pinned by sha256 in `npu/build.sh` |
 | `graphs/landmarks.npz` | the model it serves: hdq, the newest tested on the headset | [graphs/hdq.npz](graphs/hdq.npz), sha256 `4625773b...b7` in `npu/build.sh` |
 

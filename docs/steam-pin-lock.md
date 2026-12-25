@@ -15,9 +15,17 @@ Steam's own Security settings. With the gamescope backend the switch refuses to
 turn on, since the session would refuse to start. Turned on in an unlocked
 session, Frametop shows as soon as the guard reads Steam's unlocked state.
 
-**Known gap: cold boot.** On a cold boot Frametop can show for about a second
-before Steam's PIN screen ("Cold-boot startup", below). Don't rely on this
-feature to conceal the desktop right after a boot.
+**Cold-boot fix hardware-tested once (2026-12-25).** Earlier revisions could show
+Frametop for about a second before Steam's PIN screen on a cold boot ("Cold-boot
+regression", below). This revision closes that startup window by requiring an
+observed mandatory PIN prompt for each new Steam UI session, with boot-local
+evidence for warm guard restarts. On a dedicated 2026-12-25 cold-boot test the
+wearer confirmed no pre-PIN Frametop flash; the guard logged
+`awaiting-mandatory-lock`, `locked (steam-locked)`, then
+`unlocked (verified-steam-session)`, and saved matching boot-local proof. Warm
+guard restart with matching proof and one idle sleep/PIN-on-wake resume also
+passed; repeat boots, Steam UI restarts, prolonged suspend and mismatch rejection
+still need testing.
 
 Why not KWin's own lock screen: the nested KWin starts with `--no-lockscreen`
 (`session/frametop-session.sh`). Its lock screen would ask for the Linux
@@ -29,10 +37,11 @@ feature avoids.
 ## Behavior
 
 - Steam's existing PIN remains the only unlock authority. No second password.
-- Unknown, locked, stale, disconnected or reset state denies access. A fresh,
-  valid snapshot with loaded PIN settings, no active lock, no mandatory prompt
-  and no reset permits access, including after observer startup/restart. There is
-  no requirement to lock/unlock again. **It never requests a PIN
+- Unknown, locked, stale, disconnected or reset state denies access. With PIN
+  locking configured, each new Steam UI session must first show a mandatory lock
+  and then dismiss it before inactive flags permit access. Warm observer restarts
+  can reuse private, boot-local evidence for that same UI session, but still
+  require a fresh valid inactive snapshot. **It never requests a PIN
   screen, locks or unlocks Steam, or submits credentials. Steam alone owns those
   actions.** An absent prompt without initialized settings is not enough.
 - Screens, floating windows, popups, controls and compositor-owned guides hide;
@@ -57,6 +66,17 @@ Steam query, expires in 750 ms, requires a live publisher and rejects evidence
 spanning a suspend (boot and monotonic clocks disagree). A slow or failed query
 cannot renew access using old data. No unlock token survives reboot.
 
+`/run/user/UID/frametop-pin-proof` retains only historical authentication evidence
+for warm guard restarts. It is private and atomically written after an observed
+mandatory lock/dismissal, keyed to the kernel boot ID, Steam UI generation and
+boot/monotonic clock epoch. It contains no PIN, Steam ticket or settings object
+and is not itself an access lease. The guard always publishes denial first,
+validates a fresh query, and discards this history on active lock, unavailable or
+inconsistent state, reset, PIN being disabled, a scheduling gap, suspend or a
+new UI generation. Missing/unsafe/malformed, wrong-boot or pre-suspend history
+cannot authorize. A normal guard stop leaves history for its next start; reboot
+clears it and uninstall removes it. No-PIN sessions never create this history.
+
 This is **bounded-latency**, not an atomic lock transaction with Steam: normal
 queries run every 150 ms, expiry is 750 ms, and an overlay's next processing tick
 must hide it. A hung renderer cannot enforce its gate until it runs again. Do not
@@ -76,22 +96,47 @@ Frametop tools already use the local Chrome DevTools connection through
 it loads settings and mounts its initial PIN screen: **false alone is not proof
 of unlock**. A dialog can also be cancellable, or a PIN-reset flow can clear it.
 
-The current policy requires loaded settings with both lock-preference booleans,
-defined lock props, a valid UI generation and explicit boolean state flags before
-accepting an inactive lock. A live probe in an already-unlocked session reported
-PIN configured, inactive lock, no mandatory prompt and no reset. The observer now
-accepts that current snapshot without requiring a previously observed lock cycle.
-
-**Cold-boot startup (confirmed failure, 2026-11-11).** These same loaded-settings
-and inactive flags do occur before Steam's initial mandatory prompt mounts. On a
-cold boot with this policy the wearer briefly saw Frametop before Steam's PIN
+**Cold-boot regression reproduced (2026-11-11):** trusting loaded-settings and
+inactive flags alone caused a visible flash before Steam mounted its PIN prompt.
+On a cold boot with that policy the wearer briefly saw Frametop before Steam's PIN
 screen: the guard logged `unlocked (steam-unlocked)` at boot +48.8 s and
-`locked (steam-locked)` at +49.7 s, about 0.9 s later (found by Firtina Ozbalikchi). This
-policy trades the former extra lock-cycle requirement for trusting Steam's
-explicit current state once settings are loaded; it is not a verified
-authentication-completed signal, and a fixed delay would not make it one. Keep the
-feature experimental/default-off until startup has a proof and passes a cold-boot
-wearer test. A Steam client restart initializes the same way and is untested.
+`locked (steam-locked)` at +49.7 s, about 0.9 s later. That policy was unsafe,
+not merely unverified; a fixed delay would not make those flags an
+authentication-completed signal. A Steam client restart initializes the same way
+and is untested.
+
+The correction restores mandatory-lock/dismissal evidence for each new Steam UI
+session and retains it only in the boot-local history described above. An ordinary
+guard restart can recover without another lock cycle once that UI session has
+authenticated. First installation into an already-unlocked session with no such
+history cannot infer authentication: use one normal Steam lock/unlock cycle.
+There is no fixed startup grace period and no prompt requested by Frametop. On
+2026-12-25 a dedicated cold-boot test booted at 19:25:01 and showed no pre-PIN
+Frametop flash; the guard logged `unknown (awaiting-mandatory-lock)` at 19:25:22,
+`locked (steam-locked)` at 19:25:23 and `unlocked (verified-steam-session)` at
+19:25:34 after the wearer's normal PIN unlock, which created boot-matching history
+in `/run/user/UID/frametop-pin-proof`. That test validates this startup path once;
+repeat boots and the wider matrix below remain open before calling the whole
+feature general-use ready.
+
+**Warm guard restart (2026-12-25):** with that boot-local proof, restarting only
+`frametop-pin-lock.service` at 19:32 changed the guard PID (`2009` -> `10215`) and
+the new guard immediately logged `unlocked (verified-steam-session)`, with the same
+boot ID and Steam UI generation, no lock cycle and no PIN prompt. The wearer
+confirmed panels stayed visible and open apps were intact; the compositor, KWin,
+Plasma, keyboard, pointer, power, dashpatch, input relay and overlay processes kept
+their PIDs. Rejection of mismatched boot/UI/suspend/fresh-query evidence is still
+covered only by offline tests.
+
+**Idle sleep and PIN-on-wake (2026-12-25):** the system suspended by itself at
+20:03:49 and resumed from a power-key press at 20:26:00 (about 22 minutes asleep).
+The guard invalidated its pre-suspend access across the clock gap, then logged
+`unknown (awaiting-mandatory-lock)` and `locked (steam-locked)` at resume and
+`unlocked (verified-steam-session)` at 20:26:08 after the normal Steam PIN unlock.
+The proof recorded after unlock uses the post-suspend boot/monotonic epochs. The
+wearer reported the sleep/wake behavior looked good. This covers one ordinary
+idle sleep/wake cycle; prolonged suspend and the broader failure matrix remain
+open.
 
 The observer in `steam/pin_lock.py` returns only explicit lock/configuration/reset
 booleans and the UI context's time origin. It never returns the settings object,
@@ -103,10 +148,10 @@ python3 steam/pin_lock.py --seconds 180
 ```
 
 Output is only state changes: unknown, locked, or unlocked.
-Unknown is deliberately not interpreted as unlocked. Each fresh snapshot is
-classified independently; connection failure, malformed data, PIN reset and
-inconsistent lock flags deny access. No previous unlocked state is reused after
-a failure. A later fresh, valid inactive snapshot can recover automatically.
+Unknown is deliberately not interpreted as unlocked. The diagnostic starts with
+no history; it observes a mandatory lock before accepting dismissal. Guard mode
+may restore matching boot-local history, but unavailable, malformed, resetting or
+inconsistent state still denies access and revokes the historical evidence.
 The default read-only probe exits after a bounded duration, at most ten minutes.
 `--watch` is the installed guard mode; unlike the diagnostic it publishes access
 leases, but all Steam access remains read-only. Short-lived locks entirely
@@ -132,11 +177,12 @@ unsaved text, and KWrite, nested KWin and the compositor kept the same processes
 No screenshots were needed or published.
 
 This validates basic visual concealment/restoration and unsaved-work preservation,
-not all input routes, auxiliary panels, lock latency or failure cases. UI restart,
-cold boot and the wider suspend/resume
-matrix remain hardware-test gaps and must be completed before recommending
-general use. This contribution covers Steam PIN protection only, not a
-new remote-desktop hosting or client implementation.
+not all input routes, auxiliary panels, lock latency or failure cases. The
+2026-12-25 cold-boot test passed once; Steam UI restart and the wider
+suspend/resume matrix remain hardware-test gaps and must be completed before
+recommending general use. One idle sleep/PIN-on-wake cycle passed on 2026-12-25;
+prolonged suspend and the broader wake/failure matrix remain open. This contribution covers Steam PIN protection only, not
+a new remote-desktop hosting or client implementation.
 
 An early version actively requested another Steam lock after lost proof. During
 the floating-window test, the wearer received repeated prompts; logs showed
@@ -167,15 +213,15 @@ overlay queries are not an atomic lock-latency measurement.
 A later observer-stop test confirmed the guard inactive, an invalid access lease,
 no Frametop overlays visible and unchanged compositor/KWin/keyboard processes.
 The extra lock-cycle requirement after restarting that older guard prompted the
-current fresh-state recovery change. That change needs its own live startup and
-recovery checks; the earlier tests do not establish its cold-boot safety.
+earlier fresh-state recovery change described below.
 
 The fresh-state revision was loaded with a guard-only restart while Steam was
 already unlocked. It immediately reported unlocked/steam-unlocked and readbacks
 showed the desktop and floating windows visible, without a new Steam lock cycle
 or PIN prompt. The wearer confirmed it looked correct. The compositor, KWin and
-keyboard retained their processes. This checks warm observer startup, not
-cold boot, which fails ("Cold-boot startup", above).
+keyboard retained their processes. This checks warm observer startup on the
+earlier policy, not cold boot; these results are historical and do not validate
+the replacement boot/UI-bound history implementation.
 
 ## Intended boundary
 
@@ -193,10 +239,14 @@ PIN is not disk encryption or a Linux login boundary.
 1. Validate actual lock/unlock, cancellation, incorrect PIN (entered only in
    Steam), reset, UI restarts, suspend/resume and boot. Confirm no initial false
    loaded-settings/inactive state can authorize content before Steam's initial
-   mandatory prompt: on a cold boot it currently does ("Cold-boot startup"), so
-   this needs a fix and a retest. Check Steam client restarts and PIN-on-wake for
-   the same window. Verify fresh-state recovery in an unlocked session and
-   fail-closed recovery when the settings/lock flags are unavailable.
+   mandatory prompt. A single hardware cold-boot retest of the 2026-11-11
+   regression passed on 2026-12-25; repeat it while testing the rest of the matrix.
+   Check Steam client restarts and PIN-on-wake for the same window. One idle
+   sleep/PIN-on-wake resume passed on 2026-12-25; prolonged suspend, Steam client
+   restarts and PIN-on-wake failure cases remain open. History-bound warm guard
+   recovery with matching proof passed on 2026-12-25; fail-closed recovery when
+   the settings/lock flags are unavailable or mismatched still needs hardware
+   validation.
 2. Verify the independent security gate, not ordinary hide/pause. Start denied
    before displaying any sensitive texture or accepting input. Normal
    visibility, profiles, resume and manual startup must not override it.
@@ -222,7 +272,7 @@ PIN is not disk encryption or a Linux login boundary.
 python3 -m unittest discover -s steam/test -p "test_pin_*.py" -v
 ```
 
-Thirty-seven tests cover valid inactive startup, mandatory vs cancellable prompts, relocking,
+Fifty-seven PIN tests cover delayed initial prompts, mandatory vs cancellable prompts, relocking,
 context reload, disconnect, invalid snapshots and booleans, reset/configuration
 changes, inconsistent props and avoiding credential fields in the expression.
 They also exercise the guard loop using fake Steam, atomic/private lease writing,
@@ -236,8 +286,11 @@ within the lease interval, slow authentication responses and slow no-PIN respons
 None may reuse stale evidence to permit access.
 They also reject every guard-side Steam expression except the read-only snapshot,
 check that repeated unknown states never request prompts, and verify passive
-recovery after a failed observation or UI restart uses a new valid snapshot rather
-than an old unlock or a forced lock cycle. Missing/uninitialized settings stay denied.
+new UI sessions require an observed mandatory lock cycle. Boot-local history tests
+cover private/atomic writes, real guard-loop save/restore, boot/UI mismatch,
+suspend, unsafe permissions, symlinks, FIFOs and malformed records. Warm history
+never overrides a locked, stale or failed current query. No-PIN sessions still
+work with initialized consistent inactive settings and do not manufacture proof.
 
 Integration tripwires check overlay show-call coverage, that the lock path cannot
 stop applications, release-before-focus-clear ordering and the independent export

@@ -518,6 +518,8 @@ main() {
   fi
 
   # Rebuilt by the desktop at each start, so nothing to keep.
+  # Boot-local PIN history is not a user preference; do not retain it on reinstall.
+  run rm -f "/run/user/$(id -u)/frametop-pin-proof"
   run rm -rf "$HOME/.local/share/frametop/apps" "$HOME/.local/share/kwin/decorations/kwin4_decoration_qml_frametop" \
     "$HOME/.cache/frametop" "$HOME/.cache/frametop-framedrop" "$HOME/.cache/frametop-fast" \
     "$HOME/.cache/ft-settings" "$HOME/.cache/ft-display-settings" "$HOME/.cache/ft-input-settings" \

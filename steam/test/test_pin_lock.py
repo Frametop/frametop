@@ -1,4 +1,4 @@
-"""Explicit current-state acceptance still denies missing or inconsistent data."""
+"""New Steam UI generations cannot authorize before their mandatory PIN prompt."""
 import sys
 import unittest
 from pathlib import Path
@@ -25,28 +25,29 @@ class PinState(unittest.TestCase):
         self.assertEqual(self.state(active=True, mandatory=True), "locked")
         self.assertEqual(self.state(), "unlocked")
 
-    def test_valid_inactive_state_at_start_is_unlocked(self):
-        self.assertEqual(self.state(), "unlocked")
-        self.assertEqual(self.observer.reason, "steam-unlocked")
+    def test_valid_inactive_state_at_start_is_not_authenticated(self):
+        self.assertEqual(self.state(), "unknown")
+        self.assertEqual(self.observer.reason, "awaiting-mandatory-lock")
 
     def test_mandatory_lock_then_dismissal(self):
         self.unlock()
         self.assertEqual(self.state(active=True, mandatory=True), "locked")
 
-    def test_cancellable_dialog_denies_until_dismissed(self):
+    def test_cancellable_dialog_cannot_establish_authentication(self):
         self.assertEqual(self.state(active=True), "locked")
-        self.assertEqual(self.state(), "unlocked")
+        self.assertEqual(self.state(), "unknown")
 
     def test_new_context_requires_current_valid_state(self):
         self.unlock()
+        self.assertEqual(self.state(generation=2000), "unknown")
         self.assertEqual(self.state(generation=2000, active=True, mandatory=True), "locked")
         self.assertEqual(self.state(generation=2000), "unlocked")
 
-    def test_disconnect_does_not_prevent_fresh_state_recovery(self):
+    def test_disconnect_discards_in_memory_authentication(self):
         self.unlock()
         self.observer.invalidate()
         self.assertEqual(self.observer.reason, "awaiting-steam-state")
-        self.assertEqual(self.state(), "unlocked")
+        self.assertEqual(self.state(), "unknown")
 
     def test_malformed_data_invalidates_unlock(self):
         for value in (None, False, {}, {"active": False}, snapshot() | {"active": 0},
@@ -54,12 +55,12 @@ class PinState(unittest.TestCase):
                       snapshot() | {"generation": 0}, snapshot() | {"unexpected": True}):
             self.unlock()
             self.assertEqual(self.observer.sample(value), "unknown")
-            self.assertEqual(self.state(), "unlocked")
+            self.assertEqual(self.state(), "unknown")
 
-    def test_reset_denies_until_current_state_clears(self):
+    def test_reset_discards_prior_authentication(self):
         self.unlock()
         self.assertEqual(self.state(resetting=True), "unknown")
-        self.assertEqual(self.state(), "unlocked")
+        self.assertEqual(self.state(), "unknown")
 
     def test_no_pin_accepts_only_consistent_inactive_state(self):
         self.assertEqual(self.state(configured=False), "unlocked")
@@ -71,7 +72,7 @@ class PinState(unittest.TestCase):
     def test_inconsistent_props_do_not_authorize(self):
         self.unlock()
         self.assertEqual(self.state(mandatory=True), "unknown")
-        self.assertEqual(self.state(), "unlocked")
+        self.assertEqual(self.state(), "unknown")
 
     def test_no_secret_is_requested(self):
         self.assertNotIn("strPIN", pin_lock.SNAPSHOT)
@@ -89,8 +90,18 @@ class PinState(unittest.TestCase):
         self.unlock()
         self.assertEqual(self.state(mandatory=True), "unknown")
         self.assertEqual(self.observer.reason, "inconsistent-lock-flags")
+        self.assertEqual(self.state(), "unknown")
+        self.assertEqual(self.observer.reason, "awaiting-mandatory-lock")
+
+    def test_warm_proof_only_applies_to_same_generation(self):
+        self.observer = pin_lock.Observer(1000)
         self.assertEqual(self.state(), "unlocked")
-        self.assertEqual(self.observer.reason, "steam-unlocked")
+        self.assertEqual(self.state(generation=2000), "unknown")
+
+    def test_enabling_pin_after_disabled_does_not_reuse_authentication(self):
+        self.unlock()
+        self.assertEqual(self.state(configured=False), "unlocked")
+        self.assertEqual(self.state(), "unknown")
 
 
 if __name__ == "__main__":

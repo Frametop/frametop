@@ -23,8 +23,9 @@ evidence for warm guard restarts. On a dedicated 2026-12-25 cold-boot test the
 wearer confirmed no pre-PIN Frametop flash; the guard logged
 `awaiting-mandatory-lock`, `locked (steam-locked)`, then
 `unlocked (verified-steam-session)`, and saved matching boot-local proof. Warm
-guard restart with matching proof also passed; repeat boots, Steam UI restarts,
-suspend/resume and mismatch rejection still need testing.
+guard restart with matching proof and one idle sleep/PIN-on-wake resume also
+passed; repeat boots, Steam UI restarts, prolonged suspend and mismatch rejection
+still need testing.
 
 Why not KWin's own lock screen: the nested KWin starts with `--no-lockscreen`
 (`session/frametop-session.sh`). Its lock screen would ask for the Linux
@@ -127,6 +128,16 @@ Plasma, keyboard, pointer, power, dashpatch, input relay and overlay processes k
 their PIDs. Rejection of mismatched boot/UI/suspend/fresh-query evidence is still
 covered only by offline tests.
 
+**Idle sleep and PIN-on-wake (2026-12-25):** the system suspended by itself at
+20:03:49 and resumed from a power-key press at 20:26:00 (about 22 minutes asleep).
+The guard invalidated its pre-suspend access across the clock gap, then logged
+`unknown (awaiting-mandatory-lock)` and `locked (steam-locked)` at resume and
+`unlocked (verified-steam-session)` at 20:26:08 after the normal Steam PIN unlock.
+The proof recorded after unlock uses the post-suspend boot/monotonic epochs. The
+wearer reported the sleep/wake behavior looked good. This covers one ordinary
+idle sleep/wake cycle; prolonged suspend and the broader failure matrix remain
+open.
+
 The observer in `steam/pin_lock.py` returns only explicit lock/configuration/reset
 booleans and the UI context's time origin. It never returns the settings object,
 PIN, account name, callback or authentication ticket. The default diagnostic makes
@@ -169,7 +180,8 @@ This validates basic visual concealment/restoration and unsaved-work preservatio
 not all input routes, auxiliary panels, lock latency or failure cases. The
 2026-12-25 cold-boot test passed once; Steam UI restart and the wider
 suspend/resume matrix remain hardware-test gaps and must be completed before
-recommending general use. This contribution covers Steam PIN protection only, not
+recommending general use. One idle sleep/PIN-on-wake cycle passed on 2026-12-25;
+prolonged suspend and the broader wake/failure matrix remain open. This contribution covers Steam PIN protection only, not
 a new remote-desktop hosting or client implementation.
 
 An early version actively requested another Steam lock after lost proof. During
@@ -229,10 +241,12 @@ PIN is not disk encryption or a Linux login boundary.
    loaded-settings/inactive state can authorize content before Steam's initial
    mandatory prompt. A single hardware cold-boot retest of the 2026-11-11
    regression passed on 2026-12-25; repeat it while testing the rest of the matrix.
-   Check Steam client restarts and PIN-on-wake for the same window. History-bound
-   warm guard recovery with matching proof passed on 2026-12-25; fail-closed
-   recovery when the settings/lock flags are unavailable or mismatched still needs
-   hardware validation.
+   Check Steam client restarts and PIN-on-wake for the same window. One idle
+   sleep/PIN-on-wake resume passed on 2026-12-25; prolonged suspend, Steam client
+   restarts and PIN-on-wake failure cases remain open. History-bound warm guard
+   recovery with matching proof passed on 2026-12-25; fail-closed recovery when
+   the settings/lock flags are unavailable or mismatched still needs hardware
+   validation.
 2. Verify the independent security gate, not ordinary hide/pause. Start denied
    before displaying any sensitive texture or accepting input. Normal
    visibility, profiles, resume and manual startup must not override it.

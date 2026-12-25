@@ -22,9 +22,9 @@ observed mandatory PIN prompt for each new Steam UI session, with boot-local
 evidence for warm guard restarts. On a dedicated 2026-12-25 cold-boot test the
 wearer confirmed no pre-PIN Frametop flash; the guard logged
 `awaiting-mandatory-lock`, `locked (steam-locked)`, then
-`unlocked (verified-steam-session)`, and saved matching boot-local proof. This is
-one boot's validation; repeat boots, Steam UI restarts and suspend/resume still
-need testing.
+`unlocked (verified-steam-session)`, and saved matching boot-local proof. Warm
+guard restart with matching proof also passed; repeat boots, Steam UI restarts,
+suspend/resume and mismatch rejection still need testing.
 
 Why not KWin's own lock screen: the nested KWin starts with `--no-lockscreen`
 (`session/frametop-session.sh`). Its lock screen would ask for the Linux
@@ -117,6 +117,15 @@ Frametop flash; the guard logged `unknown (awaiting-mandatory-lock)` at 19:25:22
 in `/run/user/UID/frametop-pin-proof`. That test validates this startup path once;
 repeat boots and the wider matrix below remain open before calling the whole
 feature general-use ready.
+
+**Warm guard restart (2026-12-25):** with that boot-local proof, restarting only
+`frametop-pin-lock.service` at 19:32 changed the guard PID (`2009` -> `10215`) and
+the new guard immediately logged `unlocked (verified-steam-session)`, with the same
+boot ID and Steam UI generation, no lock cycle and no PIN prompt. The wearer
+confirmed panels stayed visible and open apps were intact; the compositor, KWin,
+Plasma, keyboard, pointer, power, dashpatch, input relay and overlay processes kept
+their PIDs. Rejection of mismatched boot/UI/suspend/fresh-query evidence is still
+covered only by offline tests.
 
 The observer in `steam/pin_lock.py` returns only explicit lock/configuration/reset
 booleans and the UI context's time origin. It never returns the settings object,
@@ -220,9 +229,10 @@ PIN is not disk encryption or a Linux login boundary.
    loaded-settings/inactive state can authorize content before Steam's initial
    mandatory prompt. A single hardware cold-boot retest of the 2026-11-11
    regression passed on 2026-12-25; repeat it while testing the rest of the matrix.
-   Check Steam client restarts and PIN-on-wake for the same window.
-   Verify history-bound recovery in an unlocked session and fail-closed recovery
-   when the settings/lock flags are unavailable.
+   Check Steam client restarts and PIN-on-wake for the same window. History-bound
+   warm guard recovery with matching proof passed on 2026-12-25; fail-closed
+   recovery when the settings/lock flags are unavailable or mismatched still needs
+   hardware validation.
 2. Verify the independent security gate, not ordinary hide/pause. Start denied
    before displaying any sensitive texture or accepting input. Normal
    visibility, profiles, resume and manual startup must not override it.

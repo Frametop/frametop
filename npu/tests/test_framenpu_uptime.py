@@ -66,7 +66,6 @@ class Claim(unittest.TestCase):
         t = Transport.__new__(Transport)
         t.profile = types.SimpleNamespace(control=0, callback=16)
         t.poisoned = t.owned = False
-        t.transient_waits = 0
         mem = bytearray(32)
         struct.pack_into("<3I", mem, 0, 1, 0, 1)        # idle, no command, the gate free (owner 1)
         claims = []

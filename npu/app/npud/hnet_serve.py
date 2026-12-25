@@ -15,8 +15,7 @@ request loop, the teardown) with its three model-specific parts:
 
 The client sees what it sees from v30a: heads file version 3, 128 f32 a crop (63 screen, presence, right, 63
 world). A 224 network needs no client change. A 160 network reads the first 160 x 160 bytes of each slot; the
-hands client's version 3 parser accepts only 224 (track/npuheads.cpp), so only this repo's test client can
-feed it.
+hands client's version 3 parser accepts only 224 (track/npuheads.cpp).
 
 npu/build.sh builds the tree it runs from and npu/root.sh installs it, root-owned. Root. Final has no padding check.
 """

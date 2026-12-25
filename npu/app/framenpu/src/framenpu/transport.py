@@ -21,7 +21,6 @@ class Transport:
         self.fds = []
         self.poisoned = False
         self.owned = False
-        self.transient_waits = 0  # claims that waited out a transient non-idle master
         try:
             with open(profile.firmware_path, "rb") as stream:
                 digest = hashlib.sha256(stream.read()).hexdigest()
@@ -126,7 +125,6 @@ class Transport:
                     # so briefly right after a completed job): give the gate back unchanged and
                     # wait for idle, as for a busy gate.
                     self.release_unsubmitted()
-                    self.transient_waits += 1
                     time.sleep(0.0001)
                     continue
                 return

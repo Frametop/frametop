@@ -155,7 +155,7 @@ def build(
     if tiles and not (resident and pw_pipe and dw_fast):
         raise ValueError("--tiles is an option of the pipelined resident image")
     if pw_ablate and not (0 < pw_ablate < 32 and pw_group > 1 and not pw_profile):
-        raise ValueError("--pw-ablate is a timing diagnostic of the unprofiled grouped build (1..15)")
+        raise ValueError("--pw-ablate is a timing diagnostic of the unprofiled grouped build (1..31)")
     if res_slots and not resident:
         raise ValueError("--res-slots is an option of --resident")
     if cbias and not res_slots:
@@ -201,7 +201,7 @@ def build(
     if pw_pipe and not (resident and mheads and pw_group > 1):
         raise ValueError("--pw-pipe is an option of the grouped resident heads build")
     if pool_diag not in (None, "wrap", "loader", "tail") or (pool_diag and pool):
-        raise ValueError("--pool-diag is wrap or loader, without --pool")
+        raise ValueError("--pool-diag is wrap, loader or tail, without --pool")
     if pool_sp_pad is None:
         # rs_job's frame in the --pool build is 8 bytes smaller than the plain
         # build's frame_job; the 1x1 post is ~60 us/crop slower at any other depth

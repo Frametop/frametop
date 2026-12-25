@@ -27,14 +27,8 @@ from . import onnx_graph
 from .errors import InvalidModel, UnsupportedOperator
 
 MODELS_REVISION = "37a8a81b"
-MODELS_URL = (
-    "https://gitlab.freedesktop.org/monado/utilities/hand-tracking-models/-/raw/"
-    + MODELS_REVISION
-    + "/{name}"
-)
 KEYPOINT_NAME = "grayscale_keypoint_jan18.onnx"
 KEYPOINT_SHA256 = "40c0daa598cedb993b54fff17685231b7465d6db342656c401b01c2029efd1d5"
-DETECTOR_NAME = "grayscale_detection_160x160.onnx"
 DETECTOR_SHA256 = "1f1a039a266e13dc186bb884430ebd9c8216bdda680ab08a533d4c671f27ed36"
 
 INPUT_SIZE = 128

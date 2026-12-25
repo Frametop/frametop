@@ -4,7 +4,7 @@ comment names as `dir/.../file.md` (or, in a doc, as `dir/file.ext` in backticks
 
 A path may be relative to the file's folder or any folder above it (keyboard/ is vendored with its
 own root). Skipped: frame-hands/... (the separate frame-hands project's notes, not this repo), the
-files under npu/app/ (vendored as their upstreams have them, naming files those repos have),
+files under npu/app/ (vendored: npu/README.md, naming files its upstreams have),
 paths with a placeholder (*, <, $, ~, {), build outputs (a build/ folder, a .venv), a path followed by
 "removed" (a file a change took out), and made-up paths in tests' fixtures."""
 import os

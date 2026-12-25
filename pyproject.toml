@@ -57,7 +57,7 @@ override-dependencies = ["opencv-python; sys_platform == 'never'"]
 # requires-python's floor (3.12), not the image's 3.14: the host-side scripts run on the
 # Frame's system Python, so syntax newer than 3.12 fails the lint.
 target-version = "py312"
-# npu/app is vendored (framenpu, npu-hands: npu/README.md), kept as its upstreams have it
+# npu/app is vendored (framenpu, npu-hands: npu/README.md), in its upstreams' style
 extend-exclude = ["npu/app"]
 
 [tool.ruff.lint]

@@ -400,6 +400,7 @@ int main(int argc, char **argv) {
     std::unique_ptr<FILE, int (*)(FILE *)> runs_out(nullptr, fclose);
     if (quest) {
         quest->set_filter(quest_filter), quest->set_one_view(quest_one_view);
+        quest->set_pool(&pool);
         if (!quest_runs.empty()) {
             runs_out.reset(std::fopen(quest_runs.c_str(), "wb"));
             if (!runs_out) return std::perror(quest_runs.c_str()), 1;

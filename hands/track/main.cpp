@@ -630,7 +630,11 @@ int main(int argc, char **argv) {
         const std::string th = setting("HANDS_QUEST_THREADS");
         quest = make_quest_hands(quest_dir, setting("HANDS_QUEST_ORT"), setting("HANDS_QUEST_INT8") != "0",
                                  th.empty() ? 2 : std::atoi(th.c_str()));
-        if (quest) quest->set_filter(setting("HANDS_QUEST_FILTER") != "0"), quest->set_one_view(setting("HANDS_QUEST_ONE_VIEW") == "1");
+        if (quest) {
+            quest->set_pool(&pool);
+            quest->set_filter(setting("HANDS_QUEST_FILTER") != "0");
+            quest->set_one_view(setting("HANDS_QUEST_ONE_VIEW") == "1");
+        }
     }
     // after the NPU backends and the Quest model it points at, so it goes first on the way out
     Tracker tracker(used, nets, pool);
@@ -910,6 +914,8 @@ int main(int argc, char **argv) {
     std::string flag_error_told;
     const uint64_t start = mono_ns();
     uint64_t t_status = start, next_ns = 0, t_glog = 0;
+    uint64_t t_raw_off = 0, last_lead_dq = 0, cam_period_ns = 0;
+    int64_t raw_off = raw_minus_mono_ns();
     double cpu0 = cpu_seconds();
     std::vector<double> lat;
     double hands_sum = 0, resid_sum = 0;
@@ -1129,7 +1135,10 @@ int main(int argc, char **argv) {
             continue;
         }
         const uint64_t now0 = mono_ns();
-        const int64_t raw_off = raw_minus_mono_ns();
+        if (now0 - t_raw_off >= 1'000'000'000ull) {
+            raw_off = raw_minus_mono_ns();
+            t_raw_off = now0;
+        }
 
         if (now0 - t_want_hz > 200'000'000) {
             t_want_hz = now0, want_hz = 0;
@@ -1147,6 +1156,23 @@ int main(int argc, char **argv) {
         std::map<std::string, Image> images;
         uint64_t tmin = UINT64_MAX, dq = 0;
 
+        // Sleep once until shortly before the next frame we actually need instead of polling every 2 ms.
+        auto wait_for_frame = [&](uint64_t fallback_ms) {
+            int64_t target_mono = 0;
+            if (last_lead_dq && cam_period_ns) target_mono = int64_t(last_lead_dq + cam_period_ns);
+            if (track && !rec && !g_record && next_ns) {
+                const int64_t need_mono = int64_t(next_ns) - raw_off;
+                if (need_mono > target_mono) target_mono = need_mono;
+            }
+            const uint64_t now = mono_ns();
+            if (target_mono > int64_t(now) + 2'500'000) {
+                const int64_t sleep_ns = std::min<int64_t>(target_mono - int64_t(now) - 1'500'000, 25'000'000);
+                std::this_thread::sleep_for(std::chrono::nanoseconds(sleep_ns));
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(fallback_ms));
+            }
+        };
+
         // a new frame set: the side pair has newer frames, taken at the same moment (see lead)
         std::map<std::string, uint64_t> latest;
         bool ready = true;
@@ -1155,7 +1181,7 @@ int main(int argc, char **argv) {
             ready = ready && latest[name] > last[name];
         }
         if (!ready) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            wait_for_frame(2);
             continue;
         }
         uint64_t t0 = UINT64_MAX, t1 = 0, lead_dq = 0;
@@ -1169,6 +1195,12 @@ int main(int argc, char **argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
+        if (last_lead_dq && lead_dq > last_lead_dq) {
+            const uint64_t dt = lead_dq - last_lead_dq;
+            if (dt >= 7'000'000 && dt <= 45'000'000)
+                cam_period_ns = cam_period_ns ? (cam_period_ns * 3 + dt) / 4 : dt;
+        }
+        last_lead_dq = lead_dq;
         // the uppers' frames from the same moment: in step, theirs may be a few ms behind
         std::map<std::string, uint64_t> with;
         const bool loose = !follow_in_step && upper_slack;   // out of step: the nearest frame, or none
@@ -1198,27 +1230,52 @@ int main(int argc, char **argv) {
             note_step(t0, t1);
             for (const std::string &name : lead) last[name] = latest[name];
             for (auto &[name, n] : with) last[name] = n;
+            wait_for_frame(2);
             continue;
         }
         for (auto &[name, n] : with) latest[name] = n;
         std::vector<SetFrame> frames;
+        struct Peeked {
+            int cam;
+            uint64_t n, seq;
+        };
+        std::vector<Peeked> peeked;
+        const bool copy_pixels = rec || g_record;
         uint64_t tmax = 0;
         bool ok = true;
         for (auto &[name, n] : latest) {
             const int i = index[name];
             fh_ring_slot_t meta;
             if (loose && with.count(name)) {   // an out-of-step upper: left out if it was overwritten
-                if (!ring.read(i, n, pixels[name], &meta) || !frameset::nearest({{n, meta.capture_ns}}, t0, t1, upper_slack))
-                    continue;
-                const auto &c = ring.camera(i);
-                images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
+                if (copy_pixels) {
+                    if (!ring.read(i, n, pixels[name], &meta) || !frameset::nearest({{n, meta.capture_ns}}, t0, t1, upper_slack))
+                        continue;
+                    const auto &c = ring.camera(i);
+                    images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
+                } else {
+                    Image img;
+                    uint64_t seq = 0;
+                    if (!ring.peek(i, n, img, &meta, seq) || !frameset::nearest({{n, meta.capture_ns}}, t0, t1, upper_slack))
+                        continue;
+                    images[name] = img;
+                    peeked.push_back({i, n, seq});
+                }
                 continue;
             }
-            ok = ok && ring.read(i, n, pixels[name], &meta);
-            if (!ok) break;
-            const auto &c = ring.camera(i);
-            images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
-            frames.push_back({name, pixels[name].data(), c.width, c.height, meta.capture_ns, meta.dqbuf_ns});
+            if (copy_pixels) {
+                ok = ok && ring.read(i, n, pixels[name], &meta);
+                if (!ok) break;
+                const auto &c = ring.camera(i);
+                images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
+                frames.push_back({name, pixels[name].data(), c.width, c.height, meta.capture_ns, meta.dqbuf_ns});
+            } else {
+                Image img;
+                uint64_t seq = 0;
+                ok = ok && ring.peek(i, n, img, &meta, seq);
+                if (!ok) break;
+                images[name] = img;
+                peeked.push_back({i, n, seq});
+            }
             tmin = std::min(tmin, meta.capture_ns), tmax = std::max(tmax, meta.capture_ns), dq = std::max(dq, meta.dqbuf_ns);
         }
         if (!ok || tmax - tmin > 3'000'000) {   // torn, or a camera is a frame behind
@@ -1329,11 +1386,20 @@ int main(int argc, char **argv) {
                                              pinch.engaged() || middle.engaged() || grip.engaged() ? 1 / max_hz : 1.0,
                                              want_hz > 0 ? 1 / want_hz : 1.0}) -
                                    0.005) * 1e9);
-        if (publish) pub.write(hands, capture);
-        if (publish && gestures_on) gestures.write(pinch, grip, capture, &middle);
-        if (flags)
-            flags->add(int64_t(tmin), int64_t(capture), -1, images, views,
-                       output_json(hands, gestures_on ? &pinch : nullptr, gestures_on ? &middle : nullptr, gestures_on ? &grip : nullptr));
+        bool slots_ok = true;
+        for (const Peeked &p : peeked)
+            if (!ring.valid(p.cam, p.n, p.seq)) {
+                slots_ok = false;
+                break;
+            }
+        if (slots_ok) {
+            if (publish) pub.write(hands, capture);
+            if (publish && gestures_on) gestures.write(pinch, grip, capture, &middle);
+            if (flags)
+                flags->add(int64_t(tmin), int64_t(capture), -1, images, views,
+                           output_snap(hands, gestures_on ? &pinch : nullptr, gestures_on ? &middle : nullptr,
+                                       gestures_on ? &grip : nullptr));
+        }
         for (const Pinch::Event &e : grip.events)
             std::printf("grip  %s %-5s curl %.2f at %+.3f %+.3f %+.3f\n", e.side ? "right" : "left ", e.what, e.distance,
                         e.point[0], e.point[1], e.point[2]);

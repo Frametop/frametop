@@ -100,6 +100,7 @@ class Served:
 
 def runner_class():
     import v30a_device as D
+    from framenpu import RecoveryRequired
     from framenpu import _mercury_common as C
     from framenpu.mercury_runtime import _segment_metadata
     HL = D.HL
@@ -110,39 +111,65 @@ def runner_class():
         statuses and the metadata check out, so the client has its outputs before the acknowledge."""
         pace = None
 
+        def __init__(self, dev, mem, loader, image):
+            super().__init__(dev, mem, loader, image)
+            res = bytearray(HL.CODE_BYTES)
+            res[:len(image)] = image
+            struct.pack_into('<I', res, HL.SEAL_AT - HL.CODE, HL.SEAL)
+            self._sealed_res = bytes(res)
+            self._payloads = {}
+
+        def _check_reservation(self, sealed):
+            if sealed:
+                if bytes(self.mem[HL.CODE:HL.CODE + HL.CODE_BYTES]) != self._sealed_res:
+                    raise RecoveryRequired('linked image or reservation seal differs')
+                return
+            super()._check_reservation(sealed)
+
         def run(self, mp, n, ready=None):
             job = mp.plan.jobs[0]
-            data = bytearray(C.payload(mp.plan, n))
-            struct.pack_into('<5I', data, 20, *self.tag, 1)
-            ndesc, late = job.end - job.first, []
+            key = (id(mp.plan), n, self.tag)
+            payload = self._payloads.get(key)
+            if payload is None:
+                data = bytearray(C.payload(mp.plan, n))
+                struct.pack_into('<5I', data, 20, *self.tag, 1)
+                payload = bytes(data)
+                if len(self._payloads) > 16:
+                    self._payloads.clear()
+                self._payloads[key] = payload
+            ndesc, late, m_out = job.end - job.first, [], []
 
             def meta(res):
                 out = bytearray(res.output)
                 # words 64..95: FP16 overflow flags (exponent all ones), one bit a lane, ORed over every store
-                flags = sum(bin(w).count('1') for w in struct.unpack_from('<32I', out, 256))
+                flags = sum(w.bit_count() for w in struct.unpack_from('<32I', out, 256))
                 out[256:384] = bytes(128)
                 m = _segment_metadata(bytes(out), n, ndesc, len(self.image), True, res.kernel_reference_ticks)
                 return m | {'overflow_lanes': flags, 'wrapper_ms': res.kernel_reference_ticks / 19200}
 
             def validate(res):
                 HL.linked_completion(res, len(self.image), output_bytes=C.META_BYTES)
-                self._check_reservation(True)
+                # Full 20 KiB reservation was checked in _prepare right before publish; verify the seal word here.
+                if struct.unpack_from('<I', self.mem, HL.SEAL_AT)[0] != HL.SEAL:
+                    raise RecoveryRequired('linked reservation seal differs')
                 if ready is None:
                     return
                 try:    # never raise here (a validator's exception poisons the session): again after the acknowledge
                     if not any(row[2] for row in res.workers):
-                        ready(meta(res))
+                        m = meta(res)
+                        m_out.append(m)
+                        ready(m)
                 except Exception as e:
                     late.append(e)
             if self.pace is not None:
                 self.pace.arm(n)
-            res = self.dev._submit(self.loader, bytes(data), opcode=C.RS_OPCODE,
+            res = self.dev._submit(self.loader, payload, opcode=C.RS_OPCODE,
                                    params=(1, job.first, job.end, 0, 0, 0), output_size=C.META_BYTES,
                                    use_direct=True, _completion_validator=validate,
                                    _prepare=lambda t: self._check_reservation(True))
             if late:
                 raise late[0]
-            return meta(res)
+            return m_out[0] if m_out else meta(res)
 
     return Runner
 
@@ -152,6 +179,7 @@ class Service:
     at once only while waiting for the client, else a flag read between jobs). refusable: the errors a request can
     end in without harming the session, answered BAD (main adds framenpu's DeviceBusy; completion.Refused is a
     ValueError)"""
+    crop_shape = (224, 224)
 
     def __init__(self, server, memory, served, log, refusable=(ValueError,)):
         self.server, self.s, self.log, self.refusable = server, served, log, refusable
@@ -337,8 +365,15 @@ class Service:
                 continue
             _, n, _ = req
             t0 = time.perf_counter()
-            crops = [self.shm_np[T.CROPS + k * T.CROP: T.CROPS + (k + 1) * T.CROP].reshape(224, 224).copy()
-                     for k in range(n)]
+            ch, cw = self.crop_shape
+            cbytes = ch * cw
+            need_copy = n > getattr(self.s, 'chunk', 0)
+            crops = [
+                (self.shm_np[T.CROPS + k * T.CROP: T.CROPS + k * T.CROP + cbytes].reshape(ch, cw).copy()
+                 if need_copy else
+                 self.shm_np[T.CROPS + k * T.CROP: T.CROPS + k * T.CROP + cbytes].reshape(ch, cw))
+                for k in range(n)
+            ]
             answer = {}
 
             def done(outs, wrap):
@@ -505,6 +540,8 @@ def main(a, log):
                         if not os.environ.get('NPUD_NOPACE'):
                             runner.pace = Pace(dev._transport)
                             dev._transport.wait = runner.pace.wait
+                        if not os.environ.get('NPUD_FULL_AUDIT') and hasattr(dev._transport, 'audit_full'):
+                            dev._transport.audit_full = False
                         log('self-test bit-exact (crop 0 vs host fp32: %s); graph %08x (v30a); serving %s' % (
                             ', '.join('%s %.3g' % kv for kv in errs.items()), s.gid, sock_path))
                         if rechecking:

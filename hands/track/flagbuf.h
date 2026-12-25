@@ -65,6 +65,30 @@ struct FlagRequest {
     std::string fields;
 };
 
+// A compact POD snapshot of a set's output for FlagBuffer::add(), so live tracking never pays
+// for JSON formatting unless a flag is actually written.
+struct FlagOutputSnap {
+    struct HandSnap {
+        int id = 0;
+        bool right = false;
+        double right_score = 0;
+        int nviews = 0;
+        double residual = -1;
+        double scale = 1;
+        double speed = 0;
+        bool fit_valid = false;
+        V3 pts[21]{};
+        V3 pub[21]{};
+    };
+    struct SideSnap {
+        uint32_t flags = 0;
+        float distance = 0;
+    };
+    std::vector<HandSnap> hands;
+    bool has_pinch = false, has_middle = false, has_grip = false;
+    SideSnap pinch[2]{}, middle[2]{}, grip[2]{};
+};
+
 class FlagBuffer {
 public:
     explicit FlagBuffer(const FlagConfig &cfg = {});
@@ -83,6 +107,8 @@ public:
     // a set comes after_s past it.
     void add(int64_t t_raw, int64_t t_mono, int rec_set, const std::map<std::string, Image> &images,
              const std::vector<Seen> &views, const std::string &hands_json);
+    void add(int64_t t_raw, int64_t t_mono, int rec_set, const std::map<std::string, Image> &images,
+             const std::vector<Seen> &views, FlagOutputSnap snap);
     // A flag at t_raw (the newest set's time, or now on that clock): keeps from before_s before it
     // and completes after_s after. False if a flag is already waiting (this one's note joins it:
     // `extra_note`) or the request is bad.
@@ -129,6 +155,8 @@ private:
         int64_t t_raw = 0, t_mono = 0;
         int rec_set = -1;
         std::string out;
+        bool has_snap = false;
+        FlagOutputSnap snap;
         std::vector<View> views;
         std::vector<Crop> crops;
         bool held = false;
@@ -145,6 +173,8 @@ private:
     void evict_front();
     void complete();
     void write(Dump d);
+    void add_impl(int64_t t_raw, int64_t t_mono, int rec_set, const std::map<std::string, Image> &images,
+                  const std::vector<Seen> &views, const std::string &hands_json, FlagOutputSnap *snap);
     uint8_t *slot_ptr(int slot) { return arena_.get() + size_t(slot) * slot_bytes_; }
 
     FlagConfig cfg_;
@@ -175,5 +205,8 @@ std::string cameras_json(const std::map<std::string, Camera> &cams);
 // A set's output for FlagBuffer::add: the hands (id, side, scores, measured and published points)
 // and, if given, the gestures' state per side.
 std::string output_json(const std::vector<const Hand *> &hands, const Pinch *pinch, const Pinch *middle, const Grip *grip);
+// Compact POD snapshot of the same output (formatted lazily only when a flag is written).
+FlagOutputSnap output_snap(const std::vector<const Hand *> &hands, const Pinch *pinch, const Pinch *middle, const Grip *grip);
+std::string format_output_snap(const FlagOutputSnap &snap);
 // s as a JSON string ("..." with escapes); "null" when null_if_empty and s is empty.
 std::string json_string(const std::string &s, bool null_if_empty = false);

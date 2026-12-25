@@ -279,6 +279,38 @@ void test_json_string() {
     CHECK(json_string("", true) == "null" && json_string("") == "\"\"", "empty");
 }
 
+void test_output_snap_parity() {
+    Hand h;
+    h.id = 42;
+    h.side = 1;
+    h.nviews = 2;
+    h.scale = 1.05;
+    h.residual = 0.0042;
+    h.fit.valid = true;
+    h.fit.elbow = {0.1, -0.2, -0.3};
+    for (int i = 0; i < 21; ++i) {
+        h.pts[i] = {0.01 * i, -0.02 * i, -0.35 + 0.003 * i};
+        h.smooth[i] = {0.01 * i + 0.001, -0.02 * i, -0.35};
+        h.fit.pts[i] = {0.01 * i - 0.001, -0.02 * i, -0.34};
+    }
+    const std::vector<const Hand *> hands = {&h};
+    const std::string direct = output_json(hands, nullptr, nullptr, nullptr);
+    const std::string from_snap = format_output_snap(output_snap(hands, nullptr, nullptr, nullptr));
+    CHECK(direct == from_snap, "output_snap JSON mismatch");
+    const Img img(64, 64);
+    FlagBuffer fb(small_config());
+    const std::string root = temp_dir(), dir = root + "/flag-snap";
+    fb.add(100, 100, 0, {{"a", img.image()}}, {view("a", 42, 30, 30, 10)},
+           output_snap(hands, nullptr, nullptr, nullptr));
+    fb.flag({dir, ""}, 100);
+    fb.finish();
+    fb.wait();
+    const std::vector<Json::Value> sets = lines(dir + "/sets.jsonl");
+    CHECK(sets.size() == 1 && sets[0]["hands"].size() == 1 && sets[0]["hands"][0]["id"].asInt() == 42,
+          "snap sets.jsonl failed");
+    std::system(("rm -rf " + root).c_str());
+}
+
 }  // namespace
 
 int main() {
@@ -288,6 +320,7 @@ int main() {
     test_ghosts();
     test_tick();
     test_json_string();
+    test_output_snap_parity();
     bench();
     std::printf("flagbuf_test: %s (%d failures)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;

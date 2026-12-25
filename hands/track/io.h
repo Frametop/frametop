@@ -26,6 +26,9 @@ public:
     // Copy frame n of camera i into out (width x height, tightly packed). False if it's
     // gone or was being written.
     bool read(int i, uint64_t n, std::vector<uint8_t> &out, fh_ring_slot_t *meta) const;
+    // Zero-copy view of frame n of camera i directly in the ring mapping; check valid() after use.
+    bool peek(int i, uint64_t n, Image &img, fh_ring_slot_t *meta, uint64_t &seq) const;
+    bool valid(int i, uint64_t n, uint64_t seq) const;
     // Just frame n's slot header (capture time etc.), without copying the image.
     bool meta(int i, uint64_t n, fh_ring_slot_t *meta) const;
 

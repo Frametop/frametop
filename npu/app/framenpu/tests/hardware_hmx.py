@@ -32,18 +32,65 @@ class PowerSnapshot:
 
     def __enter__(self):
         self.maps = {}
+        self._native_calls = None
+        self._native_out = None
+        self._native_views = []
+        self._native_words = []
+        self._raw_plan = None
         self.fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
         try:
             for address in self.REGIONS:
                 self.maps[address] = mmap.mmap(
                     self.fd, 4096, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ, offset=address
                 )
+            self._init_raw()
         except BaseException:
             self.__exit__(None, None, None)
             raise
         return self
 
+    def _init_raw(self):
+        self._raw_plan = [
+            (self.maps[address], offset)
+            for address, offsets in self.REGIONS.items()
+            for offset in offsets
+        ]
+        try:
+            import numpy as np
+            from framenpu import _native
+
+            host = _native.bundled()
+            if host is None:
+                return
+            total = sum(len(offs) for offs in self.REGIONS.values())
+            out = np.zeros(total, np.uint32)
+            views, words_list, calls, at = [], [], [], 0
+            for address, offsets in self.REGIONS.items():
+                view = np.frombuffer(self.maps[address], np.uint8)
+                words = np.array([o // 4 for o in offsets], np.int32)
+                views.append(view)
+                words_list.append(words)
+                calls.append(
+                    (view.ctypes.data, words.ctypes.data, len(offsets), out[at:].ctypes.data)
+                )
+                at += len(offsets)
+            self._native_lib = host.lib
+            self._native_out = out
+            self._native_views = views
+            self._native_words = words_list
+            self._native_calls = calls
+        except Exception:
+            self._native_calls = None
+            self._native_views = []
+            self._native_words = []
+            self._native_out = None
+
     def __exit__(self, *exc):
+        self._native_calls = None
+        self._native_views = []
+        self._native_words = []
+        self._native_out = None
+        self._raw_plan = None
         for view in self.maps.values():
             view.close()
         os.close(self.fd)
@@ -57,6 +104,15 @@ class PowerSnapshot:
             }
             for address, offsets in self.REGIONS.items()
         }
+
+    def read_raw(self):
+        """Same MMIO registers as read(), as a flat byte/tuple snapshot with no dict or string overhead."""
+        if self._native_calls is not None:
+            for args in self._native_calls:
+                self._native_lib.fnpu_read32(*args)
+            return self._native_out.tobytes()
+        unpack = struct.Struct("<I").unpack_from
+        return tuple(unpack(view, offset)[0] for view, offset in self._raw_plan)
 
 
 def health(power, expected_power):
@@ -88,9 +144,21 @@ def health(power, expected_power):
 
 
 def audited_device(power, counters):
+    read_power = getattr(power, "read_raw", power.read)
+
     class AuditedTransport(Transport):
+        audit_full = True
+        audit_every = 600
+        _audit_n = 0
+        _audited_this = True
+
         def claim(self, timeout):
             super().claim(timeout)
+            self._audit_n += 1
+            full = self.audit_full or (self.audit_every > 0 and self._audit_n % self.audit_every == 0)
+            self._audited_this = full
+            if not full:
+                return
             try:
                 p = PROFILE
                 self.saved = [
@@ -103,7 +171,7 @@ def audited_device(power, counters):
                         (p.arena, p.arena_size),
                     )
                 ]
-                self.saved_power = power.read()
+                self.saved_power = read_power()
             except BaseException:
                 self.release_unsubmitted()
                 raise
@@ -113,10 +181,12 @@ def audited_device(power, counters):
             super().publish(direct=direct)
 
         def acknowledge(self, timeout):
-            if (
-                any(bytes(self.memory[o : o + len(data)]) != data for o, data in self.saved)
-                or self.get(PROFILE.callback) != 0
-                or power.read() != self.saved_power
+            if self.get(PROFILE.callback) != 0 or (
+                self._audited_this
+                and (
+                    any(bytes(self.memory[o : o + len(data)]) != data for o, data in self.saved)
+                    or read_power() != self.saved_power
+                )
             ):
                 self.poisoned = True
                 raise RecoveryRequired("per-job DDR, callback or HMX restoration failed")

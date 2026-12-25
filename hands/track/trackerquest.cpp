@@ -34,9 +34,14 @@ void Tracker::lead_with_quest(const std::map<std::string, Image> &images, int64_
         Hand &h = hands_[q.id];
         if (q.sure && follow_quest(h, q.pts, images, live)) {
             led.insert(q.id);
+            h.quest_rejects = 0;
+            h.quest_absent = 0;
+            h.quest_ever_led = true;
             if (q.smoothed) take_quest_smooth(h, q.smooth, q.palm_vel);
             note("quest-lead %d", q.id);
         } else {
+            ++h.quest_rejects;
+            h.quest_absent = q.exists ? 0 : h.quest_absent + 1;
             note("quest-unsure %d", q.id);
         }
     }

@@ -223,17 +223,16 @@ static void sample_words(const uint8_t *p, size_t len, uint64_t *out)
     }
 }
 
-/* Mean of an 8-bit image on a sparse grid. */
-static double luma_mean(const cam_t *c, const uint8_t *p)
+/* Mean of an 8-bit image from the 4096 bytes already read by sample_words. */
+static double sample_mean(const uint64_t *samp)
 {
-    const xr_layout_t *l = &c->lay;
-    uint64_t sum = 0, n = 0;
+    const uint8_t *p = (const uint8_t *)samp;
+    uint64_t sum = 0;
 
-    for (unsigned y = 0; y < l->height; y += 8)
-        for (unsigned x = 0; x < l->width; x += 8, n++)
-            sum += p[(size_t)y * l->pitch + x];
+    for (size_t i = 0; i < NSAMP * 8; i++)
+        sum += p[i];
 
-    return n ? (double)sum / (double)n : 0.0;
+    return (double)sum / (NSAMP * 8);
 }
 
 /* Make the CPU's view of a camera buffer current; harmless if it already is. */
@@ -712,27 +711,34 @@ static int find_fresh(cam_t *c, uint64_t *out)
 
 /* Copy a frame into ring camera rc (the camera's own, or its dark twin). */
 static void publish(cam_t *c, fh_ring_cam_t *rc, uint8_t *slots, uint64_t *frame_no,
-                    const uint8_t *src, uint32_t seq, uint64_t ts, uint64_t evtime, double mean)
+                    const uint8_t *src, const uint64_t *before_in,
+                    uint32_t seq, uint64_t ts, uint64_t evtime, double mean)
 {
     uint64_t n = ++*frame_no;
     fh_ring_slot_t *s = (fh_ring_slot_t *)(slots + (n % rc->nslots) * rc->slot_bytes);
     uint8_t *dst = (uint8_t *)(s + 1);
-    static uint64_t before[NSAMP], after[NSAMP];
+    static uint64_t before_buf[NSAMP], after[NSAMP];
+    const uint64_t *before = before_in;
 
     __atomic_store_n(&s->seq, 2 * n + 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
 
-    sample_words(src, c->need, before);
+    if (!before) {
+        sample_words(src, c->need, before_buf);
+        before = before_buf;
+    }
 
     if (c->color)
         mean = colorpic_copy(&c->pic, src, opt_color_scale, dst);
+    else if (c->lay.pitch == rc->stride && c->lay.width == rc->stride)
+        memcpy(dst, src, (size_t)c->lay.height * c->lay.width);
     else
         for (unsigned y = 0; y < c->lay.height; y++)
             memcpy(dst + (size_t)y * rc->stride, src + (size_t)y * c->lay.pitch, c->lay.width);
 
     sample_words(src, c->need, after);
 
-    if (memcmp(before, after, sizeof(before))) {
+    if (memcmp(before, after, sizeof(after))) {
         /* XRService re-queued the buffer and the camera overwrote it mid-copy */
         __atomic_store_n(&s->seq, 0, __ATOMIC_RELEASE);
         c->torn++;
@@ -784,7 +790,7 @@ static void on_color_frame(cam_t *c, int slot, int index, uint32_t seq, uint64_t
         uint64_t t1 = mono_ns();
 
         c->unchanged_run = 0;
-        publish(c, c->rc, c->ring_slots, &c->frame_no, c->map[slot], seq, ts, evtime, 0);
+        publish(c, c->rc, c->ring_slots, &c->frame_no, c->map[slot], NULL, seq, ts, evtime, 0);
         c->copy_ns += mono_ns() - t1;
         c->bright++;
     }
@@ -844,8 +850,9 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
 
     int nchanged;
     int found = -1;
+    bool is_fresh = fresh(cur, c->samp[slot], &nchanged);
 
-    if (c->each && c->exact && !fresh(cur, c->samp[slot], &nchanged)) {
+    if (c->each && c->exact && !is_fresh) {
         /* the same all-zero dark frame again (see resolve_each); never another buffer's frame */
         buf_sync(c->fd[slot], DMA_BUF_SYNC_END);
         c->dark++;
@@ -857,7 +864,7 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
         return;
     }
 
-    if (!fresh(cur, c->samp[slot], &nchanged)) {
+    if (!is_fresh) {
         buf_sync(c->fd[slot], DMA_BUF_SYNC_END);
         found = find_fresh(c, cur);
         if (found >= 0) {
@@ -867,7 +874,7 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
         }
     }
 
-    if (found < 0 && !fresh(cur, c->samp[slot], &nchanged)) {
+    if (found < 0 && !is_fresh) {
         buf_sync(c->fd[slot], DMA_BUF_SYNC_END);
         c->stale++;
         c->rc->dropped++;
@@ -886,8 +893,10 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
     c->stale_run = 0;
     c->unchanged_run = 0;
     memcpy(c->samp[slot], cur, sizeof(cur));
-    memcpy(c->hist[1], c->hist[0], sizeof(cur));
-    memcpy(c->hist[0], cur, sizeof(cur));
+    if (c->shared) {
+        memcpy(c->hist[1], c->hist[0], sizeof(cur));
+        memcpy(c->hist[0], cur, sizeof(cur));
+    }
     if (c->slot_group[slot] >= 0)  /* map_queried's buffers sit in no run; find_fresh never looks at them */
         *filled_at(c, slot) = ++nfilled;
 
@@ -895,7 +904,7 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
      * The cameras alternate a normal exposure with a near-black one, so judge
      * each frame against this camera's recent brightest.
      */
-    double mean = luma_mean(c, c->map[slot]);
+    double mean = sample_mean(cur);
     double peak = mean;
 
     c->recent[c->nrecent++ % 8] = mean;
@@ -909,11 +918,11 @@ static void on_frame(cam_t *c, int64_t index, uint32_t seq, uint64_t ts, uint64_
         c->rc->dropped++;
         c->rc->dark_mean = (float)(mean > 0.01 ? mean : 0.01);
         if (c->rc_dark)
-            publish(c, c->rc_dark, c->ring_dark, &c->dark_no, c->map[slot], seq, ts, evtime, mean);
+            publish(c, c->rc_dark, c->ring_dark, &c->dark_no, c->map[slot], cur, seq, ts, evtime, mean);
     } else {
         c->bright++;
         uint64_t t1 = mono_ns();
-        publish(c, c->rc, c->ring_slots, &c->frame_no, c->map[slot], seq, ts, evtime, mean);
+        publish(c, c->rc, c->ring_slots, &c->frame_no, c->map[slot], cur, seq, ts, evtime, mean);
         c->copy_ns += mono_ns() - t1;
     }
 

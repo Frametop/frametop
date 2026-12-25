@@ -58,9 +58,37 @@ bool Ring::read(int i, uint64_t n, std::vector<uint8_t> &out, fh_ring_slot_t *me
     const uint64_t seq = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
     if (seq != 2 * n + 2) return false;
     std::memcpy(meta, slot, sizeof *meta);
-    out.resize(size_t(c.width) * c.height);
-    for (uint32_t y = 0; y < c.height; ++y)
-        std::memcpy(out.data() + size_t(y) * c.width, slot + sizeof(fh_ring_slot_t) + size_t(y) * c.stride, c.width);
+    const size_t total = size_t(c.width) * c.height;
+    out.resize(total);
+    const uint8_t *src = slot + sizeof(fh_ring_slot_t);
+    if (c.stride == c.width) {
+        std::memcpy(out.data(), src, total);
+    } else {
+        for (uint32_t y = 0; y < c.height; ++y)
+            std::memcpy(out.data() + size_t(y) * c.width, src + size_t(y) * c.stride, c.width);
+    }
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return __atomic_load_n(&s->seq, __ATOMIC_RELAXED) == seq;
+}
+
+bool Ring::peek(int i, uint64_t n, Image &img, fh_ring_slot_t *meta, uint64_t &seq) const {
+    const fh_ring_cam_t &c = hdr_->cams[i];
+    if (!n || c.slot_offset + c.nslots * c.slot_bytes > len_) return false;
+    const uint8_t *slot = map_ + c.slot_offset + (n % c.nslots) * c.slot_bytes;
+    const auto *s = reinterpret_cast<const fh_ring_slot_t *>(slot);
+    seq = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
+    if (seq != 2 * n + 2) return false;
+    std::memcpy(meta, slot, sizeof *meta);
+    img = {slot + sizeof(fh_ring_slot_t), int(c.width), int(c.height), int(c.stride)};
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return __atomic_load_n(&s->seq, __ATOMIC_RELAXED) == seq;
+}
+
+bool Ring::valid(int i, uint64_t n, uint64_t seq) const {
+    const fh_ring_cam_t &c = hdr_->cams[i];
+    if (!n || c.slot_offset + c.nslots * c.slot_bytes > len_) return false;
+    const uint8_t *slot = map_ + c.slot_offset + (n % c.nslots) * c.slot_bytes;
+    const auto *s = reinterpret_cast<const fh_ring_slot_t *>(slot);
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     return __atomic_load_n(&s->seq, __ATOMIC_RELAXED) == seq;
 }

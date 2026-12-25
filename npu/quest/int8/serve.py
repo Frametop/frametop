@@ -93,6 +93,8 @@ class Served:
 
 
 class Service(V.Service):
+    crop_shape = (CROP, CROP)
+
     def crops(self, runner, crops, done=None):
         s, mem, n = self.s, runner.mem, len(crops)
         t0 = time.perf_counter()

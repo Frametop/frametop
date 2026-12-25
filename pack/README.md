@@ -136,9 +136,8 @@ images.
 
 The programs need much more of the host than a plain `podman run` gives them;
 [design.md](design.md#the-runtime-on-the-frame) lists what, the device
-findings so far, and the options. What's built so far is option A, a
-distrobox made from the image, the same kind of container as the dev
-container. The headset trial (step 2 below) decides.
+findings so far, and the options. Releases use option A, a distrobox made
+from the image, the same kind of container as the dev container.
 
 Every program an installed Frametop runs in its container goes through
 `scripts/in-box`: the pointer and power services, the gaze service's ft-gaze,
@@ -238,9 +237,8 @@ The image only pays off when it makes installing Frametop easier, so none of
 this ships until the whole path works:
 
 1. Image, wrapper, and CI (this directory).
-2. A headset trial: Frametop's services run from the image (the runtime
-   question above), next to an install time measured against today's
-   on-device build. Go or no-go here.
+2. A headset trial of Frametop's services running from the image: done, and
+   releases have run that way since.
 3. A release pipeline: a tag builds the image, tests it, and attaches
    Frametop.zip to a draft GitHub release (CI above). The image carries the
    host side too (its `/src/frametop`), so there's no separate tarball.

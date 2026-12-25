@@ -18,26 +18,6 @@ void Cross(const double a[3], const double b[3], double out[3]) {
 
 double Len(const double a[3]) { return std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
 
-Mat Mul(const Mat &a, const Mat &b) {
-    Mat r{};
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 4; ++j) {
-            double v = j == 3 ? a.m[i][3] : 0;
-            for (int k = 0; k < 3; ++k) v += a.m[i][k] * b.m[k][j];
-            r.m[i][j] = float(v);
-        }
-    return r;
-}
-
-Mat Inverse(const Mat &a) {   // rigid: R^T, -R^T t
-    Mat r{};
-    for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) r.m[i][j] = a.m[j][i];
-        r.m[i][3] = -(a.m[0][i] * a.m[0][3] + a.m[1][i] * a.m[1][3] + a.m[2][i] * a.m[2][3]);
-    }
-    return r;
-}
-
 }  // namespace
 
 Fit FitPanel(const std::vector<Sample> &samples, int minHits) {
@@ -117,19 +97,6 @@ Mat Touch(const Mat &panel, double u, double v, double back) {
     for (int i = 0; i < 3; ++i) m.m[i][3] = float(panel.m[i][3] + panel.m[i][0] * u + panel.m[i][1] * v + panel.m[i][2] * back);
     return m;
 }
-
-void GrabPoint(double width, double height, bool resize, int sx, int sy, double barBelow, double margin, double *u,
-               double *v) {
-    if (resize) {
-        *u = (sx >= 0 ? 1 : -1) * (width / 2 + margin);
-        *v = (sy >= 0 ? 1 : -1) * (height / 2 + margin);
-    } else {
-        *u = 0;
-        *v = -height / 2 - barBelow;
-    }
-}
-
-Mat Follow(const Mat &from, const Mat &to, const Mat &laser) { return Mul(to, Mul(Inverse(from), laser)); }
 
 void Quat(const Mat &a, double q[4]) {
     const double m00 = a.m[0][0], m11 = a.m[1][1], m22 = a.m[2][2], trace = m00 + m11 + m22;

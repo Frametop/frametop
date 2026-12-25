@@ -5723,7 +5723,7 @@ int ScanFlags(int n, char **dirs) {
 
 
 // SteamVR's own panels (steampanels.h, vr.cpp's "SteamVR's panels by hand"): the fit from a cone's
-// hits, and the laser's touch, grab point and carry.
+// hits, and the laser's touch.
 void TestSteamPanels() {
     using namespace steampanels;
     // a 0.8 x 0.5 m panel 0.6 m ahead, 1.1 m up, turned 0.4 rad: the hits on a patch of it
@@ -5781,18 +5781,6 @@ void TestSteamPanels() {
         NEAR(t.m[i][3], P.m[i][3] + P.m[i][0] * 0.1 - P.m[i][1] * 0.05 + P.m[i][2] * 0.1, 1e-5);
         for (int j = 0; j < 3; ++j) NEAR(t.m[i][j], P.m[i][j], 1e-6);
     }
-    // where a move and a resize press
-    GrabPoint(W, H, false, 0, 0, 0.075, 0.01, &u, &v);
-    NEAR(u, 0, 1e-9), NEAR(v, -0.325, 1e-9);
-    GrabPoint(W, H, true, 1, -1, 0.075, 0.01, &u, &v);
-    NEAR(u, 0.41, 1e-9), NEAR(v, -0.26, 1e-9);
-    GrabPoint(W, H, true, -1, 1, 0.075, 0.01, &u, &v);
-    NEAR(u, -0.41, 1e-9), NEAR(v, 0.26, 1e-9);
-    // the laser follows a carried panel: where it touched it, it still does
-    const Mat Q = RotY(-0.3, -0.4, 1.3, -0.5);
-    const Mat moved = Follow(P, Q, t), want = Touch(Q, 0.1, -0.05, 0.1);
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 4; ++j) NEAR(moved.m[i][j], want.m[i][j], 1e-5);
     // the quaternion: about y by 0.4, and one past 90 degrees (the trace below zero), unit with w >= 0
     double q[4];
     Quat(P, q);

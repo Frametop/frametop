@@ -5,9 +5,7 @@
 // from the eyes past each hand's index tip, and FitPanel fits the panel to the hits (as
 // pointer/common/vrmath.h's ScanPanel does with a whole sphere of them). Near input then treats it as
 // one of its panels (handinput::Panel::foreign), and the pointer helper's laser does what the hand
-// does there: Touch puts it a little in front of the point, aimed into it, to hover, click and drag;
-// GrabPoint gives where a move or a resize presses (the grab bar under a floating panel, the resize
-// margin just outside a corner), and Follow keeps the laser where it was on a panel a hand carries.
+// does there: Touch puts it a little in front of the point, aimed into it, to hover, click and drag.
 //
 // Pure math: no OpenVR calls (the tests run it, screens/tests/handinput_test.cpp).
 #pragma once
@@ -48,18 +46,8 @@ constexpr double kPxPerM = 1000;
 void FromPixels(double width, double height, double x, double y, double *u, double *v);
 
 // The laser touching the point (u, v) on a panel: its origin `back` out in front of it, pointing in
-// (a device's -z), turned as the panel is (so a carried panel turns with it).
+// (a device's -z), turned as the panel is.
 Mat Touch(const Mat &panel, double u, double v, double back);
-
-// Where a hand's move or resize presses the laser, on the panel's plane (u, v from its centre):
-// a move, the grab bar barBelow under the bottom edge's middle; a resize, `margin` out past corner
-// (sx, sy) both ways (SteamVR's resize margins sit just outside a floating panel).
-void GrabPoint(double width, double height, bool resize, int sx, int sy, double barBelow, double margin, double *u,
-               double *v);
-
-// The laser that took a panel at `from` and holds it, with the panel now at `to`: to from^-1 laser
-// (the dashboard carries a grabbed panel rigidly with the device).
-Mat Follow(const Mat &from, const Mat &to, const Mat &laser);
 
 // The pose's rotation as a quaternion (w, x, y, z), for the pointer helper's "touch" lines.
 void Quat(const Mat &m, double q[4]);

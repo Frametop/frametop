@@ -3834,28 +3834,20 @@ void WantHz(bool near) {
 
 // Near input on SteamVR's own panels (user, 2026-10-13: "work on the native SteamVR overlay windows"):
 // the dashboard, the Steam menu, Steam's keyboard, other apps' overlays. A poke or a pinch on one
-// clicks it. Grabs there (a pinch on its border or like a card to move it, at a corner to resize) are
-// off: handinput's GrabZone gives SteamVR's panels none (user, 2026-10-13: out of scope; the hand ray's
-// pinch on a window's grab bar moves it). The grab path below stays for a later try. ft-screens can't
+// clicks it. It grabs none of them: handinput's GrabZone gives SteamVR's panels no zones (user,
+// 2026-10-13: out of scope; the hand ray's pinch on a window's grab bar moves it). ft-screens can't
 // click them itself, so the pointer helper's laser (our virtual controller) does what the hand does:
 // "touch <left|right> <verb> [x y z qw qx qy qz] [key]" on @ft_pointer_helper, the laser's pose in
 // the standing universe (pointer/helper/ft-pointer.cpp's "Touch"). Its origin kSteamBack in front
 // of the point, aimed in: hover (the hand near, the laser there), press (a click: its key goes to
-// ft-screens' typing as a click there would), move (held: dragging), up, grab (go there, hover,
-// then press: a move or resize), end (the hand has left: the laser goes back to whoever had it).
+// ft-screens' typing as a click there would), move (held: dragging), up, end (the hand has
+// left: the laser goes back to whoever had it).
 // OpenVR won't say where a dashboard panel is or how big (most report a 0x0 texture), so for each hands
 // frame a cone of rays from the eyes past each index tip finds the panels near the hands, and
 // steampanels::FitPanel fits each to its hits (steampanels.h). The keys come from the helper's overlay
 // list ("steamvr <seq> <part> <parts> key...", which it keeps while hands are allowed); ours (frametop.*)
 // and POINTER_IGNORE's aren't on it, and panels the rays can't hit (SteamVR's scene-graph controls)
-// never fit. A move or a resize first hovers just inside the panel's edge: only a floating panel shows
-// its window controls then (valve.steam.gamepadui.floatingfooter, under it), and only then does the
-// laser press its grab bar (kSteamBar under the bottom edge, as the helper's layout placement does) or
-// its resize margin (kSteamMargin past the corner), and follow the hand rigidly (steampanels::Follow).
-// A gamescope app window (Spotifast's) shows no footer but has the grab bar and resize handle all the
-// same, only past the bottom right corner (headset probing, 2026-10-13), so it counts as floating
-// (AppWindow). A docked dashboard or another app's overlay has none: the pinch does nothing, and the
-// log says so.
+// never fit.
 // No fist grabs, stretch, throws, flicks, pushes or two-finger scroll there (handinput's
 // Panel::foreign). Only while ft-screens runs (its desktop).
 // Full Keyboard's panel (org.framekeyboard.panel) is the exception: its keys take the hand itself,
@@ -3865,9 +3857,6 @@ void WantHz(bool near) {
 // (keyboard/FRAMETOP.md). Grabs there do nothing.
 constexpr int kSteamIndex = 1000;      // near input's panel indices from here on are SteamVR's
 constexpr double kSteamBack = 0.10;    // the laser starts this far in front (its small controls float a few cm out)
-constexpr double kSteamBar = 0.075;    // a floating panel's grab bar under its bottom edge (LAYOUT_GRAB_OFFSET)
-constexpr double kSteamMargin = 0.01;  // ...its resize margin, past a corner each way
-constexpr double kSteamAppMargin = 0.03;  // ...an app window's (its handle is 1-5 cm out)
 constexpr double kSteamCone = 12;      // the rays, degrees each way round the line from the eyes to the index tip
 constexpr int kSteamRays = 7;          // ...7 x 7 of them
 constexpr double kSteamReach = 0.40;   // ...hitting within this of the tip
@@ -3895,14 +3884,10 @@ struct SteamList {
 
 // What each hand is doing with the laser on a SteamVR panel.
 struct SteamTouch {
-    enum class St { None, Hover, Down, GrabWait, Grab, Refused } st = St::None;
+    enum class St { None, Hover, Down } st = St::None;
     int panel = -1;
     std::string key;
-    Mat panel0{}, laser0{};   // the panel as the grab began, and the laser that holds it
-    double w0 = 0, h0 = 0;
-    bool resize = false;
-    int sx = 1, sy = -1;
-    int64_t sinceMs = 0, leftMs = 0;
+    int64_t leftMs = 0;
 } g_steamTouch[2];
 
 const SteamPanel *FindSteam(int index) {
@@ -4040,7 +4025,7 @@ void SteamInputPanels(std::vector<handinput::Panel> &panels) {
 
 void SendTouch(int side, const char *verb, const Mat *laser, const std::string &key = "") {
     if (g_steamTouch[side].key == kFullKeyboard) {
-        std::string msg = std::string("kbpoke ") + (side ? "right " : "left ") + (std::strcmp(verb, "grab") ? verb : "end");
+        std::string msg = std::string("kbpoke ") + (side ? "right " : "left ") + verb;
         if (laser) {
             // (the laser's origin is kSteamBack out of the panel's front, along its z)
             char b[96];
@@ -4064,26 +4049,6 @@ void SendTouch(int side, const char *verb, const Mat *laser, const std::string &
     SendPointer(msg);
 }
 
-// A gamescope app window's overlay (gamescope.gamescope-0.window.N): floating, footer or not.
-bool AppWindow(const std::string &key) {
-    return key.rfind("gamescope.gamescope-", 0) == 0 && key.find(".window.") != std::string::npos;
-}
-
-// A floating panel's window controls showing under it (valve.steam.gamepadui.floatingfooter): it's one
-// the dashboard lets a laser move and resize.
-bool FooterUnder(const Mat &panel, double w, double h) {
-    vr::VROverlayHandle_t f = vr::k_ulOverlayHandleInvalid;
-    if (vr::VROverlay()->FindOverlay("valve.steam.gamepadui.floatingfooter", &f) != vr::VROverlayError_None ||
-        !vr::VROverlay()->IsOverlayVisible(f))
-        return false;
-    vr::ETrackingUniverseOrigin o;
-    Mat m;
-    if (vr::VROverlay()->GetOverlayTransformAbsolute(f, &o, &m) != vr::VROverlayError_None) return false;
-    const Mat l = Mul(Inverse(panel), m);
-    const double x = l.m[0][3], y = l.m[1][3], z = l.m[2][3];
-    return std::fabs(x) < w / 2 + 0.10 && y < -h / 2 + 0.05 && y > -h / 2 - 0.35 && std::fabs(z) < 0.15;
-}
-
 // Near input's event on a SteamVR panel: the laser does it. False: not one of theirs.
 bool SteamEvent(const handinput::Event &e) {
     if (e.panel < kSteamIndex) return false;
@@ -4102,7 +4067,7 @@ bool SteamEvent(const handinput::Event &e) {
             if (t.panel != e.panel) {
                 // between Full Keyboard and the laser's panels: the one left lets go (no handover)
                 if (t.st != SteamTouch::St::None && (t.key == kFullKeyboard) != (sp->key == kFullKeyboard)) {
-                    if (t.st == SteamTouch::St::Down || t.st == SteamTouch::St::Grab) SendTouch(e.side, "up", nullptr);
+                    if (t.st == SteamTouch::St::Down) SendTouch(e.side, "up", nullptr);
                     SendTouch(e.side, "end", nullptr);
                 }
                 t = SteamTouch{}, t.panel = e.panel, t.key = sp->key;
@@ -4121,28 +4086,7 @@ bool SteamEvent(const handinput::Event &e) {
             t.leftMs = 0;
             break;
         }
-        case handinput::Event::GrabStart: {
-            if (sp->key == kFullKeyboard) break;   // (its own grip moves it)
-            t = SteamTouch{};
-            t.panel = e.panel, t.key = sp->key, t.panel0 = f.pose, t.w0 = f.width, t.h0 = f.height;
-            t.resize = e.zone == handinput::Zone::Corner || e.zone == handinput::Zone::Tab;
-            t.sx = e.sx, t.sy = e.sy;
-            // first a hover just inside the edge (the corner): a floating panel's window controls come up
-            u = t.resize ? t.sx * std::max(0.0, f.width / 2 - 0.02) : 0;
-            v = t.resize ? t.sy * std::max(0.0, f.height / 2 - 0.02) : -std::max(0.0, f.height / 2 - 0.02);
-            const Mat l = steampanels::Touch(f.pose, u, v, kSteamBack);
-            SendTouch(e.side, "hover", &l);
-            t.st = SteamTouch::St::GrabWait, t.sinceMs = NowMs();
-            break;
-        }
-        case handinput::Event::GrabEnd:
-            if (t.panel == e.panel && t.st == SteamTouch::St::Grab) {
-                SendTouch(e.side, "up", nullptr);
-                std::printf("SteamVR panel %s: let go (%s hand)\n", t.key.c_str(), hand);
-            }
-            if (t.panel == e.panel) t.st = SteamTouch::St::Hover, t.leftMs = 0;
-            break;
-        default: break;   // (no throws, flicks, pushes, rewinds or scrolls on them: Panel::foreign)
+        default: break;   // (no grabs, throws, flicks, pushes, rewinds or scrolls on them: Panel::foreign)
     }
     return true;
 }
@@ -4151,42 +4095,23 @@ bool SteamEvent(const handinput::Event &e) {
 void EndSteamTouches() {
     for (int k = 0; k < 2; ++k)
         if (g_steamTouch[k].st != SteamTouch::St::None) {
-            if (g_steamTouch[k].st == SteamTouch::St::Down || g_steamTouch[k].st == SteamTouch::St::Grab) SendTouch(k, "up", nullptr);
+            if (g_steamTouch[k].st == SteamTouch::St::Down) SendTouch(k, "up", nullptr);
             SendTouch(k, "end", nullptr);
             g_steamTouch[k] = SteamTouch{};
         }
 }
 
-// Each tick: a grab's hover, then its press; carries; and a hand that has left lets the laser go.
-void UpdateSteamTouches(const std::vector<handinput::Carry> &carries) {
+// Each tick: a hand that has left lets the laser go.
+void UpdateSteamTouches() {
     if (!HandInputOn()) return EndSteamTouches();
     const int64_t now = NowMs();
     for (int k = 0; k < 2; ++k) {
         SteamTouch &t = g_steamTouch[k];
-        const char *hand = k ? "right" : "left";
         if (t.st == SteamTouch::St::None) continue;
-        if (t.st == SteamTouch::St::GrabWait) {
-            if (g_handInput.grabPanel(k) != t.panel) {
-                t.st = SteamTouch::St::Hover;
-            } else if (now - t.sinceMs >= 150 && (AppWindow(t.key) || FooterUnder(t.panel0, t.w0, t.h0))) {
-                double u, v;
-                steampanels::GrabPoint(t.w0, t.h0, t.resize, t.sx, t.sy, kSteamBar,
-                                       AppWindow(t.key) ? kSteamAppMargin : kSteamMargin, &u, &v);
-                t.laser0 = steampanels::Touch(t.panel0, u, v, kSteamBack);
-                SendTouch(k, "grab", &t.laser0);
-                t.st = SteamTouch::St::Grab;
-                std::printf("SteamVR panel %s: %s by the %s hand\n", t.key.c_str(), t.resize ? "resized" : "moved", hand);
-            } else if (now - t.sinceMs >= 600) {
-                t.st = SteamTouch::St::Refused;
-                std::printf("SteamVR panel %s: no window controls under it (not a floating panel): the %s hand can't %s it\n",
-                            t.key.c_str(), hand, t.resize ? "resize" : "move");
-            }
-        }
         if (t.st == SteamTouch::St::Down && !g_handInput.pressing(k)) {   // (a press that ended without its release)
             SendTouch(k, "up", nullptr);
             t.st = SteamTouch::St::Hover;
         }
-        if (t.st == SteamTouch::St::Refused && g_handInput.grabPanel(k) != t.panel) t.st = SteamTouch::St::Hover;
         if (t.st == SteamTouch::St::Hover) {
             if (g_handInput.nearPanel(k) == t.panel) {
                 t.leftMs = 0;
@@ -4196,23 +4121,6 @@ void UpdateSteamTouches(const std::vector<handinput::Carry> &carries) {
                 SendTouch(k, "end", nullptr);
                 t = SteamTouch{};
             }
-        }
-    }
-    for (const handinput::Carry &c : carries) {
-        if (c.panel < kSteamIndex) continue;
-        for (int k = 0; k < 2; ++k) {
-            SteamTouch &t = g_steamTouch[k];
-            if (t.panel != c.panel || t.st != SteamTouch::St::Grab) continue;
-            Mat l;
-            if (c.kind == handinput::Carry::Resize) {
-                const double w = c.width > 0 ? c.width : t.w0, h = w * t.h0 / std::max(1e-6, t.w0);
-                double u, v;
-                steampanels::GrabPoint(w, h, true, t.sx, t.sy, 0, kSteamMargin, &u, &v);
-                l = steampanels::Touch(c.pose, u, v, kSteamBack);
-            } else {
-                l = steampanels::Follow(t.panel0, c.pose, t.laser0);
-            }
-            SendTouch(k, "move", &l);
         }
     }
 }
@@ -6057,7 +5965,7 @@ void UpdateHandInput(void (*handle)(const struct ft_event *, void *), void *data
         }
         SetAbsolute(s, c.pose);
     }
-    UpdateSteamTouches(g_handInput.carries());
+    UpdateSteamTouches();
     const auto &hovered = g_handInput.hovered();
     for (auto &[i, s] : g_screens) {
         const auto h = hovered.find(i);

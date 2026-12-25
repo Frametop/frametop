@@ -15,12 +15,16 @@ Steam's own Security settings. With the gamescope backend the switch refuses to
 turn on, since the session would refuse to start. Turned on in an unlocked
 session, Frametop shows as soon as the guard reads Steam's unlocked state.
 
-**Cold-boot fix awaiting hardware test.** Earlier revisions could show Frametop
-for about a second before Steam's PIN screen on a cold boot ("Cold-boot
+**Cold-boot fix hardware-tested once (2026-12-25).** Earlier revisions could show
+Frametop for about a second before Steam's PIN screen on a cold boot ("Cold-boot
 regression", below). This revision closes that startup window by requiring an
 observed mandatory PIN prompt for each new Steam UI session, with boot-local
-evidence for warm guard restarts. It has not yet been validated on a cold boot;
-until then, do not rely on it to conceal the desktop right after a boot.
+evidence for warm guard restarts. On a dedicated 2026-12-25 cold-boot test the
+wearer confirmed no pre-PIN Frametop flash; the guard logged
+`awaiting-mandatory-lock`, `locked (steam-locked)`, then
+`unlocked (verified-steam-session)`, and saved matching boot-local proof. This is
+one boot's validation; repeat boots, Steam UI restarts and suspend/resume still
+need testing.
 
 Why not KWin's own lock screen: the nested KWin starts with `--no-lockscreen`
 (`session/frametop-session.sh`). Its lock screen would ask for the Linux
@@ -105,9 +109,14 @@ session and retains it only in the boot-local history described above. An ordina
 guard restart can recover without another lock cycle once that UI session has
 authenticated. First installation into an already-unlocked session with no such
 history cannot infer authentication: use one normal Steam lock/unlock cycle.
-There is no fixed startup grace period and no prompt requested by Frametop. The
-new policy needs a fresh hardware boot test before this regression is called
-fixed.
+There is no fixed startup grace period and no prompt requested by Frametop. On
+2026-12-25 a dedicated cold-boot test booted at 19:25:01 and showed no pre-PIN
+Frametop flash; the guard logged `unknown (awaiting-mandatory-lock)` at 19:25:22,
+`locked (steam-locked)` at 19:25:23 and `unlocked (verified-steam-session)` at
+19:25:34 after the wearer's normal PIN unlock, which created boot-matching history
+in `/run/user/UID/frametop-pin-proof`. That test validates this startup path once;
+repeat boots and the wider matrix below remain open before calling the whole
+feature general-use ready.
 
 The observer in `steam/pin_lock.py` returns only explicit lock/configuration/reset
 booleans and the UI context's time origin. It never returns the settings object,
@@ -148,11 +157,11 @@ unsaved text, and KWrite, nested KWin and the compositor kept the same processes
 No screenshots were needed or published.
 
 This validates basic visual concealment/restoration and unsaved-work preservation,
-not all input routes, auxiliary panels, lock latency or failure cases. UI restart,
-cold boot and the wider suspend/resume
-matrix remain hardware-test gaps and must be completed before recommending
-general use. This contribution covers Steam PIN protection only, not a
-new remote-desktop hosting or client implementation.
+not all input routes, auxiliary panels, lock latency or failure cases. The
+2026-12-25 cold-boot test passed once; Steam UI restart and the wider
+suspend/resume matrix remain hardware-test gaps and must be completed before
+recommending general use. This contribution covers Steam PIN protection only, not
+a new remote-desktop hosting or client implementation.
 
 An early version actively requested another Steam lock after lost proof. During
 the floating-window test, the wearer received repeated prompts; logs showed
@@ -209,8 +218,9 @@ PIN is not disk encryption or a Linux login boundary.
 1. Validate actual lock/unlock, cancellation, incorrect PIN (entered only in
    Steam), reset, UI restarts, suspend/resume and boot. Confirm no initial false
    loaded-settings/inactive state can authorize content before Steam's initial
-   mandatory prompt; the 2026-11-11 cold-boot regression needs a fresh hardware
-   retest. Check Steam client restarts and PIN-on-wake for the same window.
+   mandatory prompt. A single hardware cold-boot retest of the 2026-11-11
+   regression passed on 2026-12-25; repeat it while testing the rest of the matrix.
+   Check Steam client restarts and PIN-on-wake for the same window.
    Verify history-bound recovery in an unlocked session and fail-closed recovery
    when the settings/lock flags are unavailable.
 2. Verify the independent security gate, not ordinary hide/pause. Start denied
@@ -238,7 +248,7 @@ PIN is not disk encryption or a Linux login boundary.
 python3 -m unittest discover -s steam/test -p "test_pin_*.py" -v
 ```
 
-Fifty-three PIN tests cover delayed initial prompts, mandatory vs cancellable prompts, relocking,
+Fifty-seven PIN tests cover delayed initial prompts, mandatory vs cancellable prompts, relocking,
 context reload, disconnect, invalid snapshots and booleans, reset/configuration
 changes, inconsistent props and avoiding credential fields in the expression.
 They also exercise the guard loop using fake Steam, atomic/private lease writing,

@@ -9,7 +9,8 @@ alone, and ft-screens tells the relay "gamepad desktop|game|remote" each second 
 no actions, no button events), so the relay's controller reader (game_pause.ControllerWatch,
 vrserver's web socket) reads every controller button, both sticks and both triggers raw, and says
 the pad's state ("vrpad B LT RT LX LY RX RY", XInput's buttons and up-positive sticks) on each
-change and every 250 ms. The relay sends it on:
+change and every 250 ms. A release and press that reached the reader together are said one by one,
+and go on a frame apart (padpace.py). The relay sends it on:
   - a remote display: to ft-screens ("pad ..."), which hands it to that display's ft-stream, which
     gives the host a Moonlight Xbox controller (stream/ft-stream.cpp)
   - a Frametop desktop panel: VirtualPad, an Xbox 360 pad on uinput, which its apps read.
@@ -38,6 +39,8 @@ import os
 import struct
 import subprocess
 from typing import NamedTuple
+
+from padpace import Pace
 
 STALE = 1.0  # no "vrpad" line from the controller reader this long: everything comes up
 LEASE = 3.0  # no "gamepad desktop|game|remote" from ft-screens this long: gamepad mode ends
@@ -220,6 +223,7 @@ class GamepadMode:
         self.actions = False  # the game reads its controller through Steam Input's actions
         self.until = 0.0  # ft-screens' word lapses then
         self.state = NEUTRAL
+        self.pace = Pace()  # the reader's states on their way: a quick release and press a frame apart
         self.seen = 0.0  # the reader's last state came then
         self.pads = {}  # the VirtualPad of each LOCAL target that has one
         self.dash = False  # the helper says the dashboard is open
@@ -261,6 +265,7 @@ class GamepadMode:
         if not self.on:
             self.on, self.target, self.app = True, target, app
             self.state, self.seen, self.fresh = NEUTRAL, now, True
+            self.pace.clear()
             self.dash_opened = False
             self.since, self.left, self.aside, self.gaze_said = now, None, False, False
             self.log(f"gamepad mode on: the controllers are a gamepad for {self.where()}")
@@ -334,7 +339,7 @@ class GamepadMode:
         self.dash = on
         if on and self.on:
             self.dash_opened = True
-            if self.state != NEUTRAL:
+            if self.state != NEUTRAL or self.pace.waiting:
                 self.let_go()
         if not on:
             self.dash_opened = False
@@ -377,6 +382,7 @@ class GamepadMode:
     def let_go(self):
         """Everything comes up where the pad was going."""
         self.state = NEUTRAL
+        self.pace.clear()
         if self.target == "remote":
             self.send("screens", "pad off")
         elif self.target in self.pads:
@@ -393,7 +399,13 @@ class GamepadMode:
         if self.fresh:
             self.held, self.fresh = buttons, False
         self.held &= buttons
-        self.deliver((buttons & ~self.held, *state[1:]))
+        self.pace.put((buttons & ~self.held, *state[1:]))
+        self.flush(now)
+
+    def flush(self, now):
+        """The states whose turn it is go to the pad."""
+        for state in self.pace.take(now):
+            self.deliver(state)
 
     def deliver(self, state):
         self.state = state
@@ -410,6 +422,8 @@ class GamepadMode:
         if self.on and self.state != NEUTRAL and now - self.seen > STALE:
             self.log("gamepad mode: no word from the controller reader, letting go")
             self.let_go()
+        if self.on:
+            self.flush(now)
 
     def timeout(self, now):
         """How long the relay may wait before tick() has something to do."""
@@ -418,4 +432,6 @@ class GamepadMode:
         t = self.until - now
         if self.state != NEUTRAL:
             t = min(t, self.seen + STALE - now)
-        return max(0.05, t)
+        t = max(0.05, t)
+        due = self.pace.due()
+        return t if due is None else max(0.0, min(t, due - now))

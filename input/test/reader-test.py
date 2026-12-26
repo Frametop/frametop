@@ -319,5 +319,15 @@ check("...each controller was asked for as the second mode started, and its d-pa
       (asks(server, L, 5.9), asks(server, R, 5.9), 0x0001 in pads(sent, 7.0)), ([6.0], [6.0], True))
 check("...and a squeeze in it leaves it", [8.5 <= t <= 8.6 for t in left[1:]], [True])
 
+# A double jump whose release and second press come in one read (the reader was busy): both are said.
+def rejump(s):
+    s.set(R, a_click=False)
+    s.set(R, a_click=True)
+
+
+server, logs, sent = run([(3.0, lambda s: s.set(R, a_click=True)), (4.0, rejump)], 4.5, pad_at=1.0)
+check("a release and a press in one read: each its own state",
+      [int(m.split()[1], 16) for t, m in sent if m.startswith("vrpad ") and 4.0 <= t < 4.02], [0, 0x1000])
+
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

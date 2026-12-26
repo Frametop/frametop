@@ -63,6 +63,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_store  # noqa: E402  (files written by a temp file of their own and a rename)
+import padpace  # noqa: E402
 import vrws  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -557,6 +558,7 @@ class ControllerWatch(threading.Thread):
                 use = alone or g
                 wanted = {} if use is None else \
                     {b: (b.split("/", 1)[0], f"/input/{b.split('/', 1)[1]}/click") for b in use.buttons}
+                states = []  # the pad's states in this batch, each press and release its own (padpace.merge)
                 # (a squeeze under way is timed: looked at again as GRIPS_HOLD runs out)
                 for text in ws.messages(timeout=(GRIPS_HOLD / 3 if grips.since is not None else PAD_REPEAT) if pad else 1.0):
                     device = device_of(text)
@@ -584,6 +586,7 @@ class ControllerWatch(threading.Thread):
                         self.to_helper(self.tracker.feed(msg.get("device"), components))
                     if pad_msg:
                         reader.feed(msg.get("device"), components)
+                        padpace.merge(states, reader.state(sides))
                     for button, (s, component) in wanted.items():
                         if s == side and component in components:
                             if use.feed(button, bool(components[component]), time.monotonic()):
@@ -596,13 +599,15 @@ class ControllerWatch(threading.Thread):
                                 self.log(f"pause gesture ignored: {g.ignored:.1f} s after the last one")
                                 g.ignored = None
                 if pad:
-                    st, at = reader.state(sides), time.monotonic()
-                    if at - pad_from >= PAD_SETTLE and (st != pad_sent or at - pad_at >= PAD_REPEAT):
-                        pad_sent, pad_at = st, at
-                        try:
-                            self.sock.sendto(("vrpad %x %d %d %d %d %d %d" % st).encode(), RELAY)
-                        except OSError:
-                            pass
+                    at = time.monotonic()
+                    # (a mode's first state is where things stand: what led to it is no press of its own)
+                    for st in states if states and pad_sent is not None else [reader.state(sides)]:
+                        if at - pad_from >= PAD_SETTLE and (st != pad_sent or at - pad_at >= PAD_REPEAT):
+                            pad_sent, pad_at = st, at
+                            try:
+                                self.sock.sendto(("vrpad %x %d %d %d %d %d %d" % st).encode(), RELAY)
+                            except OSError:
+                                pass
                     if grips.feed(reader.grips(sides), reader.grip_down(sides), at):
                         self.log("gamepad mode: both grips squeezed and let go")
                         try:

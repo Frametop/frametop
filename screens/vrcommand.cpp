@@ -523,6 +523,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 // Window drag (windowdrag.h):
 //   windowdrag <mod> <left> <right> <middle>   Frametop Settings: the modifier (meta|alt|off) and what each
 //                             button does with it held (move|resize|none)
+//   appkeys <screen>|0        from ft-floatd: the app floating there has Super for itself, clicks and the
+//                             wheel over it too (every second; older than 3 s it lapses)
 //   pulled <screen> <fx> <fy> <seq>   ft-layout window pull <...> <seq>: the window pulled off a PC's display
 //                             is on panel <screen>, held at fx, fy of it (0 to 1): the laser that pulled it carries it on
 // (size <screen> <w> <h> and key <code> <value> are handled in compositor.c.) Screens are

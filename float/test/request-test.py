@@ -75,6 +75,7 @@ def new_daemon():
                types.SimpleNamespace(output="FT-1", window=None)]
     d.loop = types.SimpleNamespace(quit="loop.quit")
     d.tear = None
+    d.app_mouse = types.SimpleNamespace(said=lambda *a: calls.append(["app_mouse.said", plain(list(a)), {}]))
     return d, calls
 
 
@@ -104,6 +105,7 @@ CASES = [
     "dockat 3 1 1 1 1", "dock 3", "dock 9", "close 3", "close 4", "scale 3 2", "scale 3", "scale 3 x",
     "density 3 -2", "density 3 +1", "density 3 x", "density 3", "resize 3 1000 600", "resize 3 800 500",
     "resize 3 100 100", "resize 4 1000 600", "resize 3 1000", "resize 3 a b", "dock w1", "dock w2", "dock w9",
+    "close active", "close active x", "appkeys 1", "appkeys 0", "appkeys", "appkeys 2",
     "float w1", "float w9", "close w1", "close w9", "float w1 extra",
     "float pointer x", "dock all x", "close", "resize w1", "resize w1 1000 600", "scale", "density", "resize",
     "float active x", "dock active x", "float all", "float all x", "float keep", "dock desktopless", "dock desktopless x", "tear", "dockat", "front 3 4", "profile  ", "dashlaunch  ",

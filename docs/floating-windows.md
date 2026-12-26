@@ -173,6 +173,8 @@ Built 2026-11-07 (DEE-345; user: "drag windows by pressing the super key and cli
 - **On a PC window's panel** it's the same, and the window can go back onto one of its PC's displays (docs/remote-displays.md, "PC app windows").
 - A laser's click with a modifier held tells the input relay (`notap`), so letting go of Super afterwards doesn't open the Steam menu: the relay never sees laser clicks.
 
+An app that keeps its own Super shortcuts gets these presses itself while it has them ([Apps with their own shortcuts](#apps-with-their-own-shortcuts)).
+
 Super goes to ft-screens with every key from the input relay. A screen's window gets Super+drag only while KWin holds Super, so not while typing goes to a PC's display.
 
 The rest of the scroll that tore a window off a screen doesn't pull the new panel on toward you: pulls are ignored until the wheel rests 250 ms, at most 1.5 s after the tear (`HushPulls` in `vr.cpp`). One spin used to bring it 0.3 m from the eyes, onto the hands holding Super at the keyboard, which then poked and pinched it (2026-11-07). A push away isn't held back. A window pulled off a PC's display isn't hushed: the rest of that scroll sets how far off the display it comes, so it can clear the display before you let go instead of docking back onto it.
@@ -192,19 +194,48 @@ Decisions 22 to 25.
 
 ## Apps with their own shortcuts
 
-An app that has Super shortcuts of its own can keep them. Its desktop file says so:
+An app that shows another computer, or has Super shortcuts of its own, can have the whole keyboard while you type in it: a streaming app, a virtual machine, a remote desktop. Any Wayland app can, on a screen or floating. Helioglass, the app, is one: Meta+Space opens its launcher there and frunner everywhere else.
 
-```
-X-Frametop-Shortcuts=app
-```
+### What an app does
 
-While one of its windows has the keyboard, on a screen or floating, every Meta combination and a tap of Meta alone are typed into it, and Frametop's own, Plasma's included, wait until another window has the keyboard. Helioglass, the app, does this: Meta+Space opens its launcher there and frunner everywhere else.
+1. **Its desktop file says so.** This tells Frametop, which takes its own combinations before KWin sees them:
 
-- **What stays Frametop's:** bindings without Meta (Right Ctrl's dictation), and Ctrl+Alt+Shift+Esc, which lets go of stuck keys. A VR game's keys come first, too.
-- **What moves to the app** includes the float key (Meta+Shift+F) and the tiling keys. Its title bar's button floats it, and its panel's bar moves it.
-- **To change it for one app,** copy its desktop file to `~/.local/share/applications` and add the line, or take it out.
+   ```
+   X-Frametop-Shortcuts=app
+   ```
 
-The KWin script says which window is active, and ft-floatd reads the line from that app's desktop file and tells the input relay (`appkeys 1`, again every second, `float/ft_appkeys.py`). The relay goes back to Frametop's shortcuts 5 seconds after the last one, so an ft-floatd that stopped can't keep them away. KWin's own shortcuts are the app's to hold back, with Wayland's keyboard shortcuts inhibitor.
+   KWin has to know the window by that desktop file: its Wayland app ID (or an X11 window's class) is the file's name without `.desktop`. The `Name` there is the one Frametop shows.
+2. **It holds back KWin's shortcuts** with the standard Wayland protocol, `zwp_keyboard_shortcuts_inhibit_manager_v1`: one inhibitor for its surface and seat, as on any other desktop. Without it, Plasma's own (Alt+Tab, Meta+E) still go to Plasma. SDL's keyboard grab and GTK's `gdk_toplevel_inhibit_system_shortcuts` use it.
+
+It needs nothing of Frametop's: no socket, no library. To change it for one app, copy its desktop file to `~/.local/share/applications` and add the line, or take it out.
+
+### Whose the shortcuts are
+
+Frametop's combinations are the app's from when its window gets the keyboard. A pill says so for 5 seconds: `Keys: Helioglass · 2× Super for Frametop`.
+
+- **Tap Super twice** (pressed and let go alone, the second within 0.4 s of the first) and Frametop has them: `Keys: Frametop · 2× Super for Helioglass`. They stay Frametop's until Super is tapped twice again, or until another window or panel gets the keyboard and the app's gets it back. Frunner opened over the app doesn't count as another window. The input relay counts the taps before the app hears of them, so an app that hangs can't keep the keyboard. The app gets both taps too, as any others.
+- **No combination waits** for a second tap. The Steam menu on a single tap does, 0.4 s, and only while Frametop has the shortcuts in such an app; any other key, click or scroll ends the wait.
+
+| | The app's | Frametop's, after two taps |
+|---|---|---|
+| Meta combinations Frametop has bound, a tap of Meta | typed into the app | Frametop's |
+| Super+drag on its floating panel, Super+scroll | the app's | move, resize, scale |
+| Super+click and Super+drag in it on a screen | the app's | KWin's window drag |
+| Meta+W | typed into the app | closes the app's window |
+| Combinations only Plasma has (Alt+Tab, Alt+F4) | the app's | the app's |
+| Frametop's without Meta (Right Ctrl's dictation), Ctrl+Alt+Shift+Esc | Frametop's | Frametop's |
+
+A VR game's keys come first, too. While the app has Super, its panel moves by its title bar or the bar under it and resizes by its edges or corner tab, and the title bar's button floats it.
+
+Frametop can't end an app's inhibitor, so Plasma's combinations stay the app's after two taps.
+
+**Meta+W** closes a window on the desktop through KWin (ft-floatd's `close active`), not with a typed Alt+F4. An app that holds KWin's shortcuts back would get the Alt+F4 and could close something on the computer it shows.
+
+### How it works
+
+- The KWin script says which window is active. ft-floatd reads the line from that app's desktop file and tells the input relay every second (`appkeys 1 SESSION NAME`, `float/ft_appkeys.py`). `SESSION` is another number each time such a window gets the keyboard. The relay goes back to Frametop's shortcuts 5 seconds after the last one, so an ft-floatd that stopped can't keep them away.
+- The relay decides whose they are (`input/app_shortcuts.py`), and tells ft-floatd every second while they're the app's (`appkeys 1`, `appkeys 0`).
+- ft-floatd has the mouse left to the app for as long (`float/ft_appmouse.py`): ft-screens over the floating panel (`appkeys PANEL`, again every second), and KWin's Super+button bindings, which it acts on even for a window with an inhibitor. KWin has only one set, so they're off for every window on the screens until the shortcuts are Frametop's again. Both come back 3 seconds after the relay goes quiet.
 
 ## Launching an app floating
 

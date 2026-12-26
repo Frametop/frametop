@@ -182,6 +182,7 @@ struct server {
     bool keys_shown;      // the relay was told the screens show (see keys_update)
     bool keys_paused;     // ...and that we're paused ("pause on" from it)
     int keys_floats;      // ...and how many panels float in games (see keys_update)
+    int keys_window;      // ...and whether a window of the desktop's is typed in (see keys_update)
     bool keys_wheel;      // ...and that the 3D mouse's wheel comes here (see keys_update)
     int keys_pc;          // ...and whether a PC's desktop has the keys, Meta's too (see keys_update)
     int key_remote;       // the last click was on this remote screen (index): typing goes to it; -1 not
@@ -683,11 +684,15 @@ static void seat_event(struct server *s, const struct ft_event *e) {
             if (s->pointer_focus != sc) break;
             if (sc->index >= s->n_config && e->dy != 0 &&
                 (wlr_keyboard_get_modifiers(&s->keyboard) & WLR_MODIFIER_LOGO)) {
-                // Meta+scroll on a floating window: its scale, bigger or smaller (ft-floatd).
-                char msg[48];
-                snprintf(msg, sizeof msg, "scale %d %d", sc->index + 1, e->dy < 0 ? 1 : -1);
-                float_send(s, msg);
-                break;
+                if (!ft_vr_app_super(sc->index)) {
+                    // Meta+scroll on a floating window: its scale, bigger or smaller (ft-floatd).
+                    char msg[48];
+                    snprintf(msg, sizeof msg, "scale %d %d", sc->index + 1, e->dy < 0 ? 1 : -1);
+                    float_send(s, msg);
+                    break;
+                }
+                // Its app's own Meta+scroll. The relay sees no laser's wheel: Meta wasn't tapped.
+                relay_send(s, "notap");
             }
             if (kwin_ei(s)) {
                 // KWin's nested backend passes a seat's wheel on without its steps or source, and
@@ -905,8 +910,11 @@ static void keys_update(struct server *s) {
     // The seventh: how many panels float in games, for which the relay hides the desktop for a game
     // where it would close it (game_pause.py).
     const int floats = ft_vr_game_floats();
+    // The eighth: a window of the desktop's is typed in (1), frunner's search over it (2), or neither (0: a
+    // remote screen, a gamescope app, Steam). An app's own Super shortcuts and the close key go by it.
+    const int window = !desktop ? 0 : spot_open(s) ? 2 : remote || ft_vr_app_typing() ? 0 : 1;
     if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel && floats == s->keys_floats &&
-        pc == s->keys_pc && t - s->relay_sent < 1000)
+        window == s->keys_window && pc == s->keys_pc && t - s->relay_sent < 1000)
         return;
     if (desktop != s->keys_desktop) wlr_log(WLR_INFO, "typing goes to %s", desktop ? "the desktop" : "Steam");
     s->keys_desktop = desktop;
@@ -914,13 +922,14 @@ static void keys_update(struct server *s) {
     s->keys_paused = paused;
     s->keys_wheel = wheel;
     s->keys_floats = floats;
+    s->keys_window = window;
     if ((pc == 1 || pc == 2) != (s->keys_pc == 1 || s->keys_pc == 2))
         wlr_log(WLR_INFO, "Meta goes to %s", pc == 1 || pc == 2 ? "the PC" : "Frametop");
     s->keys_pc = pc;
     s->relay_sent = t;
     char msg[40];
-    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
-             wheel ? 1 : 0, pc, floats);
+    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
+             wheel ? 1 : 0, pc, floats, window);
     relay_send(s, msg);
 }
 

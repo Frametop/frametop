@@ -64,6 +64,19 @@ inline bool Moves(const Config &c, uint32_t button, bool meta, bool alt) {
     return Held(c, meta, alt) && ActionOf(c, button) == Move;
 }
 
+// Over the floating window of an app that has Super's shortcuts for itself (docs/floating-windows.md, "Apps with
+// their own shortcuts"), Super with a click or the wheel is the app's: Super+click on a Mac's screen there. Its
+// title bar, its edges and the bar under it still move and resize it. ft-floatd says which panel, every second
+// while it lasts ("appkeys N", 0: none); without its word for kLapseMs it's Frametop's again.
+struct AppSuper {
+    static constexpr int64_t kLapseMs = 3000;
+    int panel = 0;   // from 1, as in commands
+    int64_t until = 0;
+
+    void Say(int n, int64_t nowMs) { panel = n, until = nowMs + kLapseMs; }
+    bool Has(int n, int64_t nowMs) const { return n > 0 && n == panel && nowMs < until; }
+};
+
 // A host as ft-stream reaches it ("192.0.2.61" or "192.0.2.61:48989"), without the port:
 // one PC's displays and its windows instance have different ports. An address with more than
 // one colon (IPv6) is taken whole.

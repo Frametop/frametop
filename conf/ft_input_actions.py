@@ -41,7 +41,8 @@ MODIFIERS = MappingProxyType({29: 29, 97: 29, 42: 42, 54: 42, 56: 56, 100: 56, 1
 # KWin (clicks moved windows, as Meta+click does). It has no Meta, the key that sticks,
 # and it's free: KWin's Ctrl+Alt+Esc (kill a window) and Windows' Ctrl+Shift+Esc (Task Manager,
 # on a remote display) need their modifiers exactly, and four keys don't happen by accident.
-# Meta+W closes the app you're typing in (close_app: Alt+F4 where typing goes; user, 2026-11-23).
+# Meta+W closes the app you're typing in (close_app: KWin closes a window on the desktop, Alt+F4
+# anything else; user, 2026-11-23).
 #
 # The dashboard tiles (screens/dashtiles.h; docs/design-tiles.md, Dashboard tiles): Meta+Shift+arrows move
 # the focused app's tile (user, 2026-11-20), Meta+Ctrl+arrows size it, Meta+/ lists every key

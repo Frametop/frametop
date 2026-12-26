@@ -28,6 +28,8 @@ command-line side). Replies go to the sender:
   profile NAME   (open a profile's apps: move the matching windows, launch the missing ones)
   ("float pointer" is the float key: the window under the pointer, else the active one,
   floated or docked; the input relay sends it for float_toggle, and "dock all" for dock_all)
+  close active   (the input relay's close_app: KWin closes the window with the keyboard)
+  appkeys 1|0   (the input relay, every second while 1: whether Super is the active window's app's, ft_appmouse.py)
   density-nm N NM   remember a corner drag at fixed resolution, in nanometres per pixel
   dock N | close N | resize N W H | scale N STEPS                      (ft-screens, N = its screen)
             (while a resize or scale changes the window, ft-screens holds its panel's picture:
@@ -86,6 +88,7 @@ import ft_layout  # noqa: E402  (config and layout)
 from ft_layout import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
 import ft_store  # noqa: E402  (conf/, on the path from ft_layout)
 import ft_appkeys  # noqa: E402  (apps with their own Super shortcuts)
+import ft_appmouse  # noqa: E402  (...and Super with the mouse over them)
 import ft_apps  # noqa: E402  (Launch as Standalone)
 import ft_floatfit  # noqa: E402  (staying fitted to the spare)
 import ft_floatprompt  # noqa: E402  (password prompts over a floating window)
@@ -396,6 +399,17 @@ def desktop_entry(app, cls):
         return None
 
 
+def run_program(argv, done):
+    """Start a program of Frametop's; done() once it has ended."""
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    except OSError as e:
+        log(f"{argv[0]}: {e}")
+        done()
+        return
+    GLib.child_watch_add(GLib.PRIORITY_DEFAULT, proc.pid, lambda *_: done())
+
+
 class Launch:
     """An app we started: its first window floats, or (for a profile) its windows go to the
     profile's entries for it, in order."""
@@ -492,6 +506,9 @@ class Daemon:
         self.sub_numbers = {}    # popup/dialog id -> (window id, number)
         self.prompt = ft_floatprompt.Prompts(self, log)  # password prompts over a floating window
         self.app_keys = ft_appkeys.AppKeys(desktop_entry, GLib.timeout_add_seconds, log)
+        self.app_mouse = ft_appmouse.AppMouse(self.app_panel, lambda text: self.screens.ask(text, quiet=True),
+                                              lambda: ft_layout.read_conf().get("WINDOW_DRAG_MOD", "meta"),
+                                              ft_appmouse.KWinDrag(run_program), GLib.timeout_add_seconds)
         self.fit = ft_floatfit.Fitter(self, log, lambda *a: kscreen(*a), whole, GLib.timeout_add, GLib.source_remove)
         self.next_sub = 1
         self.launches = []       # Launch: apps we started, waiting for their window
@@ -1459,6 +1476,13 @@ class Daemon:
                 return s.window
         return None
 
+    def app_panel(self):
+        """The floating panel of the app window with its own shortcuts that has the keyboard (its dialogs
+        too), or 0."""
+        wid = self.app_keys.window
+        f = self.floats.get(self.sub_numbers.get(wid, (wid,))[0])
+        return f.slot.index if f else 0
+
     def request(self, text, sender=None):
         words = text.split()
         if not words:
@@ -1500,6 +1524,12 @@ class Daemon:
             return "ok"
         if cmd in ("float", "dock") and (not rest or rest[0] == "active"):
             self.command(cmd="request-active")
+            return "ok"
+        if cmd == "close" and rest == ["active"]:
+            self.command(cmd="close-active")  # the relay's close_app: the window that's typed in
+            return "ok"
+        if cmd == "appkeys" and rest in (["1"], ["0"]):
+            self.app_mouse.said(rest == ["1"])
             return "ok"
         if cmd == "float" and rest == ["all"]:
             return self.float_all()
@@ -1689,6 +1719,7 @@ def main():
 
     log(f"{args.screens} screens, {args.slots} floating slots (WL-{args.screens} and up), margin {args.margin} px")
     daemon.load_script(bus)
+    daemon.app_mouse.kwin.go()
     watch_apps(daemon)
     daemon.loop.run()
 

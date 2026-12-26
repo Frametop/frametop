@@ -25,8 +25,11 @@ def check(what, got, want):
 class Info:
     """A desktop file, as far as get_string goes."""
 
-    def __init__(self, value):
-        self.value = value
+    def __init__(self, value, name=""):
+        self.value, self.name = value, name
+
+    def get_name(self):
+        return self.name
 
     def get_string(self, key):
         return self.value if key == "X-Frametop-Shortcuts" else None
@@ -47,7 +50,7 @@ def said():
             return out
 
 
-entries = {"helioglass": Info("app"), "org.kde.konsole": Info(None), "odd": Info("frametop")}
+entries = {"helioglass": Info("app", "Helio Glass"), "org.kde.konsole": Info(None), "odd": Info("frametop")}
 timers = []
 keys = ft_appkeys.AppKeys(lambda app, cls: entries.get(app), lambda s, fn: timers.append(fn), lambda *a: None, address)
 
@@ -67,10 +70,10 @@ check("an app that says nothing: nothing said", said(), [])
 keys.activated(window("b", "helioglass"))
 second()
 second()
-check("an app that keeps its shortcuts: said at once and again each second", said(), ["appkeys 1"] * 3)
+check("an app that keeps its shortcuts: said at once and again each second", said(), ["appkeys 1 1 Helio Glass"] * 3)
 keys.activated(window("c", "helioglass"))
 second()
-check("another window of it: still, with one timer", (said(), len(timers)), (["appkeys 1"] * 2, 1))
+check("another window of it: still, with one timer, a new session", (said(), len(timers)), (["appkeys 1 2 Helio Glass"] * 2, 1))
 keys.closed("b")
 check("the window before it closes: nothing", said(), [])
 keys.closed("c")
@@ -78,11 +81,11 @@ second()
 check("its own closes: off, and the timer ends", (said(), len(timers)), (["appkeys 0"], 0))
 keys.activated(window("b", "helioglass"))
 keys.activated(window("a", "org.kde.konsole"))
-check("from it to another app: on, then off", said(), ["appkeys 1", "appkeys 0"])
+check("from it to another app: on, then off", said(), ["appkeys 1 3 Helio Glass", "appkeys 0"])
 keys.activated(window("b", "helioglass"))
 keys.none()
 second()
-check("no window active: off", (said(), len(timers)), (["appkeys 1", "appkeys 0"], 0))
+check("no window active: off", (said(), len(timers)), (["appkeys 1 4 Helio Glass", "appkeys 0"], 0))
 keys.activated(window("d", "odd"))
 keys.activated(window("e", "nobody"))
 check("another word, or no desktop file: Frametop's", said(), [])

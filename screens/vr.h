@@ -94,6 +94,8 @@ void ft_vr_remote_scale(int index, double scale, int width, int height, bool ans
 // The wheel over a remote screen (notches, as FT_SCROLL's dy): true if Meta is held and it's a PC app
 // window's whose PC takes a scale (vrappscale.cpp): it steps that, and the PC doesn't hear the wheel.
 bool ft_vr_app_scale_wheel(int index, double dy);
+// Whether the app floating on that panel has Super for itself, with a click or the wheel too (windowdrag.h).
+bool ft_vr_app_super(int index);
 // A remote screen's host ("192.0.2.61" or with ":PORT") and app ("display:DP-2", "window:0x...",
 // "Desktop"), as ft-layout started it (remote.c); NULL for a screen that isn't a remote one.
 const char *ft_remote_host(int index);

@@ -2465,6 +2465,7 @@ void ResizeScreen(Screen &s, double cu, double cv) {
 bool g_ctrl = false, g_alt = false;  // Ctrl, Alt held on a keyboard (ft_vr_key), for a carry
 bool g_meta = false;                 // Super held (ft_vr_key), for window drag
 windowdrag::Config g_windowDrag;     // WINDOW_DRAG_* (windowdrag.h), "windowdrag" live
+windowdrag::AppSuper g_appSuper;     // the floating app that has Super for itself ("appkeys")
 
 // Where the 3D mouse points, from the eye: the pointer helper starts its laser on the line from the
 // eye to the cursor, 0.15 m short of the cursor (POINTER_ORIGIN_MARGIN), so the laser's start isn't a
@@ -3314,10 +3315,12 @@ void CarryTorn(Screen &s, int index, int gx, int gy) {
 // panel or a PC window's panel, anywhere in it, carries it (a button that moves) or resizes it from the
 // nearest corner (one that resizes). KWin or the PC never hears of the press or its release
 // (g_press.torn), so nothing in the window is clicked. A screen's windows are KWin's own (its mouse
-// bindings follow the same setting: session/window-drag.sh); a PC display's, the PC's.
+// bindings follow the same setting: session/window-drag.sh); a PC display's, the PC's. Nor over an app's
+// that has Super for itself: the press is the app's (windowdrag::AppSuper).
 bool ModCarry(Screen &s, int index, vr::TrackedDeviceIndex_t dev, uint32_t button, double x, double y) {
     if (s.drag != Drag::None || g_press.buttons || IsHandHolder(dev) || !windowdrag::Held(g_windowDrag, g_meta, g_alt))
         return false;
+    if (g_windowDrag.mod == windowdrag::Meta && ft_vr_app_super(index)) return false;
     const windowdrag::Action action = windowdrag::ActionOf(g_windowDrag, button);
     const char *app = s.remote ? ft_remote_app(index) : nullptr;
     if (action == windowdrag::Nothing || (!s.floating && !s.gsapp && !(app && !std::strncmp(app, "window:", 7)))) return false;
@@ -6768,6 +6771,9 @@ void ft_vr_float_output(int index, bool on) {
 }
 
 void ft_vr_screen_scale(int index, double scale) { g_uiScale[index] = scale; }
+
+bool ft_vr_app_super(int index) { return g_appSuper.Has(index + 1, NowMs()); }
+
 extern "C++" {
 bool ftvr::g_shift = false;   // (vrpanel.h)
 }
@@ -7914,6 +7920,10 @@ void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *r
         if (!windowdrag::ParseCommand(parsed.mod, parsed.b1, parsed.b2, parsed.b3, &g_windowDrag))
             return (void)std::snprintf(reply, size, "error windowdrag meta|alt|off move|resize|none move|resize|none move|resize|none");
         std::printf("window drag: %s\n", cmd + 11);
+        std::snprintf(reply, size, "ok");
+        return;
+    case vrcmd::AppKeys:
+        g_appSuper.Say(n, NowMs());
         std::snprintf(reply, size, "ok");
         return;
     case vrcmd::Pulled:

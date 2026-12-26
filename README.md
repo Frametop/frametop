@@ -110,6 +110,7 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | `Meta+/` | Open the searchable shortcut reference in frunner |
 | `Ctrl+Alt+Shift+Esc` | Release all stuck keys (works even while hidden or paused) |
 | Tap `Meta` | Open or close the Steam menu / SteamVR dashboard |
+| Tap `Meta` twice | In an app that keeps its own shortcuts (Helioglass): give them to Frametop, or back to the app |
 
 For full panel controls, carry-toggle mode, dashboard tiling shortcuts, and desktopless mode, see [docs/reference.md](docs/reference.md), [docs/floating-windows.md](docs/floating-windows.md), [docs/desktopless.md](docs/desktopless.md), and [docs/resize-corners.md](docs/resize-corners.md).
 

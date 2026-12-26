@@ -32,6 +32,14 @@ int main() {
     check("a bad word changes nothing", !ParseCommand("meta", "move", "throw", "none", &c));
     check("...not even the modifier", c.mod == before.mod);
 
+    AppSuper super;
+    check("no app has Super", !super.Has(5, 0) && !super.Has(0, 0));
+    super.Say(5, 1000);
+    check("appkeys 5: the app on panel 5 has it, on another it hasn't", super.Has(5, 1000) && !super.Has(4, 1000));
+    check("...until ft-floatd stops saying so", super.Has(5, 3999) && !super.Has(5, 4000));
+    super.Say(5, 2000), super.Say(0, 2100);
+    check("appkeys 0: nobody, and no panel 0", !super.Has(5, 2100) && !super.Has(0, 2100));
+
     check("same PC, other port", SameHost("192.0.2.61:48989", "192.0.2.61"));
     check("same PC, same port", SameHost("192.0.2.61", "192.0.2.61"));
     check("other PC", !SameHost("192.0.2.61:48989", "192.0.2.6"));

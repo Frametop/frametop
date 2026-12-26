@@ -32,9 +32,9 @@ struct Art {
 
 constexpr double kMinSeconds = 0.5, kMaxSeconds = 120;
 constexpr size_t kMaxTitle = 60, kMaxDetail = 110;   // bytes: longer text is cut, the pill stays in view
-constexpr int kTitle = 28, kDetail = 24, kDisc = 52;
-constexpr uint8_t kPill[4] = {0, 0, 0, 217}, kAmber[4] = {255, 176, 32, 255};
-constexpr uint8_t kWhite[3] = {255, 255, 255}, kGrey[3] = {170, 176, 184}, kBlack[3] = {0, 0, 0};
+constexpr int kTitle = 46, kDetail = 38, kDisc = 76;
+constexpr uint8_t kPill[4] = {0, 0, 0, 232}, kAmber[4] = {255, 176, 32, 255};
+constexpr uint8_t kWhite[3] = {255, 255, 255}, kGrey[3] = {214, 220, 228}, kBlack[3] = {0, 0, 0};
 
 // Cut to at most `max` bytes, not inside a UTF-8 character, with spaces and newlines trimmed off both ends.
 inline std::string Fit(std::string s, size_t max) {
@@ -72,20 +72,20 @@ inline bool Parse(const char *words, Notice *out) {
 
 inline Art Draw(const Notice &n) {
     using ftvr::FillRound;
-    constexpr int padL = 12, gap = 20, padR = 32;
+    constexpr int padL = 20, gap = 28, padR = 42;
     const bool two = !n.detail.empty();
     const int titleW = label::Width(n.title.c_str(), kTitle), detailW = two ? label::Width(n.detail.c_str(), kDetail) : 0;
     const int textW = std::max(titleW, detailW);
     Art a;
-    a.w = padL + kDisc + gap + textW + padR, a.h = two ? 112 : 76;
+    a.w = padL + kDisc + gap + textW + padR, a.h = two ? 164 : 112;
     a.px.assign(size_t(a.w) * a.h * 4, 0);
     const int W = a.w, H = a.h, cy = H / 2;
-    FillRound(a.px, W, H, 0, 0, W, H, std::min(H / 2, 38), kPill);
+    FillRound(a.px, W, H, 0, 0, W, H, std::min(H / 2, 56), kPill);
     FillRound(a.px, W, H, padL, cy - kDisc / 2, padL + kDisc, cy + kDisc / 2, kDisc / 2, kAmber);
-    label::Draw(a.px.data(), W, H, "!", 36, padL + kDisc / 2, cy, 255, kBlack);
+    label::Draw(a.px.data(), W, H, "!", 54, padL + kDisc / 2, cy, 255, kBlack);
     const int x = padL + kDisc + gap;
-    label::Draw(a.px.data(), W, H, n.title.c_str(), kTitle, x + titleW / 2, two ? cy - 20 : cy, 255, kWhite);
-    if (two) label::Draw(a.px.data(), W, H, n.detail.c_str(), kDetail, x + detailW / 2, cy + 22, 255, kGrey);
+    label::Draw(a.px.data(), W, H, n.title.c_str(), kTitle, x + titleW / 2, two ? cy - 28 : cy, 255, kWhite);
+    if (two) label::Draw(a.px.data(), W, H, n.detail.c_str(), kDetail, x + detailW / 2, cy + 30, 255, kGrey);
     return a;
 }
 

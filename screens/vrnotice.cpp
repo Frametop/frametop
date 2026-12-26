@@ -23,7 +23,7 @@ struct ViewNotice {
     int px = 0;               // its texture's width
 } g_notice;
 constexpr const char *kNoticeKey = "frametop.notice";
-constexpr double kMpp = 0.0004;   // metres a pixel at 1 m, as dictation's pill (vrvoice.cpp)
+constexpr double kMpp = 0.00045;  // metres a pixel at 1 m: ~1.2 deg title, ~1.0 deg detail on Steam Frame
 constexpr double kDown = 0.2;     // m under the view's centre at 1 m: over dictation's pill when both show
 
 void Hide() {

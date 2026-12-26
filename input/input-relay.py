@@ -1567,8 +1567,8 @@ class Relay:
         self.tile_focus_until = 0.0  # ft-screens' "tilefocus 1" or "2": the tiling keys are its until then
         self.tile_focus_app = False  # ...1: an app's tile (every tiling key); 2: a display's (the nudges)
         self.window_word = None  # ...eighth: "1" a desktop window is typed in, "2" frunner over it, "0" neither (None: not said)
-        # Super's shortcuts while an app that keeps its own is typed in (ft-floatd's "appkeys").
-        self.apps = app_shortcuts.AppShortcuts(log, self.notice, lambda owned: self.send(f"appkeys {int(owned)}", FLOAT))
+        # Super's shortcuts while an app that keeps its own is focused and typed in (ft-floatd's "appkeys").
+        self.apps = app_shortcuts.AppShortcuts(lambda owned: self.send(f"appkeys {int(owned)}", FLOAT))
         self.text_field_said, self.text_field_said_at = None, 0.0  # text_field's last log line, and when
         self.last_press = LastPress()  # a real mouse or keyboard, or a hand (text_field)
         # ft-textinput's address while a desktop text field is focused (its "textfield 1"), for the
@@ -2134,8 +2134,6 @@ class Relay:
                     # A key or button already down (a drag, a game's W) and held right through
                     # sends nothing meanwhile (mice don't repeat): it isn't a tap either.
                     self.held.tap = None
-                if mod != KEY_LEFTMETA or self.held.tap is None:
-                    self.apps.interrupted()
             (self.held.modifiers.add if value else self.held.modifiers.discard)(mod)
             (self.held.mod_codes.add if value else self.held.mod_codes.discard)(code)
             if value == 0 and code in self.held.here:
@@ -2158,8 +2156,6 @@ class Relay:
                     self.to_screens(KEY_F24, 1)
                     self.to_screens(KEY_F24, 0)
                 self.do_action("dictate_hold", 0, now, "keyboard")
-                if mod == KEY_LEFTMETA and self.app_typed(now):
-                    self.apps.tap(now)
                 return hide
             if value == 0 and self.held.tap == mod:
                 self.held.tap = None
@@ -2288,15 +2284,11 @@ class Relay:
             own = str(mod)
         return self.pc_combo(own, now)
 
-    def app_typed(self, now):
-        """Whether an app that keeps its own Super shortcuts is what's typed in (ft-floatd's "appkeys"):
-        its window on the desktop has the keyboard, and typing goes there, not to a PC or a gamescope app."""
-        return (now < self.apps.until and now < self.desktop_until and not self.pc_typing(now)
-                and self.window_word != "0")
-
     def app_keys(self, now):
-        """Whether Super's shortcuts are that app's now: Super tapped twice gives them to Frametop."""
-        return self.app_typed(now) and not self.apps.escaped
+        """Whether Super's shortcuts belong to the focused app now (ft-floatd's "appkeys"):
+        its desktop window is actively focused and typed in (not frunner, a PC, a gamescope app, or empty space)."""
+        return (now < self.apps.until and now < self.desktop_until and not self.pc_typing(now)
+                and self.window_word in ("1", None))
 
     def combo_for(self, code):
         """The key combination a key's press completes with the modifiers held, and its action:
@@ -2373,10 +2365,6 @@ class Relay:
     def modifier_tap(self, mod, code, now):
         """A modifier pressed and released alone: its binding, if it has one ("125": Meta tap)."""
         combo, action = self.tap_action(mod, code)
-        app = mod == KEY_LEFTMETA and self.app_typed(now)
-        # While Frametop has the shortcuts in an app with its own, the binding waits for a second tap.
-        waits = app and self.apps.escaped
-        twice = app and self.apps.tap(now)
         pc = None if action == "release_keys" else self.pc_tap(mod, code, now)
         waited = code in self.held.waiting  # nothing has had its press (hold_back)
         if pc and pc[1] is None:
@@ -2401,10 +2389,7 @@ class Relay:
             # down anywhere.)
             self.to_screens(KEY_F24, 1)
             self.to_screens(KEY_F24, 0)
-        if not waits:
-            self.tapped(combo, action)
-        elif not twice:
-            self.apps.later = lambda: self.tapped(combo, action)
+        self.tapped(combo, action)
 
     def tapped(self, combo, action):
         """A lone modifier's tap does its action."""
@@ -2415,9 +2400,8 @@ class Relay:
         log(f"key combination {combo}: {action}")
 
     def not_a_tap(self):
-        """A key, a button or a scroll: the modifier held now isn't tapped, nor was the last tap the first of two."""
+        """A key, a button or a scroll: the modifier held now isn't tapped."""
         self.held.tap = None
-        self.apps.interrupted()
 
     def to_screens(self, code, value, button=False):
         """A key for the desktop screens (ft-screens decides whether it types): one below
@@ -3051,7 +3035,7 @@ class Relay:
         if cmd == "appkeys" and (words[1:] == ["0"] or words[1:2] == ["1"]):
             # From ft-floatd (unbound, no reply): the app that's typed in keeps its own shortcuts.
             if uid == os.getuid():
-                self.apps.said(words[1] == "1", " ".join(words[2:3]), " ".join(words[3:]), now)
+                self.apps.said(words[1] == "1", now)
             return
         if cmd == "pause" and words[1:] in (["enforce"], ["defer", "remote"]):
             # From frametop-session.sh (input/ft-pause enforce|defer-remote) as a desktop
@@ -3314,8 +3298,8 @@ class Relay:
                 self.pause.controllers_changed()
             ready, _, _ = select.select(list(self.nodes) + [self.control] + self.magic.fds() + self.steamctl.fds()
                                         + ([self.kwin_ei] if self.kwin_ei.fileno() >= 0 else []), [], [],
-                                        self.apps.timeout(now, self.typing_timeout(now, min(self.volume.timeout(now, pointer.timeout() if pointer else 0.5),
-                                                                     self.pause.timeout(now), self.gamepad.timeout(now)))))
+                                        self.typing_timeout(now, min(self.volume.timeout(now, pointer.timeout() if pointer else 0.5),
+                                                                     self.pause.timeout(now), self.gamepad.timeout(now))))
             now = time.monotonic()
             self.tick(now, pointer)
             for fd in ready:
@@ -3332,7 +3316,7 @@ class Relay:
                     self.steamctl.read(fd, now)
                 elif fd in self.magic.fds():
                     self.read_magic(fd, now)
-            self.apps.update(now, self.app_typed(now))  # (after what was heard: whose the keys are changes at once)
+            self.apps.update(now, self.app_keys(now))  # (after what was heard: whose the keys are changes at once)
 
     def tell_wheel_route(self):
         # Don't wait for the next scan on resume, or the 3 s lease to expire on pause.

@@ -211,23 +211,20 @@ It needs nothing of Frametop's: no socket, no library. To change it for one app,
 
 ### Whose the shortcuts are
 
-Frametop's combinations are the app's from when its window gets the keyboard. A pill says so for 5 seconds: `Helioglass shortcuts active` / `Double-tap Super to switch to Frametop`.
+Shortcuts follow focus directly, with no toggle or pill:
 
-- **Tap Super twice** (pressed and let go alone, the second within 0.4 s of the first) and Frametop has them: `Frametop shortcuts active` / `Double-tap Super to return to Helioglass`. They stay Frametop's until Super is tapped twice again, or until another window or panel gets the keyboard and the app's gets it back. Frunner opened over the app doesn't count as another window. The input relay counts the taps before the app hears of them, so an app that hangs can't keep the keyboard. The app gets both taps too, as any others.
-- **No combination waits** for a second tap. The Steam menu on a single tap does, 0.4 s, and only while Frametop has the shortcuts in such an app; any other key, click or scroll ends the wait.
+- **Focused on the app:** while you are actively clicked into its window, every Super combination, bare Super tap, and Super+mouse gesture goes to the app.
+- **Tap anywhere outside the app** (empty 3D space around it, the desktop wallpaper, another app, or a Steam panel): keyboard focus clears from the app and Frametop immediately takes keyboard input and all shortcuts back.
 
-| | The app's | Frametop's, after two taps |
+| | Focused on the app | Tapped outside (empty space, wallpaper, another app) |
 |---|---|---|
 | Meta combinations Frametop has bound, a tap of Meta | typed into the app | Frametop's |
 | Super+drag on its floating panel, Super+scroll | the app's | move, resize, scale |
 | Super+click and Super+drag in it on a screen | the app's | KWin's window drag |
-| Meta+W | typed into the app | closes the app's window |
-| Combinations only Plasma has (Alt+Tab, Alt+F4) | the app's | the app's |
+| Meta+W | typed into the app | closes the active desktop window |
 | Frametop's without Meta (Right Ctrl's dictation), Ctrl+Alt+Shift+Esc | Frametop's | Frametop's |
 
-A VR game's keys come first, too. While the app has Super, its panel moves by its title bar or the bar under it and resizes by its edges or corner tab, and the title bar's button floats it.
-
-Frametop can't end an app's inhibitor, so Plasma's combinations stay the app's after two taps.
+A VR game's keys come first, too. While the app is focused, its panel moves by its title bar or the bar under it and resizes by its edges or corner tab, and the title bar's button floats it.
 
 **Meta+W** closes a window on the desktop through KWin (ft-floatd's `close active`), not with a typed Alt+F4. An app that holds KWin's shortcuts back would get the Alt+F4 and could close something on the computer it shows.
 

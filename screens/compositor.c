@@ -1699,19 +1699,26 @@ static int control_readable(int fd, uint32_t mask, void *data) {
                                sc->buffer_height, sc->commits, sc->toplevel->title ? sc->toplevel->title : "");
             }
         } else if (strncmp(buf, "click ", 6) == 0) {
-            // A click on another panel takes typing to Steam, from the desktop and the apps. Our
-            // own panels (the screens, their controls) and Full Keyboard's leave it: a click on a
-            // screen arrives as a panel event, and Full Keyboard types where typing goes. Steam's
-            // own windows as panels of ours (frametop.steamdash, .steammenu, .steampopup:
-            // vrsteamwin.cpp) are Steam's: a click in a text field there has Steam ask for its
-            // keyboard, which opens Full Keyboard ("vrkeyboard show steam"), typing into Steam.
+            // A click on another panel or in empty space ("-") clears keyboard focus from the
+            // desktop and its apps, so Frametop takes shortcuts back and an app with its own
+            // shortcuts stays unfocused until clicked directly. Our own panels (the screens, their
+            // controls) and Full Keyboard's leave it: a click on a screen arrives as a panel event,
+            // and Full Keyboard types where typing goes. Steam's own windows as panels of ours
+            // (frametop.steamdash, .steammenu, .steampopup: vrsteamwin.cpp) are Steam's.
             const char *key = buf + 6;
-            if (strcmp(key, "-") != 0 && strncmp(key, "org.framekeyboard.", 18) != 0 &&
+            if (strncmp(key, "org.framekeyboard.", 18) != 0 &&
                 (strncmp(key, "frametop.", 9) != 0 || strncmp(key, "frametop.steam", 14) == 0)) {
+                const bool had = s->keys_clicked || s->seat->keyboard_state.focused_surface != NULL;
                 s->keys_clicked = false;
                 set_key_remote(s, -1);   // (and a remote screen's keys let go: typing is Steam's, not the PC's)
                 ft_vr_app_blur();
                 spot_dismiss(s, "click");
+                if (s->seat->keyboard_state.focused_surface) {
+                    release_keys(s, "click outside");
+                    wlr_seat_keyboard_notify_clear_focus(s->seat);
+                }
+                if (had) wlr_log(WLR_INFO, "click outside (%s): keyboard focus cleared", key);
+                keys_update(s);
             }
             len = sizeof from;
             continue;

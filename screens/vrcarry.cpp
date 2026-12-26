@@ -394,7 +394,10 @@ static bool CarryWheel(vr::TrackedDeviceIndex_t dev, double notches) {
             if (notches != 0) BarCarry(s, "the wheel");
         }
     for (auto &[i, s] : g_screens)
-        if ((s.toggleCarry || (s.barCarry && s.drag == Drag::Move)) && s.dragDevice == dev) return Push(s, notches), true;
+        if ((s.toggleCarry || (s.barCarry && s.drag == Drag::Move)) && s.dragDevice == dev) {
+            if (!HoldTurnsNow(dev)) Push(s, notches);
+            return true;
+        }
     return waits;
 }
 bool CarryScroll(const vr::VREvent_t &ev) {

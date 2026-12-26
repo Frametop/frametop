@@ -21,7 +21,6 @@ extern bool g_carryTurnOn;        // the helper told "carry turn on"
 const char *ModeName();
 const char *LasersName();
 const char *DragName(Drag d);
-const char *HandName(vr::TrackedDeviceIndex_t i);
 vr::TrackedDeviceIndex_t HandDevice(const char *hand);   // "left" / "right"
 void UpdateLasers();
 void Pin(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &rel);

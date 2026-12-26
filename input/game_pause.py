@@ -63,6 +63,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_store  # noqa: E402  (files written by a temp file of their own and a rename)
+import holdstick  # noqa: E402
 import padpace  # noqa: E402
 import vrws  # noqa: E402
 
@@ -367,8 +368,9 @@ class ControllerWatch(threading.Thread):
     another so closely that the reader never saw the mode off keeps the pad it was reading.)
     vrserver now and then stops answering for a controller (vrws.Hearing), so one that is
     connected and says nothing is asked for again at each lookup, and in gamepad mode each second.
-    Reconnects every 5 seconds while SteamVR is away. With no gesture set, no touch feed and no
-    gamepad mode, it doesn't connect."""
+    While a controller holds a panel it sends ft-screens that controller's stick (hold_stick, holdstick.py).
+    Reconnects every 5 seconds while SteamVR is away. With no gesture set, no touch feed, no
+    gamepad mode and no panel held, it doesn't connect."""
 
     def __init__(self, log):
         super().__init__(name="pause-gesture", daemon=True)
@@ -378,6 +380,7 @@ class ControllerWatch(threading.Thread):
         self.touch_feed = False
         self.pad = False
         self.pad_starts = 0  # the gamepad modes so far: one that ends and starts within a turn of the session is a new one too
+        self.hold = holdstick.Asked()
         self.tracker = TouchTracker()
         self.resend = False  # the helper (re)started: send it the touch state again
         self.changed = threading.Event()
@@ -398,6 +401,11 @@ class ControllerWatch(threading.Thread):
             if on:
                 self.pad_starts += 1  # (before pad: the session never sees a mode without its start)
             self.pad = on
+            self.changed.set()
+
+    def hold_stick(self, word, now):
+        """ft-screens' "holdstick left|right|off": the stick it wants (holdstick.py)."""
+        if self.hold.word(word, now):
             self.changed.set()
 
     def helper_started(self):
@@ -431,9 +439,10 @@ class ControllerWatch(threading.Thread):
 
     def run(self):
         while True:
-            if self.current() is None and not self.touch_feed and not self.pad:
+            if self.current() is None and not self.touch_feed and not self.pad and not self.hold.side(time.monotonic()):
                 if self.connected:
-                    self.log("controller reader: no pause gesture, touch feed or gamepad mode, stopped reading the controllers")
+                    self.log("controller reader: no pause gesture, touch feed, gamepad mode or held panel, "
+                             "stopped reading the controllers")
                 self.connected = False
                 self.changed.wait()
                 self.changed.clear()
@@ -462,6 +471,7 @@ class ControllerWatch(threading.Thread):
             reader, pad_sent, pad_at, pad_from = PadReader(), None, 0.0, 0.0
             grips = GripsHeld()
             hearing, pad_seen, pad_was = vrws.Hearing(time.monotonic()), None, False
+            hold_was, hold_said = None, None
 
             def ask(paths, at):
                 # (again, too: a request is harmless to repeat, and one can stop being answered)
@@ -472,7 +482,9 @@ class ControllerWatch(threading.Thread):
                 g = self.current()
                 touch = self.touch_feed
                 pad, pad_starts = self.pad, self.pad_starts
-                if g is None and not touch and not pad:
+                # (gamepad mode has the sticks, and no laser to hold a panel with)
+                hold = None if pad else self.hold.side(time.monotonic())
+                if g is None and not touch and not pad and not hold:
                     return
                 if touch and (not touch_was or self.resend):
                     # the feed just started, or the helper restarted: where things stand
@@ -545,6 +557,11 @@ class ControllerWatch(threading.Thread):
                         self.log(f"controller reader: following "
                                  f"{' and '.join(sorted(sides.values())) or 'no'} "
                                  f"controller{'s' if len(sides) != 1 else ''} on SteamVR's web socket")
+                if hold and hold != hold_was:
+                    # Nothing was read of the sticks till now: from nothing, and each controller's whole state
+                    reader, hold_said = PadReader(), holdstick.Said()
+                    ask(sides, now)
+                hold_was = hold
                 if pad:
                     ask(hearing.quiet(sides, now), now)  # (whatever the lookup says of it: each QUIET)
                 single = None if g is None else one_controller(g.buttons, set(sides.values()))
@@ -560,7 +577,8 @@ class ControllerWatch(threading.Thread):
                     {b: (b.split("/", 1)[0], f"/input/{b.split('/', 1)[1]}/click") for b in use.buttons}
                 states = []  # the pad's states in this batch, each press and release its own (padpace.merge)
                 # (a squeeze under way is timed: looked at again as GRIPS_HOLD runs out)
-                for text in ws.messages(timeout=(GRIPS_HOLD / 3 if grips.since is not None else PAD_REPEAT) if pad else 1.0):
+                for text in ws.messages(timeout=(GRIPS_HOLD / 3 if grips.since is not None else PAD_REPEAT) if pad
+                                        else holdstick.REPEAT if hold else 1.0):
                     device = device_of(text)
                     if device and device not in sides:
                         next_poll = min(next_poll, last_poll + LOOKUP_GAP)  # its root path changed, maybe
@@ -572,8 +590,8 @@ class ControllerWatch(threading.Thread):
                     # few that carry one of the gesture's buttons, or with the touch feed on, the
                     # touch and click ones.
                     feed = touch and device in sides and ("/touch" in text or "/click" in text)
-                    # (in gamepad mode, the sticks' and triggers' values too)
-                    pad_msg = pad and device in sides and ("/click" in text or "/value" in text or "/thumbstick/" in text)
+                    # (in gamepad mode, the sticks' and triggers' values too, and a panel's holder's stick)
+                    pad_msg = (pad or hold) and device in sides and ("/click" in text or "/value" in text or "/thumbstick/" in text)
                     if not feed and not pad_msg and not any(c in text for _, c in wanted.values()):
                         continue
                     try:
@@ -586,7 +604,8 @@ class ControllerWatch(threading.Thread):
                         self.to_helper(self.tracker.feed(msg.get("device"), components))
                     if pad_msg:
                         reader.feed(msg.get("device"), components)
-                        padpace.merge(states, reader.state(sides))
+                        if pad:
+                            padpace.merge(states, reader.state(sides))
                     for button, (s, component) in wanted.items():
                         if s == side and component in components:
                             if use.feed(button, bool(components[component]), time.monotonic()):
@@ -615,6 +634,11 @@ class ControllerWatch(threading.Thread):
                         except OSError:
                             pass
                 else:
+                    if hold and (line := hold_said.message(hold, reader.state(sides), time.monotonic())):
+                        try:
+                            self.sock.sendto(line.encode(), SCREENS)
+                        except OSError:
+                            pass
                     grips = GripsHeld()  # (a squeeze from the last gamepad mode says nothing in the next)
         finally:
             ws.close()
@@ -895,6 +919,10 @@ class GamePause:
     def set_pad(self, on):
         """Gamepad mode (vrpad.py): read the controllers as a pad, and say it to the relay."""
         self.watch.set_pad(on)
+
+    def hold_stick(self, word, now):
+        """A controller holds a panel (holdstick.py): its stick goes to ft-screens."""
+        self.watch.hold_stick(word, now)
 
     def set_hands(self, on, always=False, with_desktop=False, controllers=False):
         """Hand interaction (POINTER_HANDS=1): feed the helper who holds a controller, and park hand

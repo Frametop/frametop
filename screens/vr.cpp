@@ -7152,6 +7152,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         g_handsNow = (g_cutouts || HandInputOn() || g_palm.params().on) && DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head) &&
                      g_hands.Update(head, std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count());
     }
+    UpdateHoldTurn();
     for (auto &[index, s] : g_screens) {
         vr::VREvent_t ev;
         // The screen itself (and a floating window's popups): input for KWin.
@@ -7237,7 +7238,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
                 case vr::VREvent_ScrollDiscrete:
                     // carried by its title bar: the wheel pushes it away or pulls it in, as on the bar
                     // (user, 2026-10-30); KWin, moving the window, gets none
-                    if (s.titleCarry && s.drag == Drag::Move) return Push(s, ev.data.scroll.ydelta);
+                    if (s.titleCarry && s.drag == Drag::Move) return HoldTurnsNow(s.dragDevice) ? void() : Push(s, ev.data.scroll.ydelta);
                     if (g_press.torn) {  // a torn-off window: carried, as by its title bar; not floating yet, none
                         if (Screen *c = CarriedByPress()) Push(*c, ev.data.scroll.ydelta);
                         return;

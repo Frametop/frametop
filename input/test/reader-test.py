@@ -171,9 +171,10 @@ class Sock:
         self.sent.append((round(Clock.t, 2), data.decode()))
 
 
-def run(events, end, pad_at=None, wake=None, pad_then=()):
+def run(events, end, pad_at=None, wake=None, pad_then=(), hold=()):
     """A session of the reader with the pause gesture set (so it reads from the start), gamepad
-    mode from pad_at, then off and on as pad_then says ([(time, on)]). Returns (server, log lines,
+    mode from pad_at, then off and on as pad_then says ([(time, on)]), and ft-screens' "holdstick" words
+    as hold says ([(time, word)]). Returns (server, log lines,
     datagrams sent)."""
     Clock.n, Clock.t = 0, 0.0
     logs, sock = [], Sock()
@@ -182,7 +183,8 @@ def run(events, end, pad_at=None, wake=None, pad_then=()):
     watch.sock = sock
     watch.set_gesture((("left/thumbstick", "right/thumbstick"), 2))
     pad = ([(pad_at, True)] if pad_at is not None else []) + list(pad_then)
-    server = Server(events + [(t, lambda s, on=on: watch.set_pad(on)) for t, on in pad], end)
+    server = Server(events + [(t, lambda s, on=on: watch.set_pad(on)) for t, on in pad] +
+                    [(t, lambda s, t=t, word=word: watch.hold_stick(word, t)) for t, word in hold], end)
     if wake:
         wake(server)
     vrws.VrSocket = lambda: server
@@ -328,6 +330,29 @@ def rejump(s):
 server, logs, sent = run([(3.0, lambda s: s.set(R, a_click=True)), (4.0, rejump)], 4.5, pad_at=1.0)
 check("a release and a press in one read: each its own state",
       [int(m.split()[1], 16) for t, m in sent if m.startswith("vrpad ") and 4.0 <= t < 4.02], [0, 0x1000])
+
+# A controller holds a panel (holdstick.py): its stick goes to ft-screens while ft-screens asks for it.
+import holdstick  # noqa: E402
+
+asked = holdstick.Asked()
+check("ft-screens asks for a stick: something new, once", (asked.word("left", 1.0), asked.word("left", 1.5), asked.side(2.0)), (True, False, "left"))
+check("...and it lapses", asked.side(1.5 + holdstick.LAPSE), None)
+asked.word("left", 5.0)
+check("...or ends", (asked.word("off", 5.1), asked.side(5.1)), (True, None))
+said = holdstick.Said()
+st = (0, 0, 0, 32767, 0, 0, -32767)
+check("the holder's stick, on a change and again after REPEAT",
+      (said.message("left", st, 1.0), said.message("left", st, 1.05), said.message("left", st, 1.0 + holdstick.REPEAT), said.message("right", st, 1.11)),
+      ("holdstick left 1.000 0.000", None, "holdstick left 1.000 0.000", "holdstick right 0.000 -1.000"))
+
+server, logs, sent = run([(1.0, lambda s: s.set(L, thumbstick_x=1.0)), (2.5, lambda s: s.set(L, thumbstick_x=0.5))], 6.0,
+                         hold=[(2.0, "left"), (3.0, "off")])
+held = [(t, m) for t, m in sent if m.startswith("holdstick ")]
+check("held with the stick already over: asked for, and said as it is, then as it moves",
+      ("holdstick left 1.000 0.000" in [m for t, m in held if t < 2.5], held[-1][1] if held else None),
+      (True, "holdstick left 0.500 0.000"))
+check("...only while it's held, and no pad with it",
+      (all(2.0 <= t <= 3.1 for t, m in held), [m for t, m in sent if m.startswith("vrpad ")]), (True, []))
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

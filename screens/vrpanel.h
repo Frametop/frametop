@@ -326,6 +326,7 @@ extern InGames g_inGames;    // whether the panels hide in one
 int64_t NowMs();
 bool DevicePose(vr::TrackedDeviceIndex_t dev, Mat *out);
 bool LaserPose(vr::TrackedDeviceIndex_t dev, Mat *out);   // where its laser starts, pointing down its -z
+const char *HandName(vr::TrackedDeviceIndex_t i);   // "left", "right", "head", "dashboard" or "none"
 bool IsHandController(vr::TrackedDeviceIndex_t i);   // a hand's controller (not the 3D mouse's, not a hand)
 int ControllerHolds(vr::TrackedDeviceIndex_t dev);   // a button down on it: 1, 0, or -1 (SteamVR won't say)
 vr::EVROverlayError PinShow(vr::VROverlayHandle_t overlay);
@@ -602,8 +603,17 @@ vr::TrackedDeviceIndex_t BarHolder();   // the device of a bar's press, waiting 
 bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // The next event on one of our overlays (false: none), a bar's press seen first: a carry's wheel pushes
 // the carried panel (CarryScroll), a bar press's release is the bar's (a tap, or its move's end), and
-// neither comes back; a press by a laser whose bar press is still on means its release was lost.
+// neither comes back; a press by a laser whose bar press is still on means its release was lost. Another
+// button of a laser that holds a panel goes nowhere (HoldClick).
 bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev);
+
+// ---------------------------------------------------------------- vrholdturn.cpp's
+
+// A button but the left of a device that holds a panel by its bar or title bar (a stick's click, most
+// likely): true, it goes nowhere, and nor does its release.
+bool HoldClick(const vr::VREvent_t &ev);
+bool HoldTurnsNow(vr::TrackedDeviceIndex_t dev);   // its stick is turning what it holds: SteamVR's wheel pushes nothing
+void UpdateHoldTurn();   // each tick, before the panels follow their holders: the stick turns the one held
 
 // ---------------------------------------------------------------- vrhandscroll.cpp's
 

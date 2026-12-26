@@ -140,7 +140,7 @@ vr::TrackedDeviceIndex_t BarHolder() {
 
 bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev) {
     while (overlay != vr::k_ulOverlayHandleInvalid && vr::VROverlay()->PollNextOverlayEvent(overlay, ev, sizeof *ev))
-        if (!CarryScroll(*ev) && !BarClaims(*ev)) return true;
+        if (!CarryScroll(*ev) && !BarClaims(*ev) && !HoldClick(*ev)) return true;
     return false;
 }
 

@@ -931,6 +931,65 @@
   "log": [],
   "raised": null
  },
+ "holdstick bad": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'holdstick'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "holdstick up",
+  "log": [],
+  "raised": null
+ },
+ "holdstick left": {
+  "calls": [
+   [
+    "pause.hold_stick",
+    [
+     "left",
+     100.0
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "holdstick left",
+  "log": [],
+  "raised": null
+ },
+ "holdstick off": {
+  "calls": [
+   [
+    "pause.hold_stick",
+    [
+     "off",
+     100.0
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "holdstick off",
+  "log": [],
+  "raised": null
+ },
+ "holdstick, other user": {
+  "calls": [],
+  "changed": {},
+  "datagram": "holdstick left",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
  "hostbye": {
   "calls": [
    [

@@ -626,6 +626,7 @@
 #include "laserfloor.h"
 #include "handsin.h"
 #include "mousehas.h"
+#include "overlayscroll.h"
 #include "poseguide.h"
 #include "twohand.h"
 #include "rayowner.h"
@@ -1124,6 +1125,7 @@ struct Hold {
     bool pendingPress = false, scrolling = false, pushOn = false, aimSent = false, released = false, took = false;
     bool rayThree = false;
     int scrollId = 0;
+    bool overlayScroll = false;  // standalone HelioGlass: the stick follows movement, then coasts
     vr::TrackedDeviceIndex_t scrollDevice = vr::k_unTrackedDeviceIndexInvalid;
     // threeLoose: a three-finger pinch (ray or gaze) whose pinch ft-hands ended while the thumb is
     // still on one of the two fingers: it goes on until the thumb leaves both (threeOn).
@@ -1465,6 +1467,12 @@ struct Pointer {
     hin::PoseHistory poses;
     Hold hold;
     fthand::ScrollLink scrollLink;
+    pinchscroll::Overlay overlayScroll;
+    void stopOverlayScroll() {
+        if (!overlayScroll.Active()) return;
+        overlayScroll = {};
+        SendTo(out, FT_SOCK_POINTER, "scroll 0 0");
+    }
     // Gaze pinches (see "Gaze pinch" at the top): the gaze as it came, for the lock; a click one is
     // due (its log line goes out with the click, gazeClickSide: its side); why the held one ended;
     // what pressLeft sent the gaze service ("a lesson", "the quick check", or "").
@@ -1735,6 +1743,7 @@ struct Pointer {
     auto secsOf(Clock::time_point t) { return std::chrono::duration<double>(t.time_since_epoch()).count(); }
     // Let go of the virtual controller (its role and laser), as the other releases in the main loop do.
     auto releasePointer(const char *why) {
+        stopOverlayScroll();
         active = false;
         claimPending = claimHeld = false;
         cursorDot.Show(false);
@@ -2152,6 +2161,7 @@ struct Pointer {
     }
     // The mouse used (a move, a press, a scroll step): the pointer's last-used-wins, and typing's desk.
     auto noteMouse() {
+        stopOverlayScroll();
         lastMouse = lastUsed = Clock::now();
         typist.Mouse(secsOf(lastMouse));
     }
@@ -2465,6 +2475,7 @@ struct Pointer {
             pinchLog(side, kind, "ignored (a press is already held)");
             return;
         }
+        stopOverlayScroll();
         lastRayPinch = fr.tnow, lastPinchSide = rs;  // the hands used last: a raised hand may take the laser again (PickRayOwner)
         const bool took = rayOwner.Pinched(rs, true) == rayown::Owner::Pinch::Take;
         rays[rs].ShowForPinch();  // a ray that dropped as the fingers closed comes back
@@ -2534,9 +2545,14 @@ struct Pointer {
         }
         if (kind == 0 && hold.pressed && leftHeld) releaseLeft();
         const bool scrolls = kind == 2 || hold.rayThree;
-        if (scrolls && hold.scrolling) SendTo(out, FT_SOCK_POINTER, "scroll 0 0");
-        // Only a release may fling. On loss let ft-screens time out the last position quietly.
-        if (hold.scrollId && !lost) scrollLink.End(hold.scrollDevice, hold.scrollId);
+        if (hold.overlayScroll) {
+            if (lost) stopOverlayScroll();
+            else overlayScroll.End();
+        } else {
+            if (scrolls && hold.scrolling) SendTo(out, FT_SOCK_POINTER, "scroll 0 0");
+            // Only a release may fling. On loss let ft-screens time out the last position quietly.
+            if (!lost && hold.scrollDevice != vr::k_unTrackedDeviceIndexInvalid) scrollLink.End(hold.scrollDevice, hold.scrollId);
+        }
         std::string what;
         if (hold.rayThree) {
             char b[96];
@@ -4348,14 +4364,24 @@ void Pointer::SteerHolds() {
             const Vec3 d = now - hold.beginPoint;
             const Vec3 right = Normalize(Cross(rayDir, {0, 1, 0}));
             const double dx = Dot(d, right), dy = d.y;
-            // Wait for the locked aim to reach SteamVR before picking the panel. Keep sending
-            // positions even at rest and past full stick travel, just like the hand controllers.
-            if (hold.rayThree && hold.aimSent && active && !onVrSettings && ours != vr::k_unTrackedDeviceIndexInvalid) {
-                if (!hold.scrollId) hold.scrollId = scrollLink.Begin(), hold.scrollDevice = ours;
-                scrollLink.Move(hold.scrollDevice, hold.scrollId, dx, dy, rayScroll);
-            }
             const bool tap = !hold.rayThree && fr.tnow - hold.beganAt < std::chrono::duration<double>(rayTap);
             if (!hold.scrolling && std::hypot(dx, dy) > (tap ? 0.015 : 0.005)) hold.scrolling = true;
+            if (hold.rayThree) {
+                // Choose the route once, after the locked aim has gone out. Keep sending positions
+                // even at rest and past full stick travel, just like the hand controllers.
+                if (!hold.aimSent || !active) return;
+                if (!hold.scrollId) {
+                    hold.scrollId = scrollLink.Begin();
+                    hold.overlayScroll = !onVrSettings && overlayScroll.Begin(lastHit);
+                }
+                if (hold.overlayScroll) {
+                    overlayScroll.Move(dx, dy, rayScroll, secsOf(fr.tnow));
+                    return;
+                }
+                if (hold.scrollDevice == vr::k_unTrackedDeviceIndexInvalid) hold.scrollDevice = ours;
+                if (!onVrSettings && hold.scrollDevice != vr::k_unTrackedDeviceIndexInvalid)
+                    scrollLink.Move(hold.scrollDevice, hold.scrollId, dx, dy, rayScroll);
+            }
             if (hold.scrolling) {
                 auto axis = [&](double v) {
                     const double a = std::clamp((std::fabs(v) - 0.005) / 0.035, 0.0, 1.0) * rayScroll;
@@ -4947,6 +4973,20 @@ void Pointer::PlaceDots(const Vec3 &dir, const Vec3 &point, const Vec3 &sight, b
 
 void Pointer::HeldPresses() {
     const auto &hm = fr.all[0].mDeviceToAbsoluteTracking.m;
+    if (overlayScroll.Active()) {
+        if (!active || !handsAllowed || !handsOn || onVrSettings || touch.side >= 0 || fr.tnow < calPanelUntil ||
+            (hold.src != Src::None && !hold.overlayScroll)) {
+            stopOverlayScroll();
+        } else {
+            double x, y;
+            if (overlayScroll.Step(lastHit, secsOf(fr.tnow), x, y)) {
+                if (hold.overlayScroll) hold.scrollMax = std::max({hold.scrollMax, std::fabs(x), std::fabs(y)});
+                char msg[64];
+                std::snprintf(msg, sizeof msg, "scroll %.2f %.2f", x, y);
+                SendTo(out, FT_SOCK_POINTER, msg);
+            }
+        }
+    }
     // A held-back press (see the top): held still long enough, it's a real press (a drag);
     // released, it's a click where the pointer is now (this frame's pose has gone out).
     // Released meanwhile: nothing to click, and the click it was due (pressRight: a right one) is

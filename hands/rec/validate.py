@@ -608,7 +608,7 @@ def summarize(m):
             "recorded_consent_version": recorded.get("version", "") if isinstance(recorded.get("version"), str) else "",
             "tool": m.get("tool", ""), "bounty": bounty.get("id", "") if isinstance(bounty.get("id"), str) else "",
             "record_hz": session.get("record_hz") if isinstance(session.get("record_hz"), (int, float)) else None,
-            "debug": is_debug(m), "testing": is_testing(m)}
+            "custom": bool(session.get("custom")), "debug": is_debug(m), "testing": is_testing(m)}
 
 
 # ---------------------------------------------------------------- all of it

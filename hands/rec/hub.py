@@ -166,9 +166,11 @@ def describe(summary, report, sha, nbytes):
     if s.get("own_objects"):
         objects += f" (+{s['own_objects']} of their own)"
     bounty = f"{s['bounty']} " if s.get("bounty") else ""
-    message = f"Hands: {bounty}session {s.get('session')} from {s.get('contributor')}"
+    what = "custom clip" if s.get("custom") else f"{bounty}session"
+    message = f"Hands: {what} {s.get('session')} from {s.get('contributor')}"
     lines = ["Contribution to the Frametop hand dataset, uploaded from the hand recorder.", "",
              f"- Session: {s.get('session')}",
+             "- Kind: Custom training clip" if s.get("custom") else
              f"- Bounty: {s.get('bounty') or 'none (a full session or a quick round)'}",
              f"- Contributor: {s.get('contributor')}",
              f"- Takes: {s.get('takes')} ({s.get('minutes')} minutes, {s.get('sets')} frame sets"

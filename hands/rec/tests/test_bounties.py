@@ -46,7 +46,7 @@ def step(p, seed="x"):
 # Rounds whose plain steps come before the scene, as their labels come from the steps (DESIGN.md, "Bounties").
 PLAIN_FIRST = ("desk-work", "single-fingers", "finger-play", "hands-together",
                "thumbs", "off-centre", "moving-background",   # these three: test_requested_rounds.py
-               "feet", "rooms")   # these two: test_feet_rooms_rounds.py
+               "feet", "rooms", "side-on-pinches")
 
 
 class ShippedTest(unittest.TestCase):
@@ -56,14 +56,15 @@ class ShippedTest(unittest.TestCase):
         board = bounties.load(session.BOARD_PATH)
         self.assertIsNotNone(board, "bounties.json doesn't validate")
         ids = [b["id"] for b in board["bounties"]]
-        self.assertEqual(ids, ["everyday-taps", "single-fingers", "finger-play", "desk-work", "feet", "thumbs",
+        self.assertEqual(ids, ["everyday-taps", "single-fingers", "finger-play", "desk-work", "feet", "side-on-pinches",
+                               "thumbs",
                                "off-centre", "moving-background", "rooms", "daylight-everyday-taps", "near-misses",
                                "three-finger", "hands-together", "close-up", "fists", "sideways-hands", "pokes",
                                "middle-taps", "index-taps", "hand-gestures", "daylight-taps", "pinches", "card-grabs"])
         high = [b["id"] for b in board["bounties"] if b["priority"] == "high"]
         self.assertEqual(high, ["everyday-taps", "single-fingers", "finger-play", "desk-work", "feet"])
         normal = [b["id"] for b in board["bounties"] if b["priority"] == "normal"]
-        self.assertEqual(normal, ["thumbs", "off-centre", "moving-background", "rooms", "daylight-everyday-taps",
+        self.assertEqual(normal, ["side-on-pinches", "thumbs", "off-centre", "moving-background", "rooms", "daylight-everyday-taps",
                                   "near-misses", "three-finger", "hands-together"])
         scripts = {b["id"]: b["script"] for b in board["bounties"]}
         self.assertEqual(scripts["daylight-everyday-taps"], "everyday-taps")   # one round, asked for twice
@@ -102,6 +103,24 @@ class ShippedTest(unittest.TestCase):
                     "everyday-taps": "middle"}[b["script"]]
             self.assertIn(want, gestures)
             self.assertIn("nogo", gestures, "%s: no near misses" % b["id"])
+
+    def test_side_on_pinches(self):
+        name = "side-on-pinches"
+        script = session.check_round(name, session.load_script(session.bounty_script(name)))
+        plan, skipped = session.build_plan(script, {}, seed=1)
+        self.assertEqual(skipped, [])
+        self.assertEqual(plan[0]["id"], "hand-size")
+        steps = {p["id"]: p for p in plan[1]["prompts"]}
+        for hand in ("left", "right"):
+            for finger in ("middle", "ring", "pinky"):
+                p = steps[f"{name}/{hand}-{finger}"]
+                self.assertEqual(p["hands"], hand)
+                self.assertIn(finger, p["text"])
+                self.assertIn("mostly straight", p["text"])
+                self.assertIn("sideways", p["text"])
+        self.assertEqual({a["gesture"] for p in plan[2]["prompts"] for a in p["scene"]["acts"]},
+                         {"middle", "nogo", "rest"})
+        self.assertLessEqual(session.plan_seconds(script, plan, worst=True), 5 * 60)
 
     def test_desk_work(self):
         """The desk round (2026-10-28, for the keyboard and mouse classifier): hand size, plain steps at the

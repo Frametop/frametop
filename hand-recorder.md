@@ -64,6 +64,12 @@ Say yes to **Hand Recorder** when prompted (it says no by default and doesn't ne
 
 ## Recording a round
 
+If no bounty fits, choose **Custom clip** on the **Bounties** page. Describe what you'll do in up to 240 characters. After the hand-size check, record your movement for up to a minute. Hold the headset button to finish early.
+
+In **Review**, open a session and choose **Describe** or **Edit description** beside a take. You can also describe older training clips. Descriptions are public when you upload, so leave out names and personal details. If you change a description after exporting, export again before uploading.
+
+For a guided round, follow these steps.
+
 1. Open **Frametop Hand Recorder**—it starts on **Bounties**, with the highest-priority rounds at the top.
 2. Click **Record** on a bounty. Accept the consent prompt (first run only), pass the quick camera check, and begin.
 3. Use the **button on the right side of the headset** while recording:

@@ -398,6 +398,12 @@ On 2026-10-02 a whole session showed "I can't see your hands": after the headset
 - **R (redo).** During a step's countdown or hold: that step starts again from its ready screen. At a step's ready screen: the step before it (in this section) goes again. Either way a `redo` event marks the range of the try being redone, so its labels are skipped; the sets stay, to delete in review if wanted.
 - A pause stops the take's recording and starts it again on resume as the next part of the same take (`sets-2.bin`, and so on). takes.py reads all parts in order. A pause while a step waits only shows "Paused"; a Next pressed while paused doesn't count.
 
+## Custom training clips
+
+Both windows offer **Custom clip** on the Bounties page even when the board changes. The local choice `_custom` runs `hands/rec/custom.json` under the public training consent. It records the hand-size check and a separate take of up to 60 seconds at 30 sets a second. The session has `custom: true` and no bounty. The description stays out of the panel commands, prompt log, session checklist and upload message.
+
+Review lets contributors describe any public training take, including one recorded earlier. A custom clip requires a description. Each take keeps its own editable `description` in `take.json`. The export includes it there and on the matching take in `manifest.json` only when that take has frames left. A change requires a fresh export. Testing sessions have no description field.
+
 ## Bounties
 
 Short rounds (about 3 min recorded, 4 with reading) of what the hand tracker needs most, so people can help where it counts without a 15-minute session. As in the eye recorder (gaze/rec/DESIGN.md, "Bounty board"), using the shared `recorder/bounties.py`:

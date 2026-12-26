@@ -81,8 +81,11 @@ def consent_kind(meta):
     or "public" (sessions from before it was recorded, and full sessions)."""
     kind = (meta.get("consent") or {}).get("kind") if isinstance(meta.get("consent"), dict) else None
     return "testing" if kind == "testing" or meta.get("debug") else "public"
+
+
 SESSION_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?$")   # session.py adds -2, -3 to a second one in a second
 EXPORT_SCHEMA = 1
+DESCRIPTION_LIMIT = 240
 # zstd as DESIGN.md has it: level 10, two threads, at the lowest CPU priority (CPU work while
 # someone is in VR makes the headset stutter).
 ZSTD_ARGS = ["-10", "-T2", "-q", "-c"]
@@ -97,6 +100,18 @@ EXPORT_RATIO_NEED = 0.8
 EXPORT_RESERVE = 2 * 1000 ** 3
 EXPORT_MIN_FREE = 1.5e9       # as session.py's MIN_FREE for recording
 ROOM_CHECK_S = 1.0
+
+
+def clip_description(value, required=False):
+    """One public line per take. Keep it separate from prompts, filenames and profile notes."""
+    if not isinstance(value, str):
+        raise ValueError("Describe the clip in words")
+    text = " ".join(value.split())
+    if required and not text:
+        raise ValueError("Describe the movement in your custom clip")
+    if len(text) > DESCRIPTION_LIMIT or not text.isprintable():
+        raise ValueError(f"Use up to {DESCRIPTION_LIMIT} printable characters for the clip description")
+    return text
 
 
 class ZstdStopped(RuntimeError):
@@ -550,6 +565,7 @@ class Store:
                         "lighting": (meta.get("lighting") or {}).get("chosen", ""),
                         "status": meta.get("status", ""), "dry_run": bool(meta.get("dry_run")),
                         "bounty": ((meta.get("bounty") or {}).get("title") or "") if isinstance(meta.get("bounty"), dict) else "",
+                        "custom": bool(meta.get("custom")),
                         "debug": bool(meta.get("debug")), "testing": consent_kind(meta) == "testing",
                         "exported": bool(exported), "export_stale": bool(exported) and changed > exported,
                         "export_bytes": tree_bytes(self.export_dir(sid)) if exported else 0,
@@ -565,7 +581,7 @@ class Store:
                       and os.path.isdir(os.path.join(self.session_dir(session), "takes", n)))
 
     def takes(self, session):
-        """[{id, section, title, status, sets, deleted_sets, ranges, duration_s, bytes, cams}]."""
+        """[{id, section, title, description, status, sets, deleted_sets, ranges, duration_s, bytes, cams}]."""
         out = []
         for tid in self.take_ids(session):
             path = self.take_dir(session, tid)
@@ -574,6 +590,7 @@ class Store:
             ranges = merge_ranges(meta.get("deleted") or [])
             out.append({"id": tid, "section": meta.get("section", tid.split("-", 1)[-1]),
                         "title": meta.get("title") or tid, "status": meta.get("status", "recording"),
+                        "description": meta.get("description", ""),
                         "sets": len(index), "parts": len(index.parts),
                         "deleted_sets": sum(1 for s in index.sets if in_ranges(s[3], ranges)),
                         "ranges": ranges, "duration_s": index.duration_s(), "bytes": index.bytes(),
@@ -582,6 +599,23 @@ class Store:
 
     def take_meta(self, session, take):
         return read_json(os.path.join(self.take_dir(session, take), "take.json"))
+
+    def describe_take(self, session, take, value):
+        meta = read_json(os.path.join(self.session_dir(session), "session.json"))
+        if not meta or consent_kind(meta) != "public":
+            raise ValueError("Only training clips can have a public description")
+        data = self.take_meta(session, take)
+        if not data:
+            raise ValueError("This take no longer exists")
+        required = meta.get("custom") and data.get("section") == "custom-clip"
+        text = clip_description(value, required)
+        if text == data.get("description", ""):
+            return
+        if text:
+            data["description"] = text
+        else:
+            data.pop("description", None)
+        write_json(os.path.join(self.take_dir(session, take), "take.json"), data)
 
     # --- deleted ranges
     def ranges(self, session, take):
@@ -790,6 +824,8 @@ class Store:
             else:
                 names_swapped = index.names_swapped[0] if len(set(index.names_swapped)) == 1 else None
             take_meta = read_json(os.path.join(tdir, "take.json"))
+            if not keep or kind != "public":
+                take_meta.pop("description", None)
             if take_meta:
                 take_meta["parts"] = {"sets.bin": {"names_swapped": names_swapped}}
                 write_json(os.path.join(out, "take.json"), take_meta)
@@ -800,6 +836,8 @@ class Store:
             done += index.bytes() - sum(index.sets[i][2] for i in keep)   # deleted sets count as done
             suffix = ".age" if recipients else ""
             if keep:
+                if take_meta.get("description"):
+                    entry["description"] = take_meta["description"]
                 entry["file"] = "takes/%s/sets.bin.zst%s" % (t["id"], suffix)
 
                 def step(nbytes, title=t["title"]):

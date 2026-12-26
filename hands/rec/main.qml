@@ -14,7 +14,7 @@ Kirigami.ApplicationWindow {
 
     // The session chosen on the Export page, for the Upload page.
     property string chosenSession: ""
-    // The round picked on the Bounties page: a bounty's id, or "" for a full session or (quick)
+    // The round picked on the Bounties page: a bounty's id, "_custom", "debug" or "" for a full session or (quick)
     // a quick round. roundPicked: something was picked (else Welcome's Continue goes to Bounties).
     property string chosenBounty: ""
     property bool chosenQuick: false
@@ -372,6 +372,8 @@ Kirigami.ApplicationWindow {
             readonly property bool privacyOk: privacy1.checked && privacy2.checked && privacy3.checked
             // The round: a bounty's id (picked on the Bounties page), or "" for a full session or a quick round.
             readonly property string bountyId: root.chosenBounty
+            readonly property bool isCustom: bountyId === "_custom"
+            readonly property bool needsDescription: isCustom && !clipDescription.text.trim()
             readonly property bool isBounty: bountyId !== ""
             readonly property var bounty: {
                 for (const b of backend.bounties)
@@ -379,7 +381,7 @@ Kirigami.ApplicationWindow {
                         return b
                 return null
             }
-            readonly property bool ready: privacyOk && backend.diskOk
+            readonly property bool ready: privacyOk && !needsDescription && backend.diskOk
                                           && backend.runnerError === "" && !backend.sessionActive
 
             function answers() {
@@ -397,6 +399,7 @@ Kirigami.ApplicationWindow {
                     rings: rings.checked,
                     watch: watch.checked,
                     notes: notes.text,
+                    description: isCustom ? clipDescription.text : "",
                     privacy: privacyOk,
                     voice: bountyId === "debug" && voice.checked
                 }
@@ -430,7 +433,7 @@ Kirigami.ApplicationWindow {
             Kirigami.FormLayout {
                 Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: "Round" }
                 ColumnLayout {
-                    Kirigami.FormData.label: checklist.isBounty ? "Bounty:" : "Round:"
+                    Kirigami.FormData.label: checklist.isBounty && !checklist.isCustom ? "Bounty:" : "Round:"
                     Layout.maximumWidth: Kirigami.Units.gridUnit * 26
                     Controls.Label {
                         Layout.fillWidth: true
@@ -445,6 +448,20 @@ Kirigami.ApplicationWindow {
                         wrapMode: Text.Wrap
                         opacity: 0.7
                         text: checklist.bounty ? checklist.bounty.blurb : "This recorder doesn't have that bounty."
+                    }
+                    Controls.Label { visible: checklist.isCustom; text: "Describe your clip" }
+                    Controls.TextField {
+                        id: clipDescription
+                        visible: checklist.isCustom
+                        Layout.fillWidth: true
+                        maximumLength: backend.descriptionLimit
+                        placeholderText: "Left thumb and pinky touch twice"
+                    }
+                    Controls.Label {
+                        visible: checklist.isCustom
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: "This description will be public with the clip. Leave out names and personal details. You can edit it in Review."
                     }
                     Controls.RadioButton {
                         id: fullRound
@@ -710,6 +727,9 @@ Kirigami.ApplicationWindow {
                             + (voice.checked ? " Say what went wrong too: the microphone is recording." : "") + "\n\n"
                             + "Nothing leaves the headset. Afterwards you watch it in Review, delete anything you "
                             + "don't want to share, and only then export. It's sent encrypted, for testing only."
+                          : checklist.isCustom
+                          ? "Press Start and put on the headset. Show both hands for the size check, then do the "
+                            + "movement you described. Hold the headset button to finish early. Review the clip before uploading."
                           : checklist.bountyId !== ""
                           ? "Press Start, then put the headset on. After a few seconds of your hands held up, windows "
                             + "appear in front of you, and a band along the top says what to do. Do it as you would "
@@ -779,7 +799,8 @@ Kirigami.ApplicationWindow {
                 Controls.Label {
                     visible: (!checklist.ready || backend.camerasBlockStart) && !backend.sessionActive
                     opacity: 0.7
-                    text: !checklist.privacyOk ? "Tick the three privacy checks to start."
+                    text: checklist.needsDescription ? "Describe your clip above to start."
+                          : !checklist.privacyOk ? "Tick the three privacy checks to start."
                           : backend.camerasBlockStart ? "The headset's cameras aren't all running: see the message at the top." : ""
                 }
             }
@@ -1456,6 +1477,54 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    Controls.Dialog {
+        id: describe
+        property string session
+        property string take
+        property bool requiredText
+        title: "Describe this clip"
+        modal: true
+        parent: Controls.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(560, root.width - 48)
+
+        function openFor(sid, row) {
+            session = sid
+            take = row.id
+            requiredText = row.descriptionRequired
+            editDescription.text = row.description
+            open()
+            editDescription.forceActiveFocus()
+        }
+
+        contentItem: ColumnLayout {
+            Controls.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "This description will be public with the clip. Leave out names and personal details."
+            }
+            Controls.TextField {
+                id: editDescription
+                Layout.fillWidth: true
+                maximumLength: backend.descriptionLimit
+                placeholderText: "Which hand, which fingers, what movement?"
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Controls.Button { text: "Cancel"; onClicked: describe.reject() }
+                Controls.Button {
+                    text: "Save"
+                    enabled: !describe.requiredText || !!editDescription.text.trim()
+                    highlighted: true
+                    onClicked: {
+                        if (backend.describeTake(describe.session, describe.take, editDescription.text))
+                            describe.accept()
+                    }
+                }
+            }
+        }
+    }
+
     Component {
         id: takesPage
         TakesPage {
@@ -1466,6 +1535,7 @@ Kirigami.ApplicationWindow {
             countKey: "sets"
             countNoun: "sets"
             deletedKey: "deleted_sets"
+            onDescribeRequested: (sid, row) => describe.openFor(sid, row)
         }
     }
 

@@ -609,11 +609,12 @@ bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev);
 
 // ---------------------------------------------------------------- vrholdturn.cpp's
 
-// A button but the left of a device that holds a panel by its bar or title bar (a stick's click, most
-// likely): true, it goes nowhere, and nor does its release.
-bool HoldClick(const vr::VREvent_t &ev);
-bool HoldTurnsNow(vr::TrackedDeviceIndex_t dev);   // its stick is turning what it holds: SteamVR's wheel pushes nothing
-void UpdateHoldTurn();   // each tick, before the panels follow their holders: the stick turns the one held
+// A click that isn't for what's under the laser: true, it goes no farther. A button but the left of a device
+// that holds a panel by its bar or title bar (a stick's click, most likely) and its release go nowhere; the
+// left's release on another overlay than the panel's, once the grip turned it off the laser, lets it go.
+bool HoldClick(vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev);
+// Each tick, before the panels follow their holders: the grip of a controller that holds one turns it.
+void UpdateHoldTurn(void (*handle)(const struct ft_event *, void *), void *data);
 
 // ---------------------------------------------------------------- vrhandscroll.cpp's
 

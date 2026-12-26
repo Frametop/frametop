@@ -22,7 +22,7 @@
 # vrtiles.cpp is the dashboard tiles' glue (the anchor, the grid's places, the focus, the memory, the tiles commands),
 # vrtilecentre.cpp the centre display's glow (centreglow.h). vrlayoutgrab.cpp is Move All Windows (layoutgrab.h).
 # vrrecentre.cpp is the quick reset (recentre.h), vrarrangedfrom.cpp where the screens were last arranged from (arrangedfrom.h). vrdeskedge.cpp: a desktop screen's edge sets its resolution.
-# vrsizelock.cpp is a panel's size lock (Lock Size in its bar's menu). vrcurveradius.cpp keeps a panel's curve radius set by hand, vrviewpin.cpp an app panel's Keep in View (viewpin.h). vrholdturn.cpp is a controller's stick while it holds a panel (holdturn.h).
+# vrsizelock.cpp is a panel's size lock (Lock Size in its bar's menu). vrcurveradius.cpp keeps a panel's curve radius set by hand, vrviewpin.cpp an app panel's Keep in View (viewpin.h). vrholdturn.cpp turns a panel a controller holds, with its grip (holdturn.h).
 # vrbandroom.cpp keeps a panel's resize band and its bar off the panels near it (bandclear.h); vrresizeboth.cpp: a grab between two panels resizes both.
 # vrcarry.cpp is carry and carry-all (the carry toggle and its keys); vrcommand.cpp is ft_vr_command, the control
 # socket's commands (vrcmd.h), and their panel, readout and visibility groups.

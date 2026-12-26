@@ -931,14 +931,14 @@
   "log": [],
   "raised": null
  },
- "holdstick bad": {
+ "holdgrip bad": {
   "calls": [
    [
     "reply",
     [
      "\u0000ft_control_test_client",
      {
-      "error": "unknown command 'holdstick'",
+      "error": "unknown command 'holdgrip'",
       "t": "error"
      }
     ],
@@ -946,14 +946,14 @@
    ]
   ],
   "changed": {},
-  "datagram": "holdstick up",
+  "datagram": "holdgrip up",
   "log": [],
   "raised": null
  },
- "holdstick left": {
+ "holdgrip left": {
   "calls": [
    [
-    "pause.hold_stick",
+    "pause.hold_grip",
     [
      "left",
      100.0
@@ -962,14 +962,14 @@
    ]
   ],
   "changed": {},
-  "datagram": "holdstick left",
+  "datagram": "holdgrip left",
   "log": [],
   "raised": null
  },
- "holdstick off": {
+ "holdgrip off": {
   "calls": [
    [
-    "pause.hold_stick",
+    "pause.hold_grip",
     [
      "off",
      100.0
@@ -978,14 +978,14 @@
    ]
   ],
   "changed": {},
-  "datagram": "holdstick off",
+  "datagram": "holdgrip off",
   "log": [],
   "raised": null
  },
- "holdstick, other user": {
+ "holdgrip, other user": {
   "calls": [],
   "changed": {},
-  "datagram": "holdstick left",
+  "datagram": "holdgrip left",
   "log": [],
   "raised": null,
   "uid": "OTHER"

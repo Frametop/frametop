@@ -328,9 +328,9 @@ Control socket (abstract datagram @frametop_relay, JSON replies to the sender):
                     from another user
   steampad APP|stream|0   from ft-screens: the Steam game that has every gamepad (input/steampad.py;
                     every second while there is one); ignored from another user
-  holdstick left|right|off   from ft-screens: a controller holds a panel (twice a second), and its
-                    stick turns it: the controller reader sends ft-screens "holdstick left|right X Y"
-                    (input/holdstick.py); ignored from another user
+  holdgrip left|right|off   from ft-screens: a controller holds a panel (twice a second), and its
+                    grip turns it: the controller reader sends ft-screens "holdgrip left|right 1|0"
+                    (input/holdgrip.py); ignored from another user
   vrpad B LT RT LX LY RX RY   from the controller reader in gamepad mode: the pad's state (above);
                     ignored from another user
   vrgrips           from the controller reader in gamepad mode: both grips were squeezed, the way
@@ -379,7 +379,7 @@ import unicodedata
 
 import game_pause
 import game_pose_keys
-import holdstick
+import holdgrip
 import kb_revive
 from last_press import LastPress
 import pc_game
@@ -2922,10 +2922,10 @@ class Relay:
                 self.gamepad.screens_word(None if words[1] == "off" else words[1], now, self.gamepad_blocked(),
                                           int(words[2]) if len(words) == 3 else 0)
             return
-        if cmd == "holdstick" and len(words) == 2 and words[1] in (*holdstick.SIDES, "off"):
-            # From ft-screens (no reply): a controller holds a panel, and its stick turns it.
+        if cmd == "holdgrip" and len(words) == 2 and words[1] in (*holdgrip.SIDES, "off"):
+            # From ft-screens (no reply): a controller holds a panel, and its grip turns it.
             if uid == os.getuid():
-                self.pause.hold_stick(words[1], now)
+                self.pause.hold_grip(words[1], now)
             return
         if cmd == "steampad" and len(words) == 2:
             # From ft-screens (no reply): the Steam game that has the gamepads. It moves Steam's

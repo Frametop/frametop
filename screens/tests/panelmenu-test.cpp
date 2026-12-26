@@ -40,10 +40,15 @@ int main() {
           panelmenu::Label({Item::Tiled}) == "Tiled" && panelmenu::Choice(Item::Tiled));
     check("a desktop screen: no window or theater rows", !has(d, Item::Dock) && !has(d, Item::Close) && !has(d, Item::Theater));
     check("a floating window: to desktop and close tiles, move all, no reset",
-          has(f, Item::Dock) && has(f, Item::Close) && !has(fp, Item::KeepInView) && has(f, Item::MoveAll) && !has(f, Item::Reset));
+          has(f, Item::Dock) && has(f, Item::Close) && has(fp, Item::KeepInView) && has(f, Item::MoveAll) && !has(f, Item::Reset));
     check("a Steam game: View in Theater and move all, no reset or window rows",
-          has(g, Item::Theater) && has(g, Item::MoveAll) && !has(g, Item::Dock) && !has(g, Item::Reset) && !has(gp, Item::KeepInView));
+          has(g, Item::Theater) && has(g, Item::MoveAll) && !has(g, Item::Dock) && !has(g, Item::Reset) && has(gp, Item::KeepInView));
     check("Steam's tile: View in Theater and the layout's rows", has(st, Item::Theater) && has(st, Item::MoveAll) && has(st, Item::Reset));
+    {
+        panelmenu::Kind steamTile = game;
+        steamTile.views = false;
+        check("Steam's own window isn't kept in view", !has(panelmenu::Placement(steamTile), Item::KeepInView));
+    }
     // A curved display's radius: a slider and its Automatic row under the tiles, only while it's curved.
     {
         panelmenu::Kind curved, curvedWindow = floating, curvedTile;

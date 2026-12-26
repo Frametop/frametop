@@ -931,6 +931,65 @@
   "log": [],
   "raised": null
  },
+ "holdgrip bad": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'holdgrip'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "holdgrip up",
+  "log": [],
+  "raised": null
+ },
+ "holdgrip left": {
+  "calls": [
+   [
+    "pause.hold_grip",
+    [
+     "left",
+     100.0
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "holdgrip left",
+  "log": [],
+  "raised": null
+ },
+ "holdgrip off": {
+  "calls": [
+   [
+    "pause.hold_grip",
+    [
+     "off",
+     100.0
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "holdgrip off",
+  "log": [],
+  "raised": null
+ },
+ "holdgrip, other user": {
+  "calls": [],
+  "changed": {},
+  "datagram": "holdgrip left",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
  "hostbye": {
   "calls": [
    [

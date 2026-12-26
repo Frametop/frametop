@@ -326,6 +326,7 @@ extern InGames g_inGames;    // whether the panels hide in one
 int64_t NowMs();
 bool DevicePose(vr::TrackedDeviceIndex_t dev, Mat *out);
 bool LaserPose(vr::TrackedDeviceIndex_t dev, Mat *out);   // where its laser starts, pointing down its -z
+const char *HandName(vr::TrackedDeviceIndex_t i);   // "left", "right", "head", "dashboard" or "none"
 bool IsHandController(vr::TrackedDeviceIndex_t i);   // a hand's controller (not the 3D mouse's, not a hand)
 int ControllerHolds(vr::TrackedDeviceIndex_t dev);   // a button down on it: 1, 0, or -1 (SteamVR won't say)
 vr::EVROverlayError PinShow(vr::VROverlayHandle_t overlay);
@@ -489,6 +490,25 @@ void BarSideGone(int i);
 bool SetBarSide(int i, barside::Side side, const char *by);   // false: no such panel
 bool SetBarInset(int i, barside::Inset inset, const char *by);   // inside its edge, past it, or as the setting says
 
+// ---------------------------------------------------------------- vr.cpp's head pins
+
+extern levelpin::Mode g_pinMode;   // SCREEN_PIN_LEVEL: how new head pins follow the head
+bool HeadPinFrame(levelpin::Mode mode, Mat *out);   // what a head pin in `mode` rides on, this tick (false: no head pose)
+// Pinned at `rel` from what it rides on, or where it is in the room, `p` (false: no pose for `dev`).
+void PinIn(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &rel, levelpin::Mode mode);
+bool PinAt(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &p);
+
+// ---------------------------------------------------------------- vrviewpin.cpp's
+
+// Keep in View remembered for a floating window's or a game's panel, by its key (TileKnown's), in
+// ~/.config/frametop-viewpin.txt (viewpin.h).
+void LoadViewPins();
+bool ViewPinKept(const Screen &s);   // its pin is remembered here (false: the layout's, or Steam's own window)
+bool ViewPinKnown(int i, const std::string &key, bool floated);   // its key now: true, it opens in view (nowhere else)
+void ViewPinGone(int i);
+void UpdateViewPins();   // each tick: what changed is remembered, and written 2 s later
+void FlushViewPins();    // stopping: a change not written yet, written now
+
 // ---------------------------------------------------------------- vrsizelock.cpp's
 
 // Each panel's size lock, remembered by its key (TileKnown's) in ~/.config/frametop-sizelock.txt.
@@ -583,8 +603,18 @@ vr::TrackedDeviceIndex_t BarHolder();   // the device of a bar's press, waiting 
 bool BarHeldBy(vr::TrackedDeviceIndex_t dev);   // ...by this device
 // The next event on one of our overlays (false: none), a bar's press seen first: a carry's wheel pushes
 // the carried panel (CarryScroll), a bar press's release is the bar's (a tap, or its move's end), and
-// neither comes back; a press by a laser whose bar press is still on means its release was lost.
+// neither comes back; a press by a laser whose bar press is still on means its release was lost. Another
+// button of a laser that holds a panel goes nowhere (HoldClick).
 bool PollOverlay(vr::VROverlayHandle_t overlay, vr::VREvent_t *ev);
+
+// ---------------------------------------------------------------- vrholdturn.cpp's
+
+// A click that isn't for what's under the laser: true, it goes no farther. A button but the left of a device
+// that holds a panel by its bar or title bar (a stick's click, most likely) and its release go nowhere; the
+// left's release on another overlay than the panel's, once the grip turned it off the laser, lets it go.
+bool HoldClick(vr::VROverlayHandle_t overlay, const vr::VREvent_t &ev);
+// Each tick, before the panels follow their holders: the grip of a controller that holds one turns it.
+void UpdateHoldTurn(void (*handle)(const struct ft_event *, void *), void *data);
 
 // ---------------------------------------------------------------- vrhandscroll.cpp's
 

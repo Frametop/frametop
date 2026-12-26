@@ -144,6 +144,8 @@ int ft_vr_mouse_panel(void);
 bool ft_vr_held_wheel(int notches, void (*handle)(const struct ft_event *, void *), void *data);
 // A hand's three-finger scroll, from the SteamVR driver (vrhandscroll.cpp).
 void ft_vr_hand_scroll(const char *words);
+// The grip of the controller that holds a panel, from the input relay: "left|right 1|0" (vrholdturn.cpp).
+void ft_vr_hold_grip(const char *words);
 // Dictation's notice (vrvoice.cpp): "listen hold|toggle|command LEVEL", "typing" or "off", from ft-voiced.
 void ft_vr_voice(const char *words);
 // "notice SECONDS TITLE[|DETAIL]" or "notice off": a pill in the wearer's view (vrnotice.cpp). False: not one.

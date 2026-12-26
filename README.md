@@ -94,7 +94,7 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | Action | Result |
 | --- | --- |
 | Point near a panel's edge or corner | Grab bar and resize corner/edge indicators appear |
-| Drag the grab bar | Move the panel (scroll to push/pull; right-drag with mouse to tilt) |
+| Drag the grab bar | Move the panel (scroll to push/pull; squeeze a controller's grip too, or right-drag with the mouse, to turn it) |
 | Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Resolution Lock**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
 | Right-click the grab bar | Jump directly to **Bar Position** (bottom, top, left, right; inside or outside) |
 | Drag a corner / desktop edge | Drag a corner to resize a panel. Drag a desktop edge to change its resolution, or the gap between two panels to resize both |

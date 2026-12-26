@@ -45,6 +45,13 @@ class Reports(unittest.TestCase):
         self.assertEqual(pad.feed(3, 0x02, 10), {"a", "right"})
         self.assertEqual(pad.feed(1, 0x130, 0), {"right"})
 
+    def test_a_pad_with_its_right_stick_on_the_trigger_axes(self):
+        pad = pr.Evdev({0x02: 255, 0x05: 255, 0x09: 255, 0x0A: 255})
+        self.assertEqual(pad.feed(3, 0x02, 128), frozenset())
+        pad.feed(3, 0x05, 255)
+        self.assertEqual(pad.feed(3, 0x0A, 255), {"l2"})
+        self.assertEqual(pad.feed(3, 0x09, 255), {"l2", "r2"})
+
 
 class Matching(unittest.TestCase):
     def test_states_make_presses(self):

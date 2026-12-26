@@ -80,7 +80,11 @@ class EvdevPad:
         self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
         self.reports = 0
         most = {}
-        for code in padreport.TRIGGERS:
+        axes = bytearray(8)
+        fcntl.ioctl(self.fd, ft_evdev.eviocgbit(ft_evdev.EV_ABS, len(axes)), axes)
+        for code in (*padreport.TRIGGERS, *padreport.HID_TRIGGERS):
+            if not axes[code // 8] >> code % 8 & 1:
+                continue
             info = bytearray(24)  # struct input_absinfo: value, minimum, maximum, ...
             try:
                 fcntl.ioctl(self.fd, ft_evdev.ior("E", 0x40 + code, 24), info)

@@ -15,6 +15,7 @@ STALL = 0.05  # s without any GPU work of the game's: three frames at 60
 KEYS = {0x130: "a", 0x131: "b", 0x133: "x", 0x134: "y", 0x136: "l1", 0x137: "r1",
         0x220: "up", 0x221: "down", 0x222: "left", 0x223: "right"}
 TRIGGERS = {0x02: "l2", 0x05: "r2"}
+HID_TRIGGERS = {0x0A: "l2", 0x09: "r2"}  # a pad with these (an 8BitDo over Bluetooth) has its right stick on the two above
 HATS = {0x10: ("left", "right"), 0x11: ("up", "down")}
 TRIGGER_DOWN = 0.3  # ...of its travel
 
@@ -44,17 +45,18 @@ def steam_controller(names):
 
 
 class Evdev:
-    """The buttons down on an evdev pad. trigger_max: {axis code: its largest value}."""
+    """The buttons down on an evdev pad. trigger_max: {axis code: its largest value}, of the trigger axes it has."""
 
     def __init__(self, trigger_max=None):
         self.trigger_max = trigger_max or {}
+        self.triggers = HID_TRIGGERS if HID_TRIGGERS.keys() & self.trigger_max.keys() else TRIGGERS
         self.down = set()
 
     def feed(self, etype, code, value):
         if etype == 1 and code in KEYS:
             self._set(KEYS[code], value)
-        elif etype == 3 and code in TRIGGERS and self.trigger_max.get(code):
-            self._set(TRIGGERS[code], value >= self.trigger_max[code] * TRIGGER_DOWN)
+        elif etype == 3 and code in self.triggers and self.trigger_max.get(code):
+            self._set(self.triggers[code], value >= self.trigger_max[code] * TRIGGER_DOWN)
         elif etype == 3 and code in HATS:
             low, high = HATS[code]
             self._set(low, value < 0)

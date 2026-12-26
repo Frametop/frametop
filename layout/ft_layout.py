@@ -83,7 +83,8 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout reset                    recenter after the 3-second countdown (Meta+Shift+R,
                                      screen reset button, or mapped button). With ft-screens,
                                      everything in the room moves in one piece, each panel
-                                     where you have it among the others; Keep in View ends;
+                                     where you have it among the others; Keep in View ends
+                                     for screens and remote displays;
                                      apps and streams stay.
                                      apply or use NAME puts each panel back in its layout.
   ft-layout capture                  save the current arrangement as the custom layout: each
@@ -894,8 +895,9 @@ def saved_head_pins(sock, layout):
 def recenter_screens():
     """Turn and move everything in the room in one piece, so it's round where you are and
     the way you look now (ft-screens' "recentre"): every panel keeps its place among the
-    others, its size and how far from you it is. One pinned to the head (Keep in View) is left
-    in the room where you see it, unless the layout saved it pinned; one on a wrist or the
+    others, its size and how far from you it is. A screen or remote display
+    pinned to the head (Keep in View) is left in the room where you see it, unless the layout
+    saved it pinned; a game's or a floating window's panel stays in view; one on a wrist or the
     dashboard stays on its pin; the tiled ones come round you as they are.
 
     The layout is only read: Reset must not change saved places, window state, hidden

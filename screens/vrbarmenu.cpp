@@ -144,6 +144,7 @@ panelmenu::Kind KindOf(const Screen &s, int i) {
     k.rides = s.pinned != kNone && !TileAnchored(i);   // (a dashboard pin of its own too: it stays on it, as a wrist's does)
     k.tiled = TileTiled(i);
     k.centres = k.tiled && i != SteamDashIndex();
+    k.views = !s.steamDash;
     k.curved = s.curve > 0;
     return k;
 }

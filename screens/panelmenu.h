@@ -24,7 +24,7 @@ enum class Item {
     Close,         // a floating window closed (a tile)
     Placement,     // the placement page (its value: where the panel lives)
     InRoom,        // placement: left in the room
-    KeepInView,    // placement: pinned to the head (desktop screens and remote displays)
+    KeepInView,    // placement: pinned to the head (any panel but Steam's own window)
     OnDashboard,   // placement: pinned to the SteamVR dashboard on its own, a panel in the room that rides on it (any panel)
     Tiled,         // placement: on the dashboard's tiles (dashtiles.h)
     StayShown,     // ...and shown with the dashboard closed too (checked when on, while anchored)
@@ -65,9 +65,10 @@ struct Kind {
     bool tiled = false;      // a dashboard tile
     bool centres = false;    // a tile that can be the centre display (on the grid, not Steam's page)
     bool curved = false;     // curved now
+    bool views = true;       // it can be kept in view (not Steam's own window: Steam paints it only with the dashboard)
 };
 
-// Desktop screens and remote displays have the layout's own rows (in view, reset).
+// Desktop screens and remote displays have the layout's own row (reset).
 inline bool LayoutRows(const Kind &k) { return !k.floating && !k.gsapp; }
 
 // The pages (user, 2026-11-19: the Option C design): Main's quick tiles on top, then its list (Placement,
@@ -102,14 +103,15 @@ inline std::vector<Row> Main(const Kind &k) {
     return r;
 }
 
-// Where the panel lives: in the room, in view (the layout's panels), on the dashboard (any panel, user
+// Where the panel lives: in the room, in view (any but Steam's own window; user, 2026-12-26:
+// a game too, to play in a car), on the dashboard (any panel, user
 // 2026-11-27: "All displays should be able to do the on dashboard option. Even if they're just single
 // apps"), tiled, and Stay Shown while it's tiled (the dashboard pin "completely separate from tiled mode").
 inline std::vector<Row> Placement(const Kind &k) {
     std::vector<Row> r;
     r.reserve(7);
     r.push_back({Item::Back}), r.push_back({Item::InRoom});
-    if (LayoutRows(k)) r.push_back({Item::KeepInView});
+    if (k.views) r.push_back({Item::KeepInView});
     r.push_back({Item::OnDashboard}), r.push_back({Item::Tiled});
     if (k.anchored) r.push_back({Item::StayShown});
     return r;

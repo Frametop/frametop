@@ -3,7 +3,8 @@
 // (no screen of the layout in the room: desktopless) it's the nearest you see, and the middle of what you
 // see comes straight ahead. All of the room goes, shown or not: screens, remote displays, floating windows,
 // apps' panels, the front slot's home and a stopped remote display's place. Keep in View ends (user,
-// 2026-10-23, and again 2026-11-25): a panel pinned to your head is left in the room where you see it then.
+// 2026-10-23, and again 2026-11-25): a screen or remote display pinned to your head is left in the room
+// where you see it then. A game or a floating window kept in view stays there (user, 2026-12-26; vrviewpin.cpp).
 // What's pinned to a wrist or the dashboard stays on its pin (the tiles: "tiles recentre", vrtiles.cpp), and
 // one held stays in the hand. Where the screens were arranged from (vrarrangedfrom.cpp) is your head now.
 
@@ -56,7 +57,7 @@ void RecentreCommand(const vrcmd::Cmd &c, char *reply, int size) {
     const recentre::Stood here = recentre::StoodAt(head);
     std::vector<int> viewed;   // (before the room moves: they come off your head where they are)
     for (const auto &[i, s] : g_screens)
-        if (InView(i, s)) viewed.push_back(i);
+        if (InView(i, s) && !ViewPinKept(s)) viewed.push_back(i);
     if (lead >= 0) {
         const Screen &l = g_screens.at(lead);
         recentre::Lead<Mat> by;

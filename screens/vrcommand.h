@@ -25,7 +25,6 @@ const char *HandName(vr::TrackedDeviceIndex_t i);
 vr::TrackedDeviceIndex_t HandDevice(const char *hand);   // "left" / "right"
 void UpdateLasers();
 void Pin(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &rel);
-bool PinAt(Screen &s, vr::TrackedDeviceIndex_t dev, const Mat &p);
 void WaitForDash(Screen &s, const Mat &p, const Mat *rel);   // on the dashboard once it first opens: at p until then
 Mat HeadRel(const Screen &s);
 uint64_t ReadUniverse();                       // SteamVR's universe, read now

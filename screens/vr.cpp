@@ -6243,6 +6243,7 @@ bool ft_vr_init(void) {
     LoadBarSides();
     LoadSizeLocks();
     LoadCurveRadii();
+    LoadViewPins();
     // the gamescope apps as panels of ours, and Steam's dashboard window as one (Display Settings); never
     // for Quick Access alone, with no desktop to put them on: they stay gamescope's and Steam's own.
     // Nor while a PC streams through Steam (vrpcstream.cpp): asked first, so a stream already running
@@ -6377,6 +6378,7 @@ void ft_vr_shutdown(void) {
     // (a change from the last 2 seconds; before GsShutdown on purpose: the apps going back to gamescope
     // aren't the user's changes, so their panels' last states stay as they were)
     FlushTileMemory();
+    FlushViewPins();
     if (!g_vr) return;
     SteamDashShutdown();   // (Steam's window back to Steam first)
     GsShutdown();   // (the apps' windows back to gamescope first)
@@ -7432,6 +7434,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     PlaceTileBorder();   // (after everything that moves panels this tick)
     PlaceCentreGlow();
     SaveTileMemoryDue();
+    UpdateViewPins();
 }
 
 

@@ -5,7 +5,6 @@ A press can go missing in two places. Steam can fail to pass it on: it's at the 
 virtual one. Or the game can stall: the press goes down and comes up again while the game does no
 work, so a game that looks at its pad once a frame never sees it.
 """
-import struct
 from typing import NamedTuple
 
 FACE = ("a", "b", "x", "y", "l1", "r1", "l2", "r2", "up", "down", "left", "right")  # what's compared, by its place on the pad

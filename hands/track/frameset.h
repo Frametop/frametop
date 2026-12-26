@@ -42,4 +42,23 @@ inline bool may_come(uint64_t prev, uint64_t last, uint64_t t1, uint64_t slack) 
     return last + (last - prev) <= t1 + slack;
 }
 
+// Whether a frame was taken at the set's moment (its frames taken t0 to t1): the 3 ms every camera
+// of a recorded set keeps to.
+inline bool meets(uint64_t capture_ns, uint64_t t0, uint64_t t1) {
+    return capture_ns + 3'000'000 >= t1 && capture_ns <= t0 + 3'000'000;
+}
+
+// Which sets a recording keeps: whole ones (all the cameras met), at most one a period (0: all of
+// them). A set that isn't whole never uses up the period's turn: with the sides at 60 fps and the
+// uppers at 30 (hands/handsrate.py), whole and partial sets alternate, and it would each time.
+struct Pace {
+    uint64_t period_ns = 0;
+    uint64_t next_ns = 0;
+    bool take(uint64_t t, bool whole) {
+        if (!whole || (period_ns && t < next_ns)) return false;
+        if (period_ns) next_ns = t + period_ns - (period_ns > 5'000'000 ? 5'000'000 : 0);
+        return true;
+    }
+};
+
 }  // namespace frameset

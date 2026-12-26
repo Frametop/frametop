@@ -38,11 +38,37 @@ void may_come() {
     CHECK(!may_come(1000 * ms, 1000 * ms, 1100 * ms, 5 * ms));
 }
 
+void meets() {
+    using frameset::meets;
+    CHECK(meets(1000 * ms, 1000 * ms, 1000 * ms + 400'000));
+    CHECK(meets(998 * ms, 1000 * ms, 1000 * ms) && meets(1003 * ms, 1000 * ms, 1000 * ms));
+    CHECK(!meets(996 * ms, 1000 * ms, 1000 * ms) && !meets(1004 * ms, 1000 * ms, 1000 * ms));
+}
+
+// How many sets 10 s of side frames at 60 fps give, with an upper frame at every STEPth
+int recorded(double hz, int step, int first) {
+    frameset::Pace pace{hz > 0 ? uint64_t(1e9 / hz) : 0};
+    int n = 0;
+    for (int i = 0; i < 600; ++i) n += pace.take(1000 * ms + uint64_t(i) * 16'666'667, i % step == first);
+    return n;
+}
+
+void pace() {
+    // smoother hands mode: uppers at 30 fps under sides at 60, whichever side frame they start on
+    CHECK(recorded(30, 2, 0) == 300 && recorded(30, 2, 1) == 300);
+    CHECK(recorded(10, 2, 0) == 100 && recorded(10, 2, 1) == 100);
+    CHECK(recorded(0, 2, 1) == 300);
+    CHECK(recorded(30, 1, 0) == 300 && recorded(0, 1, 0) == 600);   // all four at 60
+    CHECK(recorded(30, 1000, 999) == 0);                            // the uppers never meet: nothing
+}
+
 }  // namespace
 
 int main() {
     nearest();
     may_come();
+    meets();
+    pace();
     if (failures) return 1;
     std::printf("frameset_test: ok\n");
     return 0;

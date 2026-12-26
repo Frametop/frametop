@@ -458,7 +458,8 @@ int main(int argc, char **argv) {
     check_taps();
     Grip grip(grip_params);
     std::unique_ptr<Recorder> rec;
-    uint64_t rec_start = 0, rec_next_ns = 0;   // rec_next_ns: --record-hz's next set, capture clock
+    uint64_t rec_start = 0;
+    frameset::Pace rec_pace{record_hz > 0 ? uint64_t(1e9 / record_hz) : 0};   // --record-hz, capture clock
     // The side cameras (see the top). names_swapped: slam_left's and slam_right's ring cameras
     // are exchanged from ft-camd's naming. truth: whether ft-camd's naming is backwards, once known.
     bool names_swapped = sides_mode == "1";
@@ -1223,7 +1224,15 @@ int main(int argc, char **argv) {
                 continue;
             }
         }
-        const bool full = follow_in_step && with.size() == follow.size();   // recordings keep only these
+        // Recordings keep only sets with every camera, all from one moment. Out of step, the uppers can
+        // still meet the sides at times: smoother hands mode has them at 30 fps under the sides' 60, so
+        // they meet every other set (follow_rate near 0.5).
+        bool full = with.size() == follow.size();
+        if (loose)
+            for (auto &[name, n] : with) {
+                fh_ring_slot_t m;
+                full = full && ring.meta(index[name], n, &m) && frameset::meets(m.capture_ns, t0, t1);
+            }
         // not needed at the current rate, and not recorded: skip it without copying images
         if (track && !rec && !g_record && t0 < next_ns) {
             ++passed_by;
@@ -1248,10 +1257,13 @@ int main(int argc, char **argv) {
             fh_ring_slot_t meta;
             if (loose && with.count(name)) {   // an out-of-step upper: left out if it was overwritten
                 if (copy_pixels) {
-                    if (!ring.read(i, n, pixels[name], &meta) || !frameset::nearest({{n, meta.capture_ns}}, t0, t1, upper_slack))
+                    if (!ring.read(i, n, pixels[name], &meta) || !frameset::nearest({{n, meta.capture_ns}}, t0, t1, upper_slack)) {
+                        full = false;
                         continue;
+                    }
                     const auto &c = ring.camera(i);
                     images[name] = {pixels[name].data(), int(c.width), int(c.height), int(c.width)};
+                    frames.push_back({name, pixels[name].data(), c.width, c.height, meta.capture_ns, meta.dqbuf_ns});
                 } else {
                     Image img;
                     uint64_t seq = 0;
@@ -1302,8 +1314,6 @@ int main(int argc, char **argv) {
             if (!start_recording(dir + "/" + name, e)) std::fprintf(stderr, "%s\n", e.c_str());
         }
         if (rec) {   // about 80 MB/s; dark frames double that, color frames add 70 MB/s
-            const bool due = record_hz <= 0 || tmin >= rec_next_ns;   // --record-hz skips the sets between
-            if (due && record_hz > 0) rec_next_ns = tmin + uint64_t(1e9 / record_hz) - 5'000'000;
             if ((mono_ns() - rec_start) / 1e9 >= record_for) {
                 write_rec_sides();
                 const size_t n = rec->written(), d = rec->dropped();
@@ -1311,7 +1321,7 @@ int main(int argc, char **argv) {
                 std::printf("recording done: %zu sets, %zu dropped\n", n, d);
                 std::fflush(stdout);
                 if (!track) break;
-            } else if (due && full) {   // a set without the uppers isn't recorded
+            } else if (rec_pace.take(tmin, full)) {   // a set without the uppers isn't recorded
                 for (auto &[name, i] : dark) {   // the newest dark and color frames, as they are
                     fh_ring_slot_t meta;
                     const uint64_t n = ring.latest(i);

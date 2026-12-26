@@ -1,5 +1,5 @@
-// A hand's three-finger scroll on the panel its SteamVR laser is on (handscroll.h). The SteamVR driver sends
-// it ("handscroll", ft_vr_hand_scroll) and moves the hand controller's thumbstick as well, which scrolls
+// A hand's three-finger scroll on the panel its laser is on (handscroll.h). The hand controller driver or
+// the pointer helper sends it ("handscroll", ft_vr_hand_scroll) and moves the virtual stick too, which scrolls
 // Steam's and SteamVR's panels; on Frametop's own, SteamVR's scroll events from that hand are dropped. Not
 // while something's carried or a button is held (the wheel pushes and tears off then) or Meta is held (it
 // scales a window): those keep SteamVR's.
@@ -18,13 +18,17 @@ constexpr int64_t kAfterMs = 300;   // SteamVR's scroll events keep coming this 
 
 handscroll::Scroll g_scroll;
 vr::TrackedDeviceIndex_t g_device = kNone;   // the hand's
-int g_id = -1;            // the last scroll's number (the driver's count)
+int g_id = -1;            // the last scroll's number (the sender's count)
 int g_on = -1;            // the panel it scrolls (-1: none of ours, SteamVR's scroll)
 bool g_leave = false;     // the laser left that panel during the fling: KWin hears after it
 int64_t g_endMs = -kAfterMs;
 std::map<vr::TrackedDeviceIndex_t, int> g_laserOn;   // the panel each hand's laser is on
 
 int PanelFor(vr::TrackedDeviceIndex_t dev) {
+    // The helper shares its laser with the mouse. Use the wheel's focus and carry checks,
+    // including app panels whose overlay keys are chosen by the app.
+    if (OurPointer(dev) > 0)
+        return !g_meta && g_mouseDevice == dev && ft_vr_mouse_panel() >= 0 ? ft_vr_mouse_screen() : -1;
     const auto at = g_laserOn.find(dev);
     if (at == g_laserOn.end() || g_paused || g_press.buttons || g_press.torn || g_meta) return -1;
     const auto it = g_screens.find(at->second);
@@ -57,6 +61,13 @@ bool HandScrollEvent(int index, const vr::VREvent_t &ev, void (*handle)(const st
         return false;
     }
     if (dev != g_device) return false;
+    if (OurPointer(dev) > 0 && !HandRay(dev) && ev.eventType == vr::VREvent_MouseMove) {
+        // The mouse or gaze has the shared pointer back. Let it move immediately.
+        g_leave = false;
+        Finish(handle, data);
+        g_on = -1;
+        return false;
+    }
     if (ev.eventType == vr::VREvent_ScrollDiscrete || ev.eventType == vr::VREvent_ScrollSmooth)
         return g_on == index && (g_scroll.Held() || NowMs() - g_endMs < kAfterMs);
     // A fling goes on where it began, though the laser is the hand's again: KWin scrolls under its pointer.
@@ -89,14 +100,14 @@ void UpdateHandScroll(void (*handle)(const struct ft_event *, void *), void *dat
 using namespace ftvr;
 
 // "handscroll DEVICE ID X Y SPEED" while a hand's pinch scrolls (metres since it began), "handscroll DEVICE ID
-// end" as it lets go: from the SteamVR driver (pointer/driver/hands/scrolllink.h).
+// end" as it lets go: both senders use pointer/driver/hands/scrolllink.h.
 void ft_vr_hand_scroll(const char *words) {
     unsigned dev;
     int id, n = 0;
     double x, y, rate;
     if (!g_vr) return;
     if (std::sscanf(words, "%u %d %lf %lf %lf", &dev, &id, &x, &y, &rate) == 5) {
-        if (!FrametopHand(dev)) return;
+        if (!HandRay(dev)) return;
         if (dev != g_device || id != g_id) {
             g_scroll.Stop();
             g_device = dev, g_id = id, g_leave = false, g_on = PanelFor(dev);

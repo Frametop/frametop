@@ -1590,7 +1590,7 @@ static int control_readable(int fd, uint32_t mask, void *data) {
             len = sizeof from;
             continue;
         } else if (strncmp(buf, "handscroll ", 11) == 0) {
-            // A hand's three-finger scroll, from the SteamVR driver. No reply.
+            // A hand's three-finger scroll, from the hand controller driver or pointer helper. No reply.
             ft_vr_hand_scroll(buf + 11);
             len = sizeof from;
             continue;

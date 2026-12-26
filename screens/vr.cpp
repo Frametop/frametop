@@ -7183,20 +7183,20 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         vr::VREvent_t ev;
         // The screen itself (and a floating window's popups): input for KWin.
         auto panelEvent = [&](const vr::VREvent_t &ev, bool sub) {
+            // Where the 3D mouse's wheel goes (ft_vr_mouse_screen). Another controller's laser
+            // leaving doesn't take it away. Track focus even when a fling defers KWin's leave.
+            const int ours = OurPointer(ev.trackedDeviceIndex);
+            if (ev.eventType == vr::VREvent_FocusLeave) {
+                if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
+            } else if (ours > 0) {
+                g_mouseScreen = index, g_mouseDevice = ev.trackedDeviceIndex;
+            }
             if (HandScrollEvent(index, ev, handle, data)) return;
             ft_event e{};
             e.screen = index;
             if (ev.eventType != vr::VREvent_FocusLeave) {
                 s.inputMs = NowMs();
                 NoteLaser(s, ev);
-            }
-            // Where the 3D mouse's wheel goes (ft_vr_mouse_screen). Another controller's laser
-            // leaving doesn't take it away; a leave from no device does.
-            const int ours = OurPointer(ev.trackedDeviceIndex);
-            if (ev.eventType == vr::VREvent_FocusLeave) {
-                if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
-            } else if (ours > 0) {
-                g_mouseScreen = index, g_mouseDevice = ev.trackedDeviceIndex;
             }
             if (ev.eventType == vr::VREvent_MouseButtonDown || ev.eventType == vr::VREvent_ScrollDiscrete ||
                 ev.eventType == vr::VREvent_ScrollSmooth || g_press.buttons)

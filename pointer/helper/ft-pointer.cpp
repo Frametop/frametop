@@ -384,7 +384,8 @@
 // in its first POINTER_RAY_TAP (0.3 s) only past 1.5 cm, so a right click that wobbles still clicks.
 // A three-finger pinch (the thumb on the index and middle tips, both within POINTER_GAZE_SCROLL_GAP,
 // as in gaze mode; whichever finger ft-hands calls it, at the begin or joining before anything went
-// out) scrolls the same way and never clicks (user, 2026-10-15). A middle pinch's aim lock follows
+// out) never clicks. On Frametop panels the content follows the hand and a flick flings it
+// (screens/handscroll.h). SteamVR's own panels still use the stick. A middle pinch's aim lock follows
 // the thumb to middle distance. A grip with the ray up does nothing. With the ray down, pinches and
 // grips are gaze gestures, as below ("Hands"). A ray stays up while its pinch is held, and 250 ms after.
 //   Smoothing (fh_ray.h, fh_smooth.h): the ray is read at this loop's time (At), not at the tracker's
@@ -619,6 +620,7 @@
 #include "gameapp.h"
 #include "gazehand.h"
 #include "../common/overlayregion.h"
+#include "../driver/hands/scrolllink.h"
 #include "handoff.h"
 #include "hanging.h"
 #include "laserfloor.h"
@@ -1117,10 +1119,12 @@ struct Hold {
     // its press went out, which then clicks (released at releaseAt). For the log: took (it took
     // the ray from the other hand), lockAge (the aim's age at the begin, s; < 0 none), the hit.
     // rayThree: a three-finger pinch (the thumb on the index and middle tips, either kind): it
-    // scrolls as a middle pinch does, and never clicks.
+    // sends the hand's displacement to ft-screens as well as the stick to SteamVR, and never clicks.
     int rayKind = 0, raySlot = -1;
     bool pendingPress = false, scrolling = false, pushOn = false, aimSent = false, released = false, took = false;
     bool rayThree = false;
+    int scrollId = 0;
+    vr::TrackedDeviceIndex_t scrollDevice = vr::k_unTrackedDeviceIndexInvalid;
     // threeLoose: a three-finger pinch (ray or gaze) whose pinch ft-hands ended while the thumb is
     // still on one of the two fingers: it goes on until the thumb leaves both (threeOn).
     bool threeLoose = false;
@@ -1460,6 +1464,7 @@ struct Pointer {
     hin::HandGestures handFile;
     hin::PoseHistory poses;
     Hold hold;
+    fthand::ScrollLink scrollLink;
     // Gaze pinches (see "Gaze pinch" at the top): the gaze as it came, for the lock; a click one is
     // due (its log line goes out with the click, gazeClickSide: its side); why the held one ended;
     // what pressLeft sent the gaze service ("a lesson", "the quick check", or "").
@@ -2530,6 +2535,8 @@ struct Pointer {
         if (kind == 0 && hold.pressed && leftHeld) releaseLeft();
         const bool scrolls = kind == 2 || hold.rayThree;
         if (scrolls && hold.scrolling) SendTo(out, FT_SOCK_POINTER, "scroll 0 0");
+        // Only a release may fling. On loss let ft-screens time out the last position quietly.
+        if (hold.scrollId && !lost) scrollLink.End(hold.scrollDevice, hold.scrollId);
         std::string what;
         if (hold.rayThree) {
             char b[96];
@@ -4341,6 +4348,12 @@ void Pointer::SteerHolds() {
             const Vec3 d = now - hold.beginPoint;
             const Vec3 right = Normalize(Cross(rayDir, {0, 1, 0}));
             const double dx = Dot(d, right), dy = d.y;
+            // Wait for the locked aim to reach SteamVR before picking the panel. Keep sending
+            // positions even at rest and past full stick travel, just like the hand controllers.
+            if (hold.rayThree && hold.aimSent && active && !onVrSettings && ours != vr::k_unTrackedDeviceIndexInvalid) {
+                if (!hold.scrollId) hold.scrollId = scrollLink.Begin(), hold.scrollDevice = ours;
+                scrollLink.Move(hold.scrollDevice, hold.scrollId, dx, dy, rayScroll);
+            }
             const bool tap = !hold.rayThree && fr.tnow - hold.beganAt < std::chrono::duration<double>(rayTap);
             if (!hold.scrolling && std::hypot(dx, dy) > (tap ? 0.015 : 0.005)) hold.scrolling = true;
             if (hold.scrolling) {

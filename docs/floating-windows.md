@@ -211,9 +211,9 @@ It needs nothing of Frametop's: no socket, no library. To change it for one app,
 
 ### Whose the shortcuts are
 
-Frametop's combinations are the app's from when its window gets the keyboard. A pill says so for 5 seconds: `Keys: Helioglass · 2× Super for Frametop`.
+Frametop's combinations are the app's from when its window gets the keyboard. A pill says so for 5 seconds: `Helioglass shortcuts active` / `Double-tap Super to switch to Frametop`.
 
-- **Tap Super twice** (pressed and let go alone, the second within 0.4 s of the first) and Frametop has them: `Keys: Frametop · 2× Super for Helioglass`. They stay Frametop's until Super is tapped twice again, or until another window or panel gets the keyboard and the app's gets it back. Frunner opened over the app doesn't count as another window. The input relay counts the taps before the app hears of them, so an app that hangs can't keep the keyboard. The app gets both taps too, as any others.
+- **Tap Super twice** (pressed and let go alone, the second within 0.4 s of the first) and Frametop has them: `Frametop shortcuts active` / `Double-tap Super to return to Helioglass`. They stay Frametop's until Super is tapped twice again, or until another window or panel gets the keyboard and the app's gets it back. Frunner opened over the app doesn't count as another window. The input relay counts the taps before the app hears of them, so an app that hangs can't keep the keyboard. The app gets both taps too, as any others.
 - **No combination waits** for a second tap. The Steam menu on a single tap does, 0.4 s, and only while Frametop has the shortcuts in such an app; any other key, click or scroll ends the wait.
 
 | | The app's | Frametop's, after two taps |

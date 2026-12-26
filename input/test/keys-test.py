@@ -357,7 +357,8 @@ def app_shortcut_tests(meta, use):
     wait = relay.app_shortcuts.DOUBLE_TAP + 0.15
     PLAIN = ["key 125 1", "key 125 0"]
     MARKED = ["key 125 1"] + F24 + ["key 125 0"]
-    TO_FRAMETOP = "notice 5 Keys: Frametop · 2× Super for Helio Glass"
+    TO_APP = "notice 5 Helio Glass shortcuts active|Double-tap Super to switch to Frametop"
+    TO_FRAMETOP = "notice 5 Frametop shortcuts active|Double-tap Super to return to Helio Glass"
 
     said = {"keyboard": "keyboard desktop 1 0 1 0", "appkeys": "appkeys 0"}  # renewed, as ft-screens and ft-floatd do
     over = threading.Event()
@@ -381,7 +382,7 @@ def app_shortcut_tests(meta, use):
     says("1 0 1 0 0 1", "appkeys 0")
     float_got()
     check("such an app's window gets the keyboard: a pill says whose the keys are",
-          says("1 0 1 0 0 1", "appkeys 1 1 Helio Glass"), ["notice 5 Keys: Helio Glass · 2× Super for Frametop"])
+          says("1 0 1 0 0 1", "appkeys 1 1 Helio Glass"), [TO_APP])
     check("...once", says("1 0 1 0 0 1", "appkeys 1 1 Helio Glass"), [])
     check("...and ft-floatd hears they're the app's", float_got(), ["appkeys 1"])
     check("a tap of Super is the app's, as it is", (meta(), frunner_got()), (PLAIN, []))
@@ -431,7 +432,7 @@ def app_shortcut_tests(meta, use):
     got = typed()
     check("Super twice again: the app's, and neither tap did its binding",
           ([m for m in got if m.startswith("notice")], frunner_got(), float_got()),
-          (["notice 5 Keys: Helio Glass"], [], ["appkeys 1"]))
+          ([TO_APP], [], ["appkeys 1"]))
     time.sleep(wait)
     check("...later neither", frunner_got(), [])
     got = meta(W)
@@ -446,11 +447,11 @@ def app_shortcut_tests(meta, use):
 
     check("Frametop's, then another window and back (another session): the app's, with the pill",
           (escape(), says("1 0 1 0 0 1", "appkeys 1 2 Helio Glass"), RELAYS[0].apps.escaped),
-          (True, ["notice 5 Keys: Helio Glass · 2× Super for Frametop"], False))
+          (True, [TO_APP], False))
     escape()
     says("1 0 1 1 0 0")
     check("...or typing on a PC's display and back", (says("1 0 1 0 0 1"), RELAYS[0].apps.escaped),
-          (["notice 5 Keys: Helio Glass · 2× Super for Frametop"], False))
+          ([TO_APP], False))
     says("1 0 1 0 0 0")
     check("a gamescope app typed in: the shortcuts are Frametop's", RELAYS[0].app_keys(time.monotonic()), False)
     says("1 0 1 0 0 1")

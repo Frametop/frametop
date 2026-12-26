@@ -17,12 +17,11 @@ NOTICE_SECONDS = 5
 NAME_MAX = 24  # characters of the app's name in the pill, so the way out still fits (noticeart.h's kMaxTitle)
 
 
-def pill(name, escaped, entered):
-    """The pill's words: who has the keys, and how to change that. entered: the window just got the
-    keyboard (after a double tap back to the app the way out is known)."""
+def pill(name, escaped):
+    """The pill's words ("TITLE|DETAIL", ft-screens' "notice"): who owns Super shortcuts and how to switch."""
     if escaped:
-        return f"Keys: Frametop · 2× Super for {name}"
-    return f"Keys: {name}" + (" · 2× Super for Frametop" if entered else "")
+        return f"Frametop shortcuts active|Double-tap Super to return to {name}"
+    return f"{name} shortcuts active|Double-tap Super to switch to Frametop"
 
 
 class AppShortcuts:
@@ -32,7 +31,7 @@ class AppShortcuts:
         self.log, self.notice, self.tell = log, notice, tell
         self.until = 0.0  # such an app's window has the desktop's keyboard until then (LAPSE)
         self.session = None  # ft-floatd's number for this time it has it: another one is another window, or a return
-        self.name = "the app"
+        self.name = "App"
         self.typed = False  # it's typed in (update)
         self.escaped = False  # ...and Frametop has the shortcuts for now
         self.tap_until = 0.0  # another bare tap of Super until then makes it two
@@ -46,7 +45,9 @@ class AppShortcuts:
             self.typed = self.escaped = False  # (a lost "appkeys 0" in between changes nothing)
             self.session = session
         if on and name:
-            self.name = name.replace("|", " ")[:NAME_MAX].strip()
+            cleaned = name.replace("|", " ")[:NAME_MAX].strip()
+            if cleaned:
+                self.name = cleaned
 
     def update(self, now, typed):
         """Each turn of the loop. typed: the app's window is what's typed in now."""
@@ -54,7 +55,7 @@ class AppShortcuts:
             self.interrupted()
         if typed and not self.typed:
             self.escaped = False
-            self.notice(NOTICE_SECONDS, pill(self.name, False, True))
+            self.notice(NOTICE_SECONDS, pill(self.name, False))
         self.typed = typed
         self.say(now)
 
@@ -73,7 +74,7 @@ class AppShortcuts:
         self.tap_until, self.later = 0.0, None
         self.escaped = not self.escaped
         self.log(f"Super tapped twice: its shortcuts are {'Frametop' if self.escaped else self.name}'s")
-        self.notice(NOTICE_SECONDS, pill(self.name, self.escaped, False))
+        self.notice(NOTICE_SECONDS, pill(self.name, self.escaped))
         self.say(now)
         return True
 

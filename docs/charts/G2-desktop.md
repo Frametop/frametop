@@ -27,6 +27,8 @@ The first P2 fix (read the mode in effect only) left one path that the model fou
 
 The chart (`G2-desktop.mmd`, `.svg`) still draws P1 to P3 red. It is due a redraw.
 
+Not in the model: Float in World (2026-12-21, `screens/gamefloat.h`). A panel with it on is wanted in a game whatever the pause and the mode say, so `Wanted` and `Visible` here describe every other panel. `screens/tests/gamefloat-test.cpp` holds its rules.
+
 Fixed bugs:
 
 | Id | Ticket | Rule | What happened | Fix |

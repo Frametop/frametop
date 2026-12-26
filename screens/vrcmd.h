@@ -20,9 +20,9 @@ enum Verb {
     Pause, InGames, SteamvrMode, Controllers, PadMode, HandSetting, SpinDistance, Hands,
     SteamvrList, Typing, CalPanel, Ray, Turn, HandInput, PalmMenu, GrabThat, Cutouts, Wallpaper,
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
-    WindowDrag, Pulled,
+    WindowDrag, AppKeys, Pulled,
     Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
-    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock,
+    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, GameFloat,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
 };
 constexpr Verb kLastVerb = State;
@@ -61,7 +61,7 @@ enum Group { NoGroup, PanelGroup, ReadoutGroup, VisibilityGroup, HelperWordGroup
 
 inline Group GroupOf(Verb v) {
     switch (v) {
-    case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock:
+    case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock: case GameFloat:
         return PanelGroup;
     case Screens: case Universe: case Head: case Reach: case GamepadPill: case Concealed: case Debug: case State:
         return ReadoutGroup;
@@ -75,7 +75,7 @@ inline Group GroupOf(Verb v) {
     case Cutouts: case Wallpaper:
         return CutoutsGroup;
     case Float: case Hold: case Unfloat: case Sub: case Minimized: case Moving: case Torn: case CarryToggle:
-    case CarryTake: case CarryTurn: case Carry: case Up: case WindowDrag: case Pulled:
+    case CarryTake: case CarryTurn: case Carry: case Up: case WindowDrag: case AppKeys: case Pulled:
         return FloatGroup;
     case Spin: case Shift: case ShiftBack: case Recentre: case ArrangedFrom:
         return SpinGroup;
@@ -97,6 +97,8 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "curveset %d %lf", &c.n, &c.w) == 2) return CurveSet;
     if (std::sscanf(cmd, "sizelock %d %7s", &c.n, c.word) == 2 && (!std::strcmp(c.word, "on") || !std::strcmp(c.word, "off")))
         return SizeLock;
+    if (std::sscanf(cmd, "gamefloat %d %7s", &c.n, c.word) == 2 && (!std::strcmp(c.word, "on") || !std::strcmp(c.word, "off")))
+        return GameFloat;
     if (std::sscanf(cmd, "curve %d %lf", &c.n, &c.w) == 2) return Curve;
     c.got = std::sscanf(cmd, "pin %15s %15s %f %f %f %f %f %f %f %f %f %f %f %f", c.word, c.hand, &r[0], &r[1], &r[2],
                         &r[3], &r[4], &r[5], &r[6], &r[7], &r[8], &r[9], &r[10], &r[11]);
@@ -164,6 +166,7 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "carry %d", &c.n) == 1) return Carry;
     if (std::strcmp(cmd, "up") == 0) return Up;
     if (std::sscanf(cmd, "windowdrag %15s %15s %15s %15s", c.mod, c.b1, c.b2, c.b3) == 4) return WindowDrag;
+    if (std::sscanf(cmd, "appkeys %d", &c.n) == 1) return AppKeys;
     if (std::sscanf(cmd, "pulled %d %lf %lf %d", &c.n, &c.x, &c.y, &c.seq) >= 3) return Pulled;   // (no SEQ: 0, refused)
     if (!std::strncmp(cmd, "spin ", 5)) return Spin;
     char more = 0;

@@ -181,6 +181,8 @@ struct server {
     bool keys_desktop;    // ...and the screens are showing: typing goes to the desktop
     bool keys_shown;      // the relay was told the screens show (see keys_update)
     bool keys_paused;     // ...and that we're paused ("pause on" from it)
+    int keys_floats;      // ...and how many panels float in games (see keys_update)
+    int keys_window;      // ...and whether a window of the desktop's is typed in (see keys_update)
     bool keys_wheel;      // ...and that the 3D mouse's wheel comes here (see keys_update)
     int keys_pc;          // ...and whether a PC's desktop has the keys, Meta's too (see keys_update)
     int key_remote;       // the last click was on this remote screen (index): typing goes to it; -1 not
@@ -682,11 +684,15 @@ static void seat_event(struct server *s, const struct ft_event *e) {
             if (s->pointer_focus != sc) break;
             if (sc->index >= s->n_config && e->dy != 0 &&
                 (wlr_keyboard_get_modifiers(&s->keyboard) & WLR_MODIFIER_LOGO)) {
-                // Meta+scroll on a floating window: its scale, bigger or smaller (ft-floatd).
-                char msg[48];
-                snprintf(msg, sizeof msg, "scale %d %d", sc->index + 1, e->dy < 0 ? 1 : -1);
-                float_send(s, msg);
-                break;
+                if (!ft_vr_app_super(sc->index)) {
+                    // Meta+scroll on a floating window: its scale, bigger or smaller (ft-floatd).
+                    char msg[48];
+                    snprintf(msg, sizeof msg, "scale %d %d", sc->index + 1, e->dy < 0 ? 1 : -1);
+                    float_send(s, msg);
+                    break;
+                }
+                // Its app's own Meta+scroll. The relay sees no laser's wheel: Meta wasn't tapped.
+                relay_send(s, "notap");
             }
             if (kwin_ei(s)) {
                 // KWin's nested backend passes a seat's wheel on without its steps or source, and
@@ -901,21 +907,29 @@ static void keys_update(struct server *s) {
     const int pc = !remote ? 0 : ft_remote_local_shortcuts(s->key_remote) ? 3
                  : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
                  : mouse < 0 && (s->mouse_last == s->key_remote || s->mouse_parked) ? 2 : 3;
-    if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel &&
-        pc == s->keys_pc && t - s->relay_sent < 1000)
+    // The seventh: how many panels float in games, for which the relay hides the desktop for a game
+    // where it would close it (game_pause.py).
+    const int floats = ft_vr_game_floats();
+    // The eighth: a window of the desktop's is typed in (1), frunner's search over it (2), or neither (0: a
+    // remote screen, a gamescope app, Steam). An app's own Super shortcuts and the close key go by it.
+    const int window = !desktop ? 0 : spot_open(s) ? 2 : remote || ft_vr_app_typing() ? 0 : 1;
+    if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel && floats == s->keys_floats &&
+        window == s->keys_window && pc == s->keys_pc && t - s->relay_sent < 1000)
         return;
     if (desktop != s->keys_desktop) wlr_log(WLR_INFO, "typing goes to %s", desktop ? "the desktop" : "Steam");
     s->keys_desktop = desktop;
     s->keys_shown = shown;
     s->keys_paused = paused;
     s->keys_wheel = wheel;
+    s->keys_floats = floats;
+    s->keys_window = window;
     if ((pc == 1 || pc == 2) != (s->keys_pc == 1 || s->keys_pc == 2))
         wlr_log(WLR_INFO, "Meta goes to %s", pc == 1 || pc == 2 ? "the PC" : "Frametop");
     s->keys_pc = pc;
     s->relay_sent = t;
     char msg[40];
-    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
-             wheel ? 1 : 0, pc);
+    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
+             wheel ? 1 : 0, pc, floats, window);
     relay_send(s, msg);
 }
 
@@ -949,11 +963,12 @@ static int64_t mono_ns(void) {
 // The vsync is read from SteamVR once a second, and the ticks run at absolute times between
 // reads, so they keep their place (a timer set again after each tick, as before, slid
 // through the frame and came about 85 times a second at 90 Hz). Without SteamVR's timing
-// they still come at the display's rate (90 Hz until known). While paused, every 100 ms.
+// they still come at the display's rate (90 Hz until known). While paused, every 100 ms, unless a
+// panel floats in the game: its video wants every frame.
 static void schedule(struct server *s) {
     const int64_t now = mono_ns();
     int64_t next;
-    if (ft_vr_paused()) {
+    if (ft_vr_idle()) {
         next = now + 100000000LL;
     } else {
         double since, hz;
@@ -1034,7 +1049,7 @@ static int tick(int fd, uint32_t mask, void *data) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     const uint32_t t = now_ms();
     // Due within half a tick counts as due, so 15 Hz is every 6th tick at 90 Hz, not 7th.
-    const uint32_t slack = ft_vr_paused() ? 50 : (uint32_t)(s->period_ns / 2000000);
+    const uint32_t slack = ft_vr_idle() ? 50 : (uint32_t)(s->period_ns / 2000000);
     for (int i = 0; i < MAX_SCREENS; ++i) {
         struct screen *sc = s->screens[i];
         if (!sc || !sc->frame_pending || t - sc->frame_sent + slack < frame_interval(s, sc, t)) continue;
@@ -1584,7 +1599,7 @@ static int control_readable(int fd, uint32_t mask, void *data) {
             len = sizeof from;
             continue;
         } else if (strncmp(buf, "handscroll ", 11) == 0) {
-            // A hand's three-finger scroll, from the SteamVR driver. No reply.
+            // A hand's three-finger scroll, from the hand controller driver or pointer helper. No reply.
             ft_vr_hand_scroll(buf + 11);
             len = sizeof from;
             continue;
@@ -1689,19 +1704,26 @@ static int control_readable(int fd, uint32_t mask, void *data) {
                                sc->buffer_height, sc->commits, sc->toplevel->title ? sc->toplevel->title : "");
             }
         } else if (strncmp(buf, "click ", 6) == 0) {
-            // A click on another panel takes typing to Steam, from the desktop and the apps. Our
-            // own panels (the screens, their controls) and Full Keyboard's leave it: a click on a
-            // screen arrives as a panel event, and Full Keyboard types where typing goes. Steam's
-            // own windows as panels of ours (frametop.steamdash, .steammenu, .steampopup:
-            // vrsteamwin.cpp) are Steam's: a click in a text field there has Steam ask for its
-            // keyboard, which opens Full Keyboard ("vrkeyboard show steam"), typing into Steam.
+            // A click on another panel or in empty space ("-") clears keyboard focus from the
+            // desktop and its apps, so Frametop takes shortcuts back and an app with its own
+            // shortcuts stays unfocused until clicked directly. Our own panels (the screens, their
+            // controls) and Full Keyboard's leave it: a click on a screen arrives as a panel event,
+            // and Full Keyboard types where typing goes. Steam's own windows as panels of ours
+            // (frametop.steamdash, .steammenu, .steampopup: vrsteamwin.cpp) are Steam's.
             const char *key = buf + 6;
-            if (strcmp(key, "-") != 0 && strncmp(key, "org.framekeyboard.", 18) != 0 &&
+            if (strncmp(key, "org.framekeyboard.", 18) != 0 &&
                 (strncmp(key, "frametop.", 9) != 0 || strncmp(key, "frametop.steam", 14) == 0)) {
+                const bool had = s->keys_clicked || s->seat->keyboard_state.focused_surface != NULL;
                 s->keys_clicked = false;
                 set_key_remote(s, -1);   // (and a remote screen's keys let go: typing is Steam's, not the PC's)
                 ft_vr_app_blur();
                 spot_dismiss(s, "click");
+                if (s->seat->keyboard_state.focused_surface) {
+                    release_keys(s, "click outside");
+                    wlr_seat_keyboard_notify_clear_focus(s->seat);
+                }
+                if (had) wlr_log(WLR_INFO, "click outside (%s): keyboard focus cleared", key);
+                keys_update(s);
             }
             len = sizeof from;
             continue;

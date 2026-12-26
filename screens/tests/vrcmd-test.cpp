@@ -41,13 +41,14 @@ int main() {
         {"sub 5 1 10 20 300 200", Sub}, {"sub 5 1 off", Sub}, {"minimized 5 1", Minimized},
         {"moving 5 1", Moving}, {"torn 5 100 200", Torn}, {"carry toggle", CarryToggle}, {"carry take 5", CarryTake},
         {"carryturn 1.5 -2", CarryTurn}, {"carry 5", Carry}, {"up", Up},
-        {"windowdrag meta move resize none", WindowDrag}, {"pulled 103 0.5 0.02 7", Pulled}, {"spin 30", Spin},
+        {"windowdrag meta move resize none", WindowDrag}, {"appkeys 5", AppKeys}, {"pulled 103 0.5 0.02 7", Pulled}, {"spin 30", Spin},
         {"shift 0.25 -1.5 30", Shift}, {"shift back", ShiftBack}, {"recentre 1 0.00", Recentre},
         {"arrangedfrom", ArrangedFrom}, {"arrangedfrom 0.5000 1.6000 -0.2000 25.00", ArrangedFrom},
         {"anchor focused toggle", Anchor}, {"stay 2 on", Stay}, {"tile left", Tile}, {"tiles", Tiles},
         {"tiles set 1 tile 0 0 0 1 1 1 0", Tiles}, {"floatapp 5 org.kde.dolphin", FloatApp},
         {"barside 2 left", BarSide}, {"barside 2 menu", BarSide}, {"curveset 1 1.5", CurveSet}, {"curveset 1 0", CurveSet},
         {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock},
+        {"gamefloat 2 on", GameFloat}, {"gamefloat 2 off", GameFloat},
         {"front 2", Front}, {"debug", Debug}, {"state", State},
     };
     bool all = true;
@@ -179,6 +180,9 @@ int main() {
     { Cmd t; check("sizelock: panel and on or off", Parse("sizelock 3 on", t) == SizeLock && t.n == 3 && !std::strcmp(t.word, "on") &&
                                                        Parse("sizelock 3 off", t) == SizeLock && !std::strcmp(t.word, "off")); }
     check("sizelock: on or off is needed", V("sizelock 3") == Unknown && V("sizelock 3 maybe") == Unknown);
+    { Cmd t; check("gamefloat: panel and on or off", Parse("gamefloat 3 on", t) == GameFloat && t.n == 3 && !std::strcmp(t.word, "on")); }
+    check("gamefloat: on or off is needed, and it's a panel's", V("gamefloat 3") == Unknown && V("gamefloat 3 maybe") == Unknown &&
+          GroupOf(GameFloat) == PanelGroup);
     check("groups: a hand-set curve and the size lock are panels'", GroupOf(CurveSet) == PanelGroup && GroupOf(SizeLock) == PanelGroup);
     check("groups: tiles", GroupOf(Anchor) == TileGroup && GroupOf(Tiles) == TileGroup && GroupOf(FloatApp) == TileGroup);
 

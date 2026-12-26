@@ -453,6 +453,7 @@ for label, where, name, value in (("a Steam game has the gamepads", r.steampad, 
 acted, typed, Command = [], [], steam_layout.Command
 r.steamctl_pressed, r.steamctl_keys = relay.collections.Counter(), set()
 r.last_press = types.SimpleNamespace(hand=lambda: None)
+r.apps = types.SimpleNamespace(interrupted=lambda: None)
 r.do_action = lambda action, value, now, source: acted.append((action, value))
 for value in (1, 0):
     for cmd in (Command("mouse", "left"), Command("action", "dictate"), Command("action", "none"),

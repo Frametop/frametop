@@ -5,6 +5,7 @@ Started from the desktop's autostart (frametop-session.sh), on its private bus. 
 asks plasmashell (org.kde.PlasmaShell.immutable) and KWin (org.kde.KWin.activeOutputName)
 something their main thread answers, 5 s to answer, without starting a process. Logs to stdout
 (the session sends it to /tmp/frametop-plasmawatch.log, which debug reports include).
+plasmamemory.py records a separate memory history on a background thread.
 """
 import os
 import signal
@@ -15,6 +16,7 @@ import time
 from gi.repository import Gio, GLib
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import plasmamemory  # noqa: E402
 import plasmawatch  # noqa: E402
 
 EVERY_S, ANSWER_MS = 5, 5000
@@ -53,6 +55,7 @@ def threads(pid):
 class Watch:
     def __init__(self, bus):
         self.bus = bus
+        self.memory = plasmamemory.History(log)
         self.pending = set()
         self.seen = {}  # name -> (pid, time, threads) last noted
 
@@ -94,6 +97,7 @@ class Watch:
             if a[0] == "note":
                 log(a[1])
             elif a[0] == "snapshot":
+                self.memory.stalled(stall.name)
                 self.snapshot(name, stall)
             elif a[0] == "restart":
                 self.restart(name, stall)
@@ -132,6 +136,7 @@ def main():
         return log("not the Frametop desktop's session: nothing to watch")
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     watch = Watch(bus)
+    watch.memory.start()
     log(f"watching plasmashell and KWin every {EVERY_S} s")
     GLib.timeout_add_seconds(EVERY_S, watch.tick)
     GLib.MainLoop().run()

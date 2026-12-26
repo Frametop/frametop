@@ -254,6 +254,27 @@ p.toggle("gesture", 1)
 p.screens_seen(5151)
 check("running: a new desktop hears nothing", told, [False])
 
+# ---------------------------------------------------------------- a panel that floats in the game
+def desktop_job(rules, floats, game=True):
+    """What a pause asks the worker to do with the desktop."""
+    p, asked = new(rules), []
+    p.worker.submit = lambda job, *args: asked.extend(args)
+    p.screens_seen(10)
+    p.screens_float(floats)
+    p.game_state(True, 0) if game else p.toggle("gesture", 0)
+    return asked
+
+
+check("close: a game closes the desktop", desktop_job({"pause_desktop": "close"}, False), ["close"])
+check("...but hides it while a panel floats in games", desktop_job({"pause_desktop": "close"}, True), ["hide"])
+check("...a pause you make outside a game still closes it", desktop_job({"pause_desktop": "close"}, True, game=False), ["close"])
+check("hide stays hide", desktop_job({}, True), ["hide"])
+p = new()
+p.screens_seen(10)
+p.screens_float(True)
+p.screens_seen(11)
+check("a new ft-screens says its own", p.floats, False)
+
 # ---------------------------------------------------------------- hand tracking parked for games
 parked = lambda: os.path.exists(gp.PARK_PATH)  # noqa: E731
 p = new()

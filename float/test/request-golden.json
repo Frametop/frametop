@@ -50,6 +50,50 @@
   "reply": "error no window w9",
   "tear": null
  },
+ "appkeys": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error unknown command",
+  "tear": null
+ },
+ "appkeys 0": {
+  "calls": [
+   [
+    "app_mouse.said",
+    [
+     false
+    ],
+    {}
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "appkeys 1": {
+  "calls": [
+   [
+    "app_mouse.said",
+    [
+     true
+    ],
+    {}
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "appkeys 2": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error unknown command",
+  "tear": null
+ },
  "close": {
   "calls": [],
   "idle_add": [],
@@ -87,6 +131,28 @@
   "idle_add": [],
   "raised": null,
   "reply": "ok",
+  "tear": null
+ },
+ "close active": {
+  "calls": [
+   [
+    "command",
+    [],
+    {
+     "cmd": "close-active"
+    }
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "close active x": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error no window active",
   "tear": null
  },
  "close w1": {

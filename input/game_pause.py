@@ -17,7 +17,9 @@ Paused:
     instead of 90, so it and the apps on it hardly draw), and remote desktop stops if it runs
     (session/remote-ctl.sh: krdp, Xvnc, FreeRDP). Windows stay open. "close" closes the desktop
     (desktops.sh stop): its windows close, and resuming starts it again (about 12 seconds), in
-    its start profile if it has one.
+    its start profile if it has one. A panel set to Float in World (screens/gamefloat.h) stays
+    shown through a game, at its usual frame rate, so while one is set (screens_float) "close"
+    hides the desktop instead: closing it would take that panel too.
   - In the relay: the 3D mouse lets go and the mouse is a plain mouse for SteamVR, typing goes to
     Steam, and mapped buttons and key combinations do nothing but PAUSED_ACTIONS and commands.
 Resuming starts again only what pausing stopped. The pointer helper and ft-powerd keep running:
@@ -822,6 +824,7 @@ class GamePause:
         self.parked = None  # hand tracking parked, as last applied (None: not yet)
         self.game_files = None  # (in-game, game-aim) as last written (None: not yet)
         self.screens_pid = None  # the ft-screens that last said where typing goes (screens_seen)
+        self.floats = False  # a panel is set to stay shown in games (screens_float)
         self.screens = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK)
         self.worker = Worker(log, self.save)
         self.worker.in_game = lambda: self.game
@@ -899,6 +902,11 @@ class GamePause:
             self.log(f"ft-screens says it's {'paused' if paused else 'running'}: telling it again")
             self.tell_screens(self.paused)
 
+    def screens_float(self, on):
+        """From the relay: whether a panel is set to stay shown in games (Float in World), which
+        ft-screens adds to its report every second."""
+        self.floats = on
+
     def screens_seen(self, pid):
         """From the relay: ft-screens `pid` said where typing goes, as it does every second. One
         that started while paused never heard "pause on" and shows its screens, while the relay
@@ -908,6 +916,7 @@ class GamePause:
         if not pid or pid == self.screens_pid:
             return
         self.screens_pid = pid
+        self.floats = False  # the last one's; this one says its own right after
         if self.paused:
             self.log(f"telling ft-screens ({pid}) that Frametop is paused")
             self.tell_screens(True)
@@ -1034,7 +1043,11 @@ class GamePause:
         self.tell_helper()
         self.update_park()  # at once, even when the desktop is closing: that takes a while
         self.on_change(True)
-        self.worker.submit(self.worker.pause, self.settings["desktop"])
+        desktop = self.settings["desktop"]
+        if desktop == "close" and self.game and self.floats:
+            desktop = "hide"
+            self.log("pause: the desktop hides instead of closing: a panel floats in the game (Float in World)")
+        self.worker.submit(self.worker.pause, desktop)
         self.save()
 
     def resume(self, reason, now):

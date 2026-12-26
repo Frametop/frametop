@@ -59,6 +59,8 @@ PACKAGES = {
     "deckard-steamvr-rel": "the 3D mouse on the dashboard, on SteamVR Settings, and on a SteamVR "
                            "window's grab bar; Steam PIN lock/unlock with STEAM_PIN_LOCK=1, including boot, "
                            "suspend/resume and observer/UI restart (securitystore internal API, not logind); "
+                           "the desktop starts by itself after a boot (Room View's app key system.generated.xrservice "
+                           "isn't taken for a game, conf/vrscene.h); "
                            "locked panels and Full Keyboard stay hidden and ignore input without ending apps; "
                            "picking up a controller; mapped controller buttons, a real controller's and a finger chord's (worn); gaze, "
                            "and a gaze calibration with Track Dominant Eye Only on; the reset countdown stays "

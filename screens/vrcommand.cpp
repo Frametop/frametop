@@ -114,6 +114,12 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
         std::snprintf(reply, size, "ok");
         return;
     }
+    case vrcmd::GameFloat: {
+        if (!Find(n)) return (void)std::snprintf(reply, size, "error no screen %d", n);
+        if (!SetGameFloat(n - 1, word[1] == 'n', "command")) return (void)std::snprintf(reply, size, "error screen %d stops for a game", n);
+        std::snprintf(reply, size, "ok");
+        return;
+    }
     case vrcmd::Pin: {
         if (std::strcmp(hand, "left") && std::strcmp(hand, "right") && std::strcmp(hand, "head") && std::strcmp(hand, "dashboard") &&
             std::strcmp(hand, "tiled"))
@@ -360,6 +366,7 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
                 CarryTakeCancel();   // a "carry take" from just before doesn't start after the game
                 if (g_carryTurnOn) SendPointer("carry turn off"), g_carryTurnOn = false;
             }
+            if (on) CheckGame();   // (the relay heard of the game first: a floating panel mustn't blink until we do)
             g_paused = on;
             UpdateVisibility();
         } else if (std::strcmp(word, "state") != 0) {
@@ -426,6 +433,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //                             of its distance from the head; 0: its distance again -> "ok <curve> <set>"
 //   sizelock <screen> on|off  its size locked: no resize handle, corner or edge, by laser or by hand
 //                             (remembered by the panel's key; Lock Size in its bar's menu, vrsizelock.cpp)
+//   gamefloat <screen> on|off   Float in World: it stays shown inside a game, paused or not (remembered
+//                             by the panel's key; its bar's menu, vrgamefloat.cpp)
 //   barside <screen> bottom|top|left|right|menu   the edge its grab bar and buttons are on (remembered
 //                             by the panel's key), or open the bar's right-click menu at its middle
 //   pin <screen|all> <left|right|head|dashboard> [12 numbers]   pin to that hand's controller,
@@ -514,6 +523,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 // Window drag (windowdrag.h):
 //   windowdrag <mod> <left> <right> <middle>   Frametop Settings: the modifier (meta|alt|off) and what each
 //                             button does with it held (move|resize|none)
+//   appkeys <screen>|0        from ft-floatd: the app floating there has Super for itself, clicks and the
+//                             wheel over it too (every second; older than 3 s it lapses)
 //   pulled <screen> <fx> <fy> <seq>   ft-layout window pull <...> <seq>: the window pulled off a PC's display
 //                             is on panel <screen>, held at fx, fy of it (0 to 1): the laser that pulled it carries it on
 // (size <screen> <w> <h> and key <code> <value> are handled in compositor.c.) Screens are

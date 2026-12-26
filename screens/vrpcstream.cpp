@@ -37,7 +37,8 @@ void ForwardSteam(bool on) {
 
 void PcStreamStep(bool linkIsScene) {
     const bool was = g_pausedSteps >= kPausedSteps;
-    g_pausedSteps = g_paused && !g_gameRunning ? std::min(g_pausedSteps + 1, kPausedSteps) : 0;
+    // (nor in the seconds a game's pause outlives it: the apps would go and come straight back)
+    g_pausedSteps = g_paused && !VrGameOn() ? std::min(g_pausedSteps + 1, kPausedSteps) : 0;
     if (was != (g_pausedSteps >= kPausedSteps)) ApplyApps();
     const bool remotePlay = vr::VRApplications()->GetApplicationProcessId(pcstream::kRemotePlayKey) != 0;
     const pcstream::Kind kind = pcstream::Of(remotePlay, linkIsScene);

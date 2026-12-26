@@ -346,6 +346,7 @@ workspace.windowRemoved.connect(w => {
     delete activeAt[id];
 });
 workspace.windowActivated.connect(w => {
+    if (!w) send({ev: "inactive"});   // (no window has the keyboard: ft_appkeys.py)
     if (w) activeAt[String(w.internalId)] = Date.now();
     if (w) report("activated", w);   // (any window: a password prompt goes over a floating one only if it was active)
 });
@@ -457,6 +458,11 @@ function run(c) {
         case "close":
             if (w) w.closeWindow();
             break;
+        case "close-active": {  // the close key: as KWin's own Alt+F4, which a window can hold back
+            const a = workspace.activeWindow;
+            if (a && !a.desktopWindow && !a.dock) a.closeWindow();
+            break;
+        }
         case "activate":
             if (w && w.minimized) w.minimized = false;
             if (w) workspace.activeWindow = w;

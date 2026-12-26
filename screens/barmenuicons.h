@@ -11,7 +11,7 @@ namespace barmenuicons {
 
 enum class Icon {
     None, Curved, Rotate, Desktop, Close, Theater, InRoom, InView, Dashboard, Tiled, Controller, StayShown, Centre, MoveAll,
-    BarPosition, Reset, Back, Chevron, Check, Scale, Lock,
+    BarPosition, Reset, Back, Chevron, Check, Scale, Lock, World,
 };
 
 inline std::vector<iconpath::Shape> Shapes(Icon i) {
@@ -49,6 +49,10 @@ inline std::vector<iconpath::Shape> Shapes(Icon i) {
         // (not the design's: a small and a big letter A, in its style)
         // (not the design's either: a padlock, in its style)
         case Icon::Lock: return {{Parse("M8 10V7a4 4 0 0 1 8 0v3h-2V7a2 2 0 0 0-4 0v3z")}, {{Rect(5, 10, 14, 11, 2)}}};
+        // (nor this: a globe, in its style)
+        case Icon::World:
+            return {{{Ellipse(12, 12, 10, 10), Ellipse(12, 12, 8, 8)}, true}, {{Ellipse(12, 12, 5, 9.4), Ellipse(12, 12, 3.2, 8)}, true},
+                    {{Rect(3, 11, 18, 2)}}};
         case Icon::Scale:
             return {{Parse("M14 4h2.4L22 20h-2.5l-1.4-4.2h-5.8L10.9 20H8.4zM15.2 7l-2.2 6.6h4.4z"), true},
                     {Parse("M4.4 11h1.7L9.4 20H7.6l-.8-2.4H3.7L2.9 20H1.1zM5.2 13l-1.1 3.2h2.3z"), true}};

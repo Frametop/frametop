@@ -182,6 +182,23 @@ int main() {
               !panelmenu::Held(Item::LockSize) && !panelmenu::Choice(Item::LockSize) && !panelmenu::Tile(Item::LockSize) &&
               panelmenu::Label({Item::LockSize}) == "Lock Size");
     }
+    // Float in World (user, 2026-12-21): a checked row, only where the panel can stay shown in a game.
+    {
+        panelmenu::Kind stays = desktop, tile = desktop;
+        stays.gameFloats = tile.gameFloats = tile.anchored = tile.centres = true;
+        const auto s = panelmenu::Main(stays), t = panelmenu::Main(tile);
+        const auto at = std::find(s.begin(), s.end(), panelmenu::Row{Item::GameFloat});
+        check("float in world: right after placement, one row more", at != s.end() && at != s.begin() &&
+              (at - 1)->item == Item::Placement && s.size() == d.size() + 1);
+        check("float in world: on a tile too, after Main Display", [&] {
+            const auto on = std::find(t.begin(), t.end(), panelmenu::Row{Item::GameFloat});
+            return on != t.end() && (on - 1)->item == Item::CentreDisplay;
+        }());
+        check("float in world: not on a panel that stops for a game", !has(d, Item::GameFloat) && !has(panelmenu::Placement(stays), Item::GameFloat));
+        check("float in world: a toggle that opens nothing and isn't held", panelmenu::Toggle(Item::GameFloat) && !panelmenu::Opens(Item::GameFloat) &&
+              !panelmenu::Held(Item::GameFloat) && !panelmenu::Choice(Item::GameFloat) && !panelmenu::StaysOpen(Item::GameFloat) &&
+              panelmenu::Label({Item::GameFloat}) == "Float in World");
+    }
     check("the choices", panelmenu::Choice(Item::InRoom) && panelmenu::Choice(Item::KeepInView) && panelmenu::Choice(Item::OnDashboard) &&
           panelmenu::Choice(Item::Edge) && !panelmenu::Choice(Item::Curve) && !panelmenu::Choice(Item::StayShown));
     // A PC app window whose PC takes a scale: the row under Placement, and its page.

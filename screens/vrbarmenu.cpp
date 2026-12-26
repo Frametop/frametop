@@ -145,6 +145,7 @@ panelmenu::Kind KindOf(const Screen &s, int i) {
     k.tiled = TileTiled(i);
     k.centres = k.tiled && i != SteamDashIndex();
     k.views = !s.steamDash;
+    k.gameFloats = GameFloatOffered(s);
     k.curved = s.curve > 0;
     return k;
 }
@@ -176,6 +177,7 @@ bool On(const panelmenu::Row &r, const Screen &s, int i) {
         case panelmenu::Item::LockSize: return s.sizeLocked;
         case panelmenu::Item::ResolutionLock: return s.resolutionLocked;
         case panelmenu::Item::CurveAuto: return s.curveSet <= 0;
+        case panelmenu::Item::GameFloat: return s.gameFloat;
         default: return false;
     }
 }
@@ -222,6 +224,10 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
         case Item::Scale: l.icon = Icon::Scale, l.value = appscale::Label(appscale::Percent(AppScale(i))); break;
         case Item::ScaleStep: break;
         case Item::LockSize: l.icon = Icon::Lock; break;
+        case Item::GameFloat:   // (its value only while it's on: "In games" on one that's off read as on)
+            l.icon = Icon::World;
+            if (s.gameFloat) l.value = "In games", l.valueBlue = true;
+            break;
         case Item::ResolutionLock: l.icon = Icon::Scale; break;
         case Item::CurveRadius: {
             const double radius = RadiusShown(s);
@@ -348,6 +354,7 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
         case Item::Edge: SetBarSide(i, r.side, "its bar's menu"); break;
         case Item::LockSize: SetSizeLock(i, !s.sizeLocked, "its bar's menu"); break;
         case Item::ResolutionLock: ToggleResolutionLock(i); break;
+        case Item::GameFloat: SetGameFloat(i, !s.gameFloat, "its bar's menu"); break;
         case Item::Inside: SetBarInset(i, barside::Inset::Inside, "its bar's menu"); break;
         case Item::Outside: SetBarInset(i, barside::Inset::Outside, "its bar's menu"); break;
         default: break;
@@ -447,7 +454,7 @@ void UpdateBarMenu() {
     const auto it = g_screens.find(i);
     if (it == g_screens.end()) return CloseMenu("its panel went");
     Screen &s = it->second;
-    if (!s.visible || g_paused) return CloseMenu("its panel hid");
+    if (!s.visible) return CloseMenu("its panel hid");
     if (g_menu.holding != kNone) {
         if (s.drag == Drag::None || s.dragDevice != g_menu.holding) return CloseMenu("let go");   // (let go off it)
         g_menu.usedMs = NowMs();

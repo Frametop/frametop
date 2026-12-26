@@ -374,6 +374,77 @@
   "log": [],
   "raised": null
  },
+ "appkeys 0": {
+  "calls": [],
+  "changed": {},
+  "datagram": "appkeys 0",
+  "log": [],
+  "raised": null
+ },
+ "appkeys 0 with more": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'appkeys'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "appkeys 0 7",
+  "log": [],
+  "raised": null
+ },
+ "appkeys 1": {
+  "calls": [],
+  "changed": {
+   "app_keys_until": 105.0
+  },
+  "datagram": "appkeys 1",
+  "log": [],
+  "raised": null
+ },
+ "appkeys 1 with a session and a name": {
+  "calls": [],
+  "changed": {
+   "app_keys_until": 105.0
+  },
+  "datagram": "appkeys 1 7 Helio Glass",
+  "log": [],
+  "raised": null
+ },
+ "appkeys 1, other user": {
+  "calls": [],
+  "changed": {},
+  "datagram": "appkeys 1",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "appkeys bad": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'appkeys'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "appkeys 2",
+  "log": [],
+  "raised": null
+ },
  "calpanel 0": {
   "calls": [],
   "changed": {},

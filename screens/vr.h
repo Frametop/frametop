@@ -36,8 +36,13 @@ void ft_vr_shutdown(void);
 int ft_vr_modifiers(uint32_t format, uint64_t *out, int max);
 // The screens are showing (by the visibility mode; not counting a wrist-pinned screen).
 bool ft_vr_screens_shown(void);
-// Frametop is paused for a VR game ("pause on"): everything is hidden, and KWin slows down.
+// Frametop is paused for a VR game ("pause on"): everything is hidden, and KWin slows down, but for
+// the panels that float in the game (gamefloat.h).
 bool ft_vr_paused(void);
+// ...with no panel shown: nothing needs the display's rate.
+bool ft_vr_idle(void);
+// How many panels are set to float in games.
+int ft_vr_game_floats(void);
 // Screen (or floating window) `index` shows now. True without SteamVR (--no-vr).
 bool ft_vr_screen_visible(int index);
 // How much of a screen you see, for its frame rate (compositor.c): hidden (or out of view),
@@ -89,6 +94,8 @@ void ft_vr_remote_scale(int index, double scale, int width, int height, bool ans
 // The wheel over a remote screen (notches, as FT_SCROLL's dy): true if Meta is held and it's a PC app
 // window's whose PC takes a scale (vrappscale.cpp): it steps that, and the PC doesn't hear the wheel.
 bool ft_vr_app_scale_wheel(int index, double dy);
+// Whether the app floating on that panel has Super for itself, with a click or the wheel too (windowdrag.h).
+bool ft_vr_app_super(int index);
 // A remote screen's host ("192.0.2.61" or with ":PORT") and app ("display:DP-2", "window:0x...",
 // "Desktop"), as ft-layout started it (remote.c); NULL for a screen that isn't a remote one.
 const char *ft_remote_host(int index);
@@ -142,7 +149,7 @@ int ft_vr_mouse_panel(void);
 // torn-off window or a KWin move (keys_update): what SteamVR's scroll would do there (push or pull a
 // carried window, tear one off, or scroll under the held button). False if that isn't why it's -1.
 bool ft_vr_held_wheel(int notches, void (*handle)(const struct ft_event *, void *), void *data);
-// A hand's three-finger scroll, from the SteamVR driver (vrhandscroll.cpp).
+// A hand's three-finger scroll, from the hand controller driver or pointer helper (vrhandscroll.cpp).
 void ft_vr_hand_scroll(const char *words);
 // The grip of the controller that holds a panel, from the input relay: "left|right 1|0" (vrholdturn.cpp).
 void ft_vr_hold_grip(const char *words);

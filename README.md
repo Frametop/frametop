@@ -95,7 +95,7 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | --- | --- |
 | Point near a panel's edge or corner | Grab bar and resize corner/edge indicators appear |
 | Drag the grab bar | Move the panel (scroll to push/pull; squeeze a controller's grip too, or right-drag with the mouse, to turn it) |
-| Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Lock Size**, **Resolution Lock**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
+| Click or poke the grab bar | Open the panel menu: **Curved** (plus **Curve Radius** slider & **Automatic Radius**), **Rotate**, **Placement** (In the Room, Keep in View, Tiled, Stay Shown, Centre Display), **Float in World** (keep this panel shown in games), **Lock Size**, **Resolution Lock**, **Move All Windows**, **Bar Position**, **Reset Layout…** |
 | Right-click the grab bar | Jump directly to **Bar Position** (bottom, top, left, right; inside or outside) |
 | Drag a corner / desktop edge | Drag a corner to resize a panel. Drag a desktop edge to change its resolution, or the gap between two panels to resize both |
 | Turn on **Resolution Lock** in the grab bar menu | Drag any edge or corner, or use two fists, to resize the display. Text scales with it while the app keeps the same resolution and layout |
@@ -110,6 +110,7 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | `Meta+/` | Open the searchable shortcut reference in frunner |
 | `Ctrl+Alt+Shift+Esc` | Release all stuck keys (works even while hidden or paused) |
 | Tap `Meta` | Open or close the Steam menu / SteamVR dashboard |
+| Tap `Meta` twice | In an app that keeps its own shortcuts (Helioglass): give them to Frametop, or back to the app |
 
 For full panel controls, carry-toggle mode, dashboard tiling shortcuts, and desktopless mode, see [docs/reference.md](docs/reference.md), [docs/floating-windows.md](docs/floating-windows.md), [docs/desktopless.md](docs/desktopless.md), and [docs/resize-corners.md](docs/resize-corners.md).
 

@@ -173,6 +173,8 @@ Built 2026-11-07 (DEE-345; user: "drag windows by pressing the super key and cli
 - **On a PC window's panel** it's the same, and the window can go back onto one of its PC's displays (docs/remote-displays.md, "PC app windows").
 - A laser's click with a modifier held tells the input relay (`notap`), so letting go of Super afterwards doesn't open the Steam menu: the relay never sees laser clicks.
 
+An app that keeps its own Super shortcuts gets these presses itself while it has them ([Apps with their own shortcuts](#apps-with-their-own-shortcuts)).
+
 Super goes to ft-screens with every key from the input relay. A screen's window gets Super+drag only while KWin holds Super, so not while typing goes to a PC's display.
 
 The rest of the scroll that tore a window off a screen doesn't pull the new panel on toward you: pulls are ignored until the wheel rests 250 ms, at most 1.5 s after the tear (`HushPulls` in `vr.cpp`). One spin used to bring it 0.3 m from the eyes, onto the hands holding Super at the keyboard, which then poked and pinched it (2026-11-07). A push away isn't held back. A window pulled off a PC's display isn't hushed: the rest of that scroll sets how far off the display it comes, so it can clear the display before you let go instead of docking back onto it.
@@ -189,6 +191,48 @@ Decisions 22 to 25.
 - **Docking everything.** `dock_all` (no default binding) sends `dock all`, which docks every floating window where it came from.
 - **The title bar button.** Breeze can't take a button of its own, and a C++ fork of it would have to match SteamOS's exact KDecoration build (Plasma 6.3 replaces KDecoration2 with KDecoration3). So the Frametop desktop gets its own window decoration, written in QML for KWin's Aurorae engine, which loads it without compiling (`decoration/`, installed to `~/.local/share/kwin/decorations/kwin4_decoration_qml_frametop`, chosen in the session's `kwinrc` only, so Desktop Mode keeps Breeze; `decoration/apply.sh` switches the running desktop to it or back to Breeze). It's drawn to look like Breeze, with a float button left of Close. The button calls `requestToggleKeepBelow()`, the one window request a decoration can make that has no visible effect here, and the KWin script reads the change: keep-below set on a window on the screens floats it, cleared on a floating window docks it. The script keeps keep-below set on every floating window, however it was floated, so the button shows its dock icon there. A window alone on its own output loses nothing by being kept below (only the wallpaper is under it). If the window can't float (every spare is in use), the script clears the flag again. Keep Below Others in a window's menu does the same as the button.
 - **Apps that draw their own title bar** (Chromium and Electron apps, GTK apps) never show KWin's decoration, so they don't get the button. They use the key, or the window menu (Alt+F3).
+
+## Apps with their own shortcuts
+
+An app that shows another computer, or has Super shortcuts of its own, can have the whole keyboard while you type in it: a streaming app, a virtual machine, a remote desktop. Any Wayland app can, on a screen or floating. Helioglass, the app, is one: Meta+Space opens its launcher there and frunner everywhere else.
+
+### What an app does
+
+1. **Its desktop file says so.** This tells Frametop, which takes its own combinations before KWin sees them:
+
+   ```
+   X-Frametop-Shortcuts=app
+   ```
+
+   KWin has to know the window by that desktop file: its Wayland app ID (or an X11 window's class) is the file's name without `.desktop`. The `Name` there is the one Frametop shows.
+2. **It holds back KWin's shortcuts** with the standard Wayland protocol, `zwp_keyboard_shortcuts_inhibit_manager_v1`: one inhibitor for its surface and seat, as on any other desktop. Without it, Plasma's own (Alt+Tab, Meta+E) still go to Plasma. SDL's keyboard grab and GTK's `gdk_toplevel_inhibit_system_shortcuts` use it.
+
+It needs nothing of Frametop's: no socket, no library. To change it for one app, copy its desktop file to `~/.local/share/applications` and add the line, or take it out.
+
+### Whose the shortcuts are
+
+Shortcuts follow focus directly, with no toggle or pill:
+
+- **Focused on the app:** while you are actively clicked into its window, every Super combination, bare Super tap, and Super+mouse gesture goes to the app.
+- **Tap anywhere outside the app** (empty 3D space around it, the desktop wallpaper, another app, or a Steam panel): keyboard focus clears from the app and Frametop immediately takes keyboard input and all shortcuts back.
+
+| | Focused on the app | Tapped outside (empty space, wallpaper, another app) |
+|---|---|---|
+| Meta combinations Frametop has bound, a tap of Meta | typed into the app | Frametop's |
+| Super+drag on its floating panel, Super+scroll | the app's | move, resize, scale |
+| Super+click and Super+drag in it on a screen | the app's | KWin's window drag |
+| Meta+W | typed into the app | closes the active desktop window |
+| Frametop's without Meta (Right Ctrl's dictation), Ctrl+Alt+Shift+Esc | Frametop's | Frametop's |
+
+A VR game's keys come first, too. While the app is focused, its panel moves by its title bar or the bar under it and resizes by its edges or corner tab, and the title bar's button floats it.
+
+**Meta+W** closes a window on the desktop through KWin (ft-floatd's `close active`), not with a typed Alt+F4. An app that holds KWin's shortcuts back would get the Alt+F4 and could close something on the computer it shows.
+
+### How it works
+
+- The KWin script says which window is active. ft-floatd reads the line from that app's desktop file and tells the input relay every second (`appkeys 1 SESSION NAME`, `float/ft_appkeys.py`). `SESSION` is another number each time such a window gets the keyboard. The relay goes back to Frametop's shortcuts 5 seconds after the last one, so an ft-floatd that stopped can't keep them away.
+- The relay decides whose they are (`input/app_shortcuts.py`), and tells ft-floatd every second while they're the app's (`appkeys 1`, `appkeys 0`).
+- ft-floatd has the mouse left to the app for as long (`float/ft_appmouse.py`): ft-screens over the floating panel (`appkeys PANEL`, again every second), and KWin's Super+button bindings, which it acts on even for a window with an inhibitor. KWin has only one set, so they're off for every window on the screens until the shortcuts are Frametop's again. Both come back 3 seconds after the relay goes quiet.
 
 ## Launching an app floating
 

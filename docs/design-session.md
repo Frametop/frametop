@@ -58,6 +58,14 @@ KWin 6.2.5 can crash while Plasma logs out (a SIGSEGV in its libei backend's tea
 
 Program names stay within 15 characters, because Linux truncates process names there and the scripts find programs with `pgrep -x` and `pkill -x`. That's why the prefix is `ft-`.
 
+### Desktop stalls and memory
+
+[ft-plasmawatch](../session/ft-plasmawatch) checks KWin and Plasma on the desktop bus every five seconds. Its thread snapshots go to `/tmp/frametop-plasmawatch.log`. The [memory sampler](../session/plasmamemory.py) runs separately at startup, every 30 seconds and on each stall snapshot. It keeps two files of up to 4 MiB each in `~/.local/state/frametop/`, `plasmawatch-memory.log` and its previous generation `plasmawatch-memory.log.1`. The desktop report includes recent samples and the latest stall.
+
+Compare the same PID across samples, especially after closing a window or leaving VR. Figures are in KiB. The group can include Steam itself. An asterisk marks processes in that group. The group peak covers its whole lifetime and file cache includes shared memory. The log includes the compositors, large processes and selected browser and VR processes, up to 32. Unrecognized names appear as `other`. `RssAnon` tracks resident anonymous memory, `VmSwap` swapped private pages and `VmHWM` peak resident memory. `some10` and `full10` are the kernel's ten-second memory pressure percentages.
+
+`dma` gives the count and size of distinct open DMA buffers per process. `drm` gives resident graphics memory by DRM client. These can overlap within and across processes. Never add them to RSS or to one another. `gpu=?` means the kernel withheld the data or the read failed. `partial` marks incomplete readings, including a scan capped at 1,024 descriptors. A process with no graphics descriptors has no GPU fields.
+
 ## Displays off on a stand
 
 SteamVR decides the headset is off from its proximity sensor, which the driver reads through the DSP, and turns the displays off 5 seconds later. On a display mount that covered the sensor, that never happened: SteamVR kept the headset in use all night (no `entering standby` for device 0 in vrserver.txt, and XRService's user presence stayed at 1), and Steam didn't sleep either, because its idle count treats a present user as active. The battery went from 100% to 12% overnight on a 5 V, 3 A charger, with the headset drawing about 17 W.

@@ -223,6 +223,9 @@ voice.settimeout(0.05)
 frunner = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)  # frunner's socket (frunner/ft-frunner)
 frunner.bind(relay.FRUNNER)
 frunner.settimeout(0.05)
+floatd = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)  # ft-floatd's socket
+floatd.bind(relay.FLOAT)
+floatd.settimeout(0.05)
 EVENT = struct.Struct("llHHi")
 
 
@@ -255,6 +258,18 @@ def frunner_got():
             got.append(frunner.recv(256).decode())
         except socket.timeout:
             return got
+
+
+def float_got():
+    """What ft-floatd was sent since the last call, each once in a row (the relay renews its word)."""
+    got = []
+    while True:
+        try:
+            message = floatd.recv(256).decode()
+        except socket.timeout:
+            return got
+        if got[-1:] != [message]:
+            got.append(message)
 
 
 def dictation():
@@ -334,6 +349,101 @@ META, RMETA, SHIFT, CTRL, RCTRL, ALT, A, C, F, J, P, TAB = 125, 126, 42, 29, 97,
 D, W = 32, 17
 F24 = ["key 194 1", "key 194 0"]
 
+
+def app_shortcut_tests(meta, use):
+    """An app that keeps its own Super shortcuts (app_shortcuts.py): owned strictly while its
+    desktop window has focus; clicking outside (empty space, another app, frunner, Steam) gives
+    keyboard input and shortcuts straight back to Frametop, with no pill and no double-tap toggle."""
+    SPACE, ESC = 57, 1
+    PLAIN = ["key 125 1", "key 125 0"]
+    MARKED = ["key 125 1"] + F24 + ["key 125 0"]
+
+    said = {"keyboard": "keyboard desktop 1 0 1 0", "appkeys": "appkeys 0"}
+    over = threading.Event()
+
+    def renew():
+        while not over.wait(0.5):
+            for message in list(said.values()):
+                to_relay(message)
+
+    def says(word, message=None, target="desktop"):
+        said["keyboard"] = f"keyboard {target} {word}"
+        if message is not None:
+            said["appkeys"] = message
+        for text in said.values():
+            to_relay(text)
+        time.sleep(0.05)
+        return typed()
+
+    threading.Thread(target=renew, daemon=True).start()
+
+    use({**relay.DEFAULT_KEY_BINDINGS, "125+57": "frunner", "125": "frunner"})
+    says("1 0 1 0 0 1", "appkeys 0")
+    float_got()
+    check("app window focused: no notice pill shown",
+          says("1 0 1 0 0 1", "appkeys 1 1 Helio Glass"), [])
+    check("...and ft-floatd hears they're the app's", float_got(), ["appkeys 1"])
+    check("a tap of Super is the app's, as it is", (meta(), frunner_got()), (PLAIN, []))
+    check("Super+Space goes to the app, not frunner", (meta(SPACE), frunner_got()),
+          (["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], []))
+    got = meta(W)
+    check("Super+W goes to the app while focused", (f"key {W} 1" in got, "close active" in float_got()), (True, False))
+
+    # Tapping Super twice does NOT toggle shortcuts away from the app.
+    key(META, 1); key(META, 0); key(META, 1); key(META, 0)
+    got = typed()
+    check("Super twice stays in the app with no pill",
+          ([m for m in got if m.startswith("key")], [m for m in got if m.startswith("notice")], frunner_got()),
+          (PLAIN * 2, [], []))
+
+    # Ctrl+Alt+Shift+Esc (release_keys) always works.
+    for c in (META, CTRL, ALT, SHIFT):
+        key(c, 1)
+    check("Ctrl+Alt+Shift+Esc still releases every key while app is focused", RELAYS[0].combo_for(ESC)[1], "release_keys")
+    for c in (SHIFT, ALT, CTRL, META):
+        key(c, 0)
+    typed()
+
+    # Clicking in empty space / outside (keyboard steam ... 0): Frametop immediately takes shortcuts.
+    float_got()
+    says("1 0 1 0 0 0", target="steam")
+    check("click outside / empty space: app_keys is False", RELAYS[0].app_keys(time.monotonic()), False)
+    check("...and ft-floatd hears appkeys 0", float_got(), ["appkeys 0"])
+    check("...and a single Super tap fires immediately with no wait", (meta(), frunner_got()), (MARKED, ["toggle keyboard"]))
+
+    # Clicking back on the app restores its focus immediately.
+    says("1 0 1 0 0 1", "appkeys 1 1 Helio Glass", target="desktop")
+    check("clicking back on app: app_keys is True again", RELAYS[0].app_keys(time.monotonic()), True)
+    check("...and ft-floatd hears appkeys 1", float_got(), ["appkeys 1"])
+
+    # Frunner open over the desktop (window_word == "2"): Frametop owns shortcuts immediately.
+    says("1 0 1 0 0 2", "appkeys 1 1 Helio Glass", target="desktop")
+    check("frunner open: app_keys is False", RELAYS[0].app_keys(time.monotonic()), False)
+    check("...and ft-floatd hears appkeys 0", float_got(), ["appkeys 0"])
+
+    # Gamescope app or PC display: Frametop owns shortcuts.
+    says("1 0 1 0 0 0", "appkeys 1 1 Helio Glass", target="desktop")
+    check("a gamescope app typed in: the shortcuts are Frametop's", RELAYS[0].app_keys(time.monotonic()), False)
+    says("1 0 1 1 0 0", "appkeys 1 1 Helio Glass", target="desktop")
+    check("a PC display typed in: the shortcuts are Frametop's", RELAYS[0].app_keys(time.monotonic()), False)
+
+    # Another desktop window or wallpaper (appkeys 0): Frametop owns shortcuts, Super+W closes via ft-floatd.
+    says("1 0 1 0 0 1", "appkeys 0", target="desktop")
+    time.sleep(0.05)
+    float_got()
+    check("another window / wallpaper: Super tap fires immediately", (meta(), frunner_got()), (MARKED, ["toggle keyboard"]))
+    meta(W)
+    check("a window on the desktop: Super+W closes it through ft-floatd", float_got(), ["close active"])
+    check("...with no Alt+F4", [m for m in typed() if m.split()[1] in ("56", "62")], [])
+    for word, what in (("1 0 1 0 0 0", "a gamescope app"), ("1 0 1 0 0", "an older ft-screens")):
+        says(word)
+        got = meta(W)
+        check(f"{what}: Super+W is Alt+F4 there", ("key 62 1" in got, float_got()), (True, []))
+    says("1 0 1 1 0 0")
+    meta(W)
+    check("a PC: Super+W closes nothing on the desktop", float_got(), [])
+    over.set()
+    says("1 0 1 0")
 
 def tests():
     time.sleep(1.5)  # the relay's first device scan
@@ -847,6 +957,49 @@ def tests():
     check("Meta+Left bound in the rules (pass through), a tile focused: the rules' own",
           ([m for m in got if m.startswith("tile ")], f"key {LEFT} 1" in got), ([], True))
     use(None)
+    # An app that keeps its own Super shortcuts has the keyboard ("appkeys 1", from ft-floatd, renewed
+    # every second): every Meta combination is typed there, and so is Meta's tap. Not what has no Meta,
+    # and never the way out of stuck keys. Off, or once it lapses, they're Frametop's again.
+    use({**relay.DEFAULT_KEY_BINDINGS, "125+57": "frunner", "125": "frunner"})
+    ALT_KEY, ESC = 56, 1
+    to_relay("keyboard desktop")
+    to_relay("appkeys 1")
+    to_relay("tilefocus 1")
+    time.sleep(0.05)
+    typed()  # (its pill)
+    got = [meta(SPACE), meta(SHIFT, LEFT), meta()]
+    check("an app with its own shortcuts: Meta+Space, the tiling keys and Meta's tap are typed there",
+          (frunner_got(), [m for g in got for m in g if m.startswith("tile ")],
+           got[0], f"key {LEFT} 1" in got[1], got[2]),
+          ([], [], ["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], True, ["key 125 1", "key 125 0"]))
+    to_relay("tilefocus 0")
+    for c in (META, CTRL, ALT_KEY, SHIFT):
+        key(c, 1)
+    check("...but not the way out of stuck keys", RELAYS[0].combo_for(ESC)[1], "release_keys")
+    for c in (SHIFT, ALT_KEY, CTRL, META):
+        key(c, 0)
+    to_relay("keyboard desktop 1 0 1 1")
+    time.sleep(0.05)
+    check("...nor on a PC that has the typing", RELAYS[0].app_keys(time.monotonic()), False)
+    to_relay("keyboard steam")
+    time.sleep(0.05)
+    check("...nor while typing goes to Steam", RELAYS[0].app_keys(time.monotonic()), False)
+    to_relay("keyboard desktop")
+    to_relay("appkeys 0")
+    time.sleep(0.05)
+    typed()
+    meta(SPACE)
+    check("appkeys 0: Meta+Space is frunner's again", frunner_got(), ["toggle keyboard"])
+    lapse, relay.app_shortcuts.LAPSE = relay.app_shortcuts.LAPSE, 0.2
+    to_relay("appkeys 1")
+    time.sleep(0.35)
+    typed()
+    meta(SPACE)
+    check("appkeys lapses without renewal", frunner_got(), ["toggle keyboard"])
+    relay.app_shortcuts.LAPSE = lapse
+    app_shortcut_tests(meta, use)
+    use(None)
+    typed()
     # A PC's app window's tile: its desktop has the keys (the sixth "keyboard" word), and the
     # tiling keys are still ft-screens'.
     to_relay("keyboard desktop 1 0 1 1")

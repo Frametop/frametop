@@ -205,6 +205,13 @@ HANDS_VIEW_STYLE=quest     # rendered hands: ghost = light, see-through, glowing
 HANDS_VIEW_ROOMVIEW=1      # rendered hands: 1 = drawn with Room View on too, over the cutout | 0 = only with Room View off
 HANDS_VIEW_SMOOTH=1        # rendered hands: 1 = each tracking frame blends in, and a misread jump is held off | 0 = each frame drawn as it comes
 HANDS_VIEW_HOLD=3          # rendered hands: seconds a hand the tracking lost stays, frozen where it was | 0 = gone at once
+DESK_KEYBOARD=1            # desk keyboard (desk/README.md): 1 = a keyboard and touchpad on a desk you placed them on, typed on with your hands, once the Quest 3's typing models are there | 0 = off
+DESK_TOUCHPAD=right        # desk keyboard: the touchpad's side of the keys, right | left | off
+DESK_POINTER_SPEED=12      # desk keyboard: pointer pixels for each millimetre a finger moves on the touchpad, 1-100
+DESK_NATURAL_SCROLL=0      # desk keyboard: 1 = the page follows two fingers on the touchpad | 0 = it moves against them, as a wheel
+DESK_SOUND=0.4             # desk keyboard: how loud a key's click is, 0 (off) to 1
+DESK_AUTOCORRECT=0         # desk keyboard: 1 = fix an English word when you type a space after it (Backspace right after puts yours back) | 0 = type what you typed
+DESK_OPACITY=1             # desk keyboard: how solid its picture is, 0.2-1
 HANDS_FLAG_BUFFER=1        # hands: keep the last seconds of hand crops in RAM (about 50 MB) so `ft-handsctl flag [note]` can save a tracking failure for the offline tools | 0 = keep nothing
 HANDS_FLAG_DIR=~/.local/share/frametop/hands/flags  # hands: where `ft-handsctl flag` saves flags (they show your hands and some of the room)
 HANDS_FLAG_FLASH=1         # hands: the drawn hands pulse cyan when a flag is taken | 0 = no pulse

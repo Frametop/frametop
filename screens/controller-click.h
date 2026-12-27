@@ -43,4 +43,12 @@ static inline bool ft_controller_click_filter(struct ft_controller_click *c,
     }
     return true;
 }
+// The same for every panel: the desktop's screens, floating windows and remote displays, whose
+// indexes start at `remote`. A leave from the other side (the desktop's while a remote display is
+// pressed, or the other way round) isn't the press's own edge, so it goes through.
+static inline bool ft_controller_click_event(struct ft_controller_click *c, struct ft_event *e,
+                                             double scale, int remote) {
+    if (e->type == FT_LEAVE && c->held && (e->screen >= remote) != (c->screen >= remote)) return true;
+    return ft_controller_click_filter(c, e, scale > 0 ? scale : 1);
+}
 #endif

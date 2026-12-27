@@ -1,10 +1,10 @@
-# Meta's Quest hand model in ft-hands (research)
+# Meta's Quest hand model in ft-hands
 
-Research only, and off unless you set it up. ft-hands can track your hands with the hand pose model from your own Quest 3, in place of Frametop's landmark model, for the hands that model is sure of. Nothing of Meta's is in this repo or in a release: you supply the firmware or connect your headset. The model files stay on your Frame.
+Optional, and off unless you set it up. ft-hands can track your hands with the hand pose model from your own Quest 3, in place of Frametop's landmark model, for the hands that model is sure of. Nothing of Meta's is in this repo or in a release: you supply the firmware or connect your headset. The model files stay on your Frame.
 
 ## The model files
 
-With experimental Frametop installed, open **Quest 3 model setup** in the newest `FrametopInstaller.flatpak` from the [releases page](https://github.com/Frametop/frametop/releases). The latest stable installer may be too old. Choose a firmware file or connect your Quest 3 over USB. Both options ask you to acknowledge that Meta's terms may restrict this use.
+Open **Quest 3 model setup** in Frametop Installer (`FrametopInstaller.flatpak` from the [releases page](https://github.com/Frametop/frametop/releases)). Choose a firmware file or connect your Quest 3 over USB. Both options ask you to acknowledge that Meta's terms may restrict this use.
 
 ### From a firmware ZIP or runtime export
 
@@ -14,7 +14,7 @@ All 49 builds listed on the [Quest 3 Firmware Archive](https://cocaine.trade/Que
 
 [questota.py](questota.py) reads the full update's `payload.bin` in bounded chunks. It finds the two files in the Android `odm` partition by the hash of their first 4 KiB. It never mounts or flashes the image. [extract.py](extract.py) checks both complete files before the model build starts. These checks cover the model inputs. They do not authenticate the whole update.
 
-You can also select a ZIP of the Quest 3's `/odm/etc/handtracking/runtime` folder or use **Choose folder** for an unpacked copy. [fwexport.py](fwexport.py) looks for `dpe/DPEV32MG.ptez` and `common/defaultProfile.msgpack`. The filenames alone work when each is unique. The installer bundles the reader for [older releases](../../installer/README.md#quest-3-hand-model-research) that have Quest setup.
+You can also select a ZIP of the Quest 3's `/odm/etc/handtracking/runtime` folder or use **Choose folder** for an unpacked copy. [fwexport.py](fwexport.py) looks for `dpe/DPEV32MG.ptez` and `common/defaultProfile.msgpack`. The filenames alone work when each is unique. The installer bundles the reader for [older releases](../../installer/README.md#quest-3-hand-model) that have Quest setup.
 
 The installer runs the following command, skipping the USB steps below. It leaves the source file alone.
 

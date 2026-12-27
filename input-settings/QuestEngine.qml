@@ -24,7 +24,7 @@ ColumnLayout {
             { value: "frametop", text: "Frametop's model" + (box.frametopModel ? " (" + box.frametopModel + ")" : ""),
               help: "Frametop's own hand tracking: the hand model picked below." },
             { value: "quest", text: "Meta's Quest 3 model (your own copy)",
-              help: "Research: the hand model from your Quest 3 tracks the hands it's sure of, and Frametop's "
+              help: "The hand model from your Quest 3 tracks the hands it's sure of, and Frametop's "
                   + "model finds them. Frametop doesn't include it: set it up with the steps below." }
         ]
         onChose: box.engine.use(picked)
@@ -88,8 +88,7 @@ ColumnLayout {
             wrapMode: Text.Wrap
             textFormat: Text.StyledText
             text: "1. On this headset, download the newest <b>FrametopInstaller.flatpak</b> from "
-                + "<a href=\"" + box.releases + "\">Frametop's releases page on GitHub</a> and open it to install "
-                + "it. The newest release is at the top of the page; the latest stable release may be too old."
+                + "<a href=\"" + box.releases + "\">Frametop's releases page on GitHub</a> and open it to install it."
             onLinkActivated: link => Qt.openUrlExternally(link)
         }
         Controls.Button {
@@ -101,8 +100,7 @@ ColumnLayout {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: "2. Open Frametop Installer and choose Quest 3 model setup (it's there with an experimental "
-                + "Frametop installed). Take the model from your Quest 3, plugged in with a USB-C cable, or pick "
+            text: "2. Open Frametop Installer and choose Quest 3 model setup. Take the model from your Quest 3, plugged in with a USB-C cable, or pick "
                 + "Quest 3 firmware files you got elsewhere, as a .zip or a folder."
         }
         Controls.Label {

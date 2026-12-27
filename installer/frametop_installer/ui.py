@@ -13,8 +13,8 @@ be taken out; uninstall.sh --plan says when nothing is left.
 Opening it also looks for updates: a newer Frametop Installer is offered first (update_page.py),
 and the version page says when a newer Frametop than the installed one is out.
 
-With an experimental Frametop installed, the version page also offers the Quest 3 hand model (research,
-quest_page.py): Meta's hand tracking model, taken from the user's own Quest 3 over USB or from a firmware export.
+With a Frametop installed whose release has hands/quest/extract.sh, the version page also offers the Quest 3
+hand model (quest_page.py): Meta's hand tracking model, taken from the user's own Quest 3 over USB or from a firmware export.
 
 The Debug button in the title bar, on every page, opens a window that saves a debug report to
 send (debug_page.py).
@@ -68,7 +68,6 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
         self.get = releases.memo()      # GitHub's answers, each asked for once per look
         self.osr = releases.os_release()
         self.has_quest_extract = False
-        self.quest_channel = ""             # the installed Frametop's channel (quest_button)
 
         header = Gtk.HeaderBar()
         debug = button("Debug", self.show_debug)
@@ -117,7 +116,6 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
             unit = job.unit_state()
             other = job.unit_state(job.FRAMEDROP_UNIT)
             self.has_quest_extract = host.has_quest_extract()
-            self.quest_channel = host.installed()[1]
             return unit, other, job.load_state(), job.result()
 
         def done(r):
@@ -144,11 +142,10 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
             self.look_for_installer_update(go_on)
         in_thread(work, done, self.went_wrong)
 
-    def quest_button(self, channel=None):
+    def quest_button(self):
         """[Quest 3 model setup] when the installed Frametop can take the model (quest.available),
         so the Quest page is one click from the first page, whatever that page is."""
-        channel = self.quest_channel if channel is None else channel
-        if quest.available(channel, self.has_quest_extract):
+        if quest.available(self.has_quest_extract):
             return [button("Quest 3 model setup", self.show_quest)]
         return []
 
@@ -226,7 +223,7 @@ class Window(PasswordPages, ProgressPage, QuestPages, UninstallPages, UpdatePage
             if any(isinstance(r, releases.Unreachable) for r in self.releases.values()):
                 buttons.insert(0, button("Look again", self.show_versions))
         buttons.insert(0, button("Uninstall Frametop", self.show_uninstall))
-        buttons[1:1] = self.quest_button(inst_channel)
+        buttons[1:1] = self.quest_button()
         widgets.append(button("FrameSpace runtime…", self.show_framespace))
         self.page("version", *widgets, buttons=buttons)
 

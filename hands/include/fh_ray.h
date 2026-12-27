@@ -124,9 +124,14 @@
 // shoulderBlend (0.5 s). The model's shoulder moves with the head (the neck follows its position,
 // the torso its yaw): on a recording, with the hand still, a fifth of the ray's motion came from
 // there, up to 2-4 deg/s (p90). Looking around while dragging moved what was dragged. The pinch
-// anchor (when on) holds and eases back with it.
+// anchor (when on) holds and eases back with it. With shoulderTravel (on) it doesn't ease back: the
+// slide after each tap was a drift of its own.
+//
+// Hand-led shoulder (shoulderTravel, 0.2 m; 0: off): between pinches too, the head's moves alone don't
+// move the ray's shoulder; it goes to the body model's as the hand moves (fh_shoulder.h).
 #pragma once
 
+#include "fh_shoulder.h"
 #include "fh_smooth.h"
 
 #include <algorithm>
@@ -186,6 +191,7 @@ struct Params {
     double holdMinCutoff = 0.5;
     bool holdShoulder = true;
     double shoulderBlend = 0.5;
+    double shoulderTravel = 0.2, shoulderSettle = 4;   // the hand-led shoulder (m, s; travel 0: off)
     double reachMinCutoff = 1.0, reachBeta = 5.0;
 };
 
@@ -557,7 +563,10 @@ private:
     // The ray's shoulder (see "Steady shoulder" at the top).
     V3 Shoulder(const Body &body, double t) {
         V3 s = body.Shoulder(side_);
-        if (steady_) {
+        if (p_.shoulderTravel > 0) {
+            s = led_.Update(t, lastMeasured_, s, p_.shoulderTravel, p_.shoulderSettle, held_ && p_.holdShoulder);
+            steady_ = false;
+        } else if (steady_) {
             const double w = Steady(t);
             if (w <= 0) steady_ = false;
             else s = steadyAt_ + (s - steadyAt_) * (1 - w);
@@ -588,6 +597,7 @@ private:
     V3 lastK_, lastS_, steadyAt_, lastMeasured_;
     Axes axes_;
     Anchor anchor_;
+    HandLedShoulder led_;
     bool pinAt_ = false;  // pin at the next frame (no axes when the pinch began)
     double lastT_ = 0, lastFrame_ = -1e9, lastStereo_ = -1e9, reach_ = 0, arrived_ = 0;
     double showSince_ = -1, failSince_ = -1, holdUntil_ = 0, hidAt_ = -1e9;

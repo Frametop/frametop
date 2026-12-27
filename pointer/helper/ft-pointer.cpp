@@ -397,6 +397,8 @@
 // (p90 0.24), at the same lag (110 ms behind the capture against 105). POINTER_RAY_STEADY (1): during
 // a ray pinch the ray pivots on where the shoulder was at the press (fh_ray.h's steady shoulder), so
 // looking around doesn't move what's dragged; push and pull's reach is filtered too.
+// POINTER_RAY_SHOULDER_TRAVEL (0.2 m; 0 off): between pinches too, the shoulder goes where the head
+// takes it only as the hand moves (fh_shoulder.h), so turning your head doesn't swing a still hand's ray.
 // POINTER_RAY_TORSO_WRISTS (1): the shoulders face between the head and the hands seen (StereoKit's
 // body model), so looking aside while pointing swings them less. POINTER_RAY_HAND_WEIGHT (0, 0..1):
 // how far the ray turns toward the hand's own direction (StereoKit's aim blend; POINTER_RAY_HAND_PITCH
@@ -594,7 +596,7 @@
 // always): typing, above. POINTER_LASER_FLOOR (0), POINTER_LASER_FLOOR_CM (50): the laser height limit, above.
 // POINTER_HAND_RAY (1), POINTER_RAY_DEADZONE (2.5 deg), POINTER_RAY_PUSH (1), POINTER_RAY_SCROLL (1),
 // POINTER_RAY_RELEASE (2 s), POINTER_RAY_GRACE (0.5 s), POINTER_RAY_SMOOTH_MINCUTOFF (0.8 Hz),
-// POINTER_RAY_SMOOTH_BETA (0.06), POINTER_RAY_SMOOTH_HOLD (0.5 Hz), POINTER_RAY_STEADY (1),
+// POINTER_RAY_SMOOTH_BETA (0.06), POINTER_RAY_SMOOTH_HOLD (0.5 Hz), POINTER_RAY_STEADY (1), POINTER_RAY_SHOULDER_TRAVEL (0.2 m),
 // POINTER_RAY_TAP (0.3 s), POINTER_RAY_TAP_DEADZONE (6 deg), POINTER_RAY_TORSO_WRISTS (1),
 // POINTER_RAY_HAND_WEIGHT (0), POINTER_RAY_HAND_PITCH (-30 deg), POINTER_RAY_HAND_YAW (8 deg),
 // POINTER_RAY_ANCHOR (0), POINTER_RAY_HEAD_PIVOT (1), POINTER_RAY_NECK_SMOOTH (0 s),
@@ -627,6 +629,7 @@
 #include "handsin.h"
 #include "mousehas.h"
 #include "overlayscroll.h"
+#include "raypin.h"
 #include "poseguide.h"
 #include "twohand.h"
 #include "rayowner.h"
@@ -1124,6 +1127,7 @@ struct Hold {
     int rayKind = 0, raySlot = -1;
     bool pendingPress = false, scrolling = false, pushOn = false, aimSent = false, released = false, took = false;
     bool rayThree = false;
+    raypin::Pin pin;   // the spot its ray stays on: a pinch till it drags, a middle or three-finger one throughout
     int scrollId = 0;
     bool overlayScroll = false;  // standalone HelioGlass: the stick follows movement, then coasts
     vr::TrackedDeviceIndex_t scrollDevice = vr::k_unTrackedDeviceIndexInvalid;
@@ -1674,6 +1678,7 @@ struct Pointer {
         rayParams.beta = std::clamp(ConfDouble(conf, "POINTER_RAY_SMOOTH_BETA", 0.06), 0.0, 5.0);
         rayParams.holdMinCutoff = std::clamp(ConfDouble(conf, "POINTER_RAY_SMOOTH_HOLD", 0.5), 0.05, 30.0);
         rayParams.holdShoulder = ConfDouble(conf, "POINTER_RAY_STEADY", 1) != 0;
+        rayParams.shoulderTravel = std::clamp(ConfDouble(conf, "POINTER_RAY_SHOULDER_TRAVEL", 0.2), 0.0, 2.0);
         rayParams.torsoWrists = ConfDouble(conf, "POINTER_RAY_TORSO_WRISTS", 1) != 0;
         rayParams.handWeight = std::clamp(ConfDouble(conf, "POINTER_RAY_HAND_WEIGHT", 0), 0.0, 1.0);
         rayParams.handPitch = std::clamp(ConfDouble(conf, "POINTER_RAY_HAND_PITCH", -30), -90.0, 90.0);
@@ -4488,8 +4493,9 @@ void Pointer::EndStaleHolds() {
 
 void Pointer::RayDrive() {
     // The driving ray (see "Hand ray" at the top): the pointer's origin and direction. During a ray
-    // pinch the direction holds still until the ray has turned rayDeadzone, then follows (steer);
-    // a middle or three-finger pinch holds it. Push and pull move the origin along the ray while a carry is held.
+    // pinch it stays on the spot it began on (raypin.h) until the ray has turned rayDeadzone, then
+    // follows (steer); a middle or three-finger pinch stays there. Push and pull move the origin along
+    // the ray while a carry is held.
     // rayMode: a hand's ray has the pointer, driving it or (its owner's grace, rayowner.h) holding
     // its last pose.
     const bool rayDrives = active && raySide >= 0 && rays[raySide].Shown();
@@ -4503,7 +4509,10 @@ void Pointer::RayDrive() {
         if (hold.src == Src::Ray && hold.raySlot == raySide) {
             // a tap's dead zone first: a quick pinch whose hand turned a little still clicks
             const bool tap = fr.tnow - hold.beganAt < std::chrono::duration<double>(rayTap);
-            if (hold.rayKind == 0 && !hold.rayThree) steer(ry, rp, tap ? std::max(rayDeadzone, rayTapDeadzone) : rayDeadzone, 1.0);
+            if (!hold.pin.On() && hold.aimSent) hold.pin.Set(lastPoint);
+            if (hold.rayKind == 0 && !hold.rayThree)
+                steer(ry, rp, tap ? std::max(rayDeadzone, rayTapDeadzone) : rayDeadzone, 1.0);
+            if (!hold.engaged) hold.pin.Aim(rayOrigin, posemath::kPitchClampDeg, yaw, pitch);
         } else {
             yaw = ry, pitch = std::clamp(rp, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
         }

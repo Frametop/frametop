@@ -192,9 +192,12 @@ fhray::HandFrame Pointing(double t) {
 void TestSteadyShoulder() {
     // A ray pinch held: the head moves 4 cm sideways (a lean, a glance), the hand stays. Without
     // the steady shoulder the ray turns about 5 deg; with it, it holds.
+    // This is the shoulder that rides the head (POINTER_RAY_SHOULDER_TRAVEL=0); the hand-led one, the
+    // default, has handshoulder-test.cpp.
     for (int steady = 0; steady < 2; ++steady) {
         fhray::Params p;
         p.holdShoulder = steady;
+        p.shoulderTravel = 0;
         fhray::Body b(p);
         fhray::HandRay r(1, p);
         double t = 0;

@@ -401,7 +401,14 @@ int Program::run(double status_s) {
         if (now - slow_ns > 500'000'000) {
             slow_ns = now;
             const uint64_t u = vr::VRSystem()->GetUint64TrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_CurrentUniverseId_Uint64);
-            if (u != universe_) universe_ = u, desks_ = places_.in(u);
+            if (u != universe_) {
+                // Another room, or this one found again: the places in it aren't where they were. (A height learned
+                // meanwhile is still the old room's.)
+                Frame gone;
+                gone.ns = now;
+                if (session_.open()) take(session_.step(gone, {}, false));
+                universe_ = u, desks_ = places_.in(u);
+            }
             if (set_.on && !desks_.empty()) load_models();
         }
         for (const Relay::Command &c : relay_.commands()) command(c);

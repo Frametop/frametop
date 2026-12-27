@@ -1,6 +1,30 @@
 # The desk keyboard
 
-A keyboard and a touchpad on your desk, typed on with your tracked hands: Meta's Surface Keyboard, as the Quest 3 has it, for Frametop. Meta's own typing and touchpad models read your hands. They come from your own Quest 3's firmware (Frametop Settings, Hands page, Quest 3 tab), stay on your headset, and aren't part of Frametop.
+A keyboard and a touchpad on your desk, typed on with your tracked hands: Meta's Surface Keyboard, as the Quest 3 has it, for Frametop. Meta's own typing and touchpad models read your hands. They come from your own Quest 3's firmware, stay on your headset, and aren't part of Frametop.
+
+## Status: parked
+
+This is a reference branch. It isn't merged and nobody is working on it. It runs from end to end on a Steam Frame, but in the one real typing session so far it was hard to type well or fast. Anyone is welcome to pick it up.
+
+**What works:** placing the keyboard, opening and closing it, the picture, typing, and holding back rays and pinches from hands that are on the desk. The hands were tracked well in that session (about 60 readings a second, both hands seen by two cameras), and both models together take about 5 ms a reading on one core.
+
+**What isn't known**
+
+- How accurate the typing is. There's no measured error rate here, and UmeFrame doesn't publish one.
+- Which reading rate the typing model expects. It gets every reading now, about 60 a second. Meta's may run at 30.
+- Where Meta puts Esc and the arrow keys.
+
+**What to try next**
+
+1. Record someone typing known sentences (each hand's points and image features, with their consent), and measure the errors by replaying it. Made-up hands don't help: without real image features the model types almost nothing.
+2. On that recording, compare 30 and 60 readings a second, the int8 and full models, and small shifts in the keyboard's height, place and size. Placement seems to matter a lot.
+3. Weigh the model's guess with which key each fingertip is over.
+
+**What's missing:** a Frametop Settings page, and an installer step that gets the models.
+
+## Getting the models
+
+Convert them from your own Quest 3's firmware with the tools in UmeFrame's `docs/meta_runtime/tools`. Torch 2.15 and onnx 1.23 gave the same files as the hashes UmeFrame lists, and newer versions gave different ones. Put `skb_v32_int8.onnx` (typing) and `stp_v32_int8.onnx` (touchpad) in the `HANDS_QUEST` folder, beside the hand model. `skb_v32.onnx` and `stp_v32.onnx` work too, at about twice the time. Don't commit or share them: they're Meta's.
 
 ## Using it
 

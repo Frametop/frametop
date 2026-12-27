@@ -13,7 +13,7 @@ The first program to use it is a standalone streamer that shows windows from oth
 | Who draws the panel | The app. It hands Frametop finished RGBA pictures, three buffers it reuses, as a remote display's child does |
 | How it connects | It connects to ft-screens' panel socket. ft-screens does not start it. A panel lasts as long as its connection |
 | One connection per panel | Each panel is its own connection, so the words below are the ones remote screens already use (`screens/remote.c`, `together/ft-peerpanel.cpp`), with no panel number in them |
-| Licences | The interface is Frametop's and MIT. An app that uses it can have its own licence. Local releases bundle HelioGlass as a separate executable |
+| Licences | The interface is Frametop's and MIT. An app that uses it can have its own licence. |
 | Vibepollo and Sunshine | Unchanged and kept |
 
 ## Why not one more child type
@@ -43,7 +43,7 @@ ft-screens answers `ok <N>` with the screen number the panel got (117 to 132: 10
 | From the app | Meaning |
 | --- | --- |
 | `resize free` | Opt into independent width and height. With Resolution Lock off, dragging an edge changes one axis and a corner changes both. On release, ft-screens sends `size W H` (320–4096 wide, 240–4096 high). The app reflows its contents and sends new buffers. The old picture stretches until the first frame at that size |
-| `resize locked` | Back to the start: dragging an edge or corner makes the panel bigger or smaller in the shape its picture has, and no `size` is sent. The app can still change its picture's size with new `buffers`; the panel keeps its width. HelioGlass says it while a display shows a whole monitor |
+| `resize locked` | Back to the start: dragging an edge or corner makes the panel bigger or smaller in the shape its picture has, and no `size` is sent. The app can still change its picture's size with new `buffers`; the panel keeps its width. For an app that shows a whole monitor, say |
 | `shortcuts local` or `shortcuts desktop` | Keep Frametop bindings and tiling keys local, or allow the user's Remote PC shortcuts for a focused whole desktop. Ordinary typing still goes to the panel. Applies only to this connection |
 | `buffers W H FORMAT MODIFIER OFFSET STRIDE` with three dmabuf fds | Its ring, after each change of size |
 | `frame I` | Buffer I holds a new picture |
@@ -87,7 +87,7 @@ Without the desktop (`desktops.sh streams`) there is no KWin, so only drags betw
 - **ft-layout.** `ft-layout remote list` lists app panels with their app and key. Profiles save an app panel's place under `app/key` and put it back when the app opens that panel again; a profile doesn't start the app. Reset Layout and Arrange now move app panels with the rest.
 - **Frametop Settings.** The Remote displays page lists app panels under their app, with Shown and width, and no stream settings (the app has its own).
 - **The pointer and gaze.** App panels are remote screens, so ft-pointer and the gaze service see them as they do now.
-- **Keys.** HelioGlass tells Frametop to use local shortcuts unless a whole host desktop has keyboard focus. Other apps keep the existing remote keyboard policy until they opt in.
+- **Keys.** An app says whether Frametop's own shortcuts apply on its panel (`shortcuts local`). Without that word a panel keeps the remote keyboard policy.
 
 ## Order of work
 
@@ -101,50 +101,3 @@ Without the desktop (`desktops.sh streams`) there is no KWin, so only drags betw
 - Should an app be able to add entries to its panel's bar menu? The streamer has its own top bar inside its picture, so it can do without at first.
 - Does the app get Frametop's keyboard (Full Keyboard) for a text field in its picture? Remote displays have no such signal today.
 - Audio: remote displays play their sound through the panel's audio lock. An app plays its own sound through PipeWire. Whether Frametop needs to know is open.
-
-## Launcher interface
-
-FRunner talks to the bundled HelioGlass player through the Linux abstract Unix
-stream socket `@hg-frame-<uid>`. Both peers check the other user's ID with
-`SO_PEERCRED`. One request per connection, UTF-8 JSON followed by a write
-shutdown, then one JSON reply and EOF. Requests are limited to 16 KiB and
-responses to 4 MiB. The player owns placement and host admission.
-
-- `{"op":"catalog"}` returns a player instance ID, displays with panel numbers and
-  named workspaces, and hosts with connection state and current items. Each
-  display has a name and each workspace reports whether it is empty or holds
-  a monitor. Only the local
-  pairing list supplies host names. Catalog strings are data, never commands.
-- `{"op":"display"}` adds a display and returns its ID.
-- `{"op":"connect","host":"name"}` asks a configured host for a session. A busy
-  host offers a one-use ticket. Only explicit confirmation sends `switch` with
-  that host, instance and ticket. `cancel` or expiry leaves its client alone.
-- `launch` takes the instance, host, item kind and ID, display and workspace.
-  Use `display:"new"` to create a panel for this launch. A numeric display
-  without a workspace selects a fresh workspace there. Numeric IDs select
-  the exact workspace. A monitor always gets a display of its own, whatever
-  the request names. One that already has a display is brought to the front
-  there. The player
-  verifies the current ticket and item before creating any destination and
-  captures the workspace ID when sending the request.
-- `settings` returns the instance, active profile, saved profiles and live
-  preferences. `configure` takes that instance, a profile name, the new
-  display size, and the ordered display and workspace names
-  with their current IDs. It saves and activates a local profile. Recalling
-  one matches displays by stable one-based `number` and workspaces in order.
-  Optional profile object `controls` has `grip` (near, always, arrange),
-  `toggle` (F1 through F12), `directions` (Arrows, WASD, HJKL),
-  `swap` (Shift, Ctrl, Alt) and `split` (Space, Enter, Tab).
-  The optional `alignment` pair (HV, XY or 12) selects a row or column
-  across the front workspace. HJKL reserves H for navigation and uses XY
-  when the pair is omitted. Other defaults are near, F8, Arrows, Shift,
-  Space and HV. Escape ends Arrange.
-  A running player may have zero displays. Request `display` to create one.
-  `keep_layout:true` stores what is open now as the profile's layout: its
-  displays, workspaces, tiles and the apps or monitors they came from.
-  `primary:true` makes the profile the one opened, with its computers
-  connected, at the player's first start after a reboot, and gives it what is
-  open now if it has no layout. `primary:false` takes that back. The reply
-  names the `primary` profile and says of a layout only its number of displays
-  and tiles and its hosts. Credentials are never part of a profile.
-  A reply with `error` means the request failed.

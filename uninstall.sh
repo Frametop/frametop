@@ -229,7 +229,7 @@ PY
 # Frametop's programs that are running now (step 1 leaves them running until the restart).
 running() {
   local n out=()
-  for n in ft-screens ft-pointer ft-powerd ft-eyegrab ft-camd ft-hands ft-voiced whisper-server ft-kbglass ft-together ft-roomvoice ft-stream ft-appless ft-camgrab ft-handspcvr hg-frame; do
+  for n in ft-screens ft-pointer ft-powerd ft-eyegrab ft-camd ft-hands ft-voiced whisper-server ft-kbglass ft-together ft-roomvoice ft-stream ft-appless ft-camgrab ft-handspcvr; do
     pgrep -x "$n" >/dev/null && out+=("$n")
   done
   pgrep -f '[i]nput/input-relay\.py' >/dev/null && out+=("input relay")
@@ -530,7 +530,6 @@ main() {
                   "$HOME"/.config/frametop-tiles.txt* "$HOME"/.config/frametop-palm.txt* "$HOME/.config/frametop-remote"
                   "$HOME"/.config/frametop-bars.txt* "$HOME"/.config/frametop-sizelock.txt* "$HOME"/.config/frametop-gamefloat.txt* "$HOME"/.config/frametop-curveradius.txt* "$HOME"/.config/frametop-viewpin.txt*
                   "$HOME/.config/frametop-keyboard" "$HOME/.config/frametop" "$HOME/.local/state/frametop" "$HOME/.local/share/frametop-stream"
-                  "$HOME/.local/share/hg-frame" "$HOME/.local/state/hg-frame"
                   "$HOME/.local/state/frametop-trial" "$HOME/.local/share/frametop/wallpaper")
   local kept=()
   for f in "${settings[@]}"; do [ -e "$f" ] && kept+=("$f"); done
@@ -538,7 +537,7 @@ main() {
     echo "Your settings: the screen layout and profiles, the dashboard tiles, each panel's bar edge and size lock, the palm menu, button maps, the keyboard's, gaze calibration, the remote"
     echo "desktop password, the remote displays' pairings and sign-ins (their computers keep Frametop's"
     echo "clients and token until you remove them in their Web UI), the stereo wallpaper, and the Frametop"
-    echo "desktop's own Plasma setup, and HelioGlass's paired computers, key and layouts (${kept[*]/#$HOME/\~})."
+    echo "desktop's own Plasma setup (${kept[*]/#$HOME/\~})."
     ask settings "Delete your settings too? Keep them to pick up where you left off if you reinstall." n \
       "$(size "${kept[@]}")" &&
       run rm -rf "${kept[@]}"

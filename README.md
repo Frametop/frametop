@@ -110,7 +110,7 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | `Meta+/` | Open the searchable shortcut reference in frunner |
 | `Ctrl+Alt+Shift+Esc` | Release all stuck keys (works even while hidden or paused) |
 | Tap `Meta` | Open or close the Steam menu / SteamVR dashboard |
-| Tap `Meta` twice | In an app that keeps its own shortcuts (Helioglass): give them to Frametop, or back to the app |
+| Tap empty space | In an app that keeps its own shortcuts: give them back to Frametop until you click into the app again |
 
 For full panel controls, carry-toggle mode, dashboard tiling shortcuts, and desktopless mode, see [docs/reference.md](docs/reference.md), [docs/floating-windows.md](docs/floating-windows.md), [docs/desktopless.md](docs/desktopless.md), and [docs/resize-corners.md](docs/resize-corners.md).
 
@@ -131,10 +131,6 @@ Stream monitors or virtual displays from other computers as native Frametop pane
 3. Sign in (or pair by PIN) and pick the displays you want.
 
 Key features: separate **Dongle / direct** and **Network** stream settings (auto-switches to direct route when available), **Shared clipboard** for text and images ([docs/shared-clipboard.md](docs/shared-clipboard.md)), **PC display control** (automatically toggles physical monitors while streaming), **Remote PC shortcuts** (choose which `Meta` combos pass through to the PC), and automatic stream pause when you take the headset off. See [docs/reference-apps.md](docs/reference-apps.md#remote-displays).
-
-### HelioGlass
-
-Stream apps, windows and whole desktops from Windows, Mac and Linux computers into HelioGlass displays, each a Frametop panel with its own workspaces and tiles, opened from Frunner (Meta+Space). HelioGlass is a separate closed-source program bundled with Frametop. Pair each computer once: [docs/helioglass.md](docs/helioglass.md).
 
 ### Profiles & flatscreen Steam games
 
@@ -205,7 +201,6 @@ Browse the full documentation on [frametop.github.io/frametop](https://frametop.
 | Floating windows & Desktopless mode | [docs/floating-windows.md](docs/floating-windows.md), [docs/desktopless.md](docs/desktopless.md), [docs/resize-corners.md](docs/resize-corners.md) |
 | Profiles, Frunner & Custom commands | [docs/profiles.md](docs/profiles.md), [docs/frunner.md](docs/frunner.md), [docs/commands.md](docs/commands.md) |
 | Remote displays & Host kits | [docs/remote-displays.md](docs/remote-displays.md), [docs/shared-clipboard.md](docs/shared-clipboard.md), [host/windows/README.md](host/windows/README.md), [host/linux/README.md](host/linux/README.md), [host/macos/README.md](host/macos/README.md) |
-| HelioGlass | [docs/helioglass.md](docs/helioglass.md), [helioglass/README.md](helioglass/README.md) |
 | Hand tracking, NPU & Hand Recorder | [hands/README.md](hands/README.md), [npu/README.md](npu/README.md), [hand-recorder.md](hand-recorder.md) |
 | Eye tracking / Gaze mode | [gaze/README.md](gaze/README.md) |
 | Voice dictation & Full Keyboard | [voice/README.md](voice/README.md), [keyboard/FRAMETOP.md](keyboard/FRAMETOP.md) |

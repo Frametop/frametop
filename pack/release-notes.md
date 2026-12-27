@@ -19,15 +19,6 @@ Frametop Installer checks SteamOS compatibility before downloading, updates itse
 
 Restart SteamVR once after installing (or reboot the headset).
 
-### HelioGlass
-
-To stream apps and windows from Windows, a Mac or Linux into HelioGlass displays, install the host from this release's assets on each computer and pair it with the Frame ([docs/helioglass.md](https://github.com/Frametop/frametop/blob/main/docs/helioglass.md)):
-- **Windows 11 24H2+:** `helioglass-host-<version>-windows-x86_64.zip`
-- **Mac (Apple silicon):** `helioglass-host-<version>-macos-arm64.zip`
-- **Linux (NVIDIA, Hyprland or sway):** `xr-host-linux` as `.pkg.tar.zst`, `.deb`, `.rpm` or `.tar.gz`
-
-Hosts must come from the same release as the headset's HelioGlass.
-
 ### Remote displays
 
 To stream monitors from another computer into Frametop:

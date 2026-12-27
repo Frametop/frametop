@@ -178,7 +178,7 @@ def screens_answer(text):
         return "ok 0 1.6 0 0.00"
     if text.startswith("get "):
         n = int(text.split()[1])
-        x = {1: -1.0, 2: 0.0, 117: 0.0}.get(n, 0.5)  # screen 2 is straight ahead (-z)
+        x = {1: -1.0, 2: 0.0}.get(n, 0.5)  # screen 2 is straight ahead (-z)
         return f"ok {x} 1.6 -1.5  1 0 0  0 1 0  0 0 1  1.6 0.9 0.000 {pins.get(n, 'none')}"
     if text.startswith("spin to "):
         return "error pinned" if pins.get(int(text.split()[2]), "none") != "none" else "ok 12.0"
@@ -208,7 +208,7 @@ floatd = Fake(f"{tag}_float", float_answer)
 relay = Fake(f"{tag}_relay", relay_answer)
 env = dict(os.environ, HOME=home, XDG_DATA_HOME=os.path.join(home, "share"), XDG_DATA_DIRS=os.path.join(home, "none"),
            XDG_CONFIG_HOME=os.path.join(home, ".config"), XDG_CACHE_HOME=os.path.join(home, ".cache"),
-           FT_COMMANDS_NO_SYSTEMD="1", FT_FRUNNER_LAYOUT=FAKE_LAYOUT, HG_LAUNCHER=tag + "_hg")
+           FT_COMMANDS_NO_SYSTEMD="1", FT_FRUNNER_LAYOUT=FAKE_LAYOUT)
 daemon = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(HERE), "ft_frunner.py"), "--no-panel",
                            "--socket", f"{tag}_sw", "--screens", f"{tag}_screens", "--float", f"{tag}_float", "--relay", f"{tag}_relay"],
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -359,10 +359,6 @@ try:
     ask("toggle mouse")
     ask("toggle palm")
     ask("toggle palm")
-    # The relay receives fire-and-forget datagrams on a separate thread.
-    deadline = time.monotonic() + 1
-    while len(relay.got) < 2 and time.monotonic() < deadline:
-        time.sleep(.01)
     check("from a mouse, a controller or the palm menu: the relay's Keyboard setting decides, and closing it closes no "
           "keyboard", (relay.take(), [m for m in screens.take() if m.startswith("vrkeyboard")]), (["searchfield 1"] * 2, []))
 
@@ -435,11 +431,6 @@ try:
 
     screens.take()
     check("toggle ... actions opens the OS menu", ask("toggle left actions"), "ok")
-    # The relay consumes the datagram on its own thread, after the toggle reply.
-    for _ in range(50):
-        if "searchfield 1" in relay.got:
-            break
-        time.sleep(.01)
     check("...Frametop's keyboard too, from a controller", "searchfield 1" in relay.take(), True)
     check("...with every action listed, in the menu's order", json.loads(ask("rows")[3:]),
           ["Steam menu", "Hide or show the screens", "Spin to the next panel", "Spin to the previous panel",
@@ -557,146 +548,6 @@ try:
     type_text("broken")
     press(ENTER)
     check("a launch the PC refuses: tried once", layout_calls(), ["window launch linuxpc broken.desktop"])
-    # Same socket protocol as the player. Keep every fixture away from the real desktop.
-    def find_hg(query):
-        ask("open")
-        type_text(query)
-        time.sleep(.15)
-
-    find_hg("start helioglass")
-    check("HelioGlass can be started when it isn't running", json.loads(ask("rows")[3:])[0], "Start HelioGlass")
-    press(ESC)
-    hg = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    hg.bind("\0" + env["HG_LAUNCHER"])
-    hg.listen()
-    host = dict(name="GlassPC", state="connected", ticket=2, items=[
-        dict(name="Sketchpad", id="draw.desktop", kind="App", detail="Drawing"),
-        dict(name="Ultrawide", id="monitor-1", kind="Display", detail="Monitor")])
-    desktop = dict(instance="first", hosts=[host], displays=[
-        dict(id=4, number=1, name="Studio", panel=94, workspaces=[
-            dict(id=8, name="Workspace 1", front=True, empty=False), dict(id=12, name="Notes", front=False, empty=True)])])
-    sent = []
-
-    def player():
-        while True:
-            conn, _ = hg.accept()
-            with conn:
-                with conn.makefile("rb") as reader:
-                    q = json.load(reader)
-                if q["op"] == "catalog":
-                    result = desktop
-                else:
-                    sent.append(q)
-                    if q["op"] == "connect":
-                        host["state"] = "busy"
-                    elif q["op"] == "cancel":
-                        host["state"] = "offline"
-                    elif q["op"] == "switch":
-                        host["state"] = "connected"
-                    result = {"ticket": 2} if q["op"] == "connect" else {"display": 4}
-                conn.sendall(json.dumps(result).encode())
-
-    threading.Thread(target=player, daemon=True).start()
-
-    find_hg("start helioglass")
-    check("...and not when it is", "Start HelioGlass" in json.loads(ask("rows")[3:]), False)
-    press(ESC)
-    find_hg("sketchpad")
-    press(SHIFT, ENTER)
-    expected = ["Sketchpad", "Open on a new display", "New workspace on Studio",
-                "Open in Workspace 1", "Open in Notes", "HelioGlass Settings"]
-    check("Shift+Return lists the host app's workspaces", json.loads(ask("rows")[3:]), expected)
-    press(ESC)
-    tell("menu 0")
-    check("right-click opens the same workspace menu", json.loads(ask("rows")[3:]), expected)
-    for _ in range(3):
-        press(DOWN)
-    press(ENTER)
-    time.sleep(.15)
-    check("only the chosen host and workspace are addressed", sent, [
-        dict(op="launch", host="GlassPC", kind="App", id="draw.desktop", display=4, workspace=12,
-             ticket=2, instance="first")])
-    find_hg("sketchpad")
-    press(ENTER)
-    time.sleep(.15)
-    check("an app stays on the current workspace", sent[-1].get("workspace"), 8)
-    desktop["displays"].append(dict(id=5, number=2, panel=117, name="Side",
-                                    workspaces=[dict(id=20, name="Review", front=True)]))
-    find_hg("sketchpad")
-    press(ENTER)
-    time.sleep(.15)
-    check("the front HelioGlass panel can be outside the local screen list", sent[-1].get("workspace"), 20)
-    desktop["displays"].pop()
-    monitor = dict(op="launch", host="GlassPC", kind="Display", id="monitor-1", ticket=2, instance="first")
-    find_hg("ultrawide")
-    press(ENTER)
-    time.sleep(.15)
-    check("a streamed desktop gets a new display", sent[-1], dict(monitor, display="new"))
-    find_hg("ultrawide")
-    press(SHIFT, ENTER)
-    check("a monitor's menu offers only a display of its own", json.loads(ask("rows")[3:]),
-          ["Ultrawide", "Open on a new display", "HelioGlass Settings"])
-    press(ENTER)
-    time.sleep(.15)
-    check("choosing it asks for a new display", sent[-1], dict(monitor, display="new"))
-    find_hg("helioglass settings")
-    check("separate settings are searchable", json.loads(ask("rows")[3:])[0], "HelioGlass Settings")
-    press(ESC)
-    find_hg("new helioglass")
-    press(ENTER)
-    time.sleep(.15)
-    check("new display goes to the current player", sent[-1], dict(op="display", instance="first"))
-    host.update(state="offline", items=[])
-    find_hg("glasspc")
-    press(ENTER)
-    time.sleep(.3)
-    check("busy is an explicit choice", json.loads(ask("rows")[3:]),
-          ["GlassPC is busy", "Cancel", "Switch client"])
-    press(ENTER)
-    time.sleep(.15)
-    check("Cancel is selected by default", sent[-1]["op"], "cancel")
-    press(ESC)
-    find_hg("glasspc")
-    press(ENTER)
-    time.sleep(.3)
-    press(DOWN)
-    press(ENTER)
-    time.sleep(.15)
-    check("switch uses the pending attempt", sent[-1], dict(op="switch", host="GlassPC", ticket=2, instance="first"))
-    press(ESC)
-    sys.path.insert(0, os.path.dirname(HERE))
-    os.environ["HG_LAUNCHER"] = env["HG_LAUNCHER"]
-    import helioglass
-    # The player started connecting by itself, for its primary profile, since FRunner last looked.
-    host.update(state="connected", ticket=7, items=[dict(name="Sketchpad", id="draw.desktop", kind="App", detail="")])
-    before = len(sent)
-    helioglass.start = lambda: sys.exit("the player isn't this test's to start")   # (it reads the Frame's private key)
-    fields, catalog = helioglass.Launcher.connect(helioglass.Launcher, dict(host="GlassPC", instance="first", state="offline",
-                                                                            ticket=2))
-    check("a connection the player made itself is waited for", (fields["ticket"], bool(catalog), len(sent) - before),
-          (7, True, 0))
-    # Two computers whose names begin alike: browsing one never lands on the other's apps.
-    app = dict(name="Desk Browser", id="browser", kind="App", detail="")
-    desktop["hosts"] = [dict(name="Desk", state="connected", ticket=1, items=[dict(app, name="Zed", id="zed")]),
-                        dict(name="Desk2", state="connected", ticket=1, items=[app]),
-                        dict(name="Bare", state="connected", ticket=1, items=[])]
-    ask("open")
-    time.sleep(.15)
-    type_text("launcher desk")
-    rows = json.loads(ask("rows")[3:])
-    for _ in range(rows.index("Launcher · Desk")):
-        press(DOWN)
-    press(ENTER)
-    check("a computer's launcher lists its own apps", json.loads(ask("rows")[3:]), ["Zed", "Launcher · Desk"])
-    press(ENTER)
-    time.sleep(.15)
-    check("...and Return opens one there", (sent[-1].get("host"), sent[-1].get("id")), ("Desk", "zed"))
-    find_hg("launcher bare")
-    press(ENTER)
-    check("a computer with nothing to open offers no other's", json.loads(ask("rows")[3:]), ["Launcher · Bare"])
-    type_text(" zed")
-    check("...nor when typing goes on", json.loads(ask("rows")[3:]), [])
-    press(ESC)
 finally:
     daemon.terminate()
     out = daemon.communicate(timeout=5)[0]

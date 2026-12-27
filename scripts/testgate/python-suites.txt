@@ -11,6 +11,7 @@ input/test/*.py
 hands/tests/test_*.py
 hands/rec/tests/*.py
 npu/tests/test_*.py
+npu/app/framenpu/tests/test_*.py
 recorder/tests/*.py
 gaze/test/*.py
 gaze/rec/tests/*.py

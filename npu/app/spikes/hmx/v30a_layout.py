@@ -1,24 +1,14 @@
-"""v30a on framenpu's resident HMX kernel (k/teacher_resident_probe.c): ops, descriptors and the
+"""A convolution network on framenpu's resident HMX kernel (k/teacher_resident_probe.c): descriptors and the
 window/VTCM plan. Opens no device.
 
-Adapted from framenpu src/framenpu/_mercury_layout.py (MIT, NatTheDyke, 8c9baee): the grid,
-parameter images, tile layout, VTCM allocator (_merged_crop) and tensor staging are reused from
-it; build_plan is its copy with v30a's descriptors. v30a-specific placement:
-
-* The stem (gray-folded, v30a_graph.stem_gray) runs on HMX as a 1x1 over host im2col columns of
-  the FP16 crop, K = 10 (9 taps + a zero plane), TF-SAME: plane 3*dy+dx = img[2y+dy, 2x+dx],
-  zero past the last row/column (stem_columns).
-* The 112x112 expansion (convclip_1 -> convdwclip_1, 64 channels) runs per 32-channel group; the
-  stride-2 outputs are the parts of one composite (DOWN), so 64x112x112 never exists.
-* Depthwise ops are kind 2 (stride 1) or kind 5 (stride 2) with nk 3 or 5. Stride 2 keeps the odd
-  decimation phase (no RS_S2_EVEN): TF-SAME padding. maxpool2d_1 is kind 5 with nk 2 and no clip.
-* Kind 5's tmp word points at its own input: an RS_S2_DIRECT build validates tmp but never
-  touches it, and a 64x112x112 scratch would not fit.
-* The device stores FINAL (672 x 7 x 7); GAP and the heads run on the host (v30a_graph.finish).
+Adapted from framenpu src/framenpu/_mercury_layout.py (MIT, NatTheDyke, 8c9baee): the grid, parameter images, tile
+layout and VTCM allocator (_merged_crop) are its own; build_plan is a copy with this kernel's descriptors. Depthwise
+ops are kind 2 (stride 1) or kind 5 (stride 2) with nk 3 or 5, a 2x2 max pool kind 5 with nk 2 and no clip. Stride 2
+keeps the odd decimation phase (no RS_S2_EVEN): TF-SAME padding. Kind 5's tmp word points at its own input: an
+RS_S2_DIRECT build validates tmp but never touches it.
 """
 import struct
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -28,134 +18,10 @@ if str(F / 'src') not in sys.path:
     sys.path.insert(0, str(F / 'src'))
 from framenpu import _mercury_common as RL  # noqa: E402
 from framenpu import _mercury_layout as ML  # noqa: E402
-from framenpu._mercury_layout import (MercuryPlan, grid, pw_image, read_tensor, stage_inputs,  # noqa: E402,F401
-                                      tensor_bytes, _merged_crop, _tile_tensors)
+from framenpu._mercury_layout import MercuryPlan, grid, pw_image, _merged_crop, _tile_tensors  # noqa: E402
 
-import v30a_graph as G  # noqa: E402
-
-STEM_COLS = 'stem.cols'
-STEM_PLANES = 10
-EXPAND, DOWN = '7', '8'  # convclip_1 (64 x 112 x 112, only ever per group) and convdwclip_1 outputs
-GROUP = 32
 MAX_DESCRIPTORS = ML.MAX_DESCRIPTORS
 S2_PHASE = 1  # odd: TF-SAME
-
-
-# The 5x5 stride-2 direct read (k/teacher_resident_probe.c, nk 5) loads up to 68 halves past its
-# last input row's start: on small grids (a 160 input's 10x10 into convdwclip_11) that passes
-# framenpu's nbin. Such an input grid gets the blocks it needs. Keyed by grid size, so every
-# tensor of that size (its producer's descriptor, the allocation, the readback) agrees.
-_NB_MIN = {}
-_grid_nbin = RL.Grid.nbin
-RL.Grid.nbin = property(lambda g: max(_grid_nbin.fget(g), _NB_MIN.get((g.w, g.h), 0)))
-
-
-def _reserve_s2_reads(ops):
-    for op in ops:
-        if op.conv_class != 'depthwise' or op.params['stride'] != (2, 2) or op.params['weight'].shape[2] != 5:
-            continue
-        h, w = op.shape[1] * 2, op.shape[2] * 2
-        g = RL.Grid(w, h)
-        oh, ow = op.shape[1:]
-        last = 32 * g.blk0 + S2_PHASE + (S2_PHASE + 2 * oh) * g.ws + 2 * (32 * ((ow - 1) >> 5)) + 67
-        if last // 32 + 1 > _grid_nbin.fget(g):
-            _NB_MIN[(w, h)] = max(_NB_MIN.get((w, h), 0), last // 32 + 1)
-
-
-def _part(name, k):
-    return f'{name}.g{k}'
-
-
-def device_ops(model):
-    """Every op the device runs, in order: the stem as a K=10 1x1, the 112 expansion per group."""
-    ops = list(model.ops)
-    names = [op.name for op in ops]
-    if names[:5] != ['convclip_0', 'convdwclip_0', 'conv_10', 'convclip_1', 'convdwclip_1']:
-        raise ValueError('unexpected v30a prefix')
-    stem = G.stem_gray(model)
-    expand, down = ops[3], ops[4]
-    if (stem.params['weight'].shape != (24, 1, 3, 3) or stem.params['stride'] != (2, 2)
-            or stem.params['pads'] != (0, 0, 1, 1) or expand.output != EXPAND or down.inputs != (EXPAND,)
-            or down.output != DOWN or expand.shape[0] % GROUP):
-        raise ValueError('unexpected v30a prefix geometry')
-    w = np.zeros((24, STEM_PLANES, 1, 1), np.float32)
-    w[:, :9, 0, 0] = stem.params['weight'].reshape(24, 9)
-    out = [replace(stem, inputs=(STEM_COLS,),
-                   params=stem.params | {'weight': w, 'stride': (1, 1), 'pads': (0, 0, 0, 0)}),
-           ops[1], ops[2]]
-    for k in range(expand.shape[0] // GROUP):
-        sl = slice(GROUP * k, GROUP * (k + 1))
-        out.append(replace(expand, name=_part(expand.name, k), output=_part(EXPAND, k),
-                           params=expand.params | {'weight': expand.params['weight'][sl],
-                                                   'bias': expand.params['bias'][sl]},
-                           shape=(GROUP, *expand.shape[1:])))
-        out.append(replace(down, name=_part(down.name, k), inputs=(_part(EXPAND, k),), output=_part(DOWN, k),
-                           params=down.params | {'weight': down.params['weight'][sl],
-                                                 'bias': down.params['bias'][sl], 'group': GROUP},
-                           shape=(GROUP, *down.shape[1:])))
-    out += ops[5:]
-    for op in out:
-        _check(op)
-    _reserve_s2_reads(out)
-    return out
-
-
-def _up(c):
-    return -(-c // 32) * 32
-
-
-def _pad32(op):
-    """Every device tensor rounded up to whole 32-channel blocks, the extra channels made by zero
-    weights and biases (so exactly 0; ReLU6, max pool and the residual adds keep them 0). The
-    depthwise kernel writes only a tensor's own channel pairs, and a 1x1 reads its input's
-    whole blocks (zero weights times what the rest of the block held: NaN stays NaN), so a
-    24-channel depthwise output feeding a 1x1 read stale VTCM. The 1x1s cost the same (HMX
-    tiles are 32 wide either way); only the depthwise ops on 24, 144 and 16 channels grow."""
-    p = op.params
-    w, b = p['weight'], p['bias']
-    cout, cin = w.shape[:2]
-    co = _up(cout)
-    ci = cin if op.inputs[0] == STEM_COLS or op.conv_class != 'pointwise' else _up(cin)
-    if (co, ci) == (cout, cin):
-        return op
-    w2 = np.zeros((co, ci, *w.shape[2:]), np.float32)
-    w2[:cout, :cin] = w
-    b2 = np.zeros(co, np.float32)
-    b2[:cout] = b
-    extra = {'group': co} if op.conv_class == 'depthwise' else {}
-    return replace(op, params=p | {'weight': w2, 'bias': b2} | extra, shape=(co, *op.shape[1:]))
-
-
-def composites(model):
-    n = model.op('convclip_1').shape[0] // GROUP
-    return {DOWN: [(_part(DOWN, k), 'device') for k in range(n)]}
-
-
-def shapes(model):
-    shape = {op.output: op.shape for op in model.ops}
-    shape[STEM_COLS] = (STEM_PLANES, *model.op(G.STEM).shape[1:])
-    for op in device_ops(model):
-        shape[op.output] = op.shape
-    return shape
-
-
-def _check(op):
-    p = op.params
-    if op.kind != 'conv' or op.conv_class not in ('pointwise', 'depthwise'):
-        raise ValueError(f'{op.name}: not a resident op')
-    if op.conv_class == 'pointwise':
-        if p['weight'].shape[1] % 2 or op.shape[0] % 2:
-            raise ValueError(f'{op.name}: odd channel count')
-        return
-    k, s = p['weight'].shape[2], p['stride'][0]
-    if len(op.inputs) != 1 or op.shape[0] % 2:
-        raise ValueError(f'{op.name}: depthwise with a residual or odd channels')
-    if p.get('pool') == 'max':
-        if (k, p['stride'], p['act'], p['pads']) != (2, (2, 2), None, (0, 0, 0, 0)):
-            raise ValueError(f'{op.name}: the pool must be 2x2 stride 2')
-        return
-    if k not in (3, 5) or p['act'] != 'relu6' or p['pads'] != G._same_pads(k, s) or s not in (1, 2):
-        raise ValueError(f'{op.name}: resident depthwise is 3x3/5x5 TF-SAME + ReLU6')
 
 
 def dw_image(op, gin, cbias=False):
@@ -169,88 +35,35 @@ def dw_image(op, gin, cbias=False):
     return image, c // 2 * kk
 
 
-def stem_columns(crop01):
-    """Host im2col of the FP16 1 x S x S crop (0..1) for the TF-SAME stride-2 stem:
-    plane 3*dy+dx holds img[2y+dy, 2x+dx] (zero past the edge); plane 9 is zero."""
-    img = np.asarray(crop01, np.float16)
-    n = img.shape[-1]
-    img = img.reshape(n, n)
-    h = n // 2
-    pad = np.zeros((n + 2, n + 2), np.float16)
-    pad[: n, : n] = img
-    cols = np.zeros((STEM_PLANES, h, h), np.float16)
-    for dy in range(3):
-        for dx in range(3):
-            cols[3 * dy + dx] = pad[dy: dy + n: 2, dx: dx + n: 2]
-    return cols
-
-
-def expected_tensors(model, t):
-    """An v30a_graph.run(keep=True) result plus the rewritten tensors (columns, group slices)."""
-    t = dict(t)
-    t[STEM_COLS] = stem_columns(t['in0']).astype(np.float32)
-    for k in range(model.op('convclip_1').shape[0] // GROUP):
-        sl = slice(GROUP * k, GROUP * (k + 1))
-        t[_part(EXPAND, k)] = t[EXPAND][sl]
-        t[_part(DOWN, k)] = t[DOWN][sl]
-    return t
-
-
-def build_plan(model, mode='merged', stop_after=None, start=None, batch=1, pw_group=1, replay=False,
-               resident=False, tiles=False, deep8=False, res_base=None, win_base=None, cbias=False, win_hi=None,
-               compact=False):
-    """compact: store only the vector blocks of each plane that hold values (k/ kind 4 with nj).
-    framenpu _mercury_layout.build_plan for v30a (same options and checks; no heads, hint or
-    detector). start/stop_after name device ops (device_ops) to truncate the request."""
+def build_plan(model, batch=1, pw_group=1, replay=False, resident=False, tiles=False, deep8=False, cbias=False,
+               win_hi=None, compact=False):
+    """model: dev_ops (the ops in device order) and shape (tensor -> (C, H, W)). One request runs them all, with
+    its tensors resident in VTCM, and stores the last one's output. compact: store only the vector blocks of each
+    plane that hold values (k/ kind 4 with nj). framenpu _mercury_layout.build_plan's options and checks."""
     win_hi = RL.WIN_HI if win_hi is None else win_hi
     if win_hi not in (RL.WIN_HI, RL.WIN_HI_WIDE):
         raise ValueError(f'window top {win_hi:#x}')
     if cbias and not resident:
         raise ValueError('packed biases are an option of the resident plan')
     res_top = RL.RES_SPAN - RL.XB_N if cbias else RL.RES_SPAN
-    if mode not in ('merged', 'qualify'):
-        raise ValueError(mode)
-    if batch < 1 or (batch > 1 and mode != 'merged'):
-        raise ValueError('batch > 1 needs a merged plan')
-    if replay and (mode != 'merged' or batch > RL.MAX_CROPS):
-        raise ValueError(f'replay is a merged plan of at most {RL.MAX_CROPS} crops')
+    if batch < 1:
+        raise ValueError(f'batch {batch}')
+    if replay and batch > RL.MAX_CROPS:
+        raise ValueError(f'replay is a plan of at most {RL.MAX_CROPS} crops')
     if resident and not replay:
         raise ValueError('resident parameters need a replay plan')
     if tiles and not resident:
         raise ValueError('tile layout is an option of the resident plan')
     if deep8 and not (tiles and pw_group == 8):
         raise ValueError('deep8 is an option of the 8-group tiles plan')
-    program = device_ops(model)
-    order = [op.name for op in program]
-    a = order.index(start) if start else 0
-    b = order.index(stop_after) if stop_after else len(order) - 1
-    if a > b:
-        raise ValueError('start after stop_after')
-    ops = program[a: b + 1]
+    ops = list(model.dev_ops)
     final = ops[-1].output
-    shape = shapes(model)
+    shape = dict(model.shape)
     pairs = lambda n: shape[n][0] // 2  # noqa: E731
     vec = lambda n: pairs(n) * grid(shape[n]).nbin  # noqa: E731
-    comps = composites(model)
     produced = {op.output for op in ops}
-    consumed = {i for op in ops for i in op.inputs}
-    free = {}
-    for parent, parts in comps.items():
-        dev = [n for n, src in parts if src == 'device']
-        made = [n for n in dev if n in produced]
-        if mode != 'merged' or not made:
-            continue
-        if parent in consumed and len(made) != len(dev):
-            raise ValueError(f'{parent}: request produces only some of its parts')
-        offsets, at = {}, 0
-        for n, _ in parts:
-            offsets[n] = at
-            at += vec(n)
-        free[parent] = offsets
-    parent_of = {n: par for par, offs in free.items() for n in offs}
-    made = produced | set(free)
-    external = [n for n in dict.fromkeys(i for op in ops for i in op.inputs) if n not in made]
-    tile = _tile_tensors(ops, shape, external, free, parent_of, [], False) if tiles else set()
+    external = [n for n in dict.fromkeys(i for op in ops for i in op.inputs) if n not in produced]
+    tile = _tile_tensors(ops, shape, external) if tiles else set()
 
     images = {op.name: (pw_image(op, grid(shape[op.inputs[0]]), pw_group, cbias) if op.conv_class == 'pointwise'
                         else dw_image(op, grid(shape[op.inputs[0]]), cbias)) for op in ops}
@@ -266,20 +79,17 @@ def build_plan(model, mode='merged', stop_after=None, start=None, batch=1, pw_gr
                 images[op.name] = (image, max(scratch, 32 * no * 16))
                 deep.add(op.name)
 
-    table_at = RL.WIN_LO if win_base is None else win_base
-    if table_at & 4095 or not RL.WIN_LO <= table_at < win_hi:
-        raise ValueError(f'window base {table_at:#x}')
-    cursor = RL._al(table_at + 128 * MAX_DESCRIPTORS * (len(ops) if mode == 'qualify' else 1), 4096)
+    table_at = RL.WIN_LO
+    cursor = RL._al(table_at + 128 * MAX_DESCRIPTORS, 4096)
     par_at, fixed = {}, {}
     for op in ops:
         par_at[op.name] = cursor
         fixed[cursor] = images[op.name][0]
         cursor = RL._al(cursor + len(images[op.name][0]))
-    stored = [final] if mode == 'merged' else [op.output for op in ops]
     crops = []
     for _ in range(batch):
         where = {}
-        for name in dict.fromkeys(external + stored):
+        for name in dict.fromkeys(external + [final]):
             cursor = RL._al(cursor, 4096)
             where[name] = cursor
             cursor += vec(name) * 128
@@ -288,21 +98,19 @@ def build_plan(model, mode='merged', stop_after=None, start=None, batch=1, pw_gr
     if cursor > win_hi:
         raise ValueError(f'window plan ends at {cursor:#x}')
 
-    table, jobs, peak = [], [], 0
+    table = []
 
     def words(*w):
         table.append(RL._words(*w))
 
     cur = dict(where)
-    res_at, res_next = {}, RL.RES_LO if res_base is None else res_base
-    if not RL.RES_LO <= res_next < res_top:
-        raise ValueError(f'resident base {res_next}')
+    res_at, res_next = {}, RL.RES_LO
 
     def load(name, to):
         words(RL.KIND['load'], 0, 0, 0, 0, 0, 0, 0, 0, cur[name], vec(name), 0, 0, 0, to)
 
     def store(name, frm):
-        if compact:  # only the blocks that hold values: read back with read_tensor(compact=True)
+        if compact:  # only the blocks that hold values: read back with read_compact
             g = grid(shape[name])
             words(RL.KIND['store'], pairs(name), 0, 0, 0, g.nbin, g.blk0, g.nj, 0, cur[name], pairs(name) * g.nj,
                   0, 0, 0, frm)
@@ -350,35 +158,14 @@ def build_plan(model, mode='merged', stop_after=None, start=None, batch=1, pw_gr
         else:
             vt.give(vpar, npar + scratch)
 
-    if mode == 'merged':
-        key = lambda n: parent_of.get(n, n)  # noqa: E731
-        last_use = {}
-        for i, op in enumerate(ops):
-            for n in op.inputs:
-                last_use[key(n)] = i
-        vt = RL._Vtcm()
-        for k in range(batch):
-            cur.clear()
-            cur.update(crops[k])
-            _merged_crop(ops, external, free, comps, parent_of, final, last_use, key, vec, vt, load, store, emit,
-                         stored, tile)
-        job = RL.Job('rs', first=0, end=len(table), ops=[op.name for op in ops], stores=stored)
-        job.vtcm_peak = peak = vt.peak
-        jobs.append(job)
-    else:
-        for op in ops:
-            first = len(table)
-            vt, at = RL._Vtcm(), {}
-            for n in dict.fromkeys(op.inputs):
-                at[n] = vt.take(vec(n))
-                load(n, at[n])
-            at[op.output] = vt.take(vec(op.output))
-            emit(op, at, vt)
-            store(op.output, at[op.output])
-            job = RL.Job('rs', first=first, end=len(table), ops=[op.name], stores=[op.output])
-            job.vtcm_peak = vt.peak
-            peak = max(peak, vt.peak)
-            jobs.append(job)
+    last_use = {n: i for i, op in enumerate(ops) for n in op.inputs}
+    vt = RL._Vtcm()
+    for k in range(batch):
+        cur.clear()
+        cur.update(crops[k])
+        _merged_crop(ops, external, final, last_use, vec, vt, load, store, emit, tile)
+    job = RL.Job('rs', first=0, end=len(table), ops=[op.name for op in ops], stores=[final])
+    job.vtcm_peak = vt.peak
     stride = 0
     if replay:
         per = len(table) // batch
@@ -393,13 +180,13 @@ def build_plan(model, mode='merged', stop_after=None, start=None, batch=1, pw_gr
                 if list(got) != want:
                     raise ValueError(f"crop {k} descriptor {n} is not crop 0's replayed")
         table = table[:per]
-        jobs[0].end = per
-    if any(j.end - j.first > MAX_DESCRIPTORS for j in jobs):
+        job.end = per
+    if job.end > MAX_DESCRIPTORS:
         raise ValueError(f'a request exceeds {MAX_DESCRIPTORS} descriptors')
-    plan = RL.Plan(mode, jobs, b''.join(table), table_at, fixed, where, cursor, ops, shape)
+    plan = RL.Plan('merged', [job], b''.join(table), table_at, fixed, where, cursor, ops, shape)
     if replay:
         plan.max_crops, plan.crop_stride = batch, stride
-    return MercuryPlan(mode, plan, ops, final, where, shape, peak, len(table), external, [], comps, True,
+    return MercuryPlan('merged', plan, ops, final, where, shape, vt.peak, len(table), external, [], {}, True,
                        tuple(crops) if batch > 1 else (), replay, resident, res_next if resident else 0, cursor,
                        cbias, win_hi)
 

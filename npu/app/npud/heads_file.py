@@ -11,7 +11,7 @@ Version 2 is a two-view student's (two_view.py mode f): a 4th f32 scale (pool_pr
 world1 the partner terms world_p w[hidden][g + K * kpd], pres_p w[g], right_p w[g] (no biases). Version 1 files
 stay what one-view graphs get, so clients from before version 2 keep working with them.
 Version 3 (pack_float) is a float-output graph's (v30a on the HMX image, v30a_serve.py): the header only, K = 21,
-every shape word 0 and word 11 the crop; ft-npud writes the finished outputs, FLOAT_OUTS f32 a crop (v30a_io.py),
+every shape word 0 and word 11 the crop; ft-npud writes the finished outputs, FLOAT_OUTS f32 a crop,
 and the client decodes nothing. Clients from before version 3 refuse the file and keep the CPU model.
 The maths is int8_ref.heads (train/student in the hands training repo).
 
@@ -85,7 +85,7 @@ def pack_float(gid, crop=224):
 
 
 def fixture(a):
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'spikes/int8'))   # int8_ref, beside run_int8_link
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'spikes/int8'))   # int8_ref
     from int8_ref import heads, run_npu, run_set
     z = np.load(a.graph)
     ops = json.loads(str(z['graph']))

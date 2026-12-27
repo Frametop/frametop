@@ -234,6 +234,5 @@ the device. The image and the host payload come from one tagged commit.
    open deliberately.
 5. **Host payload distribution**: payload tarball + `get.sh` as artifact
    installer is the current proposal.
-6. **Runtime on the Frame**: a distrobox from the image, or Quadlet units
-   (see above). Decided by a headset trial, which also measures the install
-   time against today's on-device build.
+6. **Runtime on the Frame**: decided. Releases run in a distrobox made from
+   the image (see above), not Quadlet units.

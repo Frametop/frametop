@@ -236,6 +236,7 @@ class FirmwareWindowTests(unittest.TestCase):
         t = FakeTransport()
         t.profile = PROFILE
         t.sock = Mock()
+        t.drain = Mock()   # reads the real socket: npu/tests/test_dsp_socket.py
         Transport.publish(t)
         self.assertEqual(t.get(PROFILE.callback), PROFILE.dsp_base + PROFILE.code)
         Transport.publish(t, direct=True)

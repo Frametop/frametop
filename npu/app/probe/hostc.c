@@ -1,9 +1,8 @@
-/* The flat H-net's host side in C: what probe/host_fast.py does in numpy, for the Python-or-C question.
- * Built by probe/host_c.py (gcc -O3, aarch64). No device access here: the caller moves the bytes.
+/* The flat H-net's host side in C: on the tables of probe/host_fast.py.
+ * Built by npu/build.sh. No device access here: the caller moves the bytes.
  *
  *   hc_stage  crop pixels (u8) -> the window's FP16 halves through the scatter tables of host_fast.Fast
  *   hc_heads  one crop's stored head tensor (FP16 halves) -> 63 screen, presence, right, 63 world floats
- *   hc_gap    v30a's final map (npud/v30a_io.py Final): the per-channel sum over the map, and the stray count
  */
 #include <math.h>
 #include <stdint.h>
@@ -102,26 +101,4 @@ void hc_heads(const __fp16 *raw, const int32_t *ridx, int c, int n, int kpd, int
             acc += w[h] * hid[h];
         out[65 + k] = acc;
     }
-}
-
-/* raw [pairs][words][2] FP16 halves; inside [ni] and outside [no]: word indices in and out of the map.
- * sum [2 * pairs] (channel 2i + j is half j of pair i) <- the sum over the inside words. Returns the number of
- * nonzero halves in the outside words (0 on a sound run). */
-int hc_gap(const __fp16 *raw, int pairs, int words, const int32_t *inside, int ni, const int32_t *outside, int no,
-           double *sum)
-{
-    int stray = 0;
-    for (int i = 0; i < pairs; i++) {
-        const __fp16 *v = raw + (long)i * words * 2;
-        double a = 0.0, b = 0.0;
-        for (int k = 0; k < ni; k++) {
-            a += v[2 * inside[k]];
-            b += v[2 * inside[k] + 1];
-        }
-        sum[2 * i] = a;
-        sum[2 * i + 1] = b;
-        for (int k = 0; k < no; k++)
-            stray += (v[2 * outside[k]] != 0) + (v[2 * outside[k] + 1] != 0);
-    }
-    return stray;
 }

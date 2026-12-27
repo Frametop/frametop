@@ -133,7 +133,7 @@ def run(fail, marker=False, dsp=None):
     dsp = dsp if dsp is not None else {"mem": Mem(writes), "regs": IDLE}
     dsp["mem"].writes = writes
 
-    def selftest(self, runner, model, crops):
+    def selftest(self, runner, model):
         if fail == "selftest":
             raise SystemExit("self-test: a 4-crop request differs from the crops alone")
         return {}
@@ -153,7 +153,7 @@ def run(fail, marker=False, dsp=None):
             mock.patch.multiple(V.Service, selftest=selftest, serve=serve):
         if marker:
             reboot.write(pathlib.Path(d) / reboot.NEEDS_REBOOT, "an earlier start's", lambda m: None)
-        a = types.SimpleNamespace(dir=pathlib.Path(d), uid=os.getuid(), graph=pathlib.Path("/dev/null"), det=None,
+        a = types.SimpleNamespace(dir=pathlib.Path(d), uid=os.getuid(), graph=pathlib.Path("/dev/null"),
                                   require_root_owned=False)
         try:
             V.main(a, logs.append)

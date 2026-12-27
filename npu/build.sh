@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds what ft-npud, NPU hand tracking's root service, runs from: build/tree, laid out as
 # /var/lib/ft-npud is once npu/install.sh has put it in place (README.md):
-#   app/      the daemon (app/, vendored), with its four C helpers built beside their sources
+#   app/      the daemon (app/, vendored), with its C helper (app/work/hostc.so)
 #   python/   a standalone CPython (python-build-standalone) with numpy, both checked by sha256: the
 #             daemon doesn't use the host's python3, so a SteamOS update that moves it (3.12 to 3.14 on
 #             0.5) can't break the service
@@ -39,18 +39,13 @@ mkdir -p "$new/graphs" "$new/app/work"
 tar -C app -cf - --exclude=__pycache__ --exclude="*.c" . | tar -C "$new/app" -xf -
 # but the C sources of the DSP kernel: framenpu checks the kernel it ships against their hashes (provenance.py)
 cp app/framenpu/src/framenpu/sdk/*.c "$new/app/framenpu/src/framenpu/sdk/"
-# The C helpers, for any aarch64 the Frame has (not -march=native: the image is built on another machine)
-cc() { gcc -shared -fPIC -Wall -o "$@"; }
-cc "$new/app/npud/deguard.so" -O2 app/npud/deguard.c
-cc "$new/app/npud/ticks.so" -O2 app/npud/ticks.c
-cc "$new/app/npud/v30a_hostc.so" -O2 app/npud/v30a_hostc.c
-cc "$new/app/work/hostc.so" -O3 -ffast-math -march=armv8.2-a app/probe/hostc.c -lm
-# they run on the host, against its glibc: none may need a symbol newer than 2.34 (far older than any SteamOS release)
-for so in "$new"/app/npud/*.so "$new"/app/work/hostc.so; do
-  v=$(objdump -T "$so" | grep -o "GLIBC_[0-9.]*" | sort -V | tail -1)
-  [ -z "$v" ] || [ "$(printf "%s\nGLIBC_2.34\n" "$v" | sort -V | tail -1)" = GLIBC_2.34 ] ||
-    { echo "npu/build.sh: $so needs $v" >&2; exit 1; }
-done
+# The C helper, for any aarch64 the Frame has (not -march=native: the image is built on another machine)
+so=$new/app/work/hostc.so
+gcc -shared -fPIC -Wall -o "$so" -O3 -ffast-math -march=armv8.2-a app/probe/hostc.c -lm
+# it runs on the host, against its glibc: it may not need a symbol newer than 2.34 (far older than any SteamOS release)
+v=$(objdump -T "$so" | grep -o "GLIBC_[0-9.]*" | sort -V | tail -1)
+[ -z "$v" ] || [ "$(printf "%s\nGLIBC_2.34\n" "$v" | sort -V | tail -1)" = GLIBC_2.34 ] ||
+  { echo "npu/build.sh: $so needs $v" >&2; exit 1; }
 tar -C "$new" -xzf "build/dl/$PY_TGZ"   # python/
 py=$new/python/bin/python3
 pyv=$("$py" -I -c "import sys; print(\"python%d.%d\" % sys.version_info[:2])")

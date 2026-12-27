@@ -63,7 +63,6 @@ def load_jobs(root):
 class Runner:
     def __init__(self, dev, mem, jobs, graph, specs):
         self.dev, self.mem, self.jobs, self.graph, self.specs = dev, mem, jobs, graph, specs
-        self.by = {s["name"]: s for s in specs}
         self.sh = T.shapes(specs)
         self.plans = {m: RL.build_plan(graph, specs, m) for m in ("qualify", "resident")}
 

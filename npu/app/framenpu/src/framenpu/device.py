@@ -28,7 +28,7 @@ def _matrix(value, *, fp16=True):
         for row in rows
         for x in row
     ):
-        raise ValueError("matrix elements must be finite and representable in FP16")
+        raise ValueError(f"matrix elements must be finite and representable in {'FP16' if fp16 else 'FP32'}")
     return rows
 
 
@@ -56,9 +56,7 @@ class Device:
                 "timeout must be positive and at most 0.04 seconds (stock completion window)"
             )
         if not math.isfinite(claim_timeout) or not 0 < claim_timeout <= 30:
-            raise ValueError(
-                "claim_timeout must be positive and at most 0.04 seconds (stock completion window)"
-            )
+            raise ValueError("claim_timeout must be positive and at most 30 seconds")
         self.timeout = timeout
         self.claim_timeout = claim_timeout
         self.dispatch = dispatch
@@ -228,10 +226,7 @@ class Device:
                 padded = getattr(job, "_padded_code", None)
                 if padded is None or len(padded) != p.code_size:
                     padded = job.code.ljust(p.code_size, b"\0")
-                    try:
-                        object.__setattr__(job, "_padded_code", padded)
-                    except (AttributeError, TypeError):
-                        pass
+                    object.__setattr__(job, "_padded_code", padded)
                 t.memory[p.code : p.code + p.code_size] = padded
                 t.memory[p.header : p.header + 256] = _ZERO_256
                 struct.pack_into("<16I", t.memory, p.header, *words)

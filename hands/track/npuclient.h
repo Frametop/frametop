@@ -1,4 +1,4 @@
-// The client side of ft-npud (npu-hands npud/ft_npud.py and transport.py), the root daemon that runs the NPU
+// The client side of ft-npud (npu/app/npud/v30a_serve.py and transport.py), the root daemon that runs the NPU
 // student and, when it serves one, the palm detector: its SOCK_SEQPACKET doorbell (UID-owned, mode 600) and the
 // shared memory it hands over on connect (a sealed memfd, so neither side can shrink it under the other: a 64-byte
 // header, 4 crop slots, 4 landmark output slots, 4 detector output slots). On connect the daemon sends one byte:

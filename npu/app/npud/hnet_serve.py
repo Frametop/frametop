@@ -1,10 +1,9 @@
 """hnet_serve.py --graph FOLDED.npz --uid UID [--dir RUN_DIR] [--cpus 2-4] [--require-root-owned]: a trained
 flat H-net served like v30a.
 
-A prototype, to measure a flat H-net (train/hnet.py, folded by train/fold.py) through ft-npud's real socket and
-with Frametop's own hands client. It is v30a_serve.py's session unchanged (the lease, the seal, HMX power
-held while a client is connected, the paced wait, the early answer, the request loop, the teardown) with the
-three model-specific parts replaced:
+The landmark model ft-npud serves by default (train/hnet.py, folded by train/fold.py). It is v30a_serve.py's
+session (the lease, the seal, HMX power held while a client is connected, the paced wait, the early answer, the
+request loop, the teardown) with its three model-specific parts:
 
   the graph file   train/fold.py's npz: the nine device convolutions, the CPU heads, and 48 evaluation crops
                    with the float model's outputs for them
@@ -16,14 +15,9 @@ three model-specific parts replaced:
 
 The client sees what it sees from v30a: heads file version 3, 128 f32 a crop (63 screen, presence, right, 63
 world). A 224 network needs no client change. A 160 network reads the first 160 x 160 bytes of each slot; the
-hands client's version 3 parser accepts only 224 (track/npuheads.cpp), so only this repo's test client can
-feed it.
+hands client's version 3 parser accepts only 224 (track/npuheads.cpp).
 
-Lives in a tree built by ship/hnet/mktree.sh (beside v30a_serve.py; TREE/probe links this repo's probe/) or,
-installed as the live service, in the root-owned tree of ship/hnet/mkinstall.sh, where probe/ and the C
-helper are copies inside the tree and the unit passes --require-root-owned (v30a_serve's audit of every
-loaded file, which then covers them). Root, as ft_npud.py. Still a prototype: the model swap is three
-assignments on v30a_serve, and Final has no padding check (ship/hnet/README.md).
+npu/build.sh builds the tree it runs from and npu/root.sh installs it, root-owned. Root. Final has no padding check.
 """
 import argparse
 import hashlib
@@ -121,7 +115,7 @@ class Served:
 
 
 class Service(V.Service):
-    def selftest(self, runner, loaded, _crops):
+    def selftest(self, runner, loaded):
         crops, ref = selftest_set(*loaded)
         alone = np.stack([self.crops(runner, [c])[0][0] for c in crops])
         d = np.abs(alone[:len(ref)] - ref)
@@ -137,7 +131,7 @@ class Service(V.Service):
 
 def main(a, log):
     V.load_model, V.Served, V.Service = load, Served, Service
-    log('H-net prototype: %s' % a.graph)
+    log('H-net: %s' % a.graph)
     return V.main(a, log)
 
 
@@ -152,7 +146,6 @@ if __name__ == '__main__':
     ap.add_argument('--require-root-owned', action='store_true', help='refuse to serve unless every file loaded '
                     '(code, link build, graph, the C helper) is root-only all the way up (trust.py)')
     a = ap.parse_args()
-    a.det = None
     if os.geteuid() != 0:
         ap.error('root required')
     prepare_process(pick_cpus(a.cpus))

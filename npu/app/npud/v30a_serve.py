@@ -1,25 +1,18 @@
-"""ft-npud's v30a mode: v30a (the live CPU landmark model, DeeJanuz/frametop-hands-models@03d2018) in FP16 on the
-HMX image (spikes/hmx: build_v30a_link.py, v30a_layout.py), for the same client as the INT8 student. ft_npud.py
-runs this when --graph is a v30a graph file (pack below); everything else on its command line means the same.
+"""ft-npud's serving session, for a model on an HMX image that replays requests of 1..4 crops. A server
+(hnet_serve.py, quest/int8/serve.py) sets load_model, Served (the plan and its host I/O) and Service (this one with
+the model's self-test), and calls main.
 
-  python v30a_serve.py pack MODEL_DIR OUT.npz     the graph file: frame-hands' hand.ncnn.param and .bin in an npz
+The client reads finished outputs: heads file version 3 (heads_file.pack_float), FLOATS f32 a crop at
+transport.OUTS. The kernel replays at most 3 crops a job, so 4 run as 3 + 1, unless the link image was built for 4
+(its record says so: max_crops), and then 4 run as one job.
 
-The device runs v30a to its 672 x 7 x 7 map; this host does the stem columns (v30a_io.Stem) and GAP + the four heads
-(v30a_io.Final), so the client reads finished outputs: heads file version 3 (heads_file.pack_float), FLOAT_OUTS f32
-a crop at transport.OUTS. No detector: the INT8 detector runs on the INT8 image (--det is not served; the client
-keeps its CPU palm search). Requests of 1..4 crops. The kernel replays at most 3 a job, so 4 run as 3 + 1,
-unless the link image was built for 4 (its record says so: max_crops), and then 4 run as one job. The stem
-gather and the final map's sums run in C (v30a_c.py).
-
-Startup and teardown are v30a_device.py's protections with ft_npud.py's serving ones: the lease, the refusal record,
-the arena saved, audited direct dispatch, the window zeroed, the image sealed, HMX power held, and the self-test
-before the socket opens: 4 crops alone (no stray padding halves, no FP16 overflow lanes, crop 0's outputs within
-SELFTEST of the host FP32 graph), then 4-, 3-, 2- and 1-crop requests through the serving path, which must
-reproduce the single-crop outputs bit for bit. After the self-test HMX power is held only while a client is
-connected: released when it leaves (and before the first one comes), held again when the next one connects, each
-under the operation gate (device._hold_power, _release_power), so HMX is off while hand tracking is off or parked.
-A new client's power is held before its HELLO, so its first request doesn't wait for it (the client's timeout is
-50 ms; a cold hold has taken 108).
+Startup and teardown are framenpu's tests/hardware_mercury.py protections with a server's: the lease, the refusal
+record, the arena saved, audited direct dispatch, the window zeroed, the image sealed, HMX power held, and the
+self-test before the socket opens. After the self-test HMX power is held only while a client is connected: released
+when it leaves (and before the first one comes), held again when the next one connects, each under the operation
+gate (device._hold_power, _release_power), so HMX is off while hand tracking is off or parked. A new client's power
+is held before its HELLO, so its first request doesn't wait for it (the client's timeout is 50 ms; a cold hold has
+taken 108).
 
 A request that fails without harming the session (outputs refused, a job over its budget, the operation gate
 busy) is answered BAD and the daemon serves on. On SIGTERM/SIGINT or any other error: power released if held
@@ -28,7 +21,7 @@ start, lease released. Never a retry or a recovery: a session that needs recover
 DSP for a reboot, and the daemon says so in its run dir (reboot.py). The serving loop runs at real-time priority
 (realtime.py).
 """
-import gc, hashlib, os, signal, struct, sys, time
+import gc, os, signal, struct, sys, time
 from pathlib import Path
 
 import numpy as np
@@ -40,7 +33,6 @@ import dspgate                           # noqa: E402
 import heads_file                        # noqa: E402
 import reboot                            # noqa: E402
 import transport as T                    # noqa: E402
-import v30a_io as IO                     # noqa: E402
 from completion import install_checks    # noqa: E402
 from realtime import real_time           # noqa: E402
 
@@ -48,54 +40,14 @@ LINK = HMX / 'link'                      # build_v30a_link.py's output, installe
 LINK_FILES = ('link.json', 'teacher_link_loader.fjob', 'teacher_link.bin')
 CHUNK = 3                                # the kernel's replay limit (framenpu _mercury_common.MAX_CROPS)
 CHUNKS = (3, 4)                          # what a link record may name instead (RS_MAX_CROPS of its kernel)
-# the self-test's bounds for crop 0 against the host FP32 graph (FP16 on the device: 0.17 px max on real crops)
+# the self-test's bounds against the float model (FP16 on the device: 0.17 px max on real crops)
 SELFTEST = {'out0_px': 1.0, 'prob': 0.01, 'world': 0.01}
-
-
-def pack(model_dir, out):
-    """the graph file: the two ncnn files as u8 arrays (v30a_io.is_graph knows it by 'v30a.param')"""
-    d = Path(model_dir)
-    arrays = {k: np.frombuffer((d / n).read_bytes(), np.uint8) for k, n in
-              (('v30a.param', 'hand.ncnn.param'), ('v30a.bin', 'hand.ncnn.bin'))}
-    np.savez(out, **arrays)
-
-
-def load_model(path):
-    import v30a_graph as G
-    with np.load(path) as z:
-        return G.load_bytes(z['v30a.param'].tobytes(), z['v30a.bin'].tobytes())
+FLOATS = heads_file.FLOAT_OUTS           # f32 a crop
+load_model = Served = None               # the server's
 
 
 class Stop(Exception):
     pass
-
-
-class Served:
-    """the plan and its host I/O: crop k's stem columns and final map addresses, the stem and final transforms"""
-
-    def __init__(self, model, image, chunk=CHUNK):
-        import v30a_c
-        import v30a_device as D
-        import v30a_layout as L
-        from framenpu import _mercury_common as C
-        self.chunk = chunk
-        C.MAX_CROPS = chunk                  # the host planner's mirror of the kernel's RS_MAX_CROPS
-        # v30a_device.plan_for with the batch this image replays (it plans for 3)
-        self.mp = mp = L.build_plan(model, batch=chunk, **D.OPTS)
-        for k in range(chunk):
-            for row in struct.iter_unpack('<32I', mp.plan.table):
-                if not L.native_ok(C.replay_row(row, k, mp.plan.crop_stride, mp.win_hi), **D.CHECK):
-                    raise SystemExit('v30a plan: a descriptor would be rejected at %d crops a job' % chunk)
-        if list(mp.external) != [L.STEM_COLS] or list(mp.host_parts) or mp.plan.max_crops != chunk:
-            raise SystemExit('v30a plan: inputs %s, host parts %s, %d crops a job' % (
-                mp.external, mp.host_parts, mp.plan.max_crops))
-        self.stem = v30a_c.Stem(IO.Stem(mp.grid(L.STEM_COLS), mp.shape[L.STEM_COLS][0]))
-        self.final = v30a_c.Final(IO.Final(mp.grid(mp.final), mp.shape[mp.final][0], model.heads))
-        self.stem_at = [mp.crop(k).where[L.STEM_COLS] for k in range(chunk)]
-        self.final_at = [mp.crop(k).where[mp.final] for k in range(chunk)]
-        # 32 bits over the model, the image and the plan: the heads file's and the header's graph id
-        h = hashlib.sha256(b'v30a' + model.sha256.encode() + hashlib.sha256(image).digest() + mp.plan.table)
-        self.gid = struct.unpack('<I', h.digest()[:4])[0]
 
 
 def runner_class():
@@ -270,7 +222,7 @@ class Service:
         """crops (u8 224 x 224 arrays) through the DSP, the plan's chunk at a time: (f32 [n, FLOATS], DSP ms). done(outs, dsp
         ms) runs from the last job's early answer; a stray padding half or an overflow lane raises ValueError"""
         s, mem = self.s, runner.mem
-        outs, dsp = np.empty((len(crops), IO.FLOATS), np.float32), [0.0]
+        outs, dsp = np.empty((len(crops), FLOATS), np.float32), [0.0]
 
         def read(at, m, meta):
             t0 = time.perf_counter()
@@ -311,24 +263,9 @@ class Service:
                 raise ValueError('a request finished without its answer')
         return outs, dsp[0]
 
-    def selftest(self, runner, model, crops):
-        import v30a_graph as G
-        alone = []
-        for c in crops:
-            alone.append(self.crops(runner, [c])[0][0])
-        host = G.run(model, crops[0], 'fp32')
-        o = alone[0]
-        errs = {'out0_px': float(np.abs(o[:63] - host['out0']).max()),
-                'prob': float(max(abs(o[63] - host['out1'][0]), abs(o[64] - host['out2'][0]))),
-                'world': float(np.abs(o[65:] - host['out3']).max())}
-        if any(errs[k] > SELFTEST[k] for k in SELFTEST):
-            raise SystemExit('self-test: crop 0 against the host FP32 graph: %s' % errs)
-        want = np.stack(alone)
-        for n in (4, 3, 2, 1):
-            got = self.crops(runner, crops[:n])[0]
-            if not np.array_equal(got.view(np.uint32), want[:n].view(np.uint32)):
-                raise SystemExit('self-test: a %d-crop request differs from the crops alone' % n)
-        return errs
+    def selftest(self, runner, model):
+        """the server's: -> its errors against the reference, for the log; SystemExit past their bounds"""
+        raise NotImplementedError
 
     def _header(self, last, wrap, daemon_ms):
         frames = self.stats['frames']
@@ -429,7 +366,7 @@ def hmx_mhz(raw):
 
 
 def main(a, log):
-    """ft_npud.main's arguments (a.graph a v30a graph file); root, cores already set"""
+    """a: dir, uid, graph, require_root_owned; root, cores already set"""
     import v30a_device as D       # framenpu on sys.path, and HL's 20 KiB reservation
     from framenpu import Device, RecoveryRequired
     from framenpu import _mercury_common as C
@@ -464,9 +401,7 @@ def main(a, log):
             return str(e)
         return reboot.hmx_busy(regs) or (left and 'an earlier run left its image sealed') or None
     rechecking = reboot.recheck(marker, unsound, log)
-    if a.det is not None:
-        log('v30a: --det not served (the detector runs on the INT8 image); the client keeps its CPU palm search')
-    log('v30a: link %s (--link names the INT8 image)' % LINK)
+    log('v30a: link %s' % LINK)
     try:
         loader, image, record = HL.load_link(LINK)
     except (OSError, ValueError, KeyError) as e:
@@ -493,7 +428,6 @@ def main(a, log):
         lease = _lease()
     except DeviceBusy:
         raise SystemExit('ft-npud: another process holds the NPU (a running ft-npud?); %s left as it is' % sock_path)
-    selftest_crops = list(np.random.default_rng(5).integers(0, 256, (4, 224, 224), dtype=np.uint8))
     server = svc = None
     wrote_heads = False
     try:
@@ -535,7 +469,7 @@ def main(a, log):
                         runner.seal()
                         svc.hold_power(runner)
                         log('image sealed, power held: self-test')
-                        errs = svc.selftest(runner, model, selftest_crops)
+                        errs = svc.selftest(runner, model)
                         svc.check_stop()
                         if not os.environ.get('NPUD_NOPACE'):
                             runner.pace = Pace(dev._transport)
@@ -605,10 +539,3 @@ def main(a, log):
         if svc is not None:
             log('exit after %d frames, %d bad requests, %d connections refused' % (
                 svc.stats['frames'], svc.stats['errors'], server.rejected))
-
-
-if __name__ == '__main__':
-    if len(sys.argv) == 4 and sys.argv[1] == 'pack':
-        pack(sys.argv[2], sys.argv[3])
-    else:
-        sys.exit(__doc__)

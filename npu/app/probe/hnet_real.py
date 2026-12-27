@@ -1,8 +1,7 @@
 """hnet_real.py FOLDED.npz: a trained flat H-net (train/fold.py) as a device graph, and its CPU heads in numpy.
 
 Run on the host, it checks the pieces without a device: the FP16 host reference of the device graph plus
-these heads against the float model's outputs stored in the npz. synth_device.py --real runs the same
-comparison with the DSP producing the head tensor.
+these heads against the float model's outputs stored in the npz.
 """
 import sys
 
@@ -15,7 +14,7 @@ def load(path):
     z = dict(np.load(path, allow_pickle=False))
     arch = str(z['arch'])
     w = {str(n): (z['w.' + str(n)], z['b.' + str(n)]) for n in z['names']}
-    return z, H.graph(arch, weights=w)
+    return z, H.graph(arch, w)
 
 
 def heads(o, z):

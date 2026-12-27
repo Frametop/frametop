@@ -1,18 +1,26 @@
 # Controller desktop click stability
 
-Trigger presses reach KDE (or a remote display's computer) immediately, but controller motion within 32 logical
-pixels of the press stays at that position until release. Releasing without a motion outside this
+Trigger presses reach KDE, or a remote display's computer, immediately, but controller motion
+within 32 logical pixels of the press stays at that position until release. Releasing without a motion outside this
 zone delivers the click at the original position, even if the hand moved during
 release. Moving outside the zone begins a normal drag immediately; returning to
 the zone does not turn it back into a click. There is no hold-duration timer.
 
-This filters overlay pointer content events on desktop monitors, floating windows and
-remote displays (a remote display's own pixels count, at scale 1), and only
-presses from hand controllers start it. The 3D mouse (whose laser comes from the
+This filters overlay pointer content events on desktop monitors, floating windows, remote
+displays and app panels (the last two in their own pixels, at scale 1), and only
+presses from hand controllers, and a bare hand's pokes, start it. The 3D mouse (whose laser comes from the
 `ft_pointer` virtual controller), SteamVR UI, separate screen grab bars and
 floating-app title-bar carrying are unaffected. Multi-button gestures keep their
-existing behavior. A motion onto another desktop monitor starts a drag;
-cross-monitor motion is not stabilized.
+existing behavior. A motion onto another panel starts a drag;
+cross-panel motion is not stabilized.
+
+The desktop and the remote displays each have their own pointer and held buttons, so a release
+always goes to the side its press went to: a click's to the spot it was pressed on, a drag's to
+the last spot it was at there. Otherwise a button would stay held on the other computer, or in KDE.
+A mouse click on the other side while a controller holds a press ends the hold.
+
+On another computer a trigger drag shorter than 32 pixels is now a click too. Lower the threshold
+below if short drags there matter to you.
 
 CLI (runtime preferences, reset to 32 on desktop restart):
 

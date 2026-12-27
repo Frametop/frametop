@@ -744,8 +744,22 @@ static void waiting_keys_go(struct server *s, int remote) {
     }
 }
 
-static bool panel_there(struct server *s, int screen) {
+static bool panel_there(const struct server *s, int screen) {
     return ft_remote_is(screen) || (screen >= 0 && screen < MAX_SCREENS && s->screens[screen]);
+}
+
+// Holds a controller's click still (controller-click.h), before the event goes to its side, as a
+// release may belong on the other one. False: the event goes nowhere.
+static bool steady_click(struct server *s, struct ft_event *e) {
+    struct ft_controller_click *c = &s->controller_click;
+    // A pressed panel that's gone (a window its own press closed) ends the hold, and a release for
+    // it only counts as one. A drag that went on to another panel lives as long as that one.
+    if (c->held && !panel_there(s, c->dragging ? c->at : c->screen)) c->held = c->dragging = false;
+    if (!panel_there(s, e->screen)) {
+        ft_controller_click_buttons(c, e);
+        return true;
+    }
+    return ft_controller_click_event(c, e, remote_index(e->screen) ? 1 : s->scale[e->screen], FT_REMOTE_FIRST - 1);
 }
 
 static void handle_vr_event(const struct ft_event *e, void *data) {
@@ -757,16 +771,9 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
     }
     // The relay's Frametop keyboard goes by what pressed last (input/last_press.py).
     if (e->type == FT_BUTTON && e->pressed && !s->beside) relay_send(s, "panelpress");
-    // Before the event goes to its side: a click's release belongs to the panel it was pressed on.
-    // (one that's gone, a window its own press closed, ends the hold: the release stays where it came up)
-    if (s->controller_click.held && !panel_there(s, s->controller_click.screen))
-        s->controller_click.held = s->controller_click.dragging = false;
-    struct ft_event filtered = *e;
-    if (panel_there(s, e->screen)) {
-        const double scale = remote_index(e->screen) ? 1 : s->scale[e->screen];
-        if (!ft_controller_click_event(&s->controller_click, &filtered, scale, FT_REMOTE_FIRST - 1)) return;
-        e = &filtered;
-    }
+    struct ft_event steady = *e;
+    if (!steady_click(s, &steady)) return;
+    e = &steady;
     if (ft_remote_is(e->screen)) {
         // Another machine's display: its stream takes the input, and a click or a spin to it
         // takes the typing there too. That machine has one pointer as well, and someone of a

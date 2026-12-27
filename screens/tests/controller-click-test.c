@@ -65,6 +65,39 @@ int main(void) {
         e=event(FT_MOTION,false,103,100);e.screen=panel;assert(ft_controller_click_event(&c,&e,1,100));
         e=event(FT_BUTTON,false,103,100);e.screen=panel;e.controller=false;ft_controller_click_event(&c,&e,1,100);
     }
+    // A drag let go over the other side comes up on its own side, where it was last there: from a
+    // remote display (101) over the desktop (0), and from a floating window (3) over a remote display.
+    for (int i=0;i<2;++i) {
+        const int panel=i?101:3, next=i?102:1, other=i?0:101;
+        c=(struct ft_controller_click){.threshold=32};
+        e=event(FT_BUTTON,true,100,100);e.screen=panel;ft_controller_click_event(&c,&e,1,100);
+        e=event(FT_MOTION,false,200,120);e.screen=panel;assert(ft_controller_click_event(&c,&e,1,100) && c.dragging);
+        e=event(FT_MOTION,false,7,8);e.screen=other;assert(ft_controller_click_event(&c,&e,1,100) && e.screen==other);
+        e=event(FT_BUTTON,false,9,9);e.screen=other;assert(ft_controller_click_event(&c,&e,1,100));
+        assert(e.screen==panel && e.x==200 && e.y==120 && c.drags==1 && c.clicks==0 && !c.held && !c.buttons);
+        // Carried on to another panel of its own side first, that's the one it comes up on.
+        e=event(FT_BUTTON,true,100,100);e.screen=panel;ft_controller_click_event(&c,&e,1,100);
+        e=event(FT_MOTION,false,30,40);e.screen=next;assert(ft_controller_click_event(&c,&e,1,100) && c.dragging);
+        e=event(FT_BUTTON,false,9,9);e.screen=other;assert(ft_controller_click_event(&c,&e,1,100));
+        assert(e.screen==next && e.x==30 && e.y==40);
+        // Off to the other side with no move on its own: where it was pressed.
+        e=event(FT_BUTTON,true,100,100);e.screen=panel;ft_controller_click_event(&c,&e,1,100);
+        e=event(FT_MOTION,false,7,8);e.screen=other;assert(ft_controller_click_event(&c,&e,1,100) && c.dragging);
+        e=event(FT_BUTTON,false,9,9);e.screen=other;assert(ft_controller_click_event(&c,&e,1,100));
+        assert(e.screen==panel && e.x==100 && e.y==100);
+        // A mouse click over the other side meanwhile keeps its own release, and so does the press held.
+        e=event(FT_BUTTON,true,100,100);e.screen=panel;ft_controller_click_event(&c,&e,1,100);
+        e=event(FT_BUTTON,true,50,50);e.screen=other;e.controller=false;
+        assert(ft_controller_click_event(&c,&e,1,100) && !c.held);
+        e=event(FT_BUTTON,false,50,50);e.screen=other;e.controller=false;
+        assert(ft_controller_click_event(&c,&e,1,100) && e.screen==other && e.x==50);
+        e=event(FT_BUTTON,false,104,100);e.screen=panel;
+        assert(ft_controller_click_event(&c,&e,1,100) && e.screen==panel && e.x==104);
+    }
+    // A release for a panel that has gone still counts, so the threshold can be set again.
+    c=(struct ft_controller_click){.threshold=32};
+    e=event(FT_BUTTON,true,100,100);ft_controller_click_event(&c,&e,1,100);assert(c.buttons);
+    e=event(FT_BUTTON,false,100,100);ft_controller_click_buttons(&c,&e);assert(!c.buttons);
     // A panel whose scale isn't known yet counts as 1.
     c=(struct ft_controller_click){.threshold=32};
     e=event(FT_BUTTON,true,100,100);ft_controller_click_event(&c,&e,0,100);

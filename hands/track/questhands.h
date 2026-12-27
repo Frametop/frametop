@@ -97,6 +97,20 @@ public:
         double scale = 1;
     };
     std::function<void(const Run &)> on_run;
+    // A hand the model said is there, for the desk keyboard (track/deskpub.h): its points as the model gave them
+    // (head frame, UmeTrack's order), and the image features it saw them with.
+    struct Seen {
+        int id = 0;
+        bool right = false;
+        float confidence = 0;   // the hand-existence score; 0 when the points didn't pass doubt_sigma
+        quest::Points pts{};
+        std::vector<float> features;   // 128, or none from a model without them
+    };
+    // The hands of the step at T_NS (run() goes twice in a step that takes over a hand): none if it had no run.
+    const std::vector<Seen> &seen_at(int64_t t_ns) const {
+        static const std::vector<Seen> none;
+        return t_ns == seen_ns_ ? seen_ : none;
+    }
     // One step for every hand (see the top). False for the hands it isn't sure of: their pts stay as they were.
     void run(std::vector<Hand> &hands, const std::map<std::string, Image> &images,
              const std::map<std::string, const Camera *> &cams, int64_t t_ns);
@@ -140,7 +154,7 @@ private:
         bool held = false;       // the model led the hand at its last run
         // the model's outputs (infer)
         Tensor ja{"joint_angles", {}, {}}, wp{"wrist_pts", {}, {}}, sg{"sigmas", {}, {}}, mo{"mem_out", {}, {}},
-            he{"hand_existence", {}, {}};
+            he{"hand_existence", {}, {}}, mv{"mv_img_features", {}, {}};
         bool ran = false;
         std::string err;
         int V() const { return int(crops.size()); }
@@ -163,6 +177,9 @@ private:
     uint64_t backbone_id_ = 0;
     QuestFeatures *features_ = nullptr;
     bool existence_ = false;
+    bool img_features_ = false;   // the model gives the image features (UmeTrack's doesn't)
+    std::vector<Seen> seen_;
+    int64_t seen_ns_ = 0;
     size_t mem_size_ = 0;
     std::vector<int64_t> mem_shape_;
     quest::Skeleton generic_, skel_;

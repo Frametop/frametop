@@ -27,6 +27,9 @@ HANDASSET = "build/tests/handasset.cpp"
 ROOMHAND = ("avatar/view/handfit.cpp", "avatar/view/demo.cpp", "avatar/pose/bodypose.cpp", "avatar/bodyfile.cpp",
             "avatar/modelfile.cpp", "screens/handskin.cpp", "screens/handmodels.cpp", "screens/handmesh.cpp",
             "screens/handcut.cpp", HANDASSET)
+# the desk keyboard without SteamVR, the picture or the models
+DESK = tuple(f"desk/{f}.cpp" for f in ("autocorrect", "bar", "board", "fingers", "handle", "holds", "keyboard", "places", "reader", "relay",
+                                       "session", "slide", "touchpad", "touchreader"))
 SESSION = ("together/session/session.cpp", "together/session/wearer.cpp", "together/session/commands.cpp",
            "together/proto/messages.cpp")
 # Together's links (msquic)
@@ -93,6 +96,7 @@ def items(root, env=os.environ):
         single("screens/tests/handsolids-test.cpp", CXX2),
         single("screens/tests/handbend-test.cpp", CXX2),
         single("screens/tests/handlensfit-test.cpp", CXX2),
+        P("desk-test", "desk/tests/desk-test.cpp", *DESK, flags=ASAN),
         P("handfront-test", "screens/tests/handfront-test.cpp", "screens/handmesh.cpp", "screens/handcut.cpp", flags=CXX2),
         Generate(HANDASSET, ("python3", "-I", "screens/tools/hand-asset.py", "--cpp", "{out}"),
                  watch=("screens/tools/hand-asset.py", "screens/assets/hands")),

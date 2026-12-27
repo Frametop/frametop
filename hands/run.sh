@@ -23,10 +23,14 @@ units="frametop-camd.service frametop-hands.service frametop-handview.service fr
 # menu while the desktop is closed, HANDS_MODE=always) is ft-screens too, run by session/quickaccess.sh.
 # Not one of $units: it runs whether hand tracking does or not, and outlives SteamVR.
 watch_unit=frametop-camwatch.service
+# The desk keyboard (desk/): systemd starts and stops it with ft-hands (the unit's WantedBy and PartOf), so it isn't
+# one of $units either.
+desk_unit=frametop-deskkeys.service
 unit_dir() {
   case $1 in
     frametop-handview.service) echo screens ;;
     frametop-quickaccess.service) echo session ;;
+    frametop-deskkeys.service) echo desk ;;
     *) echo hands ;;
   esac
 }
@@ -73,9 +77,9 @@ states="for u in $units; do echo \"\$u: \$(systemctl --user is-active \$u)\"; do
 case ${1:-status} in
   install)
     # A release brings them built (pack/Containerfile), and never builds (FRAME_RELEASE).
-    [ "$FRAME_RELEASE" = 1 ] || "$root/hands/build.sh"
+    [ "$FRAME_RELEASE" = 1 ] || { "$root/hands/build.sh"; "$root/desk/build.sh"; }
     set_caps
-    for u in $units $watch_unit; do
+    for u in $units $watch_unit $desk_unit; do
       install_unit "$root/$(unit_dir $u)/$u"
     done
     # Started as HANDS_MODE says (off: not at all; Frametop Settings, Hands), or by hand
@@ -84,7 +88,7 @@ case ${1:-status} in
     # SteamVR's next start, and left as the Hands page sets it after that.
     # Hand input (pinches, the ray, touch, the palm menu: hands/handsinput.py) comes on too,
     # unless it was switched off on the Hands page.
-    "$frame" --host "set -e; $(enable_units $watch_unit); systemctl --user restart $watch_unit
+    "$frame" --host "set -e; $(enable_units $watch_unit $desk_unit); systemctl --user restart $watch_unit
 python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") apply
 python3 $(printf %q "$FRAME_REPO/hands/handsrate.py") default || echo 'Smoother hands mode: not turned on (above): turn it on in the Hands page of Frametop Settings'
 python3 $(printf %q "$FRAME_REPO/hands/handsinput.py") default || echo 'hand input: not turned on (above): turn it on in the Hands page of Frametop Settings'
@@ -95,8 +99,8 @@ $states; python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") status" ;;
     on_frame "python3 $(printf %q "$FRAME_REPO/hands/handsmode.py") apply" ;;
   uncaps) drop_caps ;;
   uninstall)
-    "$frame" --host "systemctl --user disable --now $units $watch_unit 2>/dev/null
-for u in $units $watch_unit; do rm -f ~/.config/systemd/user/\$u; done; systemctl --user daemon-reload
+    "$frame" --host "systemctl --user disable --now $units $watch_unit $desk_unit 2>/dev/null
+for u in $units $watch_unit $desk_unit; do rm -f ~/.config/systemd/user/\$u; done; systemctl --user daemon-reload
 [ -L ~/.local/bin/ft-handsctl ] && rm -f ~/.local/bin/ft-handsctl; echo removed"
     drop_caps ;;  # once the units are gone, so they don't count as a user
   start|stop|restart) "$frame" --host "systemctl --user $1 $units; $states" ;;

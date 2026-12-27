@@ -88,7 +88,7 @@ grep -v '^\s*#' ~/.config/frametop.conf 2>/dev/null | sed 's/\s*#.*//' | grep . 
 if has system; then
   section Services
   units frametop-input-relay frametop-pointer frametop-power frametop-gaze frametop-desktop frametop-voice \
-    frametop-voice-whisper frametop-camd frametop-hands frametop-handview
+    frametop-voice-whisper frametop-camd frametop-hands frametop-handview frametop-deskkeys
   for u in frametop-eyegrab steamframe-bt-fixups; do
     echo "$u (system): $(systemctl is-enabled $u 2>/dev/null) / $(systemctl is-active $u 2>/dev/null)"
   done
@@ -232,7 +232,7 @@ fi
 if has hands; then
   section "Hand tracking"
   python3 "$repo/hands/handsmode.py" status 2>&1 || true
-  units frametop-camd frametop-hands frametop-handview
+  units frametop-camd frametop-hands frametop-handview frametop-deskkeys
   student=$repo/hands/models/student
   echo "fine-tuned models: $(cat "$student/VERSION" 2>/dev/null || echo 'none in this install (then the stock MediaPipe ones)')"
   [ -d "$student" ] && "$repo/hands/models.sh" check 2>&1 | tail -n 3

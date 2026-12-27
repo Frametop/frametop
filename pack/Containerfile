@@ -121,6 +121,11 @@ RUN voice/build.sh \
 # file capabilities point, so they aren't copied to /opt/frametop.
 RUN hands/build.sh \
  && test -x hands/build/ft-camd && test -x hands/build/ft-hands
+# The desk keyboard (it runs in the container, beside ft-handview): ft-deskkeys stays in desk/build/, where its unit
+# runs it from.
+RUN desk/build.sh \
+ && test -x desk/build/ft-deskkeys \
+ && rm -f desk/build/*.o
 # Camera recording's grabber, ft-camgrab (static: it runs on the host, with the file
 # capabilities camrec/install.sh sets). It stays in camrec/build/, where the recorder
 # (camrec/recording.py) runs it from.

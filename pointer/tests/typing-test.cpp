@@ -618,7 +618,30 @@ void TestFreedButOverTheKeys() {
     CHECK(w.ty.Why(1, w.t) != nullptr, "...lost mid-pinch, keys coming: held back");
 }
 
+// Frametop's own desk keyboard (ft-deskkeys) says which hands are on it: those are held back, one that leaves is free
+// at once, its typing isn't a real keyboard's, and with it gone nothing stays held back.
+void TestDeskKeyboard() {
+    World w;
+    w.hands[0] = Keys(0), w.hands[1] = Keys(1);
+    w.ty.OnDesk(w.t, true, true);   // (it says so before the first key comes)
+    w.Run(1, 0.2, [&] { w.ty.OnDesk(w.t, true, true); });
+    CHECK(w.ty.OnKeyboard(0) && w.ty.OnKeyboard(1) && w.ty.Why(1, w.t) && w.ty.Blocked(1, w.t), "both on it: held back");
+    w.hands[1].palm.y += 0.09;
+    w.ty.OnDesk(w.t, true, false);
+    CHECK(!w.ty.Why(1, w.t) && !w.ty.Blocked(1, w.t) && w.ty.Why(0, w.t), "one lifts: free at once, the other isn't");
+    w.Run(0.5, 0.1, [&] { w.ty.OnDesk(w.t, true, false); });
+    CHECK(!w.ty.Why(1, w.t), "the other hand types on: still free");
+    w.Run(1.1);
+    CHECK(!w.ty.Why(0, w.t) && !w.ty.OnKeyboard(0), "ft-deskkeys gone for a second: nothing held back");
+    Params off;
+    off.hold = 0;
+    World v(off);
+    v.ty.OnDesk(v.t, false, true);
+    CHECK(v.ty.Blocked(1, v.t) && !v.ty.Blocked(0, v.t), "with the typing guard off too");
+}
+
 int main() {
+    TestDeskKeyboard();
     TestKeysAlone();
     TestPausesKeepTheHandsParked();
     TestRaiseFreesAtOnce();

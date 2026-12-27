@@ -121,13 +121,30 @@ public:
     const Params &params() const { return p_; }
 
     // A key on a keyboard at t.
-    void Key(double t) { lastKey_ = t; }
+    void Key(double t) {
+        if (!onDesk_[0] && !onDesk_[1]) lastKey_ = t;
+    }
     double LastKey() const { return lastKey_; }
     // The mouse moved, clicked or scrolled at t.
-    void Mouse(double t) { lastMouse_ = t; }
+    void Mouse(double t) {
+        if (!onDesk_[0] && !onDesk_[1]) lastMouse_ = t;
+    }
+
+    // Which hands are on Frametop's own desk keyboard (desk/, ft-deskkeys: "deskhands L R", four times a second while
+    // one is). It knows better than the rules here: those hands make no pinch, poke or ray, one that leaves is free at
+    // once, and its keys and mouse aren't a real keyboard's and mouse's.
+    void OnDesk(double t, bool left, bool right) {
+        const bool now[2] = {left, right};
+        for (int k = 0; k < 2; ++k) {
+            if (onDesk_[k] && !now[k]) side_[k].parked = false, side_[k].free = true, side_[k].leaveSince = kNever;
+            onDesk_[k] = now[k];
+        }
+        deskAt_ = t;
+    }
 
     // Each hands frame (t: its capture time).
     void Frame(double t, const Head &head, const Hand hands[2]) {
+        if ((onDesk_[0] || onDesk_[1]) && t - deskAt_ > 1) OnDesk(t, false, false);   // ft-deskkeys is gone
         if (p_.hold <= 0) {
             for (Side &s : side_) s = Side{};
             postureSince_ = kNever, posture_ = false;
@@ -226,7 +243,7 @@ public:
     bool Posture() const { return posture_; }
     bool Parked(int s) const { return side_[s].parked; }
     // Parked by typing, not at the desk by the mouse's use.
-    bool OnKeyboard(int s) const { return side_[s].parked && !side_[s].desk; }
+    bool OnKeyboard(int s) const { return onDesk_[s] || (side_[s].parked && !side_[s].desk); }
     bool Free(int s) const { return side_[s].free; }
 
     // Why side s may not pinch or grip at t, or nullptr: its hand is on the keyboard (or at the desk
@@ -234,7 +251,9 @@ public:
     // sits in the keyboard zone while typing (and neither hand is in use: its ray up, a gesture held;
     // the other hand holding a gaze pinch makes this one's a chord, not typing).
     const char *Why(int s, double t) const {
-        if (p_.hold <= 0 || s < 0 || s > 1) return nullptr;
+        if (s < 0 || s > 1) return nullptr;
+        if (onDesk_[s]) return "typing: the hand is on the desk keyboard";
+        if (p_.hold <= 0) return nullptr;
         const Side &d = side_[s];
         if (d.parked && !d.desk) return "typing: the hand is on the keyboard";
         if (d.parked && Mousing(t)) return "typing: the hand is at the desk (the mouse in use)";
@@ -264,6 +283,8 @@ private:
     Side side_[2];
     double lastKey_ = kNever, lastMouse_ = kNever, postureSince_ = kNever;
     bool posture_ = false;
+    bool onDesk_[2] = {false, false};
+    double deskAt_ = kNever;
 };
 
 }  // namespace typing

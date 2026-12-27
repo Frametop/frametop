@@ -66,6 +66,7 @@ jobs:
             test -x /src/frametop/hands/build/ft-camd
             test -x /src/frametop/hands/build/ft-hands
             test -x /src/frametop/hands/rec/build/ft-handpanel
+            test -x /src/frametop/desk/build/ft-deskkeys
             test -x /src/frametop/camrec/build/ft-camgrab
             test -x /src/frametop/npu/build/tree/python/bin/python3
             test -f /src/frametop/npu/build/tree/graphs/landmarks.npz

@@ -81,8 +81,10 @@ class Paths(unittest.TestCase):
         openvr = rebuilt('scripts/openvr.sh')
         self.assertTrue({'screens', 'power', 'hands/pcvr'} <= openvr)
         self.assertFalse({'voice', 'hands', 'gaze/tracker', 'keyboard'} & openvr)
-        self.assertEqual(rebuilt('scripts/stb.sh'), {'screens', 'layout/countdown', 'gaze', 'hands/rec', 'avatar'})
-        self.assertEqual(rebuilt('screens/glyphs.h'), {'screens', 'layout/countdown'})   # its include line
+        self.assertEqual(rebuilt('scripts/stb.sh'), {'screens', 'layout/countdown', 'gaze', 'desk', 'hands/rec', 'avatar'})
+        self.assertEqual(rebuilt('hands/include/fh_desk.h'), {'desk', 'hands', 'screens', 'pointer/helper', 'pointer/driver'})
+        self.assertEqual(rebuilt('desk/README.md'), set())
+        self.assertEqual(rebuilt('screens/glyphs.h'), {'screens', 'layout/countdown', 'desk'})   # its include line
         self.assertEqual(rebuilt('avatar/modelfile.cpp'), {'avatar', 'screens', 'together'})   # built into ft-handview and ft-together too
         self.assertEqual(rebuilt('avatar/import/main.cpp'), {'avatar'})
         for path in ('avatar/bodyfile.cpp', 'avatar/pose/bodypose.cpp', 'avatar/view/bodygpu.cpp', 'avatar/face/micear.cpp', 'avatar/face/face.h'):   # ft-avatars is built with ft-handview

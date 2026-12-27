@@ -93,6 +93,7 @@
 #include "pubgate.h"
 #include "questfeatures.h"
 #include "questhands.h"
+#include "deskpub.h"
 #include "record.h"
 #include "sides.h"
 #include "tapwatch.h"
@@ -636,6 +637,13 @@ int main(int argc, char **argv) {
     Tracker tracker(used, nets, pool);
     PubGate gate;   // hands it can't place with confidence go no further (track/pubgate.h)
     tracker.set_quest(quest.get(), quest_engine);
+    DeskPublisher desk;   // the desk keyboard's hands (include/fh_desk.h), which only Meta's model gives
+    if (publish && quest && quest_engine) {
+        std::string e;
+        if (!desk.open(run_dir(), e)) std::fprintf(stderr, "no hands for the desk keyboard: %s\n", e.c_str());
+    } else if (publish) {
+        unlink((run_dir() + "/desk").c_str());
+    }
     const bool quest_fallback = setting("HANDS_QUEST_FALLBACK") == "1";
     tracker.set_quest_fallback(quest_fallback);
     if (quest_engine)
@@ -1105,6 +1113,7 @@ int main(int argc, char **argv) {
                 if (parked) {
                     // the hands are gone for every reader, and a gesture down ends, as lost
                     pub.write({}, mono_ns());
+                    desk.write({}, mono_ns());
                     if (gestures_on) {
                         pinch.release(int64_t(mono_ns()));
                         middle.release(int64_t(mono_ns()));
@@ -1330,6 +1339,7 @@ int main(int argc, char **argv) {
                                              want_hz > 0 ? 1 / want_hz : 1.0}) -
                                    0.005) * 1e9);
         if (publish) pub.write(hands, capture);
+        if (quest && quest_engine) desk.write(quest->seen_at(int64_t(tmin)), capture);
         if (publish && gestures_on) gestures.write(pinch, grip, capture, &middle);
         if (flags)
             flags->add(int64_t(tmin), int64_t(capture), -1, images, views,
@@ -1452,6 +1462,7 @@ int main(int argc, char **argv) {
     if (write_sides_file) unlink(sides_file.c_str());
     write_rec_sides();
     if (publish) pub.write({}, mono_ns());
+    desk.write({}, mono_ns());
     if (publish && gestures_on) {
         pinch.release(int64_t(mono_ns()));   // a drag in progress ends, as lost
         middle.release(int64_t(mono_ns()));

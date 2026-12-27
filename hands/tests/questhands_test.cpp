@@ -2,6 +2,7 @@
 // publish_hand: while the model leads, only its hands are published; and source_runtime: a source install's
 // ONNX Runtime, Frametop Voice's build/venv in ft-hands' own tree.
 //   build/questhands-test
+#include "../track/deskpub.h"
 #include "../track/questhands.h"
 
 #include <cstdio>
@@ -62,6 +63,21 @@ int main() {
         CHECK(QuestHands::source_runtime((tree / "voice").string()).empty(), "not ft-hands: none");
         CHECK(QuestHands::source_runtime((tree / "nothing").string()).empty(), "no such file: none");
         fs::remove_all(tree);
+    }
+    {   // DeskPublisher: one hand a side, the surer one, with its points and features
+        QuestHands::Seen weak, sure, left;
+        weak.id = 4, weak.right = true, weak.confidence = 0.6f, weak.features.assign(128, 1.0f);
+        sure.id = 5, sure.right = true, sure.confidence = 0.9f, sure.pts[20] = {0.1, 0.2, 0.3}, sure.features.assign(128, 2.0f);
+        left.id = 6, left.confidence = 0;   // unsure, and from a model without image features
+        fh_desk_t out{};
+        DeskPublisher::fill({weak, sure, left}, 77, out);
+        CHECK(out.nhands == 2 && out.capture_ns == 77, "two hands, got %u", out.nhands);
+        CHECK(out.hands[0].id == 6 && !(out.hands[0].flags & FH_DESK_RIGHT) && out.hands[0].features[0] == 0, "the left hand");
+        CHECK(out.hands[1].id == 5 && (out.hands[1].flags & FH_DESK_RIGHT) && out.hands[1].features[127] == 2.0f &&
+                  out.hands[1].pts[20][2] == 0.3f,
+              "the surer right hand");
+        DeskPublisher::fill({}, 78, out);
+        CHECK(out.nhands == 0 && out.hands[1].id == 0, "no hands: none left behind");
     }
     if (failures) return std::printf("%d failures\n", failures), 1;
     std::printf("questhands: ok\n");

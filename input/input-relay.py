@@ -56,7 +56,8 @@ to @frametop_voice), frunner = open or close frunner's search for apps and remot
 ("toggle <source>" to @ft_frunner; Meta+Space by default), os_menu = open frunner with Frametop's
 own actions listed, its OS menu ("toggle <source> actions"; no default), hands_toggle = stop hand tracking if
 it runs, else start it, until the next desktop or SteamVR start (hands/handsmode.py toggle; Meta+H
-by default), release_keys = let go of every key held anywhere: what the desktop, a remote
+by default), desk_keyboard = the desk keyboard (desk/) off, on, or put on the desk in front of you when it
+ isn't on one yet, desk_place = put it there anew: both hands flat on the desk (no defaults), release_keys = let go of every key held anywhere: what the desktop, a remote
 display and this relay hold, and every modifier in KWin, known to be held or not ("keys
 release" to ft-screens; Ctrl+Alt+Shift+Esc by default), desktopless_toggle = desktopless mode on or off
 (ft-layout desktopless toggle, docs/desktopless.md; Meta+Shift+D by default), close_app = close the app
@@ -375,6 +376,7 @@ import unicodedata
 
 import game_pause
 import game_pose_keys
+import desk_keyboard
 import kb_revive
 from last_press import LastPress
 import pc_game
@@ -473,7 +475,8 @@ ACTIONS = ("left", "right", "middle", "back", "scroll_up", "scroll_down", "dashb
            "pointer_toggle", "follow_toggle", "gaze_toggle", "gaze_precision", "gaze_drag", "gaze_left", "gaze_right",
            "gaze_quickcal", "sens_up", "sens_down", "layout_reset", "screens_toggle", "keyboard_toggle", "float_toggle",
            "dock_all", "spin_next", "spin_prev", "carry_toggle", "steam_menu", "pause_toggle", "dictate", "dictate_hold",
-           "frunner", "os_menu", "hands_toggle", "release_keys", "desktopless_toggle", "close_app", *TILE_ACTIONS,
+           "frunner", "os_menu", "hands_toggle", "release_keys", "desktopless_toggle", "close_app",
+           *desk_keyboard.COMMANDS, *TILE_ACTIONS,
            "keys_list", "desktop_start", "key", "none")
 # GAZE_ACTIONS (mouse and keyboard only) and DEFAULT_KEY_BINDINGS, the key combinations a rules
 # file without "key_bindings" gets, are ft_input_actions'.
@@ -584,14 +587,14 @@ def known_action(a):
 
 
 def needs_pointer(a):
-    return (a not in FLOAT_ACTIONS and not game_pose_keys.is_action(a) and a not in SCREENS_ACTIONS and a not in VOICE_ACTIONS and a not in TILE_ACTIONS
+    return (a not in FLOAT_ACTIONS and a not in desk_keyboard.COMMANDS and not game_pose_keys.is_action(a) and a not in SCREENS_ACTIONS and a not in VOICE_ACTIONS and a not in TILE_ACTIONS
             and a not in ("steam_menu", "pause_toggle", "frunner", "os_menu", "keys_list", "hands_toggle", "release_keys",
                           "desktopless_toggle", "close_app", "gaze_quickcal", "desktop_start")
             and not a.startswith((PROFILE, COMMAND, RUN, KEYS)))
 
 
-# What Frametop Settings runs with "action NAME" past frunner's: its Keyboard page's button.
-SETTINGS_ACTIONS = frozenset({"keyboard_toggle"})
+# What Frametop Settings runs with "action NAME" past frunner's: its Keyboard page's buttons.
+SETTINGS_ACTIONS = frozenset({"keyboard_toggle", *desk_keyboard.COMMANDS})
 
 
 def works_paused(a):
@@ -1563,6 +1566,7 @@ class Relay:
         self.held = HeldKeys()
         self.typing = Typing()
         self.kb = FullKeyboardLink()
+        self.desk = desk_keyboard.DeskKeyboard()
         self.kb_revive = kb_revive.KeyboardRevive()  # keyboard_toggle with no keyboard running starts it
 
         self.nodes = {}  # fd -> Node
@@ -1620,6 +1624,18 @@ class Relay:
             self.screens_sock.sendto(message.encode(), SCREENS)
         except OSError:
             pass  # not running
+
+    def tell_desk(self, action):
+        """A desk keyboard action to ft-deskkeys, or a pill saying it isn't there."""
+        try:
+            self.screens_sock.sendto(desk_keyboard.COMMANDS[action], desk_keyboard.SOCKET)
+            return
+        except OSError:
+            log(f"{action}: ft-deskkeys isn't running")
+        try:
+            self.screens_sock.sendto(desk_keyboard.NOT_RUNNING, SCREENS)
+        except OSError:
+            pass  # nor is ft-screens: nobody to tell
 
     def steamctl_free(self, now):
         """Nothing of Steam's needs a Steam Controller now, so the desktop may have it."""
@@ -1798,9 +1814,10 @@ class Relay:
         """The names of the connected pass-through keyboards at hand. A program's uinput keyboard
         doesn't count. A host's lent keyboard is at its host, where the wearer may not be (every
         remote display that lends input has one, so by itself it would keep Frametop's keyboard
-        shut for good): it counts for HOST_KEYBOARD_IN_USE seconds after its last key."""
+        shut for good): it counts for HOST_KEYBOARD_IN_USE seconds after its last key. Frametop's
+        own desk keyboard isn't one."""
         now = time.monotonic()
-        return sorted({n.name for n in self.nodes.values()
+        return sorted({n.name for n in desk_keyboard.others(self.nodes.values())
                        if n.candidate and n.is_keyboard and n.role == "passthrough" and not n.uinput
                        and (not n.network or (n.typed_at is not None and now - n.typed_at < HOST_KEYBOARD_IN_USE))})
 
@@ -1847,7 +1864,9 @@ class Relay:
         keyboards = self.physical_keyboards()
         if by_hand is None:
             by_hand = self.last_press.by_hand
-        if mode == "always" or (mode == "no_keyboard" and (by_hand or not keyboards)):
+        if self.desk.open(time.monotonic()):
+            why = "not opening Frametop's keyboard: the desk keyboard is open"
+        elif mode == "always" or (mode == "no_keyboard" and (by_hand or not keyboards)):
             if not self.vr_keyboard("show steam" if anywhere else "show") and anywhere:
                 self.kb_tell(time.monotonic(), "kb show")  # no ft-screens to say where: it opens where it is
             why = "asking ft-screens to open Frametop's keyboard"
@@ -1922,6 +1941,9 @@ class Relay:
                 subprocess.Popen(["python3", HANDSMODE, "toggle", *(["--sound"] if self.pause.settings["sound"] else [])],
                                  stdin=subprocess.DEVNULL, start_new_session=True)
                 log(action)
+        elif action in desk_keyboard.COMMANDS:
+            if value == 1:
+                self.tell_desk(action)
         elif action == "gaze_quickcal":
             if value == 1:
                 # (no pointer needed: the gaze service runs the check, from a key or the palm menu)
@@ -2996,6 +3018,16 @@ class Relay:
             # field takes focus. It opens the keyboard, so only from this user.
             if uid == os.getuid():
                 self.text_field(True, "click on a remote display")
+            return
+        if cmd == "deskhello" and words[1:] in (["0"], ["1"]):
+            # From ft-deskkeys, the desk keyboard, every second (desk_keyboard.py).
+            if uid == os.getuid() and addr:
+                if self.desk.hello(words[1] == "1", now):
+                    self.vr_keyboard("hide")  # the keyboard a text field opened a moment ago
+                try:
+                    self.control.sendto(self.desk.answer(self.physical_keyboards()), addr)
+                except OSError:
+                    pass  # gone
             return
         if cmd in ("hostdev", "hostev", "hostbye"):
             # A host's keyboard or mouse, from its ft-stream (see "Host devices"). Keys and

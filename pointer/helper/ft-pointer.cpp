@@ -3080,6 +3080,11 @@ bool Pointer::SettingCommand(const char *buf) {
         lastKeyAt = Clock::now();
         return true;
     }
+    int deskLeft = 0, deskRight = 0;
+    if (std::sscanf(buf, "deskhands %d %d", &deskLeft, &deskRight) == 2) {   // from ft-deskkeys (typing.h)
+        typist.OnDesk(secsOf(Clock::now()), deskLeft != 0, deskRight != 0);
+        return true;
+    }
     if (std::strncmp(buf, "vrbind", 6) == 0) {
         std::printf("controller buttons: %s\n", controllerButtons.Bind(buf + 6).c_str());
         return true;

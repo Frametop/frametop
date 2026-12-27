@@ -76,6 +76,7 @@ bool QuestHands::load(const QuestSettings &s, std::string &err) {
         return false;
     skel_ = generic_;
     existence_ = net_[0].has_output("hand_existence") && net_[1].has_output("hand_existence");
+    img_features_ = net_[0].has_output("mv_img_features") && net_[1].has_output("mv_img_features");
     // memory: Meta's DPE 18x4x4, UmeTrack's 18x6x6
     mem_shape_ = net_[0].input_shape("mem_in");
     if (mem_shape_.size() != 4) {
@@ -108,6 +109,7 @@ bool QuestHands::load(const QuestSettings &s, std::string &err) {
             std::fprintf(stderr, "ft-hands: quest model: its backbone runs on the CPU only: %s\n",
                          e.empty() ? "the heads or quest_backbone.id don't match (run hands/quest/convert.py again)"
                                    : e.c_str());
+        img_features_ = img_features_ && (!heads_ || (head_[0].has_output("mv_img_features") && head_[1].has_output("mv_img_features")));
     }
     return true;
 }
@@ -127,6 +129,7 @@ void QuestHands::run(std::vector<Hand> &hands, const std::map<std::string, Image
     const auto t0 = std::chrono::steady_clock::now();
     for (auto it = state_.begin(); it != state_.end();)
         it = t_ns - it->second.t_ns > kForgetNs ? state_.erase(it) : std::next(it);
+    if (seen_ns_ != t_ns) seen_.clear(), seen_ns_ = t_ns;
     std::vector<Job> jobs;
     for (Hand &h : hands) {
         h.sure = h.smoothed = false;
@@ -272,6 +275,7 @@ void QuestHands::infer(Job &job, const Tensor &axes, const Tensor &rest) {
     if (job.V() == 2) ins.push_back(&job.xf_canon);
     std::vector<Tensor *> outs = {&job.ja, &job.wp, &job.sg, &job.mo};
     if (existence_) outs.push_back(&job.he);
+    if (img_features_) outs.push_back(&job.mv);
     OrtModel &net = job.features ? head_[job.V() - 1] : net_[job.V() - 1];
     job.ran = net.run(ins, outs, job.err) && job.ja.data.size() >= 20 && job.wp.data.size() >= 21 &&
               job.mo.data.size() == mem_size_;
@@ -314,9 +318,11 @@ void QuestHands::finish(Job &job, int64_t t_ns) {
     st.has_mem = exists;
     if (exists) st.mem = mo.data, st.prev_cam0 = job.E[0];
     stats.unsure += !sure;
+    const quest::Points own = skel_.skin(angles, wrist);
+    if (exists) seen_.push_back({hand.id, hand.right, sure ? float(existence) : 0.0f, own, std::move(job.mv.data)});
     if (!keep_points(sure, exists, job.held, s_.grace, st.doubted)) return;
     stats.kept += !sure;
-    const quest::Points mp = quest::to_mediapipe(skel_.skin(angles, wrist), skel_.thumb_base(wrist));
+    const quest::Points mp = quest::to_mediapipe(own, skel_.thumb_base(wrist));
     double apart = 0;
     for (int i = 0; i < 21; ++i) apart += norm(mp[size_t(i)] - hand.pts[i]) * 1000 / 21;
     stats.apart_mm += apart;

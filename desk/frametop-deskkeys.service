@@ -1,0 +1,23 @@
+# Template: the installer replaces @REPO@ with the repo path on the Frame.
+[Unit]
+Description=Frametop desk keyboard: a keyboard and a touchpad on your desk, typed on with tracked hands
+Documentation=file://@REPO@/desk/README.md
+# It reads ft-hands' desk file, so it comes and goes with ft-hands.
+After=steamvr.service frametop-hands.service
+PartOf=frametop-hands.service
+Requisite=steamvr.service
+
+[Service]
+# Runs in the container it was built in (scripts/in-box, which starts it in a scope of its own,
+# so stopping this service can't stop it): clean the process up explicitly around it.
+# Settings: DESK_* in ~/.config/frametop.conf. A status line every minute it's used, with no word of what's typed.
+ExecStartPre=-/usr/bin/pkill -x ft-deskkeys
+ExecStart=@REPO@/scripts/in-box @REPO@/desk/build/ft-deskkeys --status 60
+ExecStopPost=-/usr/bin/pkill -x ft-deskkeys
+Restart=on-failure
+RestartSec=3
+# The container session (conmon) ignores SIGTERM; don't wait 90 s for it.
+TimeoutStopSec=5
+
+[Install]
+WantedBy=frametop-hands.service

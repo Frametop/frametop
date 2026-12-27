@@ -39,6 +39,7 @@
 #define FT_SOCK_SPOTPANEL "ft_spotpanel"       /* frunner's panel (frunner/ft-spotpanel.cpp) */
 #define FT_SOCK_DASHPATCH "ft_dashpatch"       /* ft-dashpatch (pointer/dashpatch/) */
 #define FT_SOCK_POWERD "ft_powerd"             /* ft-powerd (power/) */
+#define FT_SOCK_DESKKEYS "ft_deskkeys"         /* ft-deskkeys, the desk keyboard (desk/) */
 
 /* @name's address; its length, or 0 for an empty name or one too long for an address. */
 static inline socklen_t ft_sock_addr(const char *name, struct sockaddr_un *addr) {

@@ -95,6 +95,8 @@ COMPONENTS = {
     'stream': ((OPENVR,), ('ft-stream', 'ft-appless', 'ft-clip')),   # the spikes only with build.sh --spikes
     'voice': ((), ('bin/whisper-server',)),
     'hands': ((), ('ft-hands', 'ft-camd')),
+    'desk': (('hands/track/ortrun.cpp', 'screens/label.cpp', 'screens/overlaytex.cpp', 'screens/rendernode.cpp',
+              OPENVR, STB, OBJS), ('ft-deskkeys',)),
     'hands/rec': ((OPENVR, STB), ('ft-handpanel',)),
     'hands/pcvr': ((OPENVR,), ('ft-handspcvr',)),   # opt-in: hands/pcvr/install.sh installs its unit
     'camrec': ((*CAMGRAB_READS,), ('ft-camgrab',)),

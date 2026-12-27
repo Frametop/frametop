@@ -19,7 +19,7 @@ UNITS = [("power/frametop-power.service", None), ("pointer/helper/frametop-point
          ("gaze/frametop-gaze.service", None), ("voice/frametop-voice.service", None),
          ("voice/frametop-voice-whisper.service", None), ("hands/frametop-camd.service", None),
          ("hands/frametop-hands.service", None), ("hands/pcvr/frametop-handspcvr.service", None),
-         ("screens/frametop-handview.service", None),
+         ("screens/frametop-handview.service", None), ("desk/frametop-deskkeys.service", None),
          ("session/frametop-autostart.service", None), ("input/frametop-input-relay.service", None),
          ("together/frametop-together.service", None), ("together/frametop-room-people.service", None),
          ("together/frametop-room-panels.service", None), ("together/frametop-room-voice.service", None),

@@ -40,6 +40,8 @@ The actions, in the menu's order (`MENU_ACTIONS` in `conf/ft_input_actions.py`):
 | Spin to the next panel, Spin to the previous panel | `spin_next`, `spin_prev` |
 | Put every floating window back | `dock_all` |
 | Hand tracking on or off | `hands_toggle` |
+| Desk keyboard on or off | `desk_keyboard` |
+| Put the keyboard on this desk | `desk_place` |
 | Pause for a VR game | `pause_toggle` |
 | Let go of every key | `release_keys` |
 

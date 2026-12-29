@@ -79,6 +79,52 @@ inline std::vector<uint8_t> BuildPointerEvent(uint8_t button_mask, uint16_t x, u
     return out;
 }
 
+// Whether the Mac takes client message `type`: the ServerInit "name" is a u16, u32 flags and a
+// 16-byte bitmap of the types it takes (most significant bit first), then the name itself.
+inline bool ServerTakesMessage(const std::vector<uint8_t> &name, uint8_t type) {
+    const size_t at = 6 + type / 8;
+    return type < 128 && name.size() >= 22 && ((name[at] >> (7 - type % 8)) & 1) != 0;
+}
+
+// Apple's scroll-wheel event (0x17, kind 11; 58 bytes), which scrolls by a distance. The pointer
+// mask's wheel bits scroll a Mac by a point each. Distances are in points, positive up and left.
+inline std::vector<uint8_t> BuildScrollEvent0x17(int32_t points_x, int32_t points_y, uint16_t x, uint16_t y) {
+    std::vector<uint8_t> out = {0x17, 0x00};
+    AppendBe16(out, 54);  // the size of what follows
+    AppendBe16(out, 1);   // version
+    AppendBe16(out, 11);  // kind: scroll wheel
+    const int32_t points[3] = {points_x, points_y, 0};
+    // A line is 10 points, as macOS counts them.
+    for (const int32_t p : points) AppendBe16(out, uint16_t(int16_t(std::lround(p / 10.0))));
+    for (const int32_t p : points) AppendBe32(out, uint32_t(int32_t(std::lround(p * 6553.6))));  // 16.16
+    for (const int32_t p : points) AppendBe32(out, uint32_t(p));
+    AppendBe32(out, 0);  // scroll phase: not part of a gesture
+    AppendBe32(out, 0);  // momentum phase
+    AppendBe32(out, 0);  // scroll count
+    AppendBe32(out, 2);  // continuous: apps go by the points
+    AppendBe16(out, x);
+    AppendBe16(out, y);
+    return out;
+}
+
+// Turns wheel notches into whole steps and keeps the rest for the next event, so a hand's scroll,
+// which comes in small fractions of a notch, goes as far as it says.
+class ScrollSteps {
+public:
+    int Take(double notches, double steps_per_notch, int most) {
+        if (!std::isfinite(notches)) return 0;
+        const double want = notches * steps_per_notch;
+        if (want * rest_ < 0) rest_ = 0;  // turned round
+        const double total = std::clamp(rest_ + want, -double(most), double(most));
+        const double whole = std::trunc(total + std::copysign(1e-6, total));
+        rest_ = total - whole;
+        return int(whole);
+    }
+
+private:
+    double rest_ = 0;
+};
+
 inline uint16_t ScalePointerCoord(double stream_px, uint32_t stream_dim, uint16_t backing_dim) {
     if (backing_dim == 0) return 0;
     const long max_coord = std::min<long>(long(backing_dim) - 1, 32767);

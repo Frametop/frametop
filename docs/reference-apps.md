@@ -103,6 +103,7 @@ layout/ft-layout remote host NAME mic=on|off # send it the Frame's microphone (s
 layout/ft-layout remote host NAME input=on|off|keyboard|mouse # use its keyboard, its mouse or both in Frametop while the headset is worn (Linux hosts)
 layout/ft-layout remote host NAME clipboard=on|off # share copied text and images with it both ways (Vibepollo hosts; shared-clipboard.md)
 layout/ft-layout remote host NAME kb_layout=dvorak keymap=capslock:leftctrl,leftctrl:globe # keyboard layout and remaps for macOS Screen Sharing
+layout/ft-layout remote host NAME scroll_speed=2 # how far a wheel notch scrolls a Mac, times the default (0.1 to 10)
 layout/ft-layout streams start|stop           # the connected displays without the desktop (stop never ends a desktop)
 ```
 

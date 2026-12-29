@@ -144,6 +144,29 @@ class RemoteAppleTest(unittest.TestCase):
             self.m.remote_command(["set", "studio-mac-virtual", "keymap=capslock:notakey"])
 
 
+    def test_scroll_speed(self):
+        with redirect_stdout(io.StringIO()):
+            self.m.remote_command(["add", "Studio Mac", "mac.local", "apple:virtual@1"])
+
+        def listed():
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.m.remote_command(["list"])
+            return out.getvalue()
+
+        self.assertNotIn("scroll", listed())
+        self.m.remote_command(["host", "Studio Mac", "scroll_speed=2"])
+        self.assertEqual(self.hosts()[0]["scroll_speed"], 2)
+        self.assertIn(" scroll 2", listed())
+        self.m.remote_command(["set", "studio-mac-virtual", "scroll_speed=0.5"])
+        self.assertIn(" scroll 0.5", listed())  # the display's own wins
+        for bad in ("0", "11", "-1", "nan", "fast"):
+            with self.assertRaises(RuntimeError):
+                self.m.remote_command(["set", "studio-mac-virtual", f"scroll_speed={bad}"])
+        self.m.remote_command(["set", "studio-mac-virtual", "scroll_speed=none"])
+        self.m.remote_command(["host", "Studio Mac", "scroll_speed="])
+        self.assertNotIn("scroll", listed())
+
     def test_pin_is_refused_for_a_mac(self):
         with self.assertRaisesRegex(RuntimeError, "--pin is for a Moonlight host"):
             self.m.remote_command(["add", "Mac", "192.0.2.10", "apple:virtual", "--pin"])

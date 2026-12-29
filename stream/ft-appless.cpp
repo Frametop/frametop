@@ -137,8 +137,9 @@ void WatchDirect(std::string host, int port) {
     }
 }
 
-ft_apple_hp::KeyboardMappingConfig LoadKeyboardMapping(const std::string &host, const std::string &id) {
+ft_apple_hp::KeyboardMappingConfig LoadInputSettings(const std::string &host, const std::string &id, double *scroll_speed) {
     ft_apple_hp::KeyboardMappingConfig out;
+    *scroll_speed = 1.0;
     const nlohmann::json layout = Layout();
     if (layout.is_null()) return out;
 
@@ -174,6 +175,9 @@ ft_apple_hp::KeyboardMappingConfig LoadKeyboardMapping(const std::string &host, 
         if (obj->contains("kb_layout") && (*obj)["kb_layout"].is_string()) {
             const std::string v = (*obj)["kb_layout"].get<std::string>();
             if (!v.empty()) kb_layout = v;
+        }
+        if (obj->contains("scroll_speed") && (*obj)["scroll_speed"].is_number()) {
+            *scroll_speed = std::clamp((*obj)["scroll_speed"].get<double>(), 0.1, 10.0);
         }
         if (obj->contains("keymap") && (*obj)["keymap"].is_object()) {
             for (auto it = (*obj)["keymap"].begin(); it != (*obj)["keymap"].end(); ++it) {
@@ -438,7 +442,7 @@ int RunStream(const std::string &host, const std::string &route, int port, const
     opt.host = route;
     opt.port = uint16_t(port ? port : kDefaultApplePort);
     opt.fps = fps;
-    opt.keyboard = LoadKeyboardMapping(host, id);
+    opt.keyboard = LoadInputSettings(host, id, &opt.scroll_speed);
     ft_apple_hp::ResolveAppleDisplayMode(app, width, height, &opt);
 
     const std::string creds_path = ft_apple_hp::AppleCredsPath(host);
@@ -487,7 +491,7 @@ int RunStream(const std::string &host, const std::string &route, int port, const
     }
     OPENSSL_cleanse(opt.password.data(), opt.password.size());
 
-    std::printf("apple-hp live: host=%s%s auth=%s app=%s server_init=%ux%u layout=%ux%u(backing %ux%u) canvas=%ux%u fps=%d bitrate=%d kb_layout=%s keymap=%zu\n",
+    std::printf("apple-hp live: host=%s%s auth=%s app=%s server_init=%ux%u layout=%ux%u(backing %ux%u) canvas=%ux%u fps=%d bitrate=%d kb_layout=%s keymap=%zu scroll=%s x%g\n",
                 host.c_str(), route != host ? (" through " + route).c_str() : "",
                 client.auth_used().c_str(), app.c_str(),
                 client.server_init_w(), client.server_init_h(),
@@ -495,7 +499,7 @@ int RunStream(const std::string &host, const std::string &route, int port, const
                 client.layout().backing_w, client.layout().backing_h,
                 client.canvas().width, client.canvas().height, fps, bitrate,
                 ft_apple_hp::KeyboardLayoutName(client.keyboard_mapping().layout),
-                client.keyboard_mapping().keymap.size());
+                client.keyboard_mapping().keymap.size(), client.precise_scroll() ? "distance" : "ticks", opt.scroll_speed);
     std::fflush(stdout);
 
     bool owned[3] = {};
@@ -651,7 +655,12 @@ int RunStream(const std::string &host, const std::string &route, int port, const
                           cur_st.st_mtim.tv_nsec != layout_st.st_mtim.tv_nsec)) {
                 layout_st = cur_st;
                 has_layout_st = true;
-                const ft_apple_hp::KeyboardMappingConfig cur_kb = LoadKeyboardMapping(host, id);
+                double scroll_speed = 1.0;
+                const ft_apple_hp::KeyboardMappingConfig cur_kb = LoadInputSettings(host, id, &scroll_speed);
+                if (client.SetScrollSpeed(scroll_speed)) {
+                    std::printf("apple-hp scroll speed: %g\n", scroll_speed);
+                    std::fflush(stdout);
+                }
                 if (client.SetKeyboardMapping(cur_kb)) {
                     std::printf("apple-hp keyboard updated: kb_layout=%s keymap=%zu\n",
                                 ft_apple_hp::KeyboardLayoutName(cur_kb.layout), cur_kb.keymap.size());

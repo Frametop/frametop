@@ -1,10 +1,11 @@
-"""A Mac display's keyboard settings, kb_layout and keymap (ft-layout remote set and remote host),
+"""A Mac display's input settings, kb_layout, keymap and scroll_speed (ft-layout remote set and remote host),
 which ft-appless reads from the layout and turns into the Mac's key codes (stream/apple_hp_input.h).
 
 kb_layout is the layout the keys are read with: qwerty (the default), dvorak, dvorak-qwerty-cmd
 (Command combinations as on QWERTY) or colemak; the Mac gets the characters they type in it. keymap swaps keys before they go: FROM:TO pairs
-of key names (canonical_key_name), TO "none" to drop a key. A display's own settings win over
-its host's (effective_keyboard)."""
+of key names (canonical_key_name), TO "none" to drop a key. scroll_speed is how far
+a wheel notch goes, times the default. A display's own settings win over its host's
+(effective_keyboard, effective_scroll)."""
 import re
 
 KB_LAYOUT_ALIASES = {
@@ -117,6 +118,33 @@ def apply_keyboard_kv(target, key, value):
         target["keymap"] = out
         return True
     return False
+
+
+def apply_scroll_kv(target, key, value):
+    """Applies scroll_speed=0.1..10 (none: the default) onto a host or display dict."""
+    if key != "scroll_speed":
+        return False
+    norm = value.strip().lower()
+    if not norm or norm == "none":
+        target.pop("scroll_speed", None)
+        return True
+    try:
+        speed = float(norm)
+    except ValueError:
+        return False
+    if not 0.1 <= speed <= 10:
+        return False
+    target["scroll_speed"] = speed
+    return True
+
+
+def effective_scroll(host, d):
+    """The scroll speed for a remote display from its own entry, else its host's; 1 without."""
+    for obj in (d, host):
+        speed = obj.get("scroll_speed")
+        if isinstance(speed, (int, float)) and not isinstance(speed, bool):
+            return speed
+    return 1
 
 
 def effective_keyboard(host, d):

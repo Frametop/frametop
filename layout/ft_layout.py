@@ -134,13 +134,13 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout remote set ID size=WxH|fps=F|bitrate=KBPS|label=TEXT|app=APP|metres=M|
                           mode=WxH@MHZ|own|scale=0.5..4|own|direct.size=WxH|direct.fps=F|
                           direct.bitrate=KBPS|network.size=WxH|network.fps=F|network.bitrate=KBPS|
-                          kb_layout=...|keymap=... ...
+                          kb_layout=...|keymap=...|scroll_speed=0.1..10 ...
                                      mode: the resolution and refresh (mHz) its monitor is put in,
                                      on a host with monitors=on; scale: its monitor's scale there;
                                      direct.* / network.*: per-route stream settings (empty resets)
   ft-layout remote host NAME route=auto|network|dongle direct=ADDRESS[,ADDRESS]|none mic=on|off
                              input=on|off|keyboard|mouse clipboard=on|off windows=PORT|off
-                             monitors=on|off kb_layout=...|keymap=...
+                             monitors=on|off kb_layout=...|keymap=...|scroll_speed=0.1..10
                                      how a host's streams reach it (they start over), whether
                                      the Frame's microphone goes to it, and whether its keyboard
                                      and mouse come to Frametop, or one of them (both within 3 s,
@@ -247,7 +247,7 @@ import ftipc  # noqa: E402  (questions to the datagram sockets)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import layout_geometry  # noqa: E402  (where the screens go, as pure math)
 import host_input  # noqa: E402  (a host's "input": which of its keyboard and mouse it lends)
-import ft_remotekeys  # noqa: E402  (a Mac display's kb_layout and keymap, for ft-appless)
+import ft_remotekeys  # noqa: E402  (a Mac display's kb_layout, keymap and scroll_speed, for ft-appless)
 import ft_routes  # noqa: E402  (a remote display's own stream settings per route)
 import ft_windowscale  # noqa: E402  (a PC app window's scale)
 from layout_geometry import (  # noqa: E402, F401  (re-exported: ft_floatd and the tests use them here)
@@ -1487,6 +1487,9 @@ def remote_command(args):
                 state += f" kb {kb}"
             if km:
                 state += " keymap " + ",".join(f"{src}:{dst}" for src, dst in km.items())
+            speed = ft_remotekeys.effective_scroll(host, d)
+            if speed != 1:
+                state += f" scroll {speed:g}"
             routes = "".join(f", {r} {stream_settings(fps, kbps, size)}"
                              for r, (size, fps, kbps) in ft_routes.settings(d).items())
             print(f"{n} {d['id']} {host.get('name')} {display_target(host, d)} {d['app']} {w}x{h}"
@@ -1523,12 +1526,13 @@ def remote_command(args):
             elif k == "monitors" and v in ("on", "off"):
                 monitors = host["monitors"] = v == "on"  # its monitors follow its display panels (ft_hostmonitors)
                 host.pop("monitors_release", None)
-            elif ft_remotekeys.apply_keyboard_kv(host, k, v):
-                pass  # ft-appless reloads kb_layout and keymap within 2 s
+            elif ft_remotekeys.apply_keyboard_kv(host, k, v) or ft_remotekeys.apply_scroll_kv(host, k, v):
+                pass  # ft-appless reloads these within 2 s
             else:
                 raise RuntimeError(f"remote host: {kv!r}? (route=auto|network|dongle direct=ADDRESS[,ADDRESS]|none "
                                    "mic=on|off input=on|off|keyboard|mouse clipboard=on|off windows=PORT|off monitors=on|off "
-                                   "kb_layout=qwerty|dvorak|dvorak-qwerty-cmd|colemak|none keymap=FROM:TO[,...]|none)")
+                                   "kb_layout=qwerty|dvorak|dvorak-qwerty-cmd|colemak|none keymap=FROM:TO[,...]|none "
+                                   "scroll_speed=0.1..10|none)")
         save_layout(layout)
         if monitors is not None:
             import ft_hostmonitors   # (its own module: a PC's monitors)
@@ -1789,12 +1793,13 @@ def remote_command(args):
                 # (a size there is the stream's through that route alone: the panel stays as wide as it is)
                 ft_routes.keep(d, route, key, ft_routes.parsed(key, v)[1])
                 rerouted = True
-            elif ft_remotekeys.apply_keyboard_kv(d, k, v):
-                pass  # ft-appless reloads kb_layout and keymap within 2 s
+            elif ft_remotekeys.apply_keyboard_kv(d, k, v) or ft_remotekeys.apply_scroll_kv(d, k, v):
+                pass  # ft-appless reloads these within 2 s
             else:
                 raise RuntimeError(f"remote set: {kv!r}? (size=WxH fps=F bitrate=KBPS label=TEXT app=APP metres=M "
                                    f"mode=WxH@MHZ|own scale=0.5..4|own {ft_routes.USAGE} "
-                                   "kb_layout=qwerty|dvorak|dvorak-qwerty-cmd|colemak|none keymap=FROM:TO[,...]|none)")
+                                   "kb_layout=qwerty|dvorak|dvorak-qwerty-cmd|colemak|none keymap=FROM:TO[,...]|none "
+                                   "scroll_speed=0.1..10|none)")
         save_layout(layout)
         keys = {kv.partition("=")[0] for kv in args[2:]}
         if keys & {"size", "mode", "scale", "app"}:
@@ -1841,7 +1846,7 @@ def remote_command(args):
         log(f"removed {d['id']}; {said[-1] if said else f'unpair exited {code}'}")
         return
     raise RuntimeError("remote list | monitors ADDRESS | auth ADDRESS [options] | add HOST ADDRESS APP [options] | "
-                       "set ID KEY=VALUE... | host NAME route=...|direct=...|mic=...|input=...|clipboard=...|monitors=...|kb_layout=...|keymap=... | "
+                       "set ID KEY=VALUE... | host NAME route=...|direct=...|mic=...|input=...|clipboard=...|monitors=...|kb_layout=...|keymap=...|scroll_speed=... | "
                        "connect ID... | disconnect ID... | away on|off | remove ID"
                        " | kwin-windows HOST | kwin-add HOST WINDOW [options] | kwin-size N WxH METRES")
 

@@ -13,6 +13,10 @@ It's "1" only while a PC game runs and the "pc_games" setting (in ~/.config/fram
 next to the pause's settings for games on the Frame) is "hide", the default. "visible" keeps
 Frametop up over PC games. A host without the endpoint (an older Vibepollo, or Sunshine) never
 answers "game", so Frametop stays up over Steam Link there.
+
+A PC that ran a game and then doesn't answer (busy with it, or the Wi-Fi dropped the question) still
+runs it, for KEEP seconds: taken as the game's end, one lost answer brought Frametop's screens back
+over the game, and the next answer hid them again (issue 151).
 """
 import json
 import os
@@ -24,6 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import ft_hostapi  # noqa: E402
 
 POLL = 3.0
+KEEP = 12.0  # a PC that ran a game and stopped answering still runs it this long
 LINK_STALE = 12.0  # the helper repeats "vrlink" every 5 s; silence this long means no Steam Link
 MODES = ("hide", "visible")
 LAYOUT_PATH = os.path.expanduser("~/.config/frametop-layout.json")
@@ -70,6 +75,7 @@ class PcGame:
         self.mode = "hide"
         self.link_seen = None  # when the helper last said "vrlink 1"
         self.game = None       # the last answer: (host name, app) or None
+        self.heard = None      # when the PC last said so
         self.written = False  # nothing to say until Steam Link streams (a stale "1" lapses by itself)
         self.wake = threading.Event()
         self.lock = threading.Lock()
@@ -95,21 +101,29 @@ class PcGame:
         return self.link_seen is not None and now - self.link_seen < LINK_STALE
 
     def scene_game(self):
-        """(host name, app) of the first host whose SteamVR runs a game, or None."""
+        """(host name, app) of the first host whose SteamVR runs a game, or None, and the names of
+        the hosts that didn't answer."""
+        silent = []
         for host in self.hosts():
             for address in addresses(host):
                 answer = self.ask(address, host)
                 if isinstance(answer, dict):
                     if answer.get("scene") == "game":
-                        return host.get("name") or address, str(answer.get("app") or "")
+                        return (host.get("name") or host["address"], str(answer.get("app") or "")), silent
                     break  # it answered: no game there
-        return None
+            else:
+                silent.append(host.get("name") or host["address"])
+        return None, silent
 
     def step(self, now):
         """One poll: ask while Steam Link streams, write the flag. Returns what was written."""
         with self.lock:
             linked, mode = self.linked(now), self.mode
-        game = self.scene_game() if linked else None
+        game, silent = self.scene_game() if linked else (None, [])
+        if game:
+            self.heard = now
+        elif self.game and self.game[0] in silent and now - self.heard < KEEP:
+            game = self.game
         if game != self.game:
             if game:
                 self.log(f"Steam Link: {game[0]} runs a PC game ({game[1] or 'unnamed'})")

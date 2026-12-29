@@ -69,7 +69,7 @@ def serve():
         text = data.decode()
         screens_got.append(text)
         if addr:
-            if switch[0] is not None and text in ("hide", "show", "toggle"):
+            if switch[0] is not None and text in ("hide brief", "show", "toggle"):
                 switch[0] += 1
             state = screens_state[0] + ("" if switch[0] is None else f" {switch[0]}")
             screens.sendto(state.encode() if text == "state" else b"ok", addr)
@@ -124,7 +124,7 @@ checks.can_run = lambda: True
 checks.blind = lambda: True
 took()
 check("a full calibration opens", checks.start("full", "test"), "ok")
-check("...hides the screens", took(), ["hide"])
+check("...hides the screens", took(), ["hide brief"])
 check("...and marks them hidden", gazecheck.SCREENS_HIDDEN.exists(), True)
 # ft-gazed dies here: nothing calls close(). The next one's Checks:
 svc2 = new_svc()
@@ -213,7 +213,7 @@ checks.panel_proc = object()
 checks.can_run = lambda: True
 checks.start("full", "test")
 check("with ingames visible the screens show in the game: hidden, then shown again",
-      (took(), checks.close("test"), took()), (["hide"], None, ["show"]))
+      (took(), checks.close("test"), took()), (["hide brief"], None, ["show"]))
 screens_state[0] = "ok always 0"
 checks = gazecheck.Checks(new_svc(), selectors.DefaultSelector())
 checks.panel_proc = object()

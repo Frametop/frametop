@@ -427,6 +427,7 @@ bool g_constructRoomView = true; // camera/enableConstructRoomView
 // the screens, in the others it shows them anyway.
 Mode g_mode = Mode::Always;
 bool g_manual = false;
+hidekeep::Keep g_hideKeep;   // a hide lasts through a game (hidekeep.h)
 // Counts every change of g_manual, last in "state": a gaze calibration that hid the screens
 // shows them at its close only if nothing moved the switch since.
 unsigned g_switchGen = 0;
@@ -1347,7 +1348,7 @@ Mode EffectiveMode() {
 }
 
 // A VR game starting or stopping (checked twice a second) resets the hide/show switch, whose
-// meaning depends on the mode in effect.
+// meaning depends on the mode in effect. But a hide lasts: it's back when the game ends (hidekeep.h).
 // Steam Link's client is a scene app for the whole session, so it counts only while the relay says
 // a PC game runs that Frametop gives way to (conf/vrscene.h, DEE-346).
 int64_t g_gameEndedMs = -1;   // when the last VR game ended (NowMs), -1 for none yet
@@ -1358,12 +1359,14 @@ void CheckGame() {
     g_sceneApp = kind != ftscene::Kind::None;
     const bool running = ftscene::GivesWay(kind, kind == ftscene::Kind::Link && ftscene::PcGame());
     if (running == g_gameRunning) return;
+    const bool wasAlways = EffectiveMode() == Mode::Always;
     g_gameRunning = running;
     if (!running) g_gameEndedMs = NowMs();
-    g_manual = false;
+    g_manual = g_hideKeep.Flip(wasAlways, EffectiveMode() == Mode::Always, g_manual);
     ++g_switchGen;
-    std::printf("%s\n", running ? (kind == ftscene::Kind::Link ? "a PC game started over Steam Link" : "a VR game started")
-                                 : "the VR game ended");
+    std::printf("%s%s\n", running ? (kind == ftscene::Kind::Link ? "a PC game started over Steam Link" : "a VR game started")
+                                   : "the VR game ended",
+                !running && g_manual && EffectiveMode() == Mode::Always ? ": the screens stay hidden, as before it" : "");
 }
 bool VrGameOn() { return gamefloat::VrGameOn(g_gameRunning, g_paused, g_gameEndedMs < 0 ? -1 : NowMs() - g_gameEndedMs); }
 void UpdateGame() {

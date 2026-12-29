@@ -13,6 +13,7 @@
 #include "gsforward.h"
 #include "handbacking.h"
 #include "handinput.h"
+#include "hidekeep.h"
 #include "hoverhaptics.h"
 #include "laserseen.h"
 #include "levelpin.h"
@@ -321,6 +322,7 @@ extern Press g_press;
 extern bool g_vr;
 extern bool g_ctrl, g_alt, g_meta, g_shift;   // held on a keyboard (ft_vr_key)
 extern bool g_manual;   // the hide key's switch
+extern hidekeep::Keep g_hideKeep;   // ...and what of it lasts through a game
 extern bool g_paused;   // Frametop paused for a VR game: everything hidden but the panels that float in it (gamefloat.h)
 extern bool g_quickOnly;   // Quick Access alone, the desktop closed (--quick-only)
 extern bool g_gameRunning;   // a VR game Frametop gives way to

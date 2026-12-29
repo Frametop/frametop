@@ -72,21 +72,36 @@ check("the dongle silent, the network address silent, the other PC runs one", p.
 check("...named", logs[-1], "Steam Link: laptop runs a PC game (Bonelab)")
 
 answers.clear()
-check("no host answers (an older Vibepollo): no game", (p.step(11.0), flag_text()), (False, "0\n"))
+check("the PC that ran one misses an answer: it still runs", (p.step(11.0), flag_text()), (True, "1\n"))
+check("...said nothing", logs[-1], "Steam Link: laptop runs a PC game (Bonelab)")
+answers["10.35.78.20"] = {"scene": "home"}
+p.link_state(True, 12.0)
+check("...another PC's Home doesn't end it", p.step(13.0), True)
+answers["192.0.2.30"] = {"scene": "home"}
+check("it answers, in SteamVR Home: over at once", (p.step(14.0), flag_text()), (False, "0\n"))
+answers.clear()
+check("a miss after that starts nothing", p.step(15.0), False)
+answers["192.0.2.30"] = {"scene": "game", "app": "Bonelab"}
+p.link_state(True, 15.0)
+p.step(16.0)
+answers.clear()
+p.link_state(True, 20.0)
+check("silent, but not for long", p.step(16.0 + pc_game.KEEP - 0.1), True)
+check("no answer for KEEP: over", (p.step(16.0 + pc_game.KEEP), flag_text()), (False, "0\n"))
 check("...the game's end said", logs[-1], "Steam Link: the PC game ended")
 
 answers["10.35.78.20"] = {"scene": "game"}
-p.step(12.0)
-check("the helper silent for 12 s: Steam Link counts as over", (p.step(25.0), flag_text()), (False, "0\n"))
+p.step(29.0)
+check("the helper silent for 12 s: Steam Link counts as over", (p.step(32.5), flag_text()), (False, "0\n"))
 n = len(asked)
 os.unlink(flag)
-p.step(28.0)
+p.step(35.0)
 check("...and then nothing more is asked or written", (len(asked), flag_text()), (n, None))
 
-p.link_state(True, 30.0)
-p.step(30.0)
-p.link_state(False, 31.0)
-check("vrlink 0: over at once", (p.step(31.0), flag_text()), (False, "0\n"))
+p.link_state(True, 40.0)
+p.step(40.0)
+p.link_state(False, 41.0)
+check("vrlink 0: over at once", (p.step(41.0), flag_text()), (False, "0\n"))
 check("...said, and the game's end", logs[-2:], ["Steam Link: ended", "Steam Link: the PC game ended"])
 
 check("route dongle: only the dongle", pc_game.addresses({"address": "a", "direct": ["d"], "route": "dongle"}), ["d"])

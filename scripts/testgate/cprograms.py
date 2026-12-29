@@ -212,7 +212,7 @@ def items(root, env=os.environ):
         P("eyegrab-late-test", "gaze/tracker/tests/eyegrab-late-test.c", cc="gcc",
           flags="-std=gnu11 -Wall -Wextra -Wno-unused-function -Werror -pthread"),
     ]
-    for name in ("trackwatch", "levelpin", "dashanchor", "tiling", "dashtiles", "tilewide", "tilecurve", "tilebend", "tilelift", "centreglow", "barside", "appscale", "panelmenu", "menulayout", "gamefloat", "viewpin", "holdturn",
+    for name in ("trackwatch", "levelpin", "dashanchor", "tiling", "dashtiles", "tilewide", "tilecurve", "tilebend", "tilelift", "centreglow", "barside", "appscale", "panelmenu", "menulayout", "gamefloat", "hidekeep", "viewpin", "holdturn",
                  # palm Quick Access (quickaccess.h): where a tip or laser lands, the pokes and the pinch's drag;
                  # its tiles (palmtiles.h, labelfit.h); and its readouts (sysstats.h, battery.h)
                  "quickaccess", "palmtiles", "sysstats", "battery"):

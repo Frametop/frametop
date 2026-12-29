@@ -56,14 +56,18 @@ VARIABLES
   vnc,       \* krdp and Xvnc run
   rStopped,  \* the pause stopped remote access (stopped["remote"]): the resume starts it
   moved,     \* ft-screens' switch changed since the calibration's hide (its change count, "state")
-  mark       \* screens-hidden: an ft-gazed died mid-calibration with the screens hidden (G4 Z1)
+  mark,      \* screens-hidden: an ft-gazed died mid-calibration with the screens hidden (G4 Z1)
+  brief,     \* the switch's last move was a calibration's hide of shown screens ("hide brief", hidekeep.h)
+  kept,      \* hidden when the game started: hidden again when it ends (hidekeep.h, issue 151)
+  uKept      \* (ghost) kept, for uManual
 
 vars == <<desk, pending, head, game, dash, rPaused, byGame, sPaused, fresh, sMode, manual,
-          uManual, alone, cal, saved, calHide, vnc, rStopped, moved, mark>>
+          uManual, alone, cal, saved, calHide, vnc, rStopped, moved, mark, brief, kept, uKept>>
+keeps == <<brief, kept, uKept>>
 
 TypeOK ==
   /\ {desk, pending, head, game, dash, rPaused, byGame, sPaused, fresh, manual, uManual, alone, cal,
-      calHide, vnc, rStopped, mark} \subseteq BOOLEAN
+      calHide, vnc, rStopped, mark, brief, kept, uKept} \subseteq BOOLEAN
   /\ sMode \in MODES /\ saved \in {"none", "shown", "hidden"} /\ moved \in BOOLEAN
 
 (* EffectiveMode: in a VR game, always acts like dashboard. *)
@@ -83,7 +87,7 @@ Init ==
   /\ rPaused = FALSE /\ byGame = FALSE /\ sPaused = FALSE /\ fresh = FALSE
   /\ sMode = "always" /\ manual = FALSE /\ uManual = FALSE /\ alone = FALSE
   /\ cal = FALSE /\ saved = "none" /\ calHide = FALSE /\ vnc = FALSE /\ rStopped = FALSE
-  /\ moved = FALSE /\ mark = FALSE
+  /\ moved = FALSE /\ mark = FALSE /\ brief = FALSE /\ kept = FALSE /\ uKept = FALSE
 
 (* desktops.sh start (the dashboard's Desktop entry, or autostart.sh when SteamVR starts; neither
    checks the pause): a new ft-screens with its defaults (vr.cpp 528-548), ft-layout start
@@ -92,7 +96,7 @@ Init ==
 DeskStarts ==
   /\ ~desk /\ desk' = TRUE /\ pending' = TRUE /\ fresh' = TRUE
   /\ sMode' = "always" /\ manual' = FALSE /\ uManual' = FALSE /\ alone' = FALSE /\ sPaused' = FALSE
-  /\ calHide' = FALSE
+  /\ calHide' = FALSE /\ brief' = FALSE /\ kept' = FALSE /\ uKept' = FALSE
   /\ IF Remote /\ ~rPaused THEN vnc' = TRUE /\ UNCHANGED rStopped
      ELSE IF Remote THEN rStopped' = TRUE /\ UNCHANGED vnc
      ELSE UNCHANGED <<vnc, rStopped>>
@@ -105,6 +109,7 @@ DeskStops ==
   /\ desk /\ desk' = FALSE /\ pending' = FALSE /\ vnc' = FALSE /\ calHide' = FALSE
   /\ cal' = FALSE /\ saved' = "none"
   /\ UNCHANGED <<fresh, head, game, dash, rPaused, byGame, sPaused, sMode, manual, uManual, alone, rStopped, moved, mark>>
+  /\ UNCHANGED keeps
 
 (* ft-layout start / apply --wait: with no head pose apply_screens still sends the visibility
    settings and conceal before it gives up placing (P1); the caller logs it. *)
@@ -112,24 +117,26 @@ LayoutStart ==
   /\ desk /\ pending /\ pending' = FALSE
   /\ sMode' = CfgMode /\ manual' = FALSE /\ uManual' = FALSE /\ alone' = Concealed
   /\ UNCHANGED <<fresh, desk, head, game, dash, rPaused, byGame, sPaused, cal, saved, calHide, vnc, rStopped, mark>>
-  /\ moved' = TRUE
+  /\ moved' = TRUE /\ brief' = FALSE /\ kept' = FALSE /\ uKept' = FALSE
 
 (* Meta+Shift+R, the reset button, a settings change: ft-layout again, with a head pose. *)
 YouReset ==
   /\ desk /\ head /\ ~pending
   /\ sMode' = CfgMode /\ manual' = FALSE /\ uManual' = FALSE /\ alone' = Concealed
   /\ UNCHANGED <<fresh, desk, pending, head, game, dash, rPaused, byGame, sPaused, cal, saved, calHide, vnc, rStopped, mark>>
-  /\ moved' = TRUE
+  /\ moved' = TRUE /\ brief' = FALSE /\ kept' = FALSE /\ uKept' = FALSE
 
 HeadChanges ==
   /\ head' = ~head
   /\ UNCHANGED <<fresh, desk, pending, game, dash, rPaused, byGame, sPaused, sMode, manual, uManual, alone,
                  cal, saved, calHide, vnc, rStopped, moved, mark>>
+  /\ UNCHANGED keeps
 
 (* The hotkey (relay -> "toggle"): the user picks what they want to see. *)
 YouHideShow ==
   /\ Hotkey /\ desk /\ \E want \in BOOLEAN :
        manual' = Sw(sMode, want) /\ uManual' = Sw(CfgMode, want)
+  /\ brief' = FALSE /\ UNCHANGED <<kept, uKept>>
   /\ UNCHANGED <<fresh, desk, pending, head, game, dash, rPaused, byGame, sPaused, sMode, alone, cal, saved, calHide, vnc, rStopped, mark>>
   /\ moved' = TRUE
 
@@ -137,6 +144,7 @@ DashChanges ==
   /\ dash' = ~dash
   /\ UNCHANGED <<fresh, desk, pending, head, game, rPaused, byGame, sPaused, sMode, manual, uManual, alone,
                  cal, saved, calHide, vnc, rStopped, moved, mark>>
+  /\ UNCHANGED keeps
 
 (* The relay pauses: "pause on" (tell_screens 669-673), remote access stops if it runs
    (game_pause.py 560-564). *)
@@ -155,20 +163,27 @@ ResumeNow ==
 YouPause ==
   /\ ~rPaused /\ PauseNow(FALSE)
   /\ UNCHANGED <<fresh, desk, pending, head, game, dash, sMode, manual, uManual, alone, cal, saved, calHide, moved, mark>>
+  /\ UNCHANGED keeps
 
 YouResume ==
   /\ rPaused /\ ResumeNow
   /\ UNCHANGED <<fresh, desk, pending, head, game, dash, sMode, manual, uManual, alone, cal, saved, calHide, moved, mark>>
+  /\ UNCHANGED keeps
 
-(* A game starts or ends; ft-screens' UpdateGame (1168-1175) resets the switch either way. *)
+(* A game starts or ends; ft-screens' CheckGame turns the switch off, but a hide lasts: kept, and
+   back at the end unless you showed them during the game (hidekeep.h Flip; not a calibration's
+   hide). *)
+Yours == manual # brief
 GameStarts ==
-  /\ ~game /\ game' = TRUE /\ manual' = FALSE /\ uManual' = FALSE
+  /\ ~game /\ game' = TRUE /\ manual' = FALSE /\ uManual' = FALSE /\ brief' = FALSE
+  /\ kept' = (sMode = "always" /\ Yours) /\ uKept' = (CfgMode = "always" /\ uManual)
   /\ IF AutoPause /\ ~rPaused THEN PauseNow(TRUE) ELSE UNCHANGED <<rPaused, byGame, sPaused, vnc, rStopped>>
   /\ UNCHANGED <<fresh, desk, pending, head, dash, sMode, alone, cal, saved, calHide, mark>>
   /\ moved' = TRUE
 
 GameEnds ==
-  /\ game /\ game' = FALSE /\ manual' = FALSE /\ uManual' = FALSE
+  /\ game /\ game' = FALSE /\ brief' = FALSE /\ kept' = FALSE /\ uKept' = FALSE
+  /\ manual' = (sMode = "always" /\ kept /\ ~Yours) /\ uManual' = (CfgMode = "always" /\ uKept /\ ~uManual)
   /\ IF rPaused /\ byGame THEN ResumeNow ELSE UNCHANGED <<rPaused, byGame, sPaused, vnc, rStopped>>
   /\ UNCHANGED <<fresh, desk, pending, head, dash, sMode, alone, cal, saved, calHide, mark>>
   /\ moved' = TRUE
@@ -180,6 +195,7 @@ RelaySees ==
   /\ IF rPaused THEN sPaused' = TRUE ELSE UNCHANGED sPaused
   /\ UNCHANGED <<desk, pending, head, game, dash, rPaused, byGame, sMode, manual, uManual, alone,
                  cal, saved, calHide, vnc, rStopped, moved, mark>>
+  /\ UNCHANGED keeps
 
 (* A full calibration starts: "state" gives g_mode, the switch, whether a game runs and ingames.
    gazecheck works out the mode in effect (P2) and reads shown = (manual 0 in always, 1
@@ -188,34 +204,35 @@ CalStarts ==
   /\ Cal /\ desk /\ ~cal /\ ~mark /\ cal' = TRUE
   /\ saved' = (IF (Eff(sMode) = "always") = ~manual THEN "shown" ELSE "hidden")
   /\ moved' = FALSE
-  /\ manual' = Sw(sMode, FALSE)
+  /\ manual' = Sw(sMode, FALSE) /\ brief' = (saved' = "shown") /\ UNCHANGED <<kept, uKept>>
   /\ UNCHANGED <<fresh, desk, pending, head, game, dash, rPaused, byGame, sPaused, sMode, uManual, alone,
                  calHide, vnc, rStopped, mark>>
 
 (* show_screens: "show" if it read the screens as shown, unless something moved the switch since
    the hide (a game started or ended, a settings change, the hotkey, a new ft-screens), which then
    decides (P2). *)
-ShowAgain == IF ~moved THEN manual' = Sw(sMode, TRUE) ELSE UNCHANGED manual
+ShowAgain == IF ~moved THEN manual' = Sw(sMode, TRUE) /\ brief' = FALSE ELSE UNCHANGED <<manual, brief>>
 
 (* It closes. *)
 CalCloses ==
   /\ cal /\ cal' = FALSE /\ saved' = "none"
-  /\ IF saved = "shown" THEN ShowAgain ELSE UNCHANGED manual
+  /\ IF saved = "shown" THEN ShowAgain ELSE UNCHANGED <<manual, brief>>
   /\ UNCHANGED <<fresh, desk, pending, head, game, dash, rPaused, byGame, sPaused, sMode, uManual, alone,
-                 calHide, vnc, rStopped, mark, moved>>
+                 calHide, vnc, rStopped, mark, moved, kept, uKept>>
 
 (* ft-gazed dies mid-calibration: the screens-hidden mark stays if it hid them (G4 Z1). *)
 GazedCrash ==
   /\ GazedDies /\ cal /\ cal' = FALSE /\ saved' = "none" /\ mark' = (saved = "shown")
   /\ UNCHANGED <<moved, fresh, desk, pending, head, game, dash, rPaused, byGame, sPaused, sMode, manual, uManual,
                  alone, calHide, vnc, rStopped>>
+  /\ UNCHANGED keeps
 
 (* The next ft-gazed (Restart=) finds the mark and shows the screens, as the close would have. *)
 GazedBack ==
   /\ mark /\ mark' = FALSE /\ UNCHANGED moved
-  /\ IF desk THEN ShowAgain ELSE UNCHANGED manual
+  /\ IF desk THEN ShowAgain ELSE UNCHANGED <<manual, brief>>
   /\ UNCHANGED <<fresh, desk, pending, head, game, dash, rPaused, byGame, sPaused, sMode, uManual, alone,
-                 cal, saved, calHide, vnc, rStopped>>
+                 cal, saved, calHide, vnc, rStopped, kept, uKept>>
 
 (* ft-screens adds its pause flag to its report every second; the relay tells one that is out of
    step again (G1's L7 fix, screens_report). *)
@@ -223,6 +240,7 @@ RelayRetells ==
   /\ desk /\ ~fresh /\ sPaused # rPaused /\ sPaused' = rPaused
   /\ UNCHANGED <<fresh, desk, pending, head, game, dash, rPaused, byGame, sMode, manual, uManual, alone,
                  cal, saved, calHide, vnc, rStopped, moved, mark>>
+  /\ UNCHANGED keeps
 
 Next ==
   \/ DeskStarts \/ DeskStops \/ LayoutStart \/ YouReset \/ HeadChanges \/ YouHideShow \/ DashChanges

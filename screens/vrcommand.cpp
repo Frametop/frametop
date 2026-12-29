@@ -319,6 +319,7 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
         else if (m == "toggle") g_mode = Mode::Toggle;
         else return (void)std::snprintf(reply, size, "error modes: always dashboard gesture toggle");
         g_manual = false;
+        g_hideKeep.Reset();
         ++g_switchGen;
         std::snprintf(reply, size, "ok %s", ModeName());
         return;
@@ -349,6 +350,7 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
         const bool shownNow = always ? !g_manual : g_manual;
         const bool want = cmd[0] == 's' ? true : cmd[0] == 'h' ? false : !shownNow;
         g_manual = always ? !want : want;
+        g_hideKeep.Said(!std::strcmp(cmd, "hide brief"), shownNow);
         ++g_switchGen;
         UpdateVisibility();
         std::snprintf(reply, size, "ok %s", want ? "shown" : "hidden");
@@ -382,7 +384,12 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
         else return (void)std::snprintf(reply, size, "error modes: hide visible");
         // The hide/show switch means something else only in another mode: in the same one it may be
         // what shows the screen this was picked on.
-        if (EffectiveMode() != before) g_manual = false, ++g_switchGen;
+        // (Hidden by you and now following the game: hidden again when it ends, as if it started now.)
+        if (EffectiveMode() != before) {
+            g_manual = g_hideKeep.Flip(before == Mode::Always, false, g_manual);
+            if (EffectiveMode() == Mode::Always) g_hideKeep.Reset();   // (asked to stay up in games: up)
+            ++g_switchGen;
+        }
         UpdateVisibility();
         std::snprintf(reply, size, "ok %s", word);
         return;
@@ -457,7 +464,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //   visibility always|dashboard|gesture|toggle
 //   wrist <degrees>           a pinned screen shows while you see its front within this
 //   gesture <left|right> <degrees>   the gesture mode: look within this of that controller
-//   hide | show | toggle      the manual switch (see g_manual)
+//   hide | show | toggle      the manual switch (see g_manual); a hide lasts through a VR game (hidekeep.h)
+//   hide brief                a gaze calibration's hide, till its close: a game that starts or ends lets go of it
 //   conceal <screen|all> | reveal <screen|all>   a screen hidden on its own, whatever the mode
 //   concealed     -> "ok [<screen> ...]"   the screens hidden on their own
 //   controllers always|outside_games|dashboard   when controllers' lasers work the screens

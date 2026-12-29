@@ -706,7 +706,7 @@ class Checks:
             if st is not None:
                 self.screens_mode, self.screens_shown, _ = st
                 self.mark_hidden("-")  # before the hide, so a crash can't leave them hidden unmarked
-                ask(SCREENS, "hide", 0.5)
+                ask(SCREENS, "hide brief", 0.5)  # (brief: not a hide of yours, which lasts through a game)
                 after = screens_mode()
                 self.screens_gen = after[2] if after else None
                 self.mark_hidden(self.screens_gen or "-")

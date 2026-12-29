@@ -200,6 +200,48 @@ private:
     int64_t rx_timeout_ns_ = 0;
 };
 
+// Says when to ask the host for an intra picture after packets were lost. An intra picture is
+// many times the size of a P picture, so asking again while one is on its way costs bandwidth,
+// and its burst can lose packets itself. macOS is also reported to drop a request that comes
+// within 1 s of its last intra picture. So the first request goes at once, but not within 1.1 s
+// of an intra picture's arrival. Without an answer the next ones wait 0.5 s, 1 s, then 2 s each,
+// 8 in all, and more damage meanwhile doesn't start that over.
+class LossRepair {
+public:
+    // `damaged`: the picture shown builds on lost packets. `pictures_damaged` and
+    // `intra_pictures`: how many pictures came with packets missing, and how many intra pictures
+    // came (whole or not), so far. True: ask now.
+    bool Step(int64_t now_ns, bool damaged, uint64_t pictures_damaged, uint64_t intra_pictures) {
+        const bool more = pictures_damaged != pictures_damaged_;
+        pictures_damaged_ = pictures_damaged;
+        if (intra_pictures != intra_pictures_) {
+            intra_pictures_ = intra_pictures;
+            tries_ = kTries;
+            wait_ns_ = kFirstWaitNs;
+            next_ns_ = now_ns + kGapNs;
+        }
+        if (!damaged) return false;
+        if (tries_ == 0 && more) tries_ = 1;  // given up on: one more for each new loss
+        if (tries_ == 0 || now_ns < next_ns_) return false;
+        --tries_;
+        next_ns_ = now_ns + wait_ns_;
+        wait_ns_ = std::min(2 * wait_ns_, kMaxWaitNs);
+        return true;
+    }
+
+private:
+    static constexpr int kTries = 8;
+    static constexpr int64_t kFirstWaitNs = 500'000'000LL;
+    static constexpr int64_t kMaxWaitNs = 2'000'000'000LL;
+    static constexpr int64_t kGapNs = 1'100'000'000LL;
+
+    uint64_t pictures_damaged_ = 0;
+    uint64_t intra_pictures_ = 0;
+    int tries_ = kTries;
+    int64_t next_ns_ = 0;
+    int64_t wait_ns_ = kFirstWaitNs;
+};
+
 // ── OpenSSL 3.x / 4.x RAII & Crypto Primitives ───────────────────────────────
 
 struct EvpMdCtxDeleter {

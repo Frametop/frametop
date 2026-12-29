@@ -611,6 +611,13 @@ public:
             SendVideoSrtcp(nack);
         }
 
+        // 3b. A picture went to the decoder damaged: ask for an intra picture, not too often.
+        // Only a PLI: RFC 5104 keeps FIR for other cases, and two requests could bring two pictures.
+        if (repair_.Step(NowNs(), assembler_.damaged(), assembler_.pictures_damaged(), assembler_.intra_pictures())) {
+            ++repair_requests_;
+            SendVideoSrtcp(BuildPli(offers_.video_ssrc, last_media_ssrc_));
+        }
+
         // 4. Drain non-blocking TCP control frames.
         if (pfds[2].revents & (POLLHUP | POLLERR)) {
             if (err_out) *err_out = "server closed TCP control socket";
@@ -648,6 +655,9 @@ public:
         }
         return true;
     }
+
+    // Intra pictures asked for after lost packets.
+    uint64_t repair_requests() const { return repair_requests_; }
 
     void RequestKeyframe() {
         if (last_media_ssrc_ != 0) {
@@ -1155,6 +1165,8 @@ private:
     uint64_t audio_rtp_pkts_ = 0;
     int64_t last_tx_pulse_ns_ = 0;
     uint64_t pulse_tick_ = 0;
+    LossRepair repair_{};
+    uint64_t repair_requests_ = 0;
     SessionLiveness liveness_{};
 };
 

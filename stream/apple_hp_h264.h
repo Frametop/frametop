@@ -723,6 +723,13 @@ public:
     const H264SpsInfo &raw_sps_info() const { return raw_sps_info_; }
     bool poc2_rewritten() const { return poc2_rewritten_; }
     uint64_t lost_packets() const { return lost_packets_; }
+    // A picture went to the decoder with packets missing, and every later P picture builds on the
+    // damage: true until an intra picture comes whole.
+    bool damaged() const { return damaged_; }
+    uint64_t pictures_damaged() const { return pictures_damaged_; }
+    // Intra pictures that came, whole or not, and their size.
+    uint64_t intra_pictures() const { return intra_pictures_; }
+    uint64_t intra_bytes() const { return intra_bytes_; }
 
     std::set<uint16_t> TakePendingNacks(uint32_t *out_ssrc) {
         for (auto &kv : pending_nacks_) {
@@ -739,7 +746,10 @@ public:
     // Feeds one decrypted RTP packet; emits 0 or more reassembled Annex-B access units.
     void PushPacket(const SrtpContext::RtpHeader &hdr, const std::vector<uint8_t> &payload,
                     std::vector<AccessUnit> *out_aus) {
-        if (payload.empty()) return;
+        if (payload.empty()) {
+            groups_[hdr.ssrc].no_picture.insert(hdr.seq);
+            return;
+        }
 
         // Track sequence continuity per SSRC.
         auto it_seq = last_seq_.find(hdr.ssrc);
@@ -758,6 +768,7 @@ public:
 
         // Apple H.264 decoder configuration packet (0x92 avc1/avcC).
         if (payload[0] == kAppleAvcConfigMarker) {
+            groups_[hdr.ssrc].no_picture.insert(hdr.seq);
             std::vector<uint8_t> sps, pps;
             if (ParseAvcConfig0x92(payload.data(), payload.size(), &sps, &pps)) {
                 raw_sps_ = sps;
@@ -771,6 +782,11 @@ public:
 
         // Flush any older timestamp group on the same SSRC before buffering a new timestamp.
         auto &grp = groups_[hdr.ssrc];
+        // A packet of a picture that already went to the decoder (a late resend) can't mend it,
+        // and would cut the picture being gathered now in two.
+        if (grp.flushed && int16_t(hdr.seq - grp.flushed_seq) <= 0) return;
+        if (!grp.packets.empty() && int32_t(hdr.timestamp - grp.timestamp) < 0 &&
+            int16_t(hdr.seq - last_seq_[hdr.ssrc]) < 0) return;
         if (!grp.packets.empty() && grp.timestamp != hdr.timestamp) {
             FlushGroup(hdr.ssrc, grp, out_aus);
         }
@@ -785,10 +801,51 @@ private:
     struct Group {
         uint32_t timestamp = 0;
         std::map<uint16_t, std::vector<uint8_t>> packets;
+        std::set<uint16_t> no_picture;  // arrived, but carry no picture data
+        bool flushed = false;
+        uint16_t flushed_seq = 0;       // the newest packet of the last flushed picture
     };
+
+    using PacketMap = std::map<uint16_t, std::vector<uint8_t>>;
+    // A picture's packets, oldest first, also when their sequence numbers wrap from 65535 to 0.
+    static std::vector<const PacketMap::value_type *> InOrder(const PacketMap &packets) {
+        std::vector<const PacketMap::value_type *> order;
+        for (const auto &kv : packets) order.push_back(&kv);
+        if (order.size() > 1 && uint16_t(order.back()->first - order.front()->first) >= 32768) {
+            const auto split = std::find_if(order.begin(), order.end(),
+                                            [](const auto *kv) { return kv->first >= 32768; });
+            std::rotate(order.begin(), split, order.end());
+        }
+        return order;
+    }
+
+    // Whether no packets are missing since the last flushed picture. Notes it when some are.
+    bool CheckComplete(Group &grp) {
+        bool whole = true;
+        const auto order = InOrder(grp.packets);
+        const uint16_t newest = order.back()->first;
+        const uint16_t from = grp.flushed ? uint16_t(grp.flushed_seq + 1) : order.front()->first;
+        for (uint16_t s = from; s != newest; ++s) {
+            if (!grp.packets.count(s) && !grp.no_picture.count(s)) {
+                whole = false;
+                damaged_ = true;
+                ++pictures_damaged_;
+                break;
+            }
+        }
+        grp.flushed = true;
+        grp.flushed_seq = newest;
+        for (auto it = grp.no_picture.begin(); it != grp.no_picture.end();) {
+            it = int16_t(*it - newest) <= 0 ? grp.no_picture.erase(it) : std::next(it);
+        }
+        return whole;
+    }
 
     void FlushGroup(uint32_t ssrc, Group &grp, std::vector<AccessUnit> *out_aus) {
         if (grp.packets.empty()) return;
+        const bool whole = CheckComplete(grp);
+        bool intra = false;  // also when what came of it is too broken for the decoder
+        size_t bytes = 0;
 
         std::vector<std::vector<uint8_t>> nals;
         std::vector<uint8_t> fu_buf;
@@ -796,9 +853,9 @@ private:
         uint16_t prev_seq = 0;
         bool have_prev_seq = false;
 
-        for (const auto &kv : grp.packets) {
-            const uint16_t seq = kv.first;
-            const auto &pay = kv.second;
+        for (const auto *kv : InOrder(grp.packets)) {
+            const uint16_t seq = kv->first;
+            const auto &pay = kv->second;
             if (have_prev_seq && uint16_t(seq - prev_seq) != 1) {
                 fu_active = false;
                 fu_buf.clear();
@@ -809,6 +866,7 @@ private:
             if (pay.empty() || pay[0] == kAppleAvcConfigMarker) continue;
             const uint8_t b0 = pay[0];
             const uint8_t t = b0 & 0x1f;
+            bytes += pay.size();
 
             if (t == 28 || t == 29) {  // FU-A (DON-less) or FU-B (2B DON)
                 const size_t off = (t == 29) ? 4 : 2;
@@ -817,10 +875,12 @@ private:
                 const bool start = (fu_hdr & 0x80) != 0;
                 const bool end = (fu_hdr & 0x40) != 0;
                 const uint8_t inner_type = fu_hdr & 0x1f;
+                intra = intra || inner_type == 5;
                 if (start) {
                     fu_buf.clear();
                     fu_buf.push_back(uint8_t((b0 & 0xe0) | inner_type));
                     fu_buf.insert(fu_buf.end(), pay.begin() + ssize_t(off), pay.end());
+                    intra = intra || IsH264IntraNal(fu_buf.data(), fu_buf.size());
                     fu_active = true;
                     if (end) {
                         nals.push_back(std::move(fu_buf));
@@ -849,6 +909,8 @@ private:
             }
         }
         grp.packets.clear();
+        for (const auto &nal : nals) intra = intra || IsH264IntraNal(nal.data(), nal.size());
+        if (intra) ++intra_pictures_, intra_bytes_ += bytes;
         if (nals.empty()) return;
 
         bool has_inband_sps = false;
@@ -900,6 +962,7 @@ private:
         // decoders (Qualcomm qcom-iris) flush the picture immediately without waiting for
         // the next frame's start code. Combined with poc_type 0 -> 2, decode delay is ~2 ms (0 inside).
         append_nal({0x09, 0xf0});
+        if (is_key && whole) damaged_ = false;
         out_aus->push_back(std::move(au));
     }
 
@@ -914,6 +977,10 @@ private:
     std::map<uint32_t, uint16_t> last_seq_;
     std::map<uint32_t, std::set<uint16_t>> pending_nacks_;
     uint64_t lost_packets_ = 0;
+    bool damaged_ = false;
+    uint64_t pictures_damaged_ = 0;
+    uint64_t intra_pictures_ = 0;
+    uint64_t intra_bytes_ = 0;
 };
 
 // ── Socket & Live Session Client ─────────────────────────────────────────────

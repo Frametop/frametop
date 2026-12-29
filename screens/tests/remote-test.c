@@ -446,7 +446,7 @@ static bool whose_shortcuts(void) {
     start(101, "192.0.2.7", "display:DP-2", 60);
     start(102, "192.0.2.8", "window:0x9", 60);
     start(103, "192.0.2.9", "kwin:{8d3e0000-1111-2222-3333-444455556666}", 60);
-    EXPECT(ft_remote_which(100, which, sizeof which) && !strcmp(which, "computer frame"));
+    EXPECT(ft_remote_which(100, which, sizeof which) && !strcmp(which, "computer frame 192.0.2.7"));
     EXPECT(!ft_remote_which(101, which, sizeof which) && !which[0]);
     EXPECT(!ft_remote_which(102, which, sizeof which) && !which[0]);
     return true;

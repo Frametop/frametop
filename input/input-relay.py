@@ -314,7 +314,7 @@ Control socket (abstract datagram @frametop_relay, JSON replies to the sender):
                     ones is typed there. SESSION: another number each time a window of such an app gets the
                     keyboard; NAME, the app's. Only while typing goes to the desktop, and not on a PC.
                     ft-floatd hears back whose they are ("appkeys 1|0"). Ignored from another user
-  shortcuts N ask|on|off computer CLIENT | app APP 0|1 [LABEL]   from ft-screens: the bar menu of
+  shortcuts N ask|on|off computer CLIENT ADDRESS | app APP 0|1 [LABEL]   from ft-screens: the bar menu of
                     remote display or app panel N asks whether it gets the keyboard shortcuts, or
                     switches it. "shortcuts N on|off" goes back there. Ignored from another user
   vrbtn, vrhello, gazeawake, gazewoke, mousehas   from the pointer helper (above)
@@ -1480,6 +1480,7 @@ class HeldKeys:
         self.cal = set()  # Enter keys whose press answered the gaze calibration panel (cal_enter)
         self.desktop = set()  # keys the desktop was told went down and not yet up (to_screens)
         self.mod_codes = set()  # the modifier keys held, as they are (a right-hand code isn't folded)
+        self.meta_on = None  # the remote panel Meta last went down on, as ft-screens names it (app_shortcuts.Remote.words)
         self.waiting = set()  # held modifiers nothing was told went down: a PC has the typing (hold_back)
         self.here = set()  # keys the Frame's own desktop was told went down while a PC has it (to_here)
 
@@ -1558,6 +1559,7 @@ class Relay:
         # shown_until: ft-screens shows the desktop's screens until then (it says so with "keyboard").
         # wheel_until: the 3D mouse's wheel goes to ft-screens until then (the same, its fifth word).
         self.rules = {}
+        self.floatd_owed = False  # it still has to hear the list changed (tell_floatd)
         self.tunings = {}  # {device id: its own speed and pad tuning} (conf/ft_device_tuning.py)
         self.desktop_until, self.typing_applied = 0.0, None
         self.vr_capture_until, self.vr_bind_retry = 0.0, False
@@ -1745,6 +1747,8 @@ class Relay:
         ones (it used to leave the rules read and the pause unconfigured); at start, the
         default rules go with the conf's settings. A bad conf value warns and keeps its default."""
         conf = read_config()
+        switches = ft_shortcut_focus.Watched(RULES_PATH)
+        switches()  # (before they're read: what's saved from now on is news to follow_list)
         pointer_on, sensitivity, idle, wake_counts = pointer_settings(conf)
         try:
             rules = read_rules()
@@ -1756,10 +1760,10 @@ class Relay:
             log(f"rules not applied, the defaults used: {e!r}")
             rules = read_rules("")   # the defaults (no file there)
             self.pause.configure(rules)
-        self.rules = rules
+        self.rules, self.switches = rules, switches
         self.game_keys.set_rules(rules)
         self.remote.refresh(rules)
-        self.send("shortcuts reload", FLOAT)  # (which windows on the desktop get them: float/ft_appkeys.py)
+        self.tell_floatd()
         self.pc_game.configure(rules)
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
         self.gamepad.sound_on = self.pause.settings["sound"]
@@ -2143,6 +2147,8 @@ class Relay:
                 self.to_here(code, 0)  # the Frame's own desktop had it too, for a combination that was its
             if code in (KEY_LEFTMETA, KEY_RIGHTMETA):
                 (self.held.meta.add if value else self.held.meta.discard)(code)
+                if value == 1:
+                    self.held.meta_on = self.remote.words if self.pc_typing(now) else None
                 if value == 0 and code in self.held.meta_hidden:
                     self.held.meta_hidden.discard(code)
                     return True  # the desktop already had it come up (below)
@@ -2183,9 +2189,12 @@ class Relay:
         if value == 1 and action is None and self.headset_combo(combo, now):
             # A Meta combination that isn't Frametop's, and the PC doesn't get the shortcuts: typed
             # on the Frame's own desktop, with the modifiers held, and the PC hears none of it.
-            if self.held.meta & self.held.desktop:
-                # The PC had Meta go down (it was switched off since): a key in between, so Meta coming up
-                # there doesn't open its launcher.
+            if (self.held.meta & self.held.desktop and not self.held.meta & self.held.here
+                    and self.held.meta_on == self.remote.words
+                    and not any(c < BTN_MISC and c not in self.held.meta for c in self.held.desktop)):
+                # This PC had Meta go down (it was switched off since): a key in between, once, so Meta
+                # coming up there doesn't open its launcher. Not with another key it holds (below), nor on
+                # one typing moved to, which never had Meta.
                 self.to_screens(KEY_F24, 1)
                 self.to_screens(KEY_F24, 0)
             for c in sorted(self.held.mod_codes - self.held.here):
@@ -2271,6 +2280,18 @@ class Relay:
                 self.handed.seen if self.window_word == "2" else "")
         self.handed.update(now, name, quiet=self.pause.paused or bool(self.pause.game) or now < self.handed_from)
 
+    def tell_floatd(self):
+        """The list changed: which windows on the desktop get the shortcuts may have (float/ft_appkeys.py).
+        One that didn't go is sent again with ft-screens' next "keyboard"."""
+        self.floatd_owed = not self.send("shortcuts reload", FLOAT)
+
+    def follow_list(self):
+        """The list as another program saved it since (ft-floatd, for a bar menu): in force from now."""
+        before, data = self.switches.stamp, self.switches()
+        if self.switches.stamp != before:
+            self.rules[ft_shortcut_focus.RULES_KEY] = data.get(ft_shortcut_focus.RULES_KEY)
+            self.remote.refresh(self.rules)
+
     def switch_shortcuts(self, words):
         """ft-screens' "shortcuts N ask|on|off ...": a panel's switch in its bar menu."""
         panel, verb, which = words[1], words[2], words[3:]
@@ -2285,7 +2306,7 @@ class Relay:
             else:
                 ft_shortcut_focus.put(self.rules, *entry, verb == "on")
                 self.remote.refresh(self.rules)
-                self.send("shortcuts reload", FLOAT)  # (the app may have windows on the desktop too)
+                self.tell_floatd()  # (the app may have windows on the desktop too)
                 log(f"shortcuts {verb} for {entry[1]}")
         self.send(f"shortcuts {panel} {'on' if self.remote.state(which, self.rules)[0] else 'off'}", SCREENS)
 
@@ -2372,8 +2393,8 @@ class Relay:
         """A modifier pressed and released alone: its binding, if it has one ("125": Meta tap)."""
         combo, action = self.tap_action(mod, code)
         waited = code in self.held.waiting  # nothing has had its press (hold_back)
-        if action is None and waited and self.pc_keys(now):
-            log(f"key combination {combo}: nobody's (typing went to another window while it was held)")
+        if action is None and waited and (self.given(now) or self.pause.paused or now >= self.desktop_until):
+            log(f"key combination {combo}: nobody's (typing went elsewhere while it was held)")
             return
         if action is None and waited:
             # Nothing of Frametop's: a tap on the Frame's own desktop (Plasma's launcher on Meta),
@@ -2915,6 +2936,9 @@ class Relay:
             self.wheel_until = now + 3.0 if len(words) > 4 and words[4] == "1" else 0.0
             # (an older ft-screens says 2 for a PC the 3D mouse has left: it has the typing too)
             self.pc_word = {"1": "1", "2": "1", "3": "3"}.get(words[5], "0") if len(words) > 5 else "0"
+            self.follow_list()  # (in case ft-floatd's word of it didn't come)
+            if self.floatd_owed:
+                self.tell_floatd()
             self.remote.said(words[8:], self.rules)
             self.window_word = words[7] if len(words) > 7 else None
             if uid == os.getuid():
@@ -3047,9 +3071,7 @@ class Relay:
         if cmd == "shortcuts" and words[1:] == ["reload"]:
             # From ft-floatd (unbound, no reply): a bar menu's switch saved the list there.
             if uid == os.getuid():
-                key = ft_shortcut_focus.RULES_KEY
-                self.rules[key] = ft_shortcut_focus.Watched(RULES_PATH)().get(key)
-                self.remote.refresh(self.rules)
+                self.follow_list()
             return
         if cmd == "shortcuts" and len(words) > 3:
             if uid == os.getuid():

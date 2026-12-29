@@ -444,7 +444,7 @@ bool ft_remote_which(int index, char *out, int size) {
     out[0] = 0;
     if (!r || is_peer(r) || one_window(r) || (r->attached && r->local_shortcuts)) return false;
     if (r->attached) snprintf(out, (size_t)size, "app %s %d %s", r->client, r->asks_shortcuts, r->label);
-    else snprintf(out, (size_t)size, "computer %s", r->client);
+    else snprintf(out, (size_t)size, "computer %s %s", r->client, r->host);
     return true;
 }
 

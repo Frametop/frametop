@@ -6,9 +6,9 @@ entry and a broken file mean, how a switch is saved, and which computer a remote
 """
 import json
 import os
+import subprocess
 import sys
 import tempfile
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ft_shortcut_focus as focus  # noqa: E402
@@ -44,6 +44,10 @@ check("which one a display is of", [focus.computer_of(layout, c) for c in ("fram
 twins = {"hosts": [{"name": "Frametop-Office", "displays": [{"id": "frametop-office-virtual", "client": "frametop-frametop-office-virtual"}]},
                    {"name": "Office", "displays": [{"id": "office-virtual", "client": "frametop-office-virtual"}]}]}
 check("another computer's display with the client's name as its id isn't it", focus.computer_of(twins, "frametop-office-virtual"), "Office")
+macs = {"hosts": [{"name": "Work", "address": "192.0.2.7", "displays": [{"client": "frame"}]},
+                  {"name": "Home", "address": "192.0.2.8", "displays": [{"client": "frame"}]}]}
+check("two computers with one client name: by address, with its port or without",
+      [focus.computer_of(macs, "frame", at) for at in ("192.0.2.7", "192.0.2.8", "192.0.2.8:5901", "", "192.0.2.9")], ["Work", "Home", "Home", "Work", "Work"])
 check("no layout", (focus.computers({}), focus.computer_of({}, "frame-1")), ([], "frame-1"))
 
 path = os.path.join(tempfile.mkdtemp(prefix="ft-shortcut-focus-test-"), "rules.json")
@@ -70,16 +74,13 @@ check("...and reads as nothing", watched(), {})
 with open(path, "w") as f:
     f.write("{}")
 with ft_store.locked(path):  # (another program has it: the relay's loop can't wait long)
-    began = time.monotonic()
-    pid = os.fork()
-    if not pid:
-        try:
-            focus.save(path, focus.APPS, "kate", True)
-        except ft_store.StoreError:
-            os._exit(0)
-        os._exit(1)
-    status = os.waitpid(pid, 0)[1]
-check("a file another program keeps locked: given up on at once", (status, time.monotonic() - began < 1.5), (0, True))
+    try:  # (a program of its own: a fork has this one's word that it holds the lock)
+        said = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ft_shortcut_focus as f, ft_store\n"
+                               "try: f.save(sys.argv[2], f.APPS, 'kate', True)\nexcept ft_store.StoreError as e: print(e)",
+                               os.path.dirname(focus.__file__), path], stdout=subprocess.PIPE, text=True, timeout=8).stdout
+    except subprocess.TimeoutExpired:
+        said = "still waiting after 8 s"
+check("a file another program keeps locked: given up on soon", "another program kept it locked for 0.2 s" in said or said, True)
 
 # ft_input_actions.releases: as the relay reads release_keys.
 bound = {"29+42+56+1": "release_keys", "125+57": "frunner"}

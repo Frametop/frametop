@@ -41,8 +41,11 @@ class KWinShortcuts:
             return
         self.asking, self.asked = True, self.want
         if self.want:
-            with open(self.mark, "w", encoding="utf-8"):
-                pass
+            try:
+                with open(self.mark, "w", encoding="utf-8"):
+                    pass
+            except OSError as e:
+                return self.done(e)  # not without the mark
         self.block(self.want, self.done)
 
     def done(self, error=None):

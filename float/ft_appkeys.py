@@ -60,7 +60,7 @@ class AppKeys:
         try:
             self.sock.sendto(b"shortcuts reload", self.address)
         except OSError:
-            pass  # (it's restarting, and reads it then)
+            pass  # (it looks for itself every second)
 
     def activated(self, ev):
         """KWin made a window active (the script's "activated")."""

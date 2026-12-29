@@ -134,6 +134,7 @@ HANDOFFS = ("vr_button", "vr_bind", "text_field", "host_message", "type_text", "
 
 def new_relay(gamepad_returns=None):
     r = relay.Relay(FakeVirtual(), FakeVirtual(), control, screens_sock, can_grab=False, stored={})
+    r.floatd_owed = False  # (no ft-floatd here to hear of the list)
     calls = []
     r.pause = Recorder("pause", calls, returns={"status": {"t": "pause", "paused": False}}, paused=False,
                        game=False)

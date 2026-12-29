@@ -105,7 +105,7 @@ bool ft_remote_free_size(int index);
 void ft_remote_resize(int index, int width, int height);
 bool ft_remote_local_shortcuts(int index);
 // Which one the panel is for the keyboard shortcuts, in the input relay's words (input/app_shortcuts.py):
-// "computer CLIENT" for a remote display, "app APP 0|1 LABEL" for an app panel (1: it asked for them, with
+// "computer CLIENT ADDRESS" for a remote display, "app APP 0|1 LABEL" for an app panel (1: it asked for them, with
 // "shortcuts desktop"). False for one that never gets them: a single window of a PC's, someone's panel in
 // a room, and an app panel that said "shortcuts local".
 #define FT_REMOTE_WHICH 200

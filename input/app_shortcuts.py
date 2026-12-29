@@ -43,8 +43,8 @@ class AppShortcuts:
 
 
 class Remote:
-    """The remote display or app panel that's typed in, by ft-screens' words for it: "computer CLIENT", or
-    "app APP 0|1 LABEL" (1: it asks for the shortcuts). None: nothing remote has the typing, or an older
+    """The remote display or app panel that's typed in, by ft-screens' words for it: "computer CLIENT
+    ADDRESS", or "app APP 0|1 LABEL" (1: it asks for the shortcuts). None: nothing remote has the typing, or an older
     ft-screens. layout() is the layout as it is now."""
 
     def __init__(self, layout):
@@ -66,7 +66,7 @@ class Remote:
         if words[:1] == ["app"] and len(words) > 2:
             return focus.app_gets(rules, words[1], words[2] == "1"), " ".join(words[3:]) or words[1]
         if words[:1] == ["computer"] and len(words) > 1:
-            name = focus.computer_of(self.layout(), words[1])
+            name = focus.computer_of(self.layout(), *words[1:3])
             return focus.computer_gets(rules, name), name
         return True, ""
 
@@ -75,7 +75,7 @@ class Remote:
         if words[:1] == ["app"] and len(words) > 1:
             return focus.APPS, words[1]
         if words[:1] == ["computer"] and len(words) > 1:
-            return focus.COMPUTERS, focus.computer_of(self.layout(), words[1])
+            return focus.COMPUTERS, focus.computer_of(self.layout(), *words[1:3])
         return None
 
 

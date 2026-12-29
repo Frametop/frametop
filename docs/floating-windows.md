@@ -257,9 +257,9 @@ A VR game's keys come first, too. While the app is focused, its panel moves by i
 
 - The input relay decides whose they are (`given` in `input/input-relay.py`, `input/app_shortcuts.py`), key by key.
 - **For a window on the desktop**, the KWin script says which one is active. ft-floatd looks its app up in the list and, if it's on it, tells the relay every second (`appkeys 1 SESSION NAME`, `float/ft_appkeys.py`). `SESSION` is another number each time such a window gets the keyboard. The relay goes back to Frametop's shortcuts 5 seconds after the last one, so an ft-floatd that stopped can't keep them away.
-- **For a remote display or an app panel**, ft-screens says which one has the typing at the end of its `keyboard` message (`computer CLIENT`, or `app APP 0|1 LABEL`), and the relay looks it up. A computer goes by its name in the layout.
+- **For a remote display or an app panel**, ft-screens says which one has the typing at the end of its `keyboard` message (`computer CLIENT ADDRESS`, or `app APP 0|1 LABEL`), and the relay looks it up. A computer goes by its name in the layout.
 - The relay tells ft-floatd every second while they're a desktop window's (`appkeys 1`, `appkeys 0`), and ft-floatd has the rest left to the app for as long (`float/ft_appmouse.py`): ft-screens over the floating panel (`appkeys PANEL`, again every second), KWin's Super+button bindings, which it acts on even for a window with an inhibitor, and Plasma's global shortcuts, through KGlobalAccel's own `blockGlobalShortcuts`. KWin has only one set of each, so they're off for every window on the screens until the shortcuts are Frametop's again. All come back 3 seconds after the relay goes quiet, or when an ft-floatd that died with them off starts again.
-- The bar menu asks as it opens (`shortcuts N ask`), and a press sends `on` or `off`: to the relay for a computer or an app panel, to ft-floatd for a window. That one saves it and answers `shortcuts N on|off|none [NAME]` (`screens/vrshortcuts.cpp`).
+- The bar menu asks as it opens (`shortcuts N ask`), and a press sends `on` or `off`: to the relay for a computer or an app panel, to ft-floatd for a window, with the name its row was for. That one saves it and answers `shortcuts N on|off|none [NAME]` (`screens/vrshortcuts.cpp`).
 
 ## Launching an app floating
 

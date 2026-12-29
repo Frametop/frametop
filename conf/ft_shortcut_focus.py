@@ -97,15 +97,17 @@ def computers(layout):
     return list(dict.fromkeys(filter(None, map(_name, _hosts(layout)))))
 
 
-def computer_of(layout, client):
+def computer_of(layout, client, target=""):
     """The computer a remote display is of, by the client name its stream has; the client name itself
-    for one the layout doesn't know. Not by a display's id: one computer's can be another's client name."""
+    for one the layout doesn't know. target: its ADDRESS or ADDRESS:PORT, for two computers whose
+    displays have the same client name. Not by a display's id: one computer's can be another's client name."""
+    found = []
     for host in _hosts(layout):
         displays = host.get("displays")
-        for d in displays if isinstance(displays, list) else ():
-            if isinstance(d, dict) and client == d.get("client"):
-                return _name(host) or client
-    return client
+        if any(isinstance(d, dict) and client == d.get("client") for d in (displays if isinstance(displays, list) else ())):
+            found.append(host)
+    at = [h for h in found if target and h.get("address") in (target, target.rpartition(":")[0])]
+    return next((_name(h) for h in at or found if _name(h)), client)
 
 
 class Watched:

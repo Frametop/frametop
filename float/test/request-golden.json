@@ -1163,7 +1163,8 @@
     "shortcuts",
     [
      3,
-     "ask"
+     "ask",
+     ""
     ],
     {}
    ]
@@ -1186,7 +1187,25 @@
     "shortcuts",
     [
      3,
-     "on"
+     "on",
+     ""
+    ],
+    {}
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "shortcuts 3 on Helio  Glass": {
+  "calls": [
+   [
+    "shortcuts",
+    [
+     3,
+     "on",
+     "Helio Glass"
     ],
     {}
    ]

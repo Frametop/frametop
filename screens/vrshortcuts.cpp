@@ -2,7 +2,8 @@
 // shortcuts while it's typed in, or Frametop does (conf/ft_shortcut_focus.py has the list and the why).
 //   Not decided here: the menu asks as it opens, and a press asks for the other one. The input relay has a
 // remote display's computer and an app panel, ft-floatd the window floating on a panel, or on a desktop
-// screen the one with the keyboard. Both answer "shortcuts N on|off [NAME]", or "none": no such row.
+// screen the one with the keyboard. Both answer "shortcuts N on|off [NAME]", or "none": no such row. A press
+// tells ft-floatd that NAME back: with an answer from before the menu opened again, it's another window's.
 #include "vrpanel.h"
 
 #include <cstdio>
@@ -18,7 +19,7 @@ void AskShortcuts(int i, const char *verb) {
     if (verb[0] == 'a') s.shortcuts = -1, s.shortcutsName.clear();
     if (s.gsapp || s.steamDash || s.glueTo >= 0) return;
     const std::string ask = "shortcuts " + std::to_string(i + 1) + " " + verb;
-    if (!s.remote) return SendFloat(ask);
+    if (!s.remote) return SendFloat(verb[0] == 'a' ? ask : ask + " " + s.shortcutsName);
     char which[FT_REMOTE_WHICH];
     if (ft_remote_which(i, which, sizeof which)) SendRelay(ask + " " + which);
     else s.shortcuts = -1;   // (a single window of a PC's, a room's panel, an app that leaves them to Frametop)

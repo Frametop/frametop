@@ -138,5 +138,13 @@ again.go()
 check("one that died before it worked: the next asks again", (take(blocked), os.path.exists(block_mark)), ([False], True))
 answers.pop()()
 check("...once it has: done", (again.off, os.path.exists(block_mark)), (False, False))
+timers.clear()
+plasma = ft_appmouse.KWinShortcuts(block, lambda s, fn: timers.append(fn), logged.append, os.path.join(block_mark, "gone", "mark"))
+plasma.set(True)
+check("no mark could be made: not blocked, and tried again later", (take(blocked), len(timers)), ([], 1))
+plasma.mark = block_mark
+second()
+answers.pop()()
+check("...then it is", (take(blocked), plasma.off, os.path.exists(block_mark)), ([True], True, True))
 
 sys.exit(1 if failed else 0)

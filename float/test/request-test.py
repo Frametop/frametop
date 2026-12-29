@@ -109,7 +109,7 @@ CASES = [
     "density 3 -2", "density 3 +1", "density 3 x", "density 3", "resize 3 1000 600", "resize 3 800 500",
     "resize 3 100 100", "resize 4 1000 600", "resize 3 1000", "resize 3 a b", "dock w1", "dock w2", "dock w9",
     "close active", "close active x", "appkeys 1", "appkeys 0", "appkeys", "appkeys 2",
-    "shortcuts reload", "shortcuts 3 ask", "shortcuts 3 on", "shortcuts 3 maybe", "shortcuts x ask", "shortcuts 3",
+    "shortcuts reload", "shortcuts 3 ask", "shortcuts 3 on", "shortcuts 3 on Helio  Glass", "shortcuts 3 maybe", "shortcuts x ask", "shortcuts 3",
     "float w1", "float w9", "close w1", "close w9", "float w1 extra",
     "float pointer x", "dock all x", "close", "resize w1", "resize w1 1000 600", "scale", "density", "resize",
     "float active x", "dock active x", "float all", "float all x", "float keep", "dock desktopless", "dock desktopless x", "tear", "dockat", "front 3 4", "profile  ", "dashlaunch  ",
@@ -155,13 +155,15 @@ def menus():
     d.app_keys.active = {"id": "w4"}  # (another window, a dialog, has the keyboard before the next press)
     for request in ("2 off", "2 ask"):
         d.shortcuts(int(request.split()[0]), request.split()[1])
+    d.shortcuts(2, "on", "Kate")  # (Kate's row, from an answer that came after the menu opened again)
+    d.shortcuts(2, "off", "Konsole")
     with open(rules) as f:
         return told, changed, json.load(f)
 
 
 bar = menus()
-bar_want = (["shortcuts 3 on Helio", "shortcuts 3 off Helio", "shortcuts 2 off Kate", "shortcuts 2 on Kate", "shortcuts 1 none", "shortcuts 4 none", "shortcuts 2 off Kate", "shortcuts 2 off Konsole"],
-            [1, "relay"] * 3, {"shortcut_focus": {"apps": {"helio": False, "kate": False}}})
+bar_want = (["shortcuts 3 on Helio", "shortcuts 3 off Helio", "shortcuts 2 off Kate", "shortcuts 2 on Kate", "shortcuts 1 none", "shortcuts 4 none", "shortcuts 2 off Kate", "shortcuts 2 off Konsole", "shortcuts 2 off Konsole", "shortcuts 2 off Konsole"],
+            [1, "relay"] * 4, {"shortcut_focus": {"apps": {"helio": False, "kate": False, "konsole": False}}})
 failed += bar != bar_want
 print("ok    a bar menu's switch: the floating window's, the typed-in one's on its screen, none elsewhere; a press is for the app the menu named" if bar == bar_want
       else f"FAIL  a bar menu's switch: got {bar}, want {bar_want}")

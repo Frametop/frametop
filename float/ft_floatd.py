@@ -31,7 +31,7 @@ command-line side). Replies go to the sender:
   close active   (the input relay's close_app: KWin closes the window with the keyboard)
   appkeys 1|0   (the input relay, every second while 1: whether the shortcuts are the active window's app's, ft_appmouse.py)
   shortcuts reload   (the input relay: the rules file changed, so which apps get the shortcuts may have, ft_appkeys.py)
-  shortcuts N ask|on|off   (ft-screens, for panel N's bar menu: whether the app there gets the shortcuts, or
+  shortcuts N ask|on|off [NAME]   (ft-screens, for panel N's bar menu: whether the app there gets the shortcuts, or
             switch it; "shortcuts N on|off NAME", or "shortcuts N none" with no app's window, goes back to it)
   density-nm N NM   remember a corner drag at fixed resolution, in nanometres per pixel
   dock N | close N | resize N W H | scale N STEPS                      (ft-screens, N = its screen)
@@ -1509,14 +1509,15 @@ class Daemon:
         ev = self.windows.get(active.get("id", "")) if active else None
         return ev if ev and (ev.get("normal") or ev.get("dialog")) and ev.get("output") == f"WL-{panel - 1}" else None
 
-    def shortcuts(self, panel, verb):
+    def shortcuts(self, panel, verb, named=""):
         """ft-screens' "shortcuts N ask|on|off": the switch in a panel's bar menu. It switches the app the menu
-        asked about as it opened, whatever has the keyboard by now."""
+        asked about as it opened, whatever has the keyboard by now. named: the app its row was for; another one
+        (an answer from before the menu opened again) only gets the answer."""
         if verb == "ask":
             self.menu_windows[panel] = self.window_on(panel)
         ev = self.menu_windows.get(panel)
         app, name, gets = self.app_keys.state(ev) if ev else ("", "", False)
-        if app and verb != "ask":
+        if app and verb != "ask" and named in ("", " ".join(name.split())):
             try:
                 ft_shortcut_focus.save(INPUT_RULES, ft_shortcut_focus.APPS, app, verb == "on")
             except (OSError, ft_store.StoreError) as e:
@@ -1579,8 +1580,8 @@ class Daemon:
         if cmd == "shortcuts" and rest == ["reload"]:
             self.app_keys.changed()
             return "ok"
-        if cmd == "shortcuts" and len(rest) == 2 and rest[0].isdigit() and rest[1] in ("ask", "on", "off"):
-            self.shortcuts(int(rest[0]), rest[1])
+        if cmd == "shortcuts" and len(rest) > 1 and rest[0].isdigit() and rest[1] in ("ask", "on", "off"):
+            self.shortcuts(int(rest[0]), rest[1], " ".join(rest[2:]))
             return "ok"
         if cmd == "float" and rest == ["all"]:
             return self.float_all()

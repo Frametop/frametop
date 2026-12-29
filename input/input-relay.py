@@ -1480,7 +1480,8 @@ class HeldKeys:
         self.cal = set()  # Enter keys whose press answered the gaze calibration panel (cal_enter)
         self.desktop = set()  # keys the desktop was told went down and not yet up (to_screens)
         self.mod_codes = set()  # the modifier keys held, as they are (a right-hand code isn't folded)
-        self.meta_on = None  # where Meta is down with nothing pressed since: the remote panel, as ft-screens names it ([] on the desktop)
+        self.meta_at = None  # where Meta went down (Relay.typing_at), until that has let go of it
+        self.meta_alone = False  # ...with nothing pressed since
         self.waiting = set()  # held modifiers nothing was told went down: a PC has the typing (hold_back)
         self.here = set()  # keys the Frame's own desktop was told went down while a PC has it (to_here)
 
@@ -1559,6 +1560,7 @@ class Relay:
         # shown_until: ft-screens shows the desktop's screens until then (it says so with "keyboard").
         # wheel_until: the 3D mouse's wheel goes to ft-screens until then (the same, its fifth word).
         self.rules = {}
+        self.typing_at = ("0", [])  # what a key goes to: ft-screens' sixth word, and the remote panel's name
         self.floatd_owed = False  # it still has to hear the list changed (tell_floatd)
         self.tunings = {}  # {device id: its own speed and pad tuning} (conf/ft_device_tuning.py)
         self.desktop_until, self.typing_applied = 0.0, None
@@ -2187,7 +2189,13 @@ class Relay:
         if value == 1 and action is None and self.headset_combo(combo, now):
             # A Meta combination that isn't Frametop's, and the PC doesn't get the shortcuts: typed
             # on the Frame's own desktop, with the modifiers held, and the PC hears none of it.
-            self.key_between()  # (the PC may have had Meta go down: it was switched off since)
+            self.key_between()
+            if self.held.meta_at == self.typing_at:
+                # The PC had Meta go down, and was switched off since: it comes up there now. Once KWin has
+                # it too, below, a release goes to KWin.
+                for c in sorted(self.held.meta & self.held.desktop):
+                    self.to_screens(c, 0)
+                self.held.meta_at = None
             for c in sorted(self.held.mod_codes - self.held.here):
                 self.to_here(c, 1)
             self.to_here(code, 1)
@@ -2294,9 +2302,7 @@ class Relay:
             except (OSError, ft_shortcut_focus.ft_store.StoreError) as e:
                 log(f"shortcuts {verb} for {entry[1]}: the rules file couldn't be written: {e}")
             else:
-                ft_shortcut_focus.put(self.rules, *entry, verb == "on")
-                self.remote.refresh(self.rules)
-                self.tell_floatd()  # (the app may have windows on the desktop too)
+                self.follow_list()  # (and ft-floatd is told: the app may have windows on the desktop too)
                 log(f"shortcuts {verb} for {entry[1]}")
         self.send(f"shortcuts {panel} {'on' if self.remote.state(which, self.rules)[0] else 'off'}", SCREENS)
 
@@ -2394,10 +2400,10 @@ class Relay:
             log(f"key combination {combo}: the Frame's desktop's (the PC typed on doesn't get the shortcuts)")
         if action is None or action == "dictate_hold":
             return  # nothing, or hold to talk (key_binding), which started on the press
-        if not waited:
+        if not waited and (mod != KEY_LEFTMETA or self.held.meta_at == self.typing_at):
             # The desktop gets a key in between before the release goes there, so the tap isn't
             # one there too: a Meta tap would open Plasma's launcher. (One held back never went
-            # down anywhere.)
+            # down anywhere, and typing may have moved to where Meta didn't.)
             self.to_screens(KEY_F24, 1)
             self.to_screens(KEY_F24, 0)
         self.tapped(combo, action)
@@ -2414,7 +2420,7 @@ class Relay:
         """Where Meta is down with nothing pressed since, an F24 press, so that Meta coming up there isn't a
         tap. F24 goes to the focused app, which may type it: not to one that never had Meta (typing moved
         there), nor with Shift held, when a terminal did (DEE-326)."""
-        if (self.held.meta & self.held.desktop and self.held.meta_on == self.remote.words
+        if (self.held.meta & self.held.desktop and self.held.meta_alone and self.held.meta_at == self.typing_at
                 and not any(c < BTN_MISC and c not in self.held.meta for c in self.held.desktop)):
             self.to_screens(KEY_F24, 1)
             self.to_screens(KEY_F24, 0)
@@ -2437,7 +2443,9 @@ class Relay:
                 return  # ft-screens not running
             (self.held.desktop.add if value else self.held.desktop.discard)(code)
             if value and code < BTN_MISC:
-                self.held.meta_on = self.remote.words if code in (KEY_LEFTMETA, KEY_RIGHTMETA) else None
+                self.held.meta_alone = code in (KEY_LEFTMETA, KEY_RIGHTMETA)
+                if self.held.meta_alone:
+                    self.held.meta_at = self.typing_at
             if not value:
                 # Any release ends a "keys:" tap's mark, a mouse's key's too, which key_binding never
                 # sees: a mark left behind would put the modifier down again with nobody holding it.
@@ -2940,8 +2948,11 @@ class Relay:
             self.follow_list()  # (in case ft-floatd's word of it didn't come)
             if self.floatd_owed:
                 self.tell_floatd()
-            if self.remote.words and words[8:] != self.remote.words == self.held.meta_on:
-                self.held.meta_on = None  # typing left a remote panel: that lets go of everything there
+            if words[1:2] == ["desktop"]:  # (while it's Steam's, ft-screens still has a key go where it last did)
+                at = (self.pc_word, words[8:])
+                if at != self.typing_at == self.held.meta_at and self.typing_at[0] != "0":
+                    self.held.meta_at = None  # typing left a remote panel: that lets go of everything there
+                self.typing_at = at
             self.remote.said(words[8:], self.rules)
             self.window_word = words[7] if len(words) > 7 else None
             if uid == os.getuid():
@@ -2960,10 +2971,8 @@ class Relay:
             # key it holds (Shift): that already stops it, and a terminal would type F24. Nor for a
             # window that gets the shortcuts: the click or the wheel went to it, and so would F24.
             self.not_a_tap()
-            if not self.given(now) and self.held.meta - self.held.meta_hidden - self.held.waiting and not any(
-                    c < BTN_MISC and c not in self.held.meta for c in self.held.desktop):
-                self.to_screens(KEY_F24, 1)
-                self.to_screens(KEY_F24, 0)
+            if not self.given(now):
+                self.key_between()
             return
         if cmd == "vrbtn" and len(words) == 3 and words[1] in VR_BUTTONS and words[2] in ("0", "1"):
             self.vr_button(words[1], int(words[2]), now)

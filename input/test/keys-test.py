@@ -500,6 +500,34 @@ def remote_shortcut_tests(meta, use):
     key(E_KEY, 1); key(E_KEY, 0); key(META, 0)
     check("typing left the computer and came back, which let go of Meta there: no F24 either", [m for m in typed() if m in F24], [])
 
+    # A panel that never gets them (3) has no name either: it isn't the desktop.
+    typing_on("", word=0, focus=off, key_bindings={"125+57": "frunner"})
+    key(META, 1)
+    to_relay("keyboard desktop 1 0 1 3 0 0")
+    time.sleep(0.05)
+    key(E_KEY, 1); key(E_KEY, 0); key(META, 0)
+    check("Meta down on the desktop, then Meta+E on a single window of a computer's: no F24 there", [m for m in typed() if m in F24], [])
+    typing_on("computer frame-2", focus={"computers": {"frame-2": True, "dody": False}})
+    for release in (False, True):
+        key(META, 1)
+        to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-1")
+        time.sleep(0.05)
+        if not release:
+            to_relay("notap")
+            time.sleep(0.05)
+        key(META, 0)
+        check(f"Meta down on one computer, then {'let go' if release else 'a laser click'} on another: no F24 there",
+              [m for m in typed() if m in F24], [])
+        to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-2")
+        time.sleep(0.05)
+    typing_on("computer frame-1", focus=on, key_bindings={"125+57": "frunner"})
+    key(META, 1)
+    to_relay("keyboard steam 0 0 1 0 0 0")
+    time.sleep(0.05)
+    key(SPACE, 1); key(SPACE, 0); key(META, 0)
+    check("the screens hidden with Meta down on a computer, then Meta+Space: F24, for it still has Meta", [m for m in typed() if m in F24], F24)
+    frunner_got()
+
     # An older ft-screens: 2, a computer the 3D mouse has left, and no word of which.
     typing_on("", word=2)
     check("an older ft-screens' 2: the computer has the typing and the shortcuts", (meta(SPACE), frunner_got()),
@@ -568,6 +596,17 @@ def remote_shortcut_tests(meta, use):
         check(f"...switched off with Meta{'+Shift' if held else ''} down there, then two keys and Meta+Space: "
               + ("no F24, Shift is in between already" if held else "one F24, so Meta coming up isn't a tap there"),
               [m for m in typed() if m in F24], [] if held else F24)
+    to_relay("shortcuts 101 on computer frame-1")
+    time.sleep(0.05)
+    typed()
+    key(META, 1)
+    to_relay("shortcuts 101 off computer frame-1")
+    time.sleep(0.05)
+    key(E_KEY, 1); key(E_KEY, 0)
+    got = [m for m in typed() if m.startswith("key 125")]
+    key(META, 0)
+    check("...and Meta comes up there before the Frame's desktop has it, so it can't stay down there", got, ["key 125 1", "key 125 0", "key 125 1 here"])
+    typed()
     float_got()
     to_relay("shortcuts 101 off app helio 1 Helio")
     time.sleep(0.05)
@@ -579,18 +618,19 @@ def remote_shortcut_tests(meta, use):
     time.sleep(0.05)
     check("a switch ft-floatd saved is in force here too", (meta(SPACE), frunner_got()),
           (["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], []))
+    check("...and ft-floatd hears back", float_got(), ["shortcuts reload"])
     # A word of a saved switch that got lost, either way: made up for within the second.
     with open(relay.RULES_PATH, "w") as f:
         json.dump({"shortcut_focus": {"apps": {"kate": False, "more": True}}}, f)
     to_relay("keyboard desktop 1 0 1 1 0 0 app kate 0 Kate")
     time.sleep(0.05)
-    check("...and without its word, by ft-screens' next", (meta(SPACE), frunner_got()), ([META_WAITS, META_FREE], ["toggle keyboard"]))
+    check("...and without its word, by ft-screens' next", ([m for m in meta(SPACE) if "notice" not in m], frunner_got()), ([META_WAITS, META_FREE], ["toggle keyboard"]))
     check("...and ft-floatd is told, in case it didn't hear either", float_got(), ["shortcuts reload"])
     with open(relay.RULES_PATH, "w") as f:
         f.write("{broken")
     to_relay("keyboard desktop 1 0 1 1 0 0 app more 0 More")
     time.sleep(0.05)
-    check("a rules file with a mistake in it: the switches stay as they were", (meta(SPACE), frunner_got()),
+    check("a rules file with a mistake in it: the switches stay as they were", ([m for m in meta(SPACE) if "notice" not in m], frunner_got()),
           (["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], []))
     with open(relay.RULES_PATH, "w") as f:
         f.write("{}")

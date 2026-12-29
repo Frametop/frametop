@@ -457,6 +457,29 @@ def remote_shortcut_tests(meta, use):
     check("Meta taps off: tapped on the Frame's desktop", meta(), [META_WAITS, "key 125 1 here", "key 125 0 here", META_FREE])
     meta_tap["on"] = None
 
+    # The typing changes hands while Meta is held: no tap of it lands anywhere.
+    typing_on("computer frame-1", focus=off)
+    menus = len(lines(steam_log))
+    key(META, 1)
+    to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-2")
+    time.sleep(0.05)
+    key(META, 0)
+    check("Meta held from a computer that's off to one that's on: no tap on the Frame's desktop, nor a Steam menu",
+          (typed(), len(lines(steam_log))), ([META_WAITS, META_FREE], menus))
+    typing_on("computer frame-2", focus={"computers": {"frame-2": True, "dody": False}})
+    key(META, 1)
+    to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-1")
+    time.sleep(0.05)
+    key(E_KEY, 1); key(E_KEY, 0); key(META, 0)
+    check("...and from on to off, then Meta+E: a key in between, so Meta coming up isn't a tap there",
+          typed(), ["key 125 1", "key 194 1", "key 194 0", "key 125 1 here", f"key {E_KEY} 1 here", f"key {E_KEY} 0 here",
+                    "key 125 0 here", "key 125 0"])
+
+    # An older ft-screens: 2, a computer the 3D mouse has left, and no word of which.
+    typing_on("", word=2)
+    check("an older ft-screens' 2: the computer has the typing and the shortcuts", (meta(SPACE), frunner_got()),
+          (["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], []))
+
     # A single window of a computer's (3) is never on the list; an app panel starts off unless it asks.
     typing_on("", word=3, focus=on)
     check("a single window of a computer's: Meta+Space is frunner's", (meta(SPACE), frunner_got()),
@@ -484,6 +507,8 @@ def remote_shortcut_tests(meta, use):
     to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-1")
     time.sleep(0.1)
     check("...a click passing through one: nothing", pill("keyboard desktop 1 0 1 0 0 1"), [])
+    check("...a \"|\" in a name isn't the pill's second line", pill("keyboard desktop 1 0 1 1 0 0 app x 1 Work | Home"),
+          ["notice 1.5 Shortcuts: Work / Home"])
 
     # The switch in a panel's bar menu ("shortcuts N ask|on|off WHICH"): saved in the rules file, and at once.
     saved, relay.RULES_PATH = relay.RULES_PATH, os.path.join(OUT, "shortcuts.json")
@@ -503,6 +528,17 @@ def remote_shortcut_tests(meta, use):
             check("...and Meta+Space is frunner's at once", frunner_got(), ["toggle keyboard"])
             typed()
     check("...and each is answered", answers, [["shortcuts 101 on"], ["shortcuts 101 off"], ["shortcuts 101 off"], ["shortcuts 101 on"], []])
+    float_got()
+    to_relay("shortcuts 101 off app helio 1 Helio")
+    time.sleep(0.05)
+    check("...and ft-floatd hears of it, for the app's windows", float_got(), ["shortcuts reload"])
+    typing_on("app kate 0 Kate")
+    with open(relay.RULES_PATH, "w") as f:
+        json.dump({"shortcut_focus": {"apps": {"kate": True}}}, f)
+    to_relay("shortcuts reload")
+    time.sleep(0.05)
+    check("a switch ft-floatd saved is in force here too", (meta(SPACE), frunner_got()),
+          (["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], []))
     relay.RULES_PATH = saved
 
     typing_on("computer frame-1")

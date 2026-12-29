@@ -434,10 +434,15 @@ bool ft_remote_local_shortcuts(int index) {
     return r && r->attached && r->local_shortcuts;
 }
 
+// One window of a PC's, not its desktop: Vibepollo's ("window:0x...") or KWin Window Stream's ("kwin:{UUID}").
+static bool one_window(const struct remote *r) {
+    return !strncmp(r->app, "window:", 7) || !strncmp(r->app, "kwin:", 5);
+}
+
 bool ft_remote_which(int index, char *out, int size) {
     const struct remote *r = find(index);
     out[0] = 0;
-    if (!r || is_peer(r) || !strncmp(r->app, "window:", 7) || (r->attached && r->local_shortcuts)) return false;
+    if (!r || is_peer(r) || one_window(r) || (r->attached && r->local_shortcuts)) return false;
     if (r->attached) snprintf(out, (size_t)size, "app %s %d %s", r->client, r->asks_shortcuts, r->label);
     else snprintf(out, (size_t)size, "computer %s", r->client);
     return true;

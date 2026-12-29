@@ -32,6 +32,7 @@
 #include "overlaytex.h"
 #include "handsoff.h"
 #include "menulayout.h"
+#include "noticeart.h"
 #include "panelmenu.h"
 #include "posemath.h"
 #include "tiptap.h"
@@ -232,7 +233,7 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
             break;
         case Item::Shortcuts:   // (whose, where the panel doesn't say it: a screen's typed-in window)
             l.icon = Icon::Keyboard;
-            if (!s.floating && !s.remote) l.value = s.shortcutsName.substr(0, 16), l.valueBlue = s.shortcuts > 0;
+            if (!s.floating && !s.remote) l.value = noticeart::Fit(s.shortcutsName, 16), l.valueBlue = s.shortcuts > 0;
             break;
         case Item::ResolutionLock: l.icon = Icon::Scale; break;
         case Item::CurveRadius: {

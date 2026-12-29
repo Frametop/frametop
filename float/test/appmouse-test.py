@@ -52,8 +52,17 @@ def second():
 kwin = ft_appmouse.KWinDrag(run, mark)
 kwin.go()
 check("nothing left over: KWin isn't touched at the start", ran, [])
-blocked, block_mark = [], mark + "-shortcuts"
-plasma = ft_appmouse.KWinShortcuts(blocked.append, block_mark)
+blocked, answers, logged, block_mark = [], [], [], mark + "-shortcuts"
+
+
+def block(on, done):
+    """KGlobalAccel: answers at once, or when the test does (answers not None)."""
+    blocked.append(on)
+    done() if later[0] is None else answers.append(done)
+
+
+later = [None]
+plasma = ft_appmouse.KWinShortcuts(block, lambda s, fn: timers.append(fn), logged.append, block_mark)
 plasma.go()
 check("...and nor are Plasma's shortcuts", blocked, [])
 mouse = ft_appmouse.AppMouse(lambda: panel[0], told.append, lambda: mod[0], kwin, plasma, lambda s, fn: timers.append(fn),
@@ -101,5 +110,33 @@ check("one that died with them off: the next puts them back", ran, [BACK])
 end()
 check("...once", (left.off, os.path.exists(mark)), (False, False))
 check("the script it runs is there", os.access(ft_appmouse.WINDOW_DRAG, os.X_OK), True)
+
+
+# Plasma's shortcuts when KGlobalAccel is slow, or fails: never taken for back before it said so.
+later[0] = True
+take(blocked), timers.clear()
+plasma.set(True)
+plasma.set(False)
+check("asked back before it said they're off: one at a time", (take(blocked), len(answers)), ([True], 1))
+answers.pop()()
+check("...then back is asked for, the mark still there", (take(blocked), os.path.exists(block_mark)), ([False], True))
+answers.pop()("no reply")
+check("it failed: the mark stays, it's logged, and asked again later", (os.path.exists(block_mark), len(logged), len(timers)), (True, 1, 1))
+second()
+answers.pop()("no reply")
+second()
+check("...again, logged once", (take(blocked), len(logged), os.path.exists(block_mark)), ([False, False], 1, True))
+answers.pop()()
+check("...until it has them back", (plasma.off, os.path.exists(block_mark), timers), (False, False, []))
+plasma.set(True)
+answers.pop()("no reply")
+plasma.set(False)
+check("a failed block may have worked: back is asked for all the same", take(blocked), [True, False])
+answers.pop()("no reply")
+again = ft_appmouse.KWinShortcuts(block, lambda s, fn: None, logged.append, block_mark)
+again.go()
+check("one that died before it worked: the next asks again", (take(blocked), os.path.exists(block_mark)), ([False], True))
+answers.pop()()
+check("...once it has: done", (again.off, os.path.exists(block_mark)), (False, False))
 
 sys.exit(1 if failed else 0)

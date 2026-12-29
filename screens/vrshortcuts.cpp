@@ -14,6 +14,8 @@ void AskShortcuts(int i, const char *verb) {
     const auto it = g_screens.find(i);
     if (it == g_screens.end()) return;
     Screen &s = it->second;
+    // (as the menu opens, what it knew is of whatever was there before: no row until the answer)
+    if (verb[0] == 'a') s.shortcuts = -1, s.shortcutsName.clear();
     if (s.gsapp || s.steamDash || s.glueTo >= 0) return;
     const std::string ask = "shortcuts " + std::to_string(i + 1) + " " + verb;
     if (!s.remote) return SendFloat(ask);

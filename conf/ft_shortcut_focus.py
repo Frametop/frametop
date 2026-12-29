@@ -68,9 +68,11 @@ def put(rules, table, key, on):
         focus[table][key] = bool(on)
 
 
-def save(path, table, key, on):
-    """put, in the rules file, under its lock. Raises OSError or ft_store.StoreError: nothing saved."""
-    with ft_store.locked(path):
+def save(path, table, key, on, wait=0.2):
+    """put, in the rules file, under its lock. Raises OSError or ft_store.StoreError: nothing saved. wait:
+    seconds for another program to let go of the lock; short, because the input relay's loop, which every
+    key goes through, stands still for it."""
+    with ft_store.locked(path, wait):
         rules = ft_store.load_json_strict(path, {}, ft_store.is_object)
         put(rules, table, key, on)
         ft_store.write_json(path, rules, indent=2, newline=False)
@@ -97,11 +99,11 @@ def computers(layout):
 
 def computer_of(layout, client):
     """The computer a remote display is of, by the client name its stream has; the client name itself
-    for one the layout doesn't know."""
+    for one the layout doesn't know. Not by a display's id: one computer's can be another's client name."""
     for host in _hosts(layout):
         displays = host.get("displays")
         for d in displays if isinstance(displays, list) else ():
-            if isinstance(d, dict) and client in (d.get("client"), d.get("id")):
+            if isinstance(d, dict) and client == d.get("client"):
                 return _name(host) or client
     return client
 

@@ -215,7 +215,7 @@ The user's switch beats what the app asks. They're kept in `~/.config/frametop-i
 
 An app is named by its desktop file, without `.desktop`. An app started from the SteamVR dashboard, in a gamescope panel of its own, can't be on the list yet.
 
-**Keyboard Shortcuts** in a panel's bar menu is the same switch: for the window floating there, the computer or the app panel, or, on a desktop screen, the window you type in (the row names it).
+**Keyboard Shortcuts** in a panel's bar menu is the same switch: for the window floating there, the computer or the app panel, or, on a desktop screen, the window you type in (the row names it). An app panel whose program has no desktop file is on the Settings page only once you have used this switch: Settings doesn't see which panels are open.
 
 ### What an app does
 

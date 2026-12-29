@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ft_shortcut_focus as focus  # noqa: E402
@@ -38,8 +39,11 @@ check("never an app's", sorted(focus.RESERVED), ["dictate", "dictate_hold", "rel
 layout = {"hosts": [{"name": "dody", "address": "192.0.2.7", "displays": [{"id": "d1", "client": "frame-1"}, {"id": "d2"}]},
                     {"address": "192.0.2.9", "displays": [{"client": "frame-2"}]}, "junk", {"displays": 4}]}
 check("the layout's computers", focus.computers(layout), ["dody", "192.0.2.9"])
-check("which one a display is of", [focus.computer_of(layout, c) for c in ("frame-1", "d2", "frame-2", "gone")],
-      ["dody", "dody", "192.0.2.9", "gone"])
+check("which one a display is of", [focus.computer_of(layout, c) for c in ("frame-1", "frame-2", "gone")],
+      ["dody", "192.0.2.9", "gone"])
+twins = {"hosts": [{"name": "Frametop-Office", "displays": [{"id": "frametop-office-virtual", "client": "frametop-frametop-office-virtual"}]},
+                   {"name": "Office", "displays": [{"id": "office-virtual", "client": "frametop-office-virtual"}]}]}
+check("another computer's display with the client's name as its id isn't it", focus.computer_of(twins, "frametop-office-virtual"), "Office")
 check("no layout", (focus.computers({}), focus.computer_of({}, "frame-1")), ([], "frame-1"))
 
 path = os.path.join(tempfile.mkdtemp(prefix="ft-shortcut-focus-test-"), "rules.json")
@@ -62,6 +66,20 @@ except ft_store.StoreError:
     with open(path) as f:
         check("a file that doesn't read isn't written over", f.read(), "{broken")
 check("...and reads as nothing", watched(), {})
+
+with open(path, "w") as f:
+    f.write("{}")
+with ft_store.locked(path):  # (another program has it: the relay's loop can't wait long)
+    began = time.monotonic()
+    pid = os.fork()
+    if not pid:
+        try:
+            focus.save(path, focus.APPS, "kate", True)
+        except ft_store.StoreError:
+            os._exit(0)
+        os._exit(1)
+    status = os.waitpid(pid, 0)[1]
+check("a file another program keeps locked: given up on at once", (status, time.monotonic() - began < 1.5), (0, True))
 
 # ft_input_actions.releases: as the relay reads release_keys.
 bound = {"29+42+56+1": "release_keys", "125+57": "frunner"}

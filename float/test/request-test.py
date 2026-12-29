@@ -140,25 +140,30 @@ def menus():
     """The switch in a panel's bar menu, for real: which window a panel's is, and what's saved and answered."""
     d, _ = new_daemon()
     del d.shortcuts
+    d.menu_windows = {}
     told, changed, rules = [], [], os.path.join(tempfile.mkdtemp(prefix="ft-request-test-"), "rules.json")
     floatd.INPUT_RULES, gets = rules, floatd.ft_shortcut_focus.Watched(rules)
     d.screens = types.SimpleNamespace(ask=lambda text, quiet=False: told.append(text) or "ok")
     d.app_keys = types.SimpleNamespace(
-        active={"id": "w1"}, changed=lambda: changed.append(1),
+        active={"id": "w1"}, changed=lambda: changed.append(1), saved=lambda: changed.append("relay"),
         state=lambda ev: (ev.get("app", ""), ev.get("app", "").title(),
                           floatd.ft_shortcut_focus.app_gets(gets(), ev.get("app", ""), ev.get("app") == "helio")))
-    d.windows = {"w1": {"id": "w1", "app": "kate", "normal": True, "output": "WL-1"}, "w2": {"id": "w2", "app": "helio"}, "w3": {"id": "w3"}}
+    d.windows = {"w1": {"id": "w1", "app": "kate", "normal": True, "output": "WL-1"}, "w2": {"id": "w2", "app": "helio"}, "w3": {"id": "w3"},
+                 "w4": {"id": "w4", "app": "konsole", "dialog": True, "output": "WL-1"}}
     for request in ("3 ask", "3 off", "2 ask", "2 on", "1 ask", "4 on"):
         d.shortcuts(int(request.split()[0]), request.split()[1])
+    d.app_keys.active = {"id": "w4"}  # (another window, a dialog, has the keyboard before the next press)
+    for request in ("2 off", "2 ask"):
+        d.shortcuts(int(request.split()[0]), request.split()[1])
     with open(rules) as f:
-        return told, len(changed), json.load(f)
+        return told, changed, json.load(f)
 
 
 bar = menus()
-bar_want = (["shortcuts 3 on Helio", "shortcuts 3 off Helio", "shortcuts 2 off Kate", "shortcuts 2 on Kate", "shortcuts 1 none", "shortcuts 4 none"],
-            2, {"shortcut_focus": {"apps": {"helio": False, "kate": True}}})
+bar_want = (["shortcuts 3 on Helio", "shortcuts 3 off Helio", "shortcuts 2 off Kate", "shortcuts 2 on Kate", "shortcuts 1 none", "shortcuts 4 none", "shortcuts 2 off Kate", "shortcuts 2 off Konsole"],
+            [1, "relay"] * 3, {"shortcut_focus": {"apps": {"helio": False, "kate": False}}})
 failed += bar != bar_want
-print("ok    a bar menu's switch: the floating window's, the typed-in one's on its screen, none elsewhere" if bar == bar_want
+print("ok    a bar menu's switch: the floating window's, the typed-in one's on its screen, none elsewhere; a press is for the app the menu named" if bar == bar_want
       else f"FAIL  a bar menu's switch: got {bar}, want {bar_want}")
 print(f"{len(got) - failed} of {len(set(want) | set(got))} requests as recorded")
 sys.exit(1 if failed else 0)

@@ -95,7 +95,7 @@ class Notice:
             self.said = self.seen
         elif self.seen != self.said and now >= self.since + SETTLE:
             self.said = self.seen
-            self.say(self.said or "Frametop")
+            self.say(self.said.replace("|", "/") or "Frametop")  # (a "|" starts the pill's second line)
 
     def timeout(self, now, limit):
         """How long the loop may sleep: until a notice is due."""

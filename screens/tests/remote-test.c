@@ -439,6 +439,19 @@ static bool pointer_leaves(void) {
     return true;
 }
 
+// Whose switch the shortcuts go by (ft_remote_which): a computer's display is the computer's; one window of
+// its, Vibepollo's or KWin Window Stream's, is never on the list.
+static bool whose_shortcuts(void) {
+    char which[FT_REMOTE_WHICH];
+    start(101, "192.0.2.7", "display:DP-2", 60);
+    start(102, "192.0.2.8", "window:0x9", 60);
+    start(103, "192.0.2.9", "kwin:{8d3e0000-1111-2222-3333-444455556666}", 60);
+    EXPECT(ft_remote_which(100, which, sizeof which) && !strcmp(which, "computer frame"));
+    EXPECT(!ft_remote_which(101, which, sizeof which) && !which[0]);
+    EXPECT(!ft_remote_which(102, which, sizeof which) && !which[0]);
+    return true;
+}
+
 // Someone else of a Together room on a window of the wearer's PC (peerinput.h): their pointer
 // and keys go to its stream, a key in a word of its own, and only to a display whose stream
 // runs: not to a room's panel or a number that is none. Where the wearer's pointer is and what
@@ -785,7 +798,7 @@ int main(int argc, char **argv) {
         {"stop then start", stop_start}, {"new settings", new_settings}, {"same host", same_host},
         {"other host", other_host},      {"hung ft-stream", hung},       {"focus and blur", focus_blur},
         {"window closed", window_closed}, {"window retry", window_retry}, {"room panels", room_panels},
-        {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
+        {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else}, {"whose shortcuts", whose_shortcuts},
         {"named for its tile", named},
         {"apple backend", apple_backend}, {"app panel resize and focus", app_panel},
         {"app panel buffers", app_panel_buffers}, {"app panel releases", app_panel_releases}, {"app panel number", app_panel_number},

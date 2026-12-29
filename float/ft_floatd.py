@@ -414,15 +414,15 @@ def run_program(argv, done):
     GLib.child_watch_add(GLib.PRIORITY_DEFAULT, proc.pid, lambda *_: done())
 
 
-def block_shortcuts(on):
-    """Plasma's global shortcuts off (on True), or back. KGlobalAccel's own switch (scripts/update-check.py)."""
+def block_shortcuts(on, done):
+    """Plasma's global shortcuts off (on True), or back: done(None), or done(error). KGlobalAccel's own switch
+    (scripts/update-check.py)."""
     try:
         accel = dbus.SessionBus().get_object("org.kde.kglobalaccel", "/kglobalaccel")
         accel.blockGlobalShortcuts(on, dbus_interface="org.kde.KGlobalAccel", signature="b",
-                                   reply_handler=lambda *_: None,
-                                   error_handler=lambda e: log(f"Plasma's shortcuts {'off' if on else 'back'}: {e}"))
+                                   reply_handler=lambda *_: done(), error_handler=done)
     except dbus.DBusException as e:
-        log(f"Plasma's shortcuts {'off' if on else 'back'}: {e}")
+        done(e)
 
 
 class Launch:
@@ -524,7 +524,8 @@ class Daemon:
         self.app_mouse = ft_appmouse.AppMouse(self.app_panel, lambda text: self.screens.ask(text, quiet=True),
                                               lambda: ft_layout.read_conf().get("WINDOW_DRAG_MOD", "meta"),
                                               ft_appmouse.KWinDrag(run_program),
-                                              ft_appmouse.KWinShortcuts(block_shortcuts), GLib.timeout_add_seconds)
+                                              ft_appmouse.KWinShortcuts(block_shortcuts, GLib.timeout_add_seconds, log), GLib.timeout_add_seconds)
+        self.menu_windows = {}   # panel -> the window its bar menu's Keyboard Shortcuts row was last for
         self.fit = ft_floatfit.Fitter(self, log, lambda *a: kscreen(*a), whole, GLib.timeout_add, GLib.source_remove)
         self.next_sub = 1
         self.launches = []       # Launch: apps we started, waiting for their window
@@ -1506,11 +1507,14 @@ class Daemon:
             return self.windows.get(f.id)
         active = self.app_keys.active
         ev = self.windows.get(active.get("id", "")) if active else None
-        return ev if ev and ev.get("normal") and ev.get("output") == f"WL-{panel - 1}" else None
+        return ev if ev and (ev.get("normal") or ev.get("dialog")) and ev.get("output") == f"WL-{panel - 1}" else None
 
     def shortcuts(self, panel, verb):
-        """ft-screens' "shortcuts N ask|on|off": the switch in a panel's bar menu."""
-        ev = self.window_on(panel)
+        """ft-screens' "shortcuts N ask|on|off": the switch in a panel's bar menu. It switches the app the menu
+        asked about as it opened, whatever has the keyboard by now."""
+        if verb == "ask":
+            self.menu_windows[panel] = self.window_on(panel)
+        ev = self.menu_windows.get(panel)
         app, name, gets = self.app_keys.state(ev) if ev else ("", "", False)
         if app and verb != "ask":
             try:
@@ -1521,6 +1525,7 @@ class Daemon:
                 log(f"shortcuts {verb} for {app}")
                 gets = verb == "on"
                 self.app_keys.changed()
+                self.app_keys.saved()
         self.screens.ask(f"shortcuts {panel} {'on' if gets else 'off'} {name}" if app else f"shortcuts {panel} none", quiet=True)
 
     def request(self, text, sender=None):

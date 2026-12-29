@@ -12,6 +12,7 @@ import os
 import time
 
 LAPSE = 3.0  # the relay renews its "appkeys 1" every second
+RETRY = 5  # seconds until KGlobalAccel is asked again
 WINDOW_DRAG = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "session", "window-drag.sh")
 # There while KWin's bindings are off, so an ft-floatd that starts after one that died puts them back.
 MARK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "frametop-window-drag-off")
@@ -20,30 +21,52 @@ BLOCK_MARK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "frametop
 
 
 class KWinShortcuts:
-    """Plasma's global shortcuts, blocked and back: block(on) tells KGlobalAccel (its blockGlobalShortcuts, which
-    leaves the user's settings as they are)."""
+    """Plasma's global shortcuts, blocked and back. block(on, done) asks KGlobalAccel (its blockGlobalShortcuts,
+    which leaves the user's settings as they are) and calls done(error), None once it has. One that failed is
+    asked again: every(seconds, fn) as AppMouse's. The mark goes only when KGlobalAccel has them back."""
 
-    def __init__(self, block, mark=BLOCK_MARK):
-        self.block, self.mark = block, mark
-        self.off = os.path.exists(mark)  # as KGlobalAccel has them
-
-    def go(self):
-        """At the start: puts back what a dead one left blocked."""
-        self.set(False)
+    def __init__(self, block, every, log, mark=BLOCK_MARK):
+        self.block, self.every, self.log, self.mark = block, every, log, mark
+        self.off = os.path.exists(mark)  # as KGlobalAccel has them; None: it didn't say
+        self.want = self.asked = False
+        self.asking = self.retrying = False
 
     def set(self, off):
-        if off == self.off:
+        self.want = off
+        self.go()
+
+    def go(self):
+        """What was asked for, unless it's so already. At the start too: that puts back what a dead one left blocked."""
+        if self.asking or self.want == self.off:
             return
-        self.off = off
-        if off:
+        self.asking, self.asked = True, self.want
+        if self.want:
             with open(self.mark, "w", encoding="utf-8"):
                 pass
-        self.block(off)
-        if not off:
+        self.block(self.want, self.done)
+
+    def done(self, error=None):
+        self.asking = False
+        if error is not None:
+            if self.off is not None:
+                self.log(f"Plasma's shortcuts {'off' if self.asked else 'back'}: {error}; asking again")
+            self.off = None
+            if not self.retrying:
+                self.retrying = True
+                self.every(RETRY, self.retry)
+            return
+        self.off = self.asked
+        if not self.off:
             try:
                 os.unlink(self.mark)
             except FileNotFoundError:
                 pass
+        self.go()  # (something else asked for meanwhile)
+
+    def retry(self):
+        self.retrying = False
+        self.go()
+        return False
 
 
 class KWinDrag:

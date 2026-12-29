@@ -55,6 +55,13 @@ class AppKeys:
         asks = info is not None and focus.asks(info.get_string(focus.ENTRY_KEY))
         return app, (info.get_name() if info else "") or app, bool(app) and focus.app_gets(self.rules(), app, asks)
 
+    def saved(self):
+        """A bar menu's switch was saved: the relay reads the list again, for the app's panels."""
+        try:
+            self.sock.sendto(b"shortcuts reload", self.address)
+        except OSError:
+            pass  # (it's restarting, and reads it then)
+
     def activated(self, ev):
         """KWin made a window active (the script's "activated")."""
         self.active = ev

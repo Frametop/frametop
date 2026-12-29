@@ -2183,6 +2183,11 @@ class Relay:
         if value == 1 and action is None and self.headset_combo(combo, now):
             # A Meta combination that isn't Frametop's, and the PC doesn't get the shortcuts: typed
             # on the Frame's own desktop, with the modifiers held, and the PC hears none of it.
+            if self.held.meta & self.held.desktop:
+                # The PC had Meta go down (it was switched off since): a key in between, so Meta coming up
+                # there doesn't open its launcher.
+                self.to_screens(KEY_F24, 1)
+                self.to_screens(KEY_F24, 0)
             for c in sorted(self.held.mod_codes - self.held.here):
                 self.to_here(c, 1)
             self.to_here(code, 1)
@@ -2280,6 +2285,7 @@ class Relay:
             else:
                 ft_shortcut_focus.put(self.rules, *entry, verb == "on")
                 self.remote.refresh(self.rules)
+                self.send("shortcuts reload", FLOAT)  # (the app may have windows on the desktop too)
                 log(f"shortcuts {verb} for {entry[1]}")
         self.send(f"shortcuts {panel} {'on' if self.remote.state(which, self.rules)[0] else 'off'}", SCREENS)
 
@@ -2366,6 +2372,9 @@ class Relay:
         """A modifier pressed and released alone: its binding, if it has one ("125": Meta tap)."""
         combo, action = self.tap_action(mod, code)
         waited = code in self.held.waiting  # nothing has had its press (hold_back)
+        if action is None and waited and self.pc_keys(now):
+            log(f"key combination {combo}: nobody's (typing went to another window while it was held)")
+            return
         if action is None and waited:
             # Nothing of Frametop's: a tap on the Frame's own desktop (Plasma's launcher on Meta),
             # as it is off a PC.
@@ -2904,7 +2913,8 @@ class Relay:
                 self.screens_until = now + 3.0
             self.shown_until = now + 3.0 if len(words) > 2 and words[2] == "1" else 0.0
             self.wheel_until = now + 3.0 if len(words) > 4 and words[4] == "1" else 0.0
-            self.pc_word = words[5] if len(words) > 5 and words[5] in ("1", "3") else "0"
+            # (an older ft-screens says 2 for a PC the 3D mouse has left: it has the typing too)
+            self.pc_word = {"1": "1", "2": "1", "3": "3"}.get(words[5], "0") if len(words) > 5 else "0"
             self.remote.said(words[8:], self.rules)
             self.window_word = words[7] if len(words) > 7 else None
             if uid == os.getuid():
@@ -3033,6 +3043,13 @@ class Relay:
             # From ft-floatd (unbound, no reply): the app that's typed in gets the shortcuts.
             if uid == os.getuid():
                 self.apps.said(words[1] == "1", now, " ".join(words[3:]))
+            return
+        if cmd == "shortcuts" and words[1:] == ["reload"]:
+            # From ft-floatd (unbound, no reply): a bar menu's switch saved the list there.
+            if uid == os.getuid():
+                key = ft_shortcut_focus.RULES_KEY
+                self.rules[key] = ft_shortcut_focus.Watched(RULES_PATH)().get(key)
+                self.remote.refresh(self.rules)
             return
         if cmd == "shortcuts" and len(words) > 3:
             if uid == os.getuid():

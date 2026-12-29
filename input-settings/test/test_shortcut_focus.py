@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "settings"))
 import ft_input_settings as fis  # noqa: E402
 import ft_settings  # noqa: E402  (Frametop Settings, the window the page is in)
 import shortcut_focus  # noqa: E402
-from PySide6.QtCore import QMetaObject  # noqa: E402
+from PySide6.QtCore import QMetaObject, QPointF  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
@@ -165,6 +165,11 @@ class Page(unittest.TestCase):
                 seen.add(o)
                 yield o
                 todo += o.children() + (o.childItems() if hasattr(o, "childItems") else [])
+
+        def in_order(*names):
+            """Down the page: a row made again by its switch stays where it was (it went under "Add an app")."""
+            at = [find(n).mapToScene(QPointF(0, 0)).y() for n in names]
+            self.assertEqual(at, sorted(set(at)), names)
         settle()
         self.assertIsNotNone(find("appShortcutsIntro"), "the App shortcuts page didn't open")
         self.assertFalse(find("shortcutsNoComputers").property("visible"))
@@ -177,10 +182,12 @@ class Page(unittest.TestCase):
             settle()
             self.assertIs(rules()["shortcut_focus"][table][key], False)
             self.assertFalse(find(name).property("checked"))
+            in_order("appShortcutsIntro", "shortcutsComputer_dody", "shortcutsComputer_mac", "shortcutsApp_helio", "shortcutsAdd")
         QMetaObject.invokeMethod(find("shortcutsAdd"), "clicked")
         settle()
         self.assertIs(rules()["shortcut_focus"]["apps"]["kate"], True)
         self.assertIsNotNone(find("shortcutsApp_kate"), "the app added is listed")
+        in_order("shortcutsComputer_mac", "shortcutsApp_helio", "shortcutsApp_kate", "shortcutsAdd")
         self.assertEqual([e for e in errors if "AppShortcutsPage.qml" in e], [])
 
 

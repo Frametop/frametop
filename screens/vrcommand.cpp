@@ -121,7 +121,7 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
         return;
     }
     case vrcmd::Shortcuts: {
-        if (!ShortcutsAre(n - 1, word, c.rest)) return (void)std::snprintf(reply, size, "error no screen %d", n);
+        if (!ShortcutsAre(n - 1, word, parsed.rest)) return (void)std::snprintf(reply, size, "error no screen %d", n);
         std::snprintf(reply, size, "ok");
         return;
     }

@@ -104,6 +104,9 @@ RUN keyboard/glass/build.sh \
  && test -x keyboard/glass/build/ft-kbglass
 RUN power/build.sh \
  && install -t /runtime/opt/frametop/bin power/build/ft-powerd
+# Remote access: krdpserver loads it from remote/build (remote/krdp_start.py).
+RUN remote/build.sh \
+ && test -s remote/build/ft-krdp-pointer.so
 RUN stream/build.sh \
  && install -t /runtime/opt/frametop/bin stream/build/ft-stream stream/build/ft-appless stream/build/ft-clip \
  && rm -rf stream/build/mlc stream/build/gamestream

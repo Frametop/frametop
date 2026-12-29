@@ -503,6 +503,7 @@ build "$root/power/build.sh"
 
 step "7/15 multi-screen desktop (ft-screens), its keyboard (Full Keyboard), Frametop Settings, and the Tour"
 build "$root/screens/build.sh"
+build "$root/remote/build.sh"   # remote access's pointer library
 build "$root/layout/countdown/build.sh"  # visible three-second reset countdown
 build "$root/stream/build.sh"  # ft-stream: remote displays (Frametop Settings > Remote displays)
 # keyboard build: begin

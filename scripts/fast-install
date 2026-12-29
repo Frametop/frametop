@@ -93,6 +93,7 @@ COMPONENTS = {
     'keyboard/glass': ((OPENVR,), ('ft-kbglass',)),   # it runs on the host, beside ft-kbhost
     'power': ((OPENVR,), ('ft-powerd',)),
     'stream': ((OPENVR,), ('ft-stream', 'ft-appless', 'ft-clip')),   # the spikes only with build.sh --spikes
+    'remote': ((), ('ft-krdp-pointer.so',)),
     'voice': ((), ('bin/whisper-server',)),
     'hands': ((), ('ft-hands', 'ft-camd')),
     'hands/rec': ((OPENVR, STB), ('ft-handpanel',)),

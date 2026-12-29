@@ -1480,7 +1480,7 @@ class HeldKeys:
         self.cal = set()  # Enter keys whose press answered the gaze calibration panel (cal_enter)
         self.desktop = set()  # keys the desktop was told went down and not yet up (to_screens)
         self.mod_codes = set()  # the modifier keys held, as they are (a right-hand code isn't folded)
-        self.meta_on = None  # the remote panel Meta last went down on, as ft-screens names it (app_shortcuts.Remote.words)
+        self.meta_on = None  # where Meta is down with nothing pressed since: the remote panel, as ft-screens names it ([] on the desktop)
         self.waiting = set()  # held modifiers nothing was told went down: a PC has the typing (hold_back)
         self.here = set()  # keys the Frame's own desktop was told went down while a PC has it (to_here)
 
@@ -2147,8 +2147,6 @@ class Relay:
                 self.to_here(code, 0)  # the Frame's own desktop had it too, for a combination that was its
             if code in (KEY_LEFTMETA, KEY_RIGHTMETA):
                 (self.held.meta.add if value else self.held.meta.discard)(code)
-                if value == 1:
-                    self.held.meta_on = self.remote.words if self.pc_typing(now) else None
                 if value == 0 and code in self.held.meta_hidden:
                     self.held.meta_hidden.discard(code)
                     return True  # the desktop already had it come up (below)
@@ -2189,14 +2187,7 @@ class Relay:
         if value == 1 and action is None and self.headset_combo(combo, now):
             # A Meta combination that isn't Frametop's, and the PC doesn't get the shortcuts: typed
             # on the Frame's own desktop, with the modifiers held, and the PC hears none of it.
-            if (self.held.meta & self.held.desktop and not self.held.meta & self.held.here
-                    and self.held.meta_on == self.remote.words
-                    and not any(c < BTN_MISC and c not in self.held.meta for c in self.held.desktop)):
-                # This PC had Meta go down (it was switched off since): a key in between, once, so Meta
-                # coming up there doesn't open its launcher. Not with another key it holds (below), nor on
-                # one typing moved to, which never had Meta.
-                self.to_screens(KEY_F24, 1)
-                self.to_screens(KEY_F24, 0)
+            self.key_between()  # (the PC may have had Meta go down: it was switched off since)
             for c in sorted(self.held.mod_codes - self.held.here):
                 self.to_here(c, 1)
             self.to_here(code, 1)
@@ -2239,11 +2230,8 @@ class Relay:
             # windows, which would swallow a gaze click. Its real release is dropped (above).
             # KWin opens the launcher only for Meta pressed and released with no other key down
             # in between. With another key the desktop holds (Shift of Meta+Shift+H), that's
-            # already so; Meta alone gets an F24 press in between. F24 goes to the focused app,
-            # which may type it, and with Shift held a terminal did (DEE-326).
-            if not any(c < BTN_MISC and c not in self.held.meta for c in self.held.desktop):
-                self.to_screens(KEY_F24, 1)
-                self.to_screens(KEY_F24, 0)
+            # already so; Meta alone gets an F24 press in between.
+            self.key_between()
             for c in sorted(shown):
                 self.to_screens(c, 0)
             self.held.meta_hidden.update(shown)
@@ -2288,9 +2276,11 @@ class Relay:
     def follow_list(self):
         """The list as another program saved it since (ft-floatd, for a bar menu): in force from now."""
         before, data = self.switches.stamp, self.switches()
-        if self.switches.stamp != before:
-            self.rules[ft_shortcut_focus.RULES_KEY] = data.get(ft_shortcut_focus.RULES_KEY)
-            self.remote.refresh(self.rules)
+        if self.switches.stamp == before:
+            return
+        self.rules[ft_shortcut_focus.RULES_KEY] = data.get(ft_shortcut_focus.RULES_KEY)
+        self.remote.refresh(self.rules)
+        self.tell_floatd()  # (Frametop Settings' word of it may have been lost to both)
 
     def switch_shortcuts(self, words):
         """ft-screens' "shortcuts N ask|on|off ...": a panel's switch in its bar menu."""
@@ -2420,6 +2410,15 @@ class Relay:
             self.do_action(action, 0, now, "keyboard")
         log(f"key combination {combo}: {action}")
 
+    def key_between(self):
+        """Where Meta is down with nothing pressed since, an F24 press, so that Meta coming up there isn't a
+        tap. F24 goes to the focused app, which may type it: not to one that never had Meta (typing moved
+        there), nor with Shift held, when a terminal did (DEE-326)."""
+        if (self.held.meta & self.held.desktop and self.held.meta_on == self.remote.words
+                and not any(c < BTN_MISC and c not in self.held.meta for c in self.held.desktop)):
+            self.to_screens(KEY_F24, 1)
+            self.to_screens(KEY_F24, 0)
+
     def not_a_tap(self):
         """A key, a button or a scroll: the modifier held now isn't tapped."""
         self.held.tap = None
@@ -2437,6 +2436,8 @@ class Relay:
             except OSError:
                 return  # ft-screens not running
             (self.held.desktop.add if value else self.held.desktop.discard)(code)
+            if value and code < BTN_MISC:
+                self.held.meta_on = self.remote.words if code in (KEY_LEFTMETA, KEY_RIGHTMETA) else None
             if not value:
                 # Any release ends a "keys:" tap's mark, a mouse's key's too, which key_binding never
                 # sees: a mark left behind would put the modifier down again with nobody holding it.
@@ -2939,6 +2940,8 @@ class Relay:
             self.follow_list()  # (in case ft-floatd's word of it didn't come)
             if self.floatd_owed:
                 self.tell_floatd()
+            if self.remote.words and words[8:] != self.remote.words == self.held.meta_on:
+                self.held.meta_on = None  # typing left a remote panel: that lets go of everything there
             self.remote.said(words[8:], self.rules)
             self.window_word = words[7] if len(words) > 7 else None
             if uid == os.getuid():

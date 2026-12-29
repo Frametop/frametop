@@ -106,12 +106,13 @@ def computer_of(layout, client, target=""):
         displays = host.get("displays")
         if any(isinstance(d, dict) and client == d.get("client") for d in (displays if isinstance(displays, list) else ())):
             found.append(host)
-    at = [h for h in found if target and h.get("address") in (target, target.rpartition(":")[0])]
+    at = [h for h in found if target and h.get("address") in (target, target.rsplit(":", 1)[0])]
     return next((_name(h) for h in at or found if _name(h)), client)
 
 
 class Watched:
-    """A JSON file as it is now, read again only when it changed; {} without one that reads."""
+    """A JSON file as it is now, read again only when it changed; {} without one. One that
+    doesn't read (a mistake made in it by hand) leaves what was read before."""
 
     def __init__(self, path):
         self.path = path
@@ -124,12 +125,14 @@ class Watched:
         except OSError:
             stamp = None
         if stamp != self.stamp:
-            self.stamp, self.data = stamp, {}
-            if stamp:
+            self.stamp = stamp
+            if not stamp:
+                self.data = {}
+            else:
                 try:
                     with open(self.path, encoding="utf-8") as f:
                         data = json.load(f)
-                    self.data = data if isinstance(data, dict) else {}
+                    self.data = data if isinstance(data, dict) else self.data
                 except (OSError, ValueError):
                     pass
         return self.data

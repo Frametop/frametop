@@ -483,6 +483,23 @@ def remote_shortcut_tests(meta, use):
           typed(), ["key 125 1", "key 125 1 here", f"key {E_KEY} 1 here", f"key {E_KEY} 0 here",
                     "key 125 0 here", "key 125 0"])
 
+    # The key in between for Frametop's own combinations goes by the same.
+    typing_on("computer frame-2", focus={"computers": {"frame-2": True, "dody": False}}, key_bindings={"125+57": "frunner"})
+    key(META, 1)
+    to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-1")
+    time.sleep(0.05)
+    key(SPACE, 1); key(SPACE, 0); key(META, 0)
+    check("Meta down on one computer, then Meta+Space on another, that's off: frunner, and no F24 there",
+          ([m for m in typed() if m in F24], frunner_got()), ([], ["toggle keyboard"]))
+    typing_on("computer frame-1", focus=on)
+    key(META, 1)
+    to_relay("keyboard desktop 1 0 1 0 0 1")
+    to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-1")
+    shortcut_focus["now"] = off
+    use(None)
+    key(E_KEY, 1); key(E_KEY, 0); key(META, 0)
+    check("typing left the computer and came back, which let go of Meta there: no F24 either", [m for m in typed() if m in F24], [])
+
     # An older ft-screens: 2, a computer the 3D mouse has left, and no word of which.
     typing_on("", word=2)
     check("an older ft-screens' 2: the computer has the typing and the shortcuts", (meta(SPACE), frunner_got()),
@@ -544,11 +561,11 @@ def remote_shortcut_tests(meta, use):
             key(code, 1)
         to_relay("shortcuts 101 off computer frame-1")
         time.sleep(0.05)
-        for code in (E_KEY, E_KEY):
+        for code in (E_KEY, E_KEY, SPACE):
             key(code, 1); key(code, 0)
         for code in (*held, META):
             key(code, 0)
-        check(f"...switched off with Meta{'+Shift' if held else ''} down there, then two keys: "
+        check(f"...switched off with Meta{'+Shift' if held else ''} down there, then two keys and Meta+Space: "
               + ("no F24, Shift is in between already" if held else "one F24, so Meta coming up isn't a tap there"),
               [m for m in typed() if m in F24], [] if held else F24)
     float_got()
@@ -568,6 +585,17 @@ def remote_shortcut_tests(meta, use):
     to_relay("keyboard desktop 1 0 1 1 0 0 app kate 0 Kate")
     time.sleep(0.05)
     check("...and without its word, by ft-screens' next", (meta(SPACE), frunner_got()), ([META_WAITS, META_FREE], ["toggle keyboard"]))
+    check("...and ft-floatd is told, in case it didn't hear either", float_got(), ["shortcuts reload"])
+    with open(relay.RULES_PATH, "w") as f:
+        f.write("{broken")
+    to_relay("keyboard desktop 1 0 1 1 0 0 app more 0 More")
+    time.sleep(0.05)
+    check("a rules file with a mistake in it: the switches stay as they were", (meta(SPACE), frunner_got()),
+          (["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], []))
+    with open(relay.RULES_PATH, "w") as f:
+        f.write("{}")
+    to_relay("keyboard desktop 1 0 1 1 0 0 app kate 0 Kate")
+    time.sleep(0.05)
     there, relay.FLOAT = relay.FLOAT, relay.FLOAT + "-gone"
     to_relay("shortcuts 101 on app kate 0 Kate")
     time.sleep(0.05)

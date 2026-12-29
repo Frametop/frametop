@@ -48,6 +48,8 @@ macs = {"hosts": [{"name": "Work", "address": "192.0.2.7", "displays": [{"client
                   {"name": "Home", "address": "192.0.2.8", "displays": [{"client": "frame"}]}]}
 check("two computers with one client name: by address, with its port or without",
       [focus.computer_of(macs, "frame", at) for at in ("192.0.2.7", "192.0.2.8", "192.0.2.8:5901", "", "192.0.2.9")], ["Work", "Home", "Home", "Work", "Work"])
+macs["hosts"].insert(0, {"name": "Blank", "address": "", "displays": [{"client": "frame"}]})
+check("...one with no address is never it", focus.computer_of(macs, "frame", "192.0.2.8"), "Home")
 check("no layout", (focus.computers({}), focus.computer_of({}, "frame-1")), ([], "frame-1"))
 
 path = os.path.join(tempfile.mkdtemp(prefix="ft-shortcut-focus-test-"), "rules.json")
@@ -69,7 +71,8 @@ try:
 except ft_store.StoreError:
     with open(path) as f:
         check("a file that doesn't read isn't written over", f.read(), "{broken")
-check("...and reads as nothing", watched(), {})
+check("...and leaves what was read before", watched(), {"key_bindings": {"125": "x"}, "shortcut_focus": {"apps": {}, "computers": {"dody": False}}})
+check("...or nothing, the first time", focus.Watched(path)(), {})
 
 with open(path, "w") as f:
     f.write("{}")

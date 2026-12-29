@@ -1869,6 +1869,38 @@
   "paused": true,
   "raised": null
  },
+ "keyboard with an app panel": {
+  "calls": [
+   [
+    "pause.screens_seen",
+    [
+     4242
+    ],
+    {}
+   ],
+   [
+    "pause.screens_report",
+    [
+     false
+    ],
+    {}
+   ],
+   [
+    "pause.screens_float",
+    [
+     false
+    ],
+    {}
+   ]
+  ],
+  "changed": {
+   "desktop_until": 103.0,
+   "shown_until": 103.0
+  },
+  "datagram": "keyboard desktop 1 0 1 1 0 0 app helio 1 Helio Glass",
+  "log": [],
+  "raised": null
+ },
  "keyboard, other user": {
   "calls": [],
   "changed": {},
@@ -2802,6 +2834,56 @@
   "log": [],
   "raised": null,
   "uid": "OTHER"
+ },
+ "shortcuts ask": {
+  "calls": [
+   [
+    "screens_sock.sendto",
+    [
+     "shortcuts 101 on",
+     "\u0000ft_control_test_screens"
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "shortcuts 101 ask computer frame-1",
+  "log": [],
+  "raised": null
+ },
+ "shortcuts for nothing": {
+  "calls": [],
+  "changed": {},
+  "datagram": "shortcuts 101 ask window x",
+  "log": [],
+  "raised": null
+ },
+ "shortcuts on, other user": {
+  "calls": [],
+  "changed": {},
+  "datagram": "shortcuts 101 on computer frame-1",
+  "log": [],
+  "raised": null,
+  "uid": "OTHER"
+ },
+ "shortcuts, arity": {
+  "calls": [
+   [
+    "reply",
+    [
+     "\u0000ft_control_test_client",
+     {
+      "error": "unknown command 'shortcuts'",
+      "t": "error"
+     }
+    ],
+    {}
+   ]
+  ],
+  "changed": {},
+  "datagram": "shortcuts 101 ask",
+  "log": [],
+  "raised": null
  },
  "textfield 0": {
   "calls": [

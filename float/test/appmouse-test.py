@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ft-floatd's part for Super with the mouse over an app that keeps its own Super shortcuts (ft_appmouse.py),
-offline: what ft-screens hears and when KWin's Super+button bindings go off and come back, with a clock, timers
+"""ft-floatd's part for what KWin and ft-screens leave to an app that has the keyboard shortcuts (ft_appmouse.py),
+offline: what ft-screens hears and when KWin's Super+button bindings and Plasma's shortcuts go off and come back, with a clock, timers
 and a program runner of the test's own.
 
   float/test/appmouse-test.py
@@ -52,19 +52,25 @@ def second():
 kwin = ft_appmouse.KWinDrag(run, mark)
 kwin.go()
 check("nothing left over: KWin isn't touched at the start", ran, [])
-mouse = ft_appmouse.AppMouse(lambda: panel[0], told.append, lambda: mod[0], kwin, lambda s, fn: timers.append(fn),
+blocked, block_mark = [], mark + "-shortcuts"
+plasma = ft_appmouse.KWinShortcuts(blocked.append, block_mark)
+plasma.go()
+check("...and nor are Plasma's shortcuts", blocked, [])
+mouse = ft_appmouse.AppMouse(lambda: panel[0], told.append, lambda: mod[0], kwin, plasma, lambda s, fn: timers.append(fn),
                              lambda: now[0])
 mouse.said(False)
 check("Frametop's already: nothing", (told, ran), ([], []))
 mouse.said(True)
 check("the app's: ft-screens hears its panel, KWin's bindings go off", (take(told), take(ran)), (["appkeys 5"], [OFF]))
 check("...and the mark is there", os.path.exists(mark), True)
+check("...Plasma's shortcuts too, once, with a mark of their own", (take(blocked), os.path.exists(block_mark)), ([True], True))
 panel[0] = 0
 second()
 mouse.said(True)
 check("docked meanwhile: no panel, and KWin isn't asked again", (take(told), take(ran), len(timers)), (["appkeys 0"], [], 1))
 mouse.said(False)
 check("Frametop's again before KWin's went off: that ends first", (take(told), take(ran)), (["appkeys 0"], []))
+check("...Plasma's shortcuts back at once", (take(blocked), os.path.exists(block_mark)), ([False], False))
 end()
 check("...then the user's own come back", take(ran), [BACK])
 end()

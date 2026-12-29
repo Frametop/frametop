@@ -199,6 +199,16 @@ int main() {
               !panelmenu::Held(Item::GameFloat) && !panelmenu::Choice(Item::GameFloat) && !panelmenu::StaysOpen(Item::GameFloat) &&
               panelmenu::Label({Item::GameFloat}) == "Float in World");
     }
+    // Keyboard Shortcuts (user, 2026-12-29): a checked row, only where there's an app or a computer to give them to.
+    {
+        panelmenu::Kind gets = floating;
+        gets.shortcuts = true;
+        const auto s = panelmenu::Main(gets);
+        check("keyboard shortcuts: a row on the main page, where it's offered", has(s, Item::Shortcuts) && s.size() == f.size() + 1 && !has(f, Item::Shortcuts));
+        check("keyboard shortcuts: a toggle that opens nothing and isn't held", panelmenu::Toggle(Item::Shortcuts) && !panelmenu::Opens(Item::Shortcuts) &&
+              !panelmenu::Held(Item::Shortcuts) && !panelmenu::Choice(Item::Shortcuts) && !panelmenu::StaysOpen(Item::Shortcuts) &&
+              panelmenu::Label({Item::Shortcuts}) == "Keyboard Shortcuts");
+    }
     check("the choices", panelmenu::Choice(Item::InRoom) && panelmenu::Choice(Item::KeepInView) && panelmenu::Choice(Item::OnDashboard) &&
           panelmenu::Choice(Item::Edge) && !panelmenu::Choice(Item::Curve) && !panelmenu::Choice(Item::StayShown));
     // A PC app window whose PC takes a scale: the row under Placement, and its page.

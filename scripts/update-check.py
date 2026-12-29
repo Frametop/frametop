@@ -117,6 +117,8 @@ PACKAGES = {
             "org.kde.keyboard.reloadConfig on /Layouts); the wheel scrolls Zed (the input relay's "
             "libei sender into KWin's EIS, input/kwin_ei.py: its log says \"KWin's EIS has the scroll "
             "device\"), and if KWin's Wayland backend now sends a wheel's steps itself, kwin_ei can go",
+    "kglobalacceld": "Alt+Tab and Meta+E go to an app switched on in Frametop Settings' App shortcuts while it's "
+                     "focused, and are Plasma's again after a click outside it",
     "plasma-workspace": "the taskbar and panels after a desktop restart; no DiscoverNotifier or "
                         "ibus-daemon inside the desktop; a notification in the desktop shows in the "
                         "Steam session and its buttons work (ft-notifyfwd)",
@@ -154,6 +156,7 @@ PACKAGES = {
 KERNEL_HINT = ("display power (ft-powerd), hand tracking, and the video driver: a remote display's picture "
                "and size (the decoder), and a Together panel shared and seen (the encoder's picture format)")
 
+KGLOBALACCEL = "/usr/lib/libKGlobalAccelD.so.0"  # KWin's global shortcuts
 # KWin's nested backend exits when one of these is missing. The warning text is not always
 # the Wayland interface ft-screens has to offer (xdg_shell is xdg_wm_base, wp_presentation_time
 # is wp_presentation). Names absent from both maps are reported, so the next KWin bump shows up.
@@ -349,6 +352,7 @@ def check_host():
     else:
         report("FAIL", "KWin", "no --output-count option: the desktop gets one screen at most")
     report(*kwin_effects(kwin))
+    report(*global_shortcuts(read_bytes(KGLOBALACCEL)))
     check_kwin_host_protocols()
     report(*kwin_eis())
     report(*kwin_data_control(kwin_library()))
@@ -462,6 +466,23 @@ def check_host():
             report("ok", "backlight", "ft-powerd can turn the displays off")
         else:
             report("FAIL", "backlight", f"{BACKLIGHT} isn't writable, so ft-powerd can't turn the displays off")
+
+
+def read_bytes(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
+def global_shortcuts(library):
+    """Whether KGlobalAccel, in KWin, still takes blockGlobalShortcuts over D-Bus, from its library's bytes:
+    ft-floatd turns Plasma's shortcuts off with it while a focused app gets them (float/ft_appmouse.py)."""
+    if b"blockGlobalShortcuts" in library:
+        return ("ok", "Plasma shortcuts", "KGlobalAccel can block them for an app that gets the shortcuts")
+    return ("warn", "Plasma shortcuts", "KGlobalAccel has no blockGlobalShortcuts: Alt+Tab and Meta+E stay Plasma's in an "
+            "app that gets the keyboard shortcuts, unless it holds them back itself")
 
 
 def kwin_effects(kwin):

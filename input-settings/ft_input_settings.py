@@ -115,7 +115,7 @@ sys.path.insert(0, os.path.join(REPO, "commands"))
 import ft_commands  # noqa: E402  (your commands: standard library only)
 import input_commands  # noqa: E402  (the Commands page's logic)
 import travel_mode  # noqa: E402  (SteamVR's travel mode, through vrcmd)
-import remote_keys  # noqa: E402  (the Remote display keys page)
+import shortcut_focus  # noqa: E402  (the App shortcuts page)
 import hand_buttons  # noqa: E402  (the Hands page's Hand buttons: the hand controllers in games)
 import tap_distances  # noqa: E402  (the Hands page's Finger taps: each finger's press and release distances)
 import laser_floor  # noqa: E402  (the Hands page's Laser height limit)
@@ -325,8 +325,8 @@ COMMAND = "command:"
 # combinations alike).
 RUN = input_commands.RUN
 # "keys:125+32" (ft_input_actions' KEYS): the relay taps that key combination where typing goes
-# (Meta+D here; evdev codes as in key_bindings). Set in the rules file by hand for now; the
-# Remote display keys page writes its own. ft_input_actions' keys_codes has the limits.
+# (Meta+D here; evdev codes as in key_bindings). Set in the rules file by hand for now.
+# ft_input_actions' keys_codes has the limits.
 # ft-cmd on the host: the relay links it there at its start (ft_commands.refresh), and this app
 # runs in a container, where the checkout's path may not be the host's.
 HOST_FT_CMD = ft_commands.CLI_LINK
@@ -592,16 +592,13 @@ class Backend(QObject):
         self._capture_combo = ""  # the action a key combination is being captured for
         self._capture_then = None  # what gets the key combination being captured (capture_combo)
         self._capture_dropped = None  # told when another capture takes its place
-        self._remote_keys = remote_keys.RemoteKeys(
-            rules=lambda: read_json(RULES_PATH), edit=self._edit_rules, not_saved=NOT_SAVED,
-            capture=self.capture_combo, cancel=self.cancel_combo_capture, bindings=key_bindings,
-            name=self.comboName, label=action_label, sendable=lambda combo: is_keys(KEYS + combo),
-            say=self.message.emit, parent=self)
+        self._shortcut_focus = shortcut_focus.ShortcutFocus(
+            rules=lambda: read_json(RULES_PATH), layout=lambda: read_json(LAYOUT_PATH), edit=self._edit_rules,
+            not_saved=NOT_SAVED, say=self.message.emit, parent=self)
         self._quest_engine = quest_engine.QuestEngine(
             read_conf=read_conf, write_conf=write_conf_value, restart=self._restart_hands,
             say=self.message.emit, move_npu=lambda engine, path: quest_engine.move_npu(engine, path, host),
             parent=self)
-        self.mappingsChanged.connect(self._remote_keys.refresh)
         self._game_poses = game_poses.GamePoses(
             read_conf=read_conf, rules=lambda: read_json(RULES_PATH), edit=self._edit_rules, not_saved=NOT_SAVED,
             bindings=key_bindings, capture=self.capture_combo, cancel=self.cancel_combo_capture,
@@ -1713,9 +1710,9 @@ class Backend(QObject):
         self.cancel_combo_capture()
 
     @Property(QObject, constant=True)
-    def remoteKeys(self):
-        """The Remote display keys page's object (remote_keys.py)."""
-        return self._remote_keys
+    def shortcutFocus(self):
+        """The App shortcuts page's object (shortcut_focus.py)."""
+        return self._shortcut_focus
 
     @Property(QObject, constant=True)
     def deviceTuning(self):

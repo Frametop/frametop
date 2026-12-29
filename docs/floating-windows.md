@@ -173,7 +173,7 @@ Built 2026-11-07 (DEE-345; user: "drag windows by pressing the super key and cli
 - **On a PC window's panel** it's the same, and the window can go back onto one of its PC's displays (docs/remote-displays.md, "PC app windows").
 - A laser's click with a modifier held tells the input relay (`notap`), so letting go of Super afterwards doesn't open the Steam menu: the relay never sees laser clicks.
 
-An app that keeps its own Super shortcuts gets these presses itself while it has them ([Apps with their own shortcuts](#apps-with-their-own-shortcuts)).
+An app that gets the keyboard shortcuts gets these presses itself while it has them ([Apps with their own shortcuts](#apps-with-their-own-shortcuts)).
 
 Super goes to ft-screens with every key from the input relay. A screen's window gets Super+drag only while KWin holds Super, so not while typing goes to a PC's display.
 
@@ -194,45 +194,72 @@ Decisions 22 to 25.
 
 ## Apps with their own shortcuts
 
-An app that shows another computer, or has Super shortcuts of its own, can have the whole keyboard while you type in it: a streaming app, a virtual machine, a remote desktop. Any Wayland app can, on a screen or floating. Helioglass, the app, is one: Meta+Space opens its launcher there and frunner everywhere else.
+The keyboard shortcuts follow the typing (user, 2026-12-29: "when you are focused on a window, that window actually gets the keyboard shortcuts"), for the windows on a list. While you type in one of those, every key combination is typed there, Frametop's and Plasma's too, and so are a tap of Super and Super with the mouse. Everywhere else they stay Frametop's. It suits an app that shows another computer or has Super shortcuts of its own: a streaming app, a virtual machine, a remote desktop. Helioglass, the app, is one: Meta+Space opens its launcher there and frunner everywhere else.
+
+It replaced a list of key combinations to send to a remote display's computer (`remote_key_bindings`), which needed an entry for each one.
+
+### The list
+
+| | Starts | Switched in |
+|---|---|---|
+| An app whose desktop file asks for it, or an app panel that says `shortcuts desktop` ([app-panels.md](app-panels.md)) | on | its bar menu, Frametop Settings > App shortcuts |
+| Any other app | off | the same (Settings: **Add an app**) |
+| A computer with remote displays, all of them together | on | the same |
+| A single window pulled out of a computer, a panel someone shares in a room, an app panel that says `shortcuts local` | off, always | |
+
+The user's switch beats what the app asks. They're kept in `~/.config/frametop-input.json` (`conf/ft_shortcut_focus.py`):
+
+```
+"shortcut_focus": {"apps": {"app.helioglass.SteamOS": false, "org.kde.konsole": true}, "computers": {"dody": false}}
+```
+
+An app is named by its desktop file, without `.desktop`. An app started from the SteamVR dashboard, in a gamescope panel of its own, can't be on the list yet.
+
+**Keyboard Shortcuts** in a panel's bar menu is the same switch: for the window floating there, the computer or the app panel, or, on a desktop screen, the window you type in (the row names it).
 
 ### What an app does
 
-1. **Its desktop file says so.** This tells Frametop, which takes its own combinations before KWin sees them:
+1. **Its desktop file asks**, to be on the list from the start:
 
    ```
    X-Frametop-Shortcuts=app
    ```
 
    KWin has to know the window by that desktop file: its Wayland app ID (or an X11 window's class) is the file's name without `.desktop`. The `Name` there is the one Frametop shows.
-2. **It holds back KWin's shortcuts** with the standard Wayland protocol, `zwp_keyboard_shortcuts_inhibit_manager_v1`: one inhibitor for its surface and seat, as on any other desktop. Without it, Plasma's own (Alt+Tab, Meta+E) still go to Plasma. SDL's keyboard grab and GTK's `gdk_toplevel_inhibit_system_shortcuts` use it.
+2. **It can hold back KWin's shortcuts itself** with the standard Wayland protocol, `zwp_keyboard_shortcuts_inhibit_manager_v1`, as on any other desktop. SDL's keyboard grab and GTK's `gdk_toplevel_inhibit_system_shortcuts` use it. It doesn't have to: Frametop turns Plasma's off while the shortcuts are the app's.
 
-It needs nothing of Frametop's: no socket, no library. To change it for one app, copy its desktop file to `~/.local/share/applications` and add the line, or take it out.
+It needs nothing of Frametop's: no socket, no library.
+
+> **Known limit:** switched off, an app that holds KWin's shortcuts back itself still gets Plasma's own (Alt+Tab, Meta+E) while it's focused. Frametop's are Frametop's again.
 
 ### Whose the shortcuts are
 
-Shortcuts follow focus directly, with no toggle or pill:
+- **Typing in a window on the list:** they're its own.
+- **Click anywhere outside it** (empty space, the wallpaper, another app, a Steam panel): they're Frametop's again. There is no key to give them back.
+- **When they change hands**, a pill says whose they are: `Shortcuts: dody`, `Shortcuts: Frametop`. Not when they stay Frametop's, and not while frunner's search is over the window.
 
-- **Focused on the app:** while you are actively clicked into its window, every Super combination, bare Super tap, and Super+mouse gesture goes to the app.
-- **Tap anywhere outside the app** (empty 3D space around it, the desktop wallpaper, another app, or a Steam panel): keyboard focus clears from the app and Frametop immediately takes keyboard input and all shortcuts back.
-
-| | Focused on the app | Tapped outside (empty space, wallpaper, another app) |
+| | Typing in a window on the list | Anywhere else |
 |---|---|---|
-| Meta combinations Frametop has bound, a tap of Meta | typed into the app | Frametop's |
+| Key combinations Frametop has bound, a tap of Meta | the window's | Frametop's |
+| Plasma's (Alt+Tab, Meta+E) | the window's | Plasma's |
 | Super+drag on its floating panel, Super+scroll | the app's | move, resize, scale |
 | Super+click and Super+drag in it on a screen | the app's | KWin's window drag |
-| Meta+W | typed into the app | closes the active desktop window |
-| Frametop's without Meta (Right Ctrl's dictation), Ctrl+Alt+Shift+Esc | Frametop's | Frametop's |
+| Meta+W | the window's | closes the active desktop window |
+| Ctrl+Alt+Shift+Esc (release every key), dictation, the volume keys | Frametop's | Frametop's |
 
 A VR game's keys come first, too. While the app is focused, its panel moves by its title bar or the bar under it and resizes by its edges or corner tab, and the title bar's button floats it.
+
+**A computer switched off** still gets everything typed without Meta (Ctrl+C, Alt+Tab). No Meta combination reaches it from the keyboard: Frametop's do their action, and any other is typed on the Frame's own desktop. Meta held for a laser's click or the wheel on its display goes along with it ([remote-displays.md](remote-displays.md)).
 
 **Meta+W** closes a window on the desktop through KWin (ft-floatd's `close active`), not with a typed Alt+F4. An app that holds KWin's shortcuts back would get the Alt+F4 and could close something on the computer it shows.
 
 ### How it works
 
-- The KWin script says which window is active. ft-floatd reads the line from that app's desktop file and tells the input relay every second (`appkeys 1 SESSION NAME`, `float/ft_appkeys.py`). `SESSION` is another number each time such a window gets the keyboard. The relay goes back to Frametop's shortcuts 5 seconds after the last one, so an ft-floatd that stopped can't keep them away.
-- The relay decides whose they are (`input/app_shortcuts.py`), and tells ft-floatd every second while they're the app's (`appkeys 1`, `appkeys 0`).
-- ft-floatd has the mouse left to the app for as long (`float/ft_appmouse.py`): ft-screens over the floating panel (`appkeys PANEL`, again every second), and KWin's Super+button bindings, which it acts on even for a window with an inhibitor. KWin has only one set, so they're off for every window on the screens until the shortcuts are Frametop's again. Both come back 3 seconds after the relay goes quiet.
+- The input relay decides whose they are (`given` in `input/input-relay.py`, `input/app_shortcuts.py`), key by key.
+- **For a window on the desktop**, the KWin script says which one is active. ft-floatd looks its app up in the list and, if it's on it, tells the relay every second (`appkeys 1 SESSION NAME`, `float/ft_appkeys.py`). `SESSION` is another number each time such a window gets the keyboard. The relay goes back to Frametop's shortcuts 5 seconds after the last one, so an ft-floatd that stopped can't keep them away.
+- **For a remote display or an app panel**, ft-screens says which one has the typing at the end of its `keyboard` message (`computer CLIENT`, or `app APP 0|1 LABEL`), and the relay looks it up. A computer goes by its name in the layout.
+- The relay tells ft-floatd every second while they're a desktop window's (`appkeys 1`, `appkeys 0`), and ft-floatd has the rest left to the app for as long (`float/ft_appmouse.py`): ft-screens over the floating panel (`appkeys PANEL`, again every second), KWin's Super+button bindings, which it acts on even for a window with an inhibitor, and Plasma's global shortcuts, through KGlobalAccel's own `blockGlobalShortcuts`. KWin has only one set of each, so they're off for every window on the screens until the shortcuts are Frametop's again. All come back 3 seconds after the relay goes quiet, or when an ft-floatd that died with them off starts again.
+- The bar menu asks as it opens (`shortcuts N ask`), and a press sends `on` or `off`: to the relay for a computer or an app panel, to ft-floatd for a window. That one saves it and answers `shortcuts N on|off|none [NAME]` (`screens/vrshortcuts.cpp`).
 
 ## Launching an app floating
 

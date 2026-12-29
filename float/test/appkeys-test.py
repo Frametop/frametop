@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ft-floatd's word to the input relay for apps that keep their own Super shortcuts (ft_appkeys.py),
+"""ft-floatd's word to the input relay for apps that get the keyboard shortcuts (ft_appkeys.py),
 offline: what it says as windows come and go, against a socket of the test's own.
 
   float/test/appkeys-test.py
@@ -23,10 +23,13 @@ def check(what, got, want):
 
 
 class Info:
-    """A desktop file, as far as get_string goes."""
+    """A desktop file, as far as the shortcuts go."""
 
-    def __init__(self, value, name=""):
-        self.value, self.name = value, name
+    def __init__(self, value, name="", app=""):
+        self.value, self.name, self.app = value, name, app
+
+    def get_id(self):
+        return self.app + ".desktop"
 
     def get_name(self):
         return self.name
@@ -50,9 +53,18 @@ def said():
             return out
 
 
-entries = {"helioglass": Info("app", "Helio Glass"), "org.kde.konsole": Info(None), "odd": Info("frametop")}
+entries = {"helioglass": Info("app", "Helio Glass", "helioglass"), "org.kde.konsole": Info(None, "Konsole", "org.kde.konsole"),
+           "odd": Info("frametop", "Odd", "odd"), "brave-browser": Info(None, "Brave", "com.brave.Browser")}
 timers = []
-keys = ft_appkeys.AppKeys(lambda app, cls: entries.get(app), lambda s, fn: timers.append(fn), lambda *a: None, address)
+rules = {}
+keys = ft_appkeys.AppKeys(lambda app, cls: entries.get(app), lambda: rules, lambda s, fn: timers.append(fn), lambda *a: None, address)
+
+
+def switch(**apps):
+    """The user's switches, and the word that they changed."""
+    rules.clear()
+    rules.update({"shortcut_focus": {"apps": apps}} if apps else {})
+    keys.changed()
 
 
 def second():
@@ -89,6 +101,25 @@ check("no window active: off", (said(), len(timers)), (["appkeys 1 4 Helio Glass
 keys.activated(window("d", "odd"))
 keys.activated(window("e", "nobody"))
 check("another word, or no desktop file: Frametop's", said(), [])
+switch(**{"org.kde.konsole": True, "com.brave.Browser": True, "nobody": True})
+check("a window with no desktop file, switched on by its app id while it's typed in: its own at once", said(), ["appkeys 1 5 nobody"])
+keys.activated(window("a", "org.kde.konsole"))
+keys.activated(window("f", "brave-browser"))
+check("switched on: an app that never asked, and one listed by its desktop file, not its window's id", said(),
+      ["appkeys 1 6 Konsole", "appkeys 1 7 Brave"])
+switch()
+second()
+check("taken off the list while it's typed in: Frametop's at once", (said(), len(timers)), (["appkeys 0"], 0))
+keys.changed()
+check("...and said once", said(), [])
+keys.activated(window("b", "helioglass"))
+switch(helioglass=False)
+check("switched off, though it asks: Frametop's", said(), ["appkeys 1 8 Helio Glass", "appkeys 0"])
+switch()
+check("back on the default: its own again", said(), ["appkeys 1 9 Helio Glass"])
+keys.closed("b")
+switch(helioglass=True)
+check("closed: a switch changes nothing", said(), ["appkeys 0"])
 relay.close()
 keys.activated(window("b", "helioglass"))
 check("no relay to hear it: no error", keys.window, "b")

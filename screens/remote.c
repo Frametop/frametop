@@ -83,6 +83,7 @@ struct remote {
     int failures;          // quick ends in a row, for the back-off
     uint32_t quit_at;      // ms: it was asked to end then (0: it wasn't), for the SIGKILL
     bool free_size, local_shortcuts;  // opt-in, per app panel connection
+    bool asks_shortcuts;   // ..."shortcuts desktop": it wants them itself (ft_remote_which)
     const char *away;      // the last word an app panel took of ft_remote_hold, NULL none yet
     bool attached;         // an app panel (apppanels.c): its program connected itself, so it never
                            // restarts here, and the panel goes when the connection closes
@@ -187,9 +188,9 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
     } else if (r->attached && !strcmp(msg, "resize locked")) {
         r->free_size = false;  // (a drag scales the picture in its own shape, as a remote display's)
     } else if (r->attached && !strcmp(msg, "shortcuts local")) {
-        r->local_shortcuts = true;
+        r->local_shortcuts = true, r->asks_shortcuts = false;
     } else if (r->attached && !strcmp(msg, "shortcuts desktop")) {
-        r->local_shortcuts = false;
+        r->local_shortcuts = false, r->asks_shortcuts = true;
     } else if (strncmp(msg, "state ", 6) == 0) {
         snprintf(r->state, sizeof r->state, "%.95s", msg + 6);
         wlr_log(WLR_INFO, "remote %d (%s): %s", r->index + 1, r->client, r->state);
@@ -431,6 +432,15 @@ void ft_remote_resize(int index, int width, int height) {
 bool ft_remote_local_shortcuts(int index) {
     const struct remote *r = find(index);
     return r && r->attached && r->local_shortcuts;
+}
+
+bool ft_remote_which(int index, char *out, int size) {
+    const struct remote *r = find(index);
+    out[0] = 0;
+    if (!r || is_peer(r) || !strncmp(r->app, "window:", 7) || (r->attached && r->local_shortcuts)) return false;
+    if (r->attached) snprintf(out, (size_t)size, "app %s %d %s", r->client, r->asks_shortcuts, r->label);
+    else snprintf(out, (size_t)size, "computer %s", r->client);
+    return true;
 }
 
 const char *ft_remote_host(int index) {

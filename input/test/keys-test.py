@@ -94,6 +94,7 @@ class FakeFocus:
 
 relay.GamescopeFocus = FakeFocus
 relay.NATIVE_KXKBRC = os.path.join(OUT, "native-kxkbrc")
+relay.pc_game.LAYOUT_PATH = os.path.join(OUT, "layout.json")
 steam_log, cmd_log = f"{OUT}/steam.log", f"{OUT}/cmd.log"
 relay.FT_STEAM = f"{OUT}/ft-steam"
 with open(relay.FT_STEAM, "w") as f:
@@ -129,7 +130,7 @@ bindings = {"now": None}  # the rules' key_bindings; None: the relay's defaults
 devices = {"roles": {}, "buttons": {}, "controller": {}}  # the rules' roles, per-device "buttons", controller_buttons
 vr_keyboard = {"mode": None}  # the rules' vr_keyboard; None: the default
 meta_tap = {"on": None}  # the rules' meta_tap (Meta taps do their binding); None: not in the file
-remote_keys = {"now": None}  # the rules' remote_key_bindings (a PC's combinations); None: not in the file
+shortcut_focus = {"now": None}  # the rules' shortcut_focus (who gets the shortcuts); None: not in the file
 MOUSE_ID = "usb:0003:0004:test mouse"  # the fake mouse's id (Node.id)
 
 
@@ -142,8 +143,8 @@ def read_rules(path=None):
         rules["vr_keyboard"] = vr_keyboard["mode"]
     if meta_tap["on"] is not None:
         rules["meta_tap"] = meta_tap["on"]
-    if remote_keys["now"] is not None:
-        rules["remote_key_bindings"] = dict(remote_keys["now"])
+    if shortcut_focus["now"] is not None:
+        rules["shortcut_focus"] = shortcut_focus["now"]
     return rules
 
 
@@ -350,10 +351,178 @@ D, W = 32, 17
 F24 = ["key 194 1", "key 194 0"]
 
 
+def remote_shortcut_tests(meta, use):
+    """A remote display or an app panel typed in (ft-screens' sixth "keyboard" word, and which one it
+    is after the eighth): on the list (conf/ft_shortcut_focus.py) it gets every key combination but the
+    reserved ones; off it, Frametop's stay Frametop's and Meta never goes there."""
+    SPACE, E_KEY, C_KEY, ESC, F_KEY = 57, 18, 46, 1, 33
+    META_WAITS, META_FREE = "key 125 1 held", "key 125 0 held"
+    with open(relay.pc_game.LAYOUT_PATH, "w") as f:
+        json.dump({"hosts": [{"name": "dody", "address": "192.0.2.7", "displays": [{"id": "dody-1", "client": "frame-1"}]}]}, f)
+
+    def typing_on(which, word=1, focus=None, key_bindings=None):
+        shortcut_focus["now"] = focus
+        use(key_bindings)
+        to_relay(f"keyboard desktop 1 0 1 {word} 0 0 {which}".strip())
+        time.sleep(0.4)  # (its pill)
+        frunner_got()
+        float_got()
+        typed()
+
+    on, off = {"computers": {"dody": True}}, {"computers": {"dody": False}}
+    menus = len(lines(steam_log))
+    for focus, what in ((None, "with nothing set"), (on, "switched on")):
+        typing_on("computer frame-1", focus=focus)
+        check(f"a computer {what}: Meta+Space is its own, typed through as it is",
+              (meta(SPACE), frunner_got()), (["key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"], []))
+        check(f"a computer {what}: so is a Meta tap, with no F24 and no Steam menu",
+              (meta(), len(lines(steam_log))), (["key 125 1", "key 125 0"], menus))
+    check("...and the gaze click, Meta+E and Meta+Shift+F",
+          (meta(J), meta(E_KEY), meta(SHIFT, F_KEY), float_got()),
+          (["key 125 1", f"key {J} 1", f"key {J} 0", "key 125 0"], ["key 125 1", f"key {E_KEY} 1", f"key {E_KEY} 0", "key 125 0"],
+           ["key 125 1", f"key {SHIFT} 1", f"key {F_KEY} 1", f"key {F_KEY} 0", f"key {SHIFT} 0", "key 125 0"], []))
+    typing_on("computer frame-1", key_bindings={"29+42+20": "frunner", "29+42+56+1": "release_keys"})
+    key(CTRL, 1); key(SHIFT, 1); key(20, 1); key(20, 0); key(SHIFT, 0); key(CTRL, 0)
+    check("...and a combination of the user's with no Meta in it", ("key 20 1" in typed(), frunner_got()), (True, []))
+    key(META, 1); typed()
+    to_relay("notap")
+    time.sleep(0.05)
+    key(META, 0)
+    check("a laser's click with Meta held there: no F24 to the computer", typed(), ["key 125 0"])
+    key(META, 1); key(CTRL, 1); key(ALT, 1); key(SHIFT, 1); key(ESC, 1); key(ESC, 0)
+    key(SHIFT, 0); key(ALT, 0); key(CTRL, 0); key(META, 0)
+    check("Ctrl+Alt+Shift+Esc with Meta held still lets every key go, and isn't typed there",
+          [m for m in typed() if m in ("keys release", f"key {ESC} 1")], ["keys release"])
+    typing_on("computer frame-1", key_bindings={"97": "dictate", "125": "dictate_hold"})
+    key(RCTRL, 1); key(RCTRL, 0)
+    check("dictation stays Frametop's: a Right Ctrl tap", dictation(), ["toggle keyboard"])
+    key(META, 1)
+    check("...and hold to talk, from the press", dictation(), ["start keyboard"])
+    key(META, 0)
+    check("...to the release", dictation(), ["stop keyboard"])
+    # A tile focused: its keys are the computer's too.
+    typing_on("computer frame-1")
+    to_relay("tilefocus 2")
+    time.sleep(0.05)
+    check("its tile focused: Meta+Alt+Up is the computer's",
+          [m for m in meta(ALT, 103) if m.startswith("tile ")], [])
+    to_relay("tilefocus 0")
+
+    # Switched off: what isn't Meta's is typed there, Frametop's combinations are Frametop's, and any
+    # other with Meta is typed on the Frame's own desktop ("here").
+    typing_on("computer frame-1", focus=off)
+    check("switched off: Meta+Space is frunner's, and the computer hears nothing",
+          (meta(SPACE), frunner_got()), ([META_WAITS, META_FREE], ["toggle keyboard"]))
+    check("switched off: Meta+J is the gaze click", meta(J), [META_WAITS, META_FREE])
+    key(META, 1); key(J, 1)
+    check("...and Meta waits no longer once J is down: the gaze click isn't the computer's Meta+click",
+          typed(), [META_WAITS, META_FREE])
+    key(J, 0); key(META, 0)
+    check("...so its release sends nothing more", typed(), [])
+    menus = len(lines(steam_log))
+    check("switched off: a Meta tap is the Steam menu", (meta(), len(lines(steam_log))), ([META_WAITS, META_FREE], menus + 1))
+    check("switched off: Meta+E is the Frame's desktop's, the computer hears nothing",
+          meta(E_KEY), [META_WAITS, "key 125 1 here", f"key {E_KEY} 1 here", f"key {E_KEY} 0 here", "key 125 0 here", META_FREE])
+    key(META, 1); key(E_KEY, 1); typed()
+    key(E_KEY, 2); key(E_KEY, 2)
+    check("...held: its repeats are KWin's own, nothing is sent", typed(), [])
+    key(E_KEY, 0); key(META, 0); typed()
+    key(SHIFT, 1); key(META, 1); key(E_KEY, 1); key(E_KEY, 0); key(META, 0); key(SHIFT, 0)
+    check("Shift first (the computer has it), then Meta+E: the Frame's desktop gets Shift too, and both let it go",
+          typed(), [f"key {SHIFT} 1", META_WAITS, f"key {SHIFT} 1 here", "key 125 1 here", f"key {E_KEY} 1 here",
+                    f"key {E_KEY} 0 here", "key 125 0 here", META_FREE, f"key {SHIFT} 0 here", f"key {SHIFT} 0"])
+    key(CTRL, 1); key(C_KEY, 1); key(C_KEY, 0); key(CTRL, 0)
+    check("switched off: Ctrl+C is typed there as ever",
+          typed(), [f"key {CTRL} 1", f"key {C_KEY} 1", f"key {C_KEY} 0", f"key {CTRL} 0"])
+    menus = len(lines(steam_log))
+    typing_on("computer frame-1", focus=off)  # (ft-screens renews it; the checks above took a while)
+    key(META, 1); typed()
+    to_relay("notap")
+    time.sleep(0.05)
+    key(META, 0)
+    check("a laser's click with Meta held back: no F24 (nothing has Meta down here), and its release is no tap",
+          (typed(), len(lines(steam_log))), ([META_FREE], menus))
+    key(META, 1); key(CTRL, 1); key(ALT, 1); key(SHIFT, 1); key(ESC, 1); key(ESC, 0)
+    check("Ctrl+Alt+Shift+Esc with Meta held back: they wait no longer, and every key is let go",
+          typed(),
+          [META_WAITS, f"key {CTRL} 1 held", f"key {ALT} 1 held", f"key {SHIFT} 1 held", f"key {CTRL} 0 held",
+           f"key {SHIFT} 0 held", f"key {ALT} 0 held", META_FREE, "keys release"])
+    key(SHIFT, 0); key(ALT, 0); key(CTRL, 0); key(META, 0)
+    typed()
+    typing_on("computer frame-1", focus=off, key_bindings={})
+    check("switched off, with no combinations of Frametop's: Meta+E is still the Frame's desktop's",
+          meta(E_KEY), [META_WAITS, "key 125 1 here", f"key {E_KEY} 1 here", f"key {E_KEY} 0 here", "key 125 0 here", META_FREE])
+    meta_tap["on"] = False
+    typing_on("computer frame-1", focus=off)
+    check("Meta taps off: tapped on the Frame's desktop", meta(), [META_WAITS, "key 125 1 here", "key 125 0 here", META_FREE])
+    meta_tap["on"] = None
+
+    # A single window of a computer's (3) is never on the list; an app panel starts off unless it asks.
+    typing_on("", word=3, focus=on)
+    check("a single window of a computer's: Meta+Space is frunner's", (meta(SPACE), frunner_got()),
+          ([META_WAITS, META_FREE], ["toggle keyboard"]))
+    for asks, focus, gets in ((0, None, False), (1, None, True), (1, {"apps": {"helio": False}}, False), (0, {"apps": {"helio": True}}, True)):
+        typing_on(f"app helio {asks} Helio Glass", focus=focus)
+        meta(SPACE)
+        check(f"an app panel that {'asks' if asks else 'says nothing'}, {'switched' if focus else 'not switched'}: "
+              f"Meta+Space is {'its own' if gets else 'frunner'}", frunner_got() == [], gets)
+
+    # The pill, as they change hands.
+    def pill(message):
+        typed()
+        to_relay(message)
+        time.sleep(0.45)
+        return [m for m in typed() if m.startswith("notice")]
+    typing_on("computer frame-1")
+    pill("keyboard desktop 1 0 1 0 0 1")
+    check("the pill: onto a computer", pill("keyboard desktop 1 0 1 1 0 0 computer frame-1"), ["notice 1.5 Shortcuts: dody"])
+    check("...again each second: nothing more", pill("keyboard desktop 1 0 1 1 0 0 computer frame-1"), [])
+    check("...frunner's search over it: nothing", pill("keyboard desktop 1 0 1 0 0 2"), [])
+    check("...back to it: nothing", pill("keyboard desktop 1 0 1 1 0 0 computer frame-1"), [])
+    check("...and off it", pill("keyboard desktop 1 0 1 0 0 1"), ["notice 1.5 Shortcuts: Frametop"])
+    check("...from one window of Frametop's to another: nothing", pill("keyboard steam 1 0 1 0 0 0"), [])
+    to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-1")
+    time.sleep(0.1)
+    check("...a click passing through one: nothing", pill("keyboard desktop 1 0 1 0 0 1"), [])
+
+    # The switch in a panel's bar menu ("shortcuts N ask|on|off WHICH"): saved in the rules file, and at once.
+    saved, relay.RULES_PATH = relay.RULES_PATH, os.path.join(OUT, "shortcuts.json")
+    with open(relay.RULES_PATH, "w") as f:
+        json.dump({"key_bindings": {"125+57": "frunner"}}, f)
+    typing_on("computer frame-1")
+    answers = []
+    for verb in ("ask", "off", "ask", "on", "maybe"):
+        to_relay(f"shortcuts 101 {verb} computer frame-1")
+        time.sleep(0.05)
+        answers.append([m for m in typed() if m.startswith("shortcuts")])
+        if verb == "off":
+            with open(relay.RULES_PATH) as f:
+                check("switched off in its bar menu: saved, the rest of the file as it was", json.load(f),
+                      {"key_bindings": {"125+57": "frunner"}, "shortcut_focus": {"computers": {"dody": False}}})
+            meta(SPACE)
+            check("...and Meta+Space is frunner's at once", frunner_got(), ["toggle keyboard"])
+            typed()
+    check("...and each is answered", answers, [["shortcuts 101 on"], ["shortcuts 101 off"], ["shortcuts 101 off"], ["shortcuts 101 on"], []])
+    relay.RULES_PATH = saved
+
+    typing_on("computer frame-1")
+    pause("on")
+    to_relay("keyboard desktop 1 0 1 1 0 0 computer frame-1")
+    time.sleep(0.05)
+    typed()
+    check("paused: Meta+Shift+Space is typed as it is",
+          (meta(SHIFT, SPACE), frunner_got()),
+          (["key 125 1", f"key {SHIFT} 1", f"key {SPACE} 1", f"key {SPACE} 0", f"key {SHIFT} 0", "key 125 0"], []))
+    pause("off")
+    shortcut_focus["now"] = None
+    use(None)
+    os.unlink(relay.pc_game.LAYOUT_PATH)
+
+
 def app_shortcut_tests(meta, use):
     """An app that keeps its own Super shortcuts (app_shortcuts.py): owned strictly while its
     desktop window has focus; clicking outside (empty space, another app, frunner, Steam) gives
-    keyboard input and shortcuts straight back to Frametop, with no pill and no double-tap toggle."""
+    keyboard input and shortcuts straight back to Frametop, with no double-tap toggle."""
     SPACE, ESC = 57, 1
     PLAIN = ["key 125 1", "key 125 0"]
     MARKED = ["key 125 1"] + F24 + ["key 125 0"]
@@ -380,8 +549,11 @@ def app_shortcut_tests(meta, use):
     use({**relay.DEFAULT_KEY_BINDINGS, "125+57": "frunner", "125": "frunner"})
     says("1 0 1 0 0 1", "appkeys 0")
     float_got()
-    check("app window focused: no notice pill shown",
+    RELAYS[0].handed_from = 0.0  # (nothing says whose they are as the relay starts: not news)
+    check("app window focused: nothing at once",
           says("1 0 1 0 0 1", "appkeys 1 1 Helio Glass"), [])
+    time.sleep(0.5)
+    check("...and a pill says whose the shortcuts are, once", typed(), ["notice 1.5 Shortcuts: Helio Glass"])
     check("...and ft-floatd hears they're the app's", float_got(), ["appkeys 1"])
     check("a tap of Super is the app's, as it is", (meta(), frunner_got()), (PLAIN, []))
     check("Super+Space goes to the app, not frunner", (meta(SPACE), frunner_got()),
@@ -429,7 +601,8 @@ def app_shortcut_tests(meta, use):
 
     # Another desktop window or wallpaper (appkeys 0): Frametop owns shortcuts, Super+W closes via ft-floatd.
     says("1 0 1 0 0 1", "appkeys 0", target="desktop")
-    time.sleep(0.05)
+    time.sleep(0.4)  # (its pill)
+    typed()
     float_got()
     check("another window / wallpaper: Super tap fires immediately", (meta(), frunner_got()), (MARKED, ["toggle keyboard"]))
     meta(W)
@@ -1000,13 +1173,12 @@ def tests():
     app_shortcut_tests(meta, use)
     use(None)
     typed()
-    # A PC's app window's tile: its desktop has the keys (the sixth "keyboard" word), and the
-    # tiling keys are still ft-screens'.
-    to_relay("keyboard desktop 1 0 1 1")
+    # A PC's app window's tile (3: it never gets the shortcuts): the tiling keys are ft-screens'.
+    to_relay("keyboard desktop 1 0 1 3")
     to_relay("tilefocus 1")
     time.sleep(0.05)
     got = [meta(SHIFT, LEFT), meta(LEFT)]
-    check("a PC has the keys, its app's tile focused: Meta+Shift+Left and Meta+Left move the tile",
+    check("a PC's app window has the typing, its tile focused: Meta+Shift+Left and Meta+Left move the tile",
           ([m for g in got for m in g if m.startswith("tile ")], [f"key {LEFT} 1" in g for g in got]),
           (["tile left", "tile left"], [False, False]))
     to_relay("keyboard desktop 1 0 1 0")
@@ -1030,231 +1202,7 @@ def tests():
           (relay.known_action("close_app"), relay.needs_pointer("close_app"), relay.works_paused("close_app")),
           (True, False, False))
 
-    # A PC's desktop has the keys (ft-screens' sixth "keyboard" word: 1 the 3D mouse on it, 2 on
-    # no panel since and asleep): Meta+Space and a Meta tap are the PC's, typed through, not
-    # frunner's or Steam's menu. 0 (the 3D mouse moved off it) gives them back. While a PC has the
-    # typing, Meta's press is held back ("held": ft-screens only notes it) until the key it's for,
-    # or its release, says whose it is: the PC gets it then, with the key.
-    SPACE = 57
-    META_WAITS, META_FREE = "key 125 1 held", "key 125 0 held"
-    menus = len(lines(steam_log))
-    for word in ("1", "2"):
-        to_relay(f"keyboard desktop 1 0 1 {word}")
-        time.sleep(0.05)
-        got = meta(SPACE)
-        check(f"PC has the keys ({word}): Meta+Space is typed there, frunner hears nothing",
-              (frunner_got(), got), ([], [META_WAITS, "key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"]))
-        check(f"PC has the keys ({word}): a Meta tap is the PC's, no F24, no Steam menu",
-              (meta(), len(lines(steam_log))), ([META_WAITS, "key 125 1", "key 125 0"], menus))
-    # Pointer mode on (the Frame's usual): "2" goes by the 3D mouse being asleep, not by pointer mode.
-    conf["POINTER"] = "1"
-    use(None)
-    to_relay("keyboard desktop 1 0 1 2")
-    time.sleep(0.05)
-    got = meta(SPACE)
-    check("pointer mode, the 3D mouse asleep (2): Meta+Space is the PC's",
-          (frunner_got(), got), ([], [META_WAITS, "key 125 1", f"key {SPACE} 1", f"key {SPACE} 0", "key 125 0"]))
-    RELAYS[0].lease.current.active, RELAYS[0].lease.current.last_used = True, time.monotonic()
-    meta(SPACE)
-    check("pointer mode, the 3D mouse awake off the PC (2): Meta+Space is frunner's", frunner_got(), ["toggle keyboard"])
-    RELAYS[0].lease.current.active = False
-    conf["POINTER"] = "0"
-    use(None)
-    # The way out of stuck keys still works with Meta held while the PC has them (hazards.md).
-    to_relay("keyboard desktop 1 0 1 1")
-    time.sleep(0.05)
-    typed()
-    key(META, 1); key(CTRL, 1); key(ALT, 1); key(SHIFT, 1); key(1, 1); key(1, 0)
-    key(SHIFT, 0); key(ALT, 0); key(CTRL, 0); key(META, 0)
-    check("PC has the keys: Ctrl+Alt+Shift+Esc with Meta held still lets every key go",
-          [m for m in typed() if m == "keys release"], ["keys release"])
-    # Which combinations are the PC's is the rules' "remote_key_bindings" (ft_remote_keys). A file
-    # without it gets Frametop's default Meta combinations but the gaze clicks (above: Meta+Space
-    # and a Meta tap), so Meta+J still clicks where you look on a remote display.
-    check("PC has the keys: Meta+J is still Frametop's gaze click, and the PC hears nothing, no F24 either",
-          meta(J), [META_WAITS, META_FREE])
-    key(META, 1); key(J, 1)
-    check("...and Meta waits no longer once J is down: the gaze click isn't the PC's Meta+click",
-          typed(), [META_WAITS, META_FREE])
-    key(J, 0); key(META, 0)
-    check("...so its release sends nothing more", typed(), [])
-
-    def pc_table(table, key_bindings=None):
-        remote_keys["now"] = table
-        use(key_bindings)
-        to_relay("keyboard desktop 1 0 1 1")
-        time.sleep(0.05)
-        frunner_got()
-        typed()
-
-    # A table of its own: only what it names is the PC's. One sent as another combination is
-    # tapped there on the press, with the modifiers the PC holds up meanwhile.
-    pc_table({"42+125+57": "125+57", "42+125+30": "42+125+30"})
-    got = meta(SPACE)
-    check("own table without Meta+Space: it's frunner's on the PC too",
-          (frunner_got(), got), (["toggle keyboard"], [META_WAITS, META_FREE]))
-    check("Meta+Shift+Space sent as Meta+Space: Meta and Shift wait no longer, and the PC gets Meta+Space alone",
-          meta(SHIFT, SPACE),
-          [META_WAITS, f"key {SHIFT} 1 held", f"key {SHIFT} 0 held", META_FREE, "key 125 1", f"key {SPACE} 1",
-           f"key {SPACE} 0", "key 125 0"])
-    key(META, 1); key(SHIFT, 1); key(SPACE, 1); key(SPACE, 0); typed()
-    key(A, 1); key(A, 0); key(SHIFT, 0); key(META, 0)
-    check("...Meta and Shift still held, then the listed Meta+Shift+A: the PC gets them first",
-          typed(), [f"key {SHIFT} 1", "key 125 1", f"key {A} 1", f"key {A} 0", f"key {SHIFT} 0", "key 125 0"])
-    frunner_got()
-    check("it isn't frunner's, and Meta+J stays the gaze click", (frunner_got(), meta(J)), ([], [META_WAITS, META_FREE]))
-    to_relay("keyboard desktop 1 0 1 1")  # (ft-screens renews it; the checks above took a while)
-    menus = len(lines(steam_log))
-    check("own table without the Meta tap: it's the Steam menu on the PC too, and the PC hears nothing",
-          (meta(), len(lines(steam_log))), ([META_WAITS, META_FREE], menus + 1))
-    # The table is all the Meta a PC gets from a keyboard. A combination with Meta that is neither
-    # in it nor Frametop's is typed on the Frame's own desktop ("here": the screen KWin has the
-    # keyboard on), with the modifiers held, and comes up there.
-    E_KEY, C_KEY = 18, 46
-    check("Meta+E, not in the table and not Frametop's: the Frame's desktop's, the PC hears nothing",
-          meta(E_KEY), [META_WAITS, "key 125 1 here", f"key {E_KEY} 1 here", f"key {E_KEY} 0 here", "key 125 0 here", META_FREE])
-    key(META, 1); key(E_KEY, 1); typed()
-    key(E_KEY, 2); key(E_KEY, 2)
-    check("...held: its repeats are KWin's own, nothing is sent", typed(), [])
-    key(E_KEY, 0); key(META, 0); typed()
-    key(SHIFT, 1); key(META, 1); key(E_KEY, 1); key(E_KEY, 0); key(META, 0); key(SHIFT, 0)
-    check("Shift first (the PC has it), then Meta+E: the Frame's desktop gets Shift too, and both let it go",
-          typed(), [f"key {SHIFT} 1", META_WAITS, f"key {SHIFT} 1 here", "key 125 1 here", f"key {E_KEY} 1 here",
-                    f"key {E_KEY} 0 here", "key 125 0 here", META_FREE, f"key {SHIFT} 0 here", f"key {SHIFT} 0"])
-    key(META, 1); key(E_KEY, 1); key(E_KEY, 0); typed()
-    key(SHIFT, 1); key(A, 1); key(A, 0); key(SHIFT, 0); key(META, 0)
-    check("Meta still held after Meta+E, then the listed Meta+Shift+A: the PC gets Meta and Shift, and every side lets go",
-          typed(), [f"key {SHIFT} 1 held", f"key {SHIFT} 1", "key 125 1", f"key {A} 1", f"key {A} 0",
-                    f"key {SHIFT} 0", "key 125 0 here", "key 125 0"])
-    key(CTRL, 1); key(C_KEY, 1); key(C_KEY, 0); key(CTRL, 0)
-    check("no Meta: Ctrl+C is typed to the PC as ever",
-          typed(), [f"key {CTRL} 1", f"key {C_KEY} 1", f"key {C_KEY} 0", f"key {CTRL} 0"])
-    key(META, 1); typed()
-    to_relay("notap")
-    time.sleep(0.05)
-    key(META, 0)
-    check("a laser's click with Meta held back: no F24 (nothing has Meta down here), and its release is no tap",
-          (typed(), len(lines(steam_log))), ([META_FREE], menus + 1))
-    key(META, 1); key(CTRL, 1); key(ALT, 1); key(SHIFT, 1); key(1, 1); key(1, 0)
-    got = typed()
-    check("Ctrl+Alt+Shift+Esc with Meta held back: they wait no longer (it's Frametop's), and every key is let go",
-          got,
-          [META_WAITS, f"key {CTRL} 1 held", f"key {ALT} 1 held", f"key {SHIFT} 1 held", f"key {CTRL} 0 held",
-           f"key {SHIFT} 0 held", f"key {ALT} 0 held", META_FREE, "keys release"])
-    key(SHIFT, 0); key(ALT, 0); key(CTRL, 0); key(META, 0)
-    typed()
-    # The 3D mouse awake off the PC ("3"): what's typed still goes there, but no Meta combination
-    # does, in the table or not. Frametop's are Frametop's, the rest the Frame's desktop's.
-    to_relay("keyboard desktop 1 0 1 3")
-    time.sleep(0.05)
-    check("3: the listed Meta+Shift+A is the Frame's desktop's (the table rests), the PC hears nothing",
-          meta(SHIFT, A), [META_WAITS, f"key {SHIFT} 1 held", f"key {SHIFT} 1 here", "key 125 1 here", f"key {A} 1 here",
-                           f"key {A} 0 here", f"key {SHIFT} 0 here", f"key {SHIFT} 0 held", "key 125 0 here", META_FREE])
-    meta(SPACE)
-    check("3: Meta+Space is frunner's", frunner_got(), ["toggle keyboard"])
-    key(A, 1); key(A, 0)
-    check("3: a letter is typed where typing goes", typed(), [f"key {A} 1", f"key {A} 0"])
-    # A Meta tap that does nothing (Meta taps turned off) and isn't in the table: the Frame's
-    # desktop's, as it is off a PC (Plasma's launcher).
-    meta_tap["on"] = False
-    pc_table({})
-    check("Meta taps off, the tap not in the table: tapped on the Frame's desktop, not the PC's",
-          meta(), [META_WAITS, "key 125 1 here", "key 125 0 here", META_FREE])
-    meta_tap["on"] = None
-    pc_table({"42+125+57": "125+57", "42+125+30": "42+125+30"})
-    to_relay("keyboard desktop 1 0 1 0")
-    time.sleep(0.05)
-    check("no PC has the typing: Meta+Shift+Space is typed as it is (no binding of Frametop's)",
-          meta(SHIFT, SPACE), ["key 125 1", f"key {SHIFT} 1", f"key {SPACE} 1", f"key {SPACE} 0",
-                               f"key {SHIFT} 0", "key 125 0"])
-    # A tap sent as another combination: the PC never had the modifier go down (it was held
-    # back), so the other keys are tapped there alone, with no F24.
-    menus = len(lines(steam_log))
-    pc_table({"125": "29+57"})
-    check("a Meta tap sent as Ctrl+Space: tapped there, no Meta tap of the PC's, no Steam menu",
-          (meta(), len(lines(steam_log))),
-          ([META_WAITS, f"key {CTRL} 1", f"key {SPACE} 1", f"key {SPACE} 0", f"key {CTRL} 0", META_FREE], menus))
-    # Entries the relay can't use are left out; the way out of stuck keys is never the PC's.
-    pc_table({"125+57": "115", "57+125": "125+57", "29+42+56+1": "29+42+56+1"})
-    meta(SPACE)
-    check("a sent side with a volume key, and a pressed side out of order: not entries", frunner_got(), ["toggle keyboard"])
-    key(CTRL, 1); key(ALT, 1); key(SHIFT, 1); key(1, 1); key(1, 0); key(SHIFT, 0); key(ALT, 0); key(CTRL, 0)
-    check("release_keys in the table: it still lets every key go, Esc isn't typed there",
-          [m for m in typed() if m in ("keys release", "key 1 1")], ["keys release"])
-    # No key combinations of Frametop's at all: the PC's table still works.
-    remote_keys["now"] = {"42+125+57": "125+57"}
-    use({})
-    to_relay("keyboard desktop 1 0 1 1")
-    time.sleep(0.05)
-    typed()
-    check("no key_bindings: Meta+Shift+Space still sends the PC Meta+Space, without Shift",
-          meta(SHIFT, SPACE),
-          [META_WAITS, f"key {SHIFT} 1 held", f"key {SHIFT} 0 held", META_FREE, "key 125 1", f"key {SPACE} 1",
-           f"key {SPACE} 0", "key 125 0"])
-    check("no key_bindings: Meta+E, not in the table, is the Frame's desktop's",
-          meta(E_KEY), [META_WAITS, "key 125 1 here", f"key {E_KEY} 1 here", f"key {E_KEY} 0 here", "key 125 0 here", META_FREE])
-    # A combination of the user's own that the PC gets as it is: held there as long as it's held.
-    pc_table({}, {"29+125+30": "frunner"})
-    got = meta(CTRL, A)
-    check("Ctrl+Meta+A bound to frunner, not listed: frunner's on the PC, A isn't typed there",
-          (frunner_got(), f"key {A} 1" in got), (["toggle keyboard"], False))
-    pc_table({"29+125+30": "29+125+30"}, {"29+125+30": "frunner"})
-    key(META, 1); key(CTRL, 1); key(A, 1); key(A, 2)
-    check("...listed as itself: down on the PC while held (its repeats are the PC's own), no frunner",
-          (typed(), frunner_got()), ([META_WAITS, f"key {CTRL} 1 held", f"key {CTRL} 1", "key 125 1", f"key {A} 1"], []))
-    key(A, 0); key(CTRL, 0); key(META, 0)
-    check("...and up when let go", (typed(), frunner_got()), ([f"key {A} 0", f"key {CTRL} 0", "key 125 0"], []))
-    # An entry comes before a tile's keys (the rules name it), which are ft-screens' otherwise.
-    pc_table({"42+125+105": "42+125+105"})
-    to_relay("tilefocus 1")
-    time.sleep(0.05)
-    got = [meta(SHIFT, LEFT), meta(LEFT)]
-    check("a tile focused on the PC: the listed Meta+Shift+Left is the PC's, Meta+Left still moves the tile",
-          ([m for g in got for m in g if m.startswith("tile ")], [f"key {LEFT} 1" in g for g in got]),
-          (["tile left"], [True, False]))
-    to_relay("tilefocus 0")
-    # Paused, typing isn't the desktop's (a "keyboard desktop" doesn't count then), so no PC has
-    # the keys and the table rests: nothing is tapped for a combination, it's typed as it is.
-    pc_table({"42+125+57": "125+57"}, {"125+57": "frunner"})
-    pause("on")
-    to_relay("keyboard desktop 1 0 1 1")
-    time.sleep(0.05)
-    typed()
-    check("paused: Meta+Shift+Space is typed as it is, nothing sent in its place",
-          (meta(SHIFT, SPACE), frunner_got()),
-          (["key 125 1", f"key {SHIFT} 1", f"key {SPACE} 1", f"key {SPACE} 0", f"key {SHIFT} 0", "key 125 0"], []))
-    pause("off")
-    # Hold to talk on a modifier: the PC's key if the table lists its tap, Frametop's otherwise.
-    pc_table({"125": "125"}, {"125": "dictate_hold"})
-    dictation()
-    check("Meta bound to dictate_hold, its tap listed for the PC: no dictation, the PC's Meta tap",
-          (meta(), dictation()), ([META_WAITS, "key 125 1", "key 125 0"], []))
-    pc_table({}, {"125": "dictate_hold"})
-    key(META, 1)
-    check("...not listed: dictation starts on the press on the PC too", dictation(), ["start keyboard"])
-    key(META, 0)
-    check("...and stops on the release", dictation(), ["stop keyboard"])
-    # A right-hand modifier's tap: its own entry comes before the folded one, and so does its own
-    # binding of Frametop's (an entry for a Ctrl tap leaves Right Ctrl's dictation).
-    pc_table({"97": "97"}, {"29": "dictate"})
-    key(RCTRL, 1); key(RCTRL, 0)
-    check("Right Ctrl's own entry: its tap is the PC's, though a Ctrl tap is dictation",
-          (dictation(), typed()), ([], [f"key {RCTRL} 1", f"key {RCTRL} 0"]))
-    key(CTRL, 1); key(CTRL, 0)
-    check("...and Left Ctrl's still is dictation", dictation(), ["toggle keyboard"])
-    pc_table({"29": "29"}, {"97": "dictate"})
-    key(RCTRL, 1); key(RCTRL, 0)
-    check("a Ctrl tap listed, Right Ctrl bound on its own: Right Ctrl is still dictation", dictation(), ["toggle keyboard"])
-    pc_table({"29": "29"}, {"29": "dictate"})
-    key(RCTRL, 1); key(RCTRL, 0); key(CTRL, 1); key(CTRL, 0)
-    check("a Ctrl tap listed, bound by its left code: either side's tap is the PC's",
-          (dictation(), typed()), ([], [f"key {RCTRL} 1", f"key {RCTRL} 0", f"key {CTRL} 1", f"key {CTRL} 0"]))
-    remote_keys["now"] = None
-    use(None)
-    to_relay("keyboard desktop 1 0 1 0")
-    time.sleep(0.05)
-    meta(SPACE)
-    check("the 3D mouse off the PC: Meta+Space opens frunner again", frunner_got(), ["toggle keyboard"])
+    remote_shortcut_tests(meta, use)
     to_relay("keyboard steam 1 0 1 1")
     time.sleep(0.05)
     meta(SPACE)

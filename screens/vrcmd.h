@@ -22,7 +22,7 @@ enum Verb {
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
     WindowDrag, AppKeys, Pulled,
     Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
-    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, GameFloat,
+    Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, GameFloat, Shortcuts,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
 };
 constexpr Verb kLastVerb = State;
@@ -50,7 +50,7 @@ struct Cmd {
     char mod[16] = {}, b1[16] = {}, b2[16] = {}, b3[16] = {};  // windowdrag
     double da = 0, db = 0;                // carryturn
     char appId[128] = {};                 // floatapp: the window's app (ft-floatd's desktop file name); `on`: "asked"
-    const char *rest = nullptr;           // tiles: "clear", "gaps", "pack", "recentre" or "set ..." (what follows "tiles ")
+    const char *rest = nullptr;           // tiles: "clear", "gaps", "pack", "recentre" or "set ..." (what follows "tiles "); shortcuts: the name
 };
 
 // Which of ft_vr_command's handlers (vrcommand.cpp's, or one beside its state) runs a verb: one per
@@ -61,7 +61,7 @@ enum Group { NoGroup, PanelGroup, ReadoutGroup, VisibilityGroup, HelperWordGroup
 
 inline Group GroupOf(Verb v) {
     switch (v) {
-    case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock: case GameFloat:
+    case Place: case Width: case CurveOnOff: case Curve: case Pin: case Unpin: case Get: case Pose: case Front: case BarSide: case CurveSet: case SizeLock: case GameFloat: case Shortcuts:
         return PanelGroup;
     case Screens: case Universe: case Head: case Reach: case GamepadPill: case Concealed: case Debug: case State:
         return ReadoutGroup;
@@ -99,6 +99,9 @@ inline Verb Parse(const char *cmd, Cmd &c) {
         return SizeLock;
     if (std::sscanf(cmd, "gamefloat %d %7s", &c.n, c.word) == 2 && (!std::strcmp(c.word, "on") || !std::strcmp(c.word, "off")))
         return GameFloat;
+    if (int at = 0; std::sscanf(cmd, "shortcuts %d %7s %n", &c.n, c.word, &at) == 2 &&
+                    (!std::strcmp(c.word, "on") || !std::strcmp(c.word, "off") || !std::strcmp(c.word, "none")))
+        return c.rest = cmd + at, Shortcuts;
     if (std::sscanf(cmd, "curve %d %lf", &c.n, &c.w) == 2) return Curve;
     c.got = std::sscanf(cmd, "pin %15s %15s %f %f %f %f %f %f %f %f %f %f %f %f", c.word, c.hand, &r[0], &r[1], &r[2],
                         &r[3], &r[4], &r[5], &r[6], &r[7], &r[8], &r[9], &r[10], &r[11]);

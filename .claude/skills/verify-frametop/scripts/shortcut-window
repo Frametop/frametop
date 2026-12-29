@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""A window on the Frametop desktop that logs the keys it gets, for features/shortcut-focus.md: which key
+combinations reach the window typed in, and which Frametop or Plasma take.
+
+  shortcut-window LOG [--asks] [--title TITLE]
+
+Its app id is org.frametop.ShortcutTest. --asks gives it a desktop file with X-Frametop-Shortcuts=app
+while it runs (in ~/.local/share/applications, taken away as it ends). LOG gets a line a key: "down
+KEYNAME CODE" and "up KEYNAME CODE" (evdev codes), and "active" and "inactive" as KWin gives it the
+keyboard and takes it. Runs on the SteamOS host (GTK 4).
+"""
+import argparse
+import os
+import signal
+import sys
+
+os.environ["WAYLAND_DISPLAY"] = "wayland-0"
+os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}/frametop"
+os.environ["GDK_BACKEND"] = "wayland"
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+APP = "org.frametop.ShortcutTest"
+ENTRY = os.path.expanduser(f"~/.local/share/applications/{APP}.desktop")
+
+p = argparse.ArgumentParser()
+p.add_argument("log")
+p.add_argument("--asks", action="store_true")
+p.add_argument("--title", default="Shortcut test")
+args = p.parse_args()
+out = open(args.log, "a", buffering=1, encoding="utf-8")
+
+
+def say(text):
+    print(text, file=out)
+    return False
+
+
+if args.asks:
+    with open(ENTRY, "w", encoding="utf-8") as f:
+        f.write(f"[Desktop Entry]\nType=Application\nName={args.title}\nExec=true\nNoDisplay=true\nX-Frametop-Shortcuts=app\n")
+GLib.set_prgname(APP)
+Gtk.init()
+loop = GLib.MainLoop()
+window = Gtk.Window(title=args.title, default_width=900, default_height=560)
+text = Gtk.Label(label=args.title)
+window.set_child(text)
+keys = Gtk.EventControllerKey()
+keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+keys.connect("key-pressed", lambda _c, val, code, _s: say(f"down {Gdk.keyval_name(val)} {code - 8}") or True)
+keys.connect("key-released", lambda _c, val, code, _s: say(f"up {Gdk.keyval_name(val)} {code - 8}"))
+window.add_controller(keys)
+window.connect("notify::is-active", lambda w, _p: say("active" if w.is_active() else "inactive"))
+window.connect("close-request", lambda _w: loop.quit())
+for sig in (signal.SIGTERM, signal.SIGINT):
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, loop.quit)
+window.present()
+try:
+    loop.run()
+finally:
+    if args.asks:
+        os.unlink(ENTRY)
+sys.exit(0)

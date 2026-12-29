@@ -43,6 +43,9 @@ SECTIONS = [
      "controller button map remap trigger grip vr"),
     ("keyboard", "input", "Controls & devices", "Keyboard & shortcuts", "input-keyboard-virtual",
      "vr keyboard on-screen shortcut hotkey key combination modifier meta tap layout full keyboard"),
+    ("app-shortcuts", "input", "Controls & devices", "App shortcuts", "preferences-desktop-keyboard-shortcut",
+     "keyboard shortcut focus app window remote display keys pc mac computer key combination pass through super meta "
+     "launcher helioglass whitelist"),
     ("ignore", "input", "Controls & devices", "Click-through panels", "view-hidden",
      "ignored panels overlay fps performance pass through ignore"),
 
@@ -58,8 +61,6 @@ SECTIONS = [
 
     ("remote-displays", "remote", "PCs & sharing", "Remote displays", "network-workgroup",
      "pc mac computer windows monitor stream moonlight vibepollo sunshine dongle"),
-    ("remote-keys", "input", "PCs & sharing", "Remote PC shortcuts", "preferences-desktop-keyboard-shortcut",
-     "remote display keys pc mac computer shortcut key combination pass through send super meta launcher"),
     ("together", "together", "PCs & sharing", "Frametop Together", "system-users",
      "room guest friend invite join people share collaborate multiplayer mute"),
     ("remote-access", "access", "PCs & sharing", "Remote access", "preferences-desktop-remote-desktop",

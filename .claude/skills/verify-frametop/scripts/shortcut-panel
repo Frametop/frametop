@@ -1,0 +1,100 @@
+#!/usr/bin/python3
+"""A panel that isn't a window of the desktop's, and logs the keys it gets, for features/shortcut-focus.md:
+an app panel (docs/app-panels.md), or a remote display's stand-in, with no computer behind it.
+
+  shortcut-panel LOG [--say WORDS]...
+      an app panel, app "shortcut-test"; each WORDS is said once it's open ("shortcuts desktop",
+      "shortcuts local")
+  FT_APPLESS=shortcut-panel (in ft-screens' environment, as it starts), then its command
+  "remote 112 start CLIENT 127.0.0.1 apple:test 1280x720 30 5000 1.4"
+      what ft-screens starts for that display: a remote display as far as it, the bar menu and the input
+      relay can tell. Its log is $XDG_RUNTIME_DIR/frametop-shortcut-panel.log
+
+LOG gets a line for each word that says something came: "key CODE 0|1", "button B 0|1", "focus", "blur".
+Its picture is one colour. Standard library, and libgbm.
+"""
+import array
+import ctypes
+import os
+import signal
+import socket
+import sys
+
+W, H, FORMAT = 1280, 720, 0x34324241  # ABGR8888, DRM's fourcc
+LINEAR, USE_RENDERING, MAP_WRITE = 0, 4, 2
+gbm = ctypes.CDLL("libgbm.so.1")
+for name, res, args in (
+        ("gbm_create_device", ctypes.c_void_p, [ctypes.c_int]),
+        ("gbm_bo_create_with_modifiers", ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                                           ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint]),
+        ("gbm_bo_map", ctypes.c_void_p, [ctypes.c_void_p, *[ctypes.c_uint32] * 5, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_void_p)]),
+        ("gbm_bo_unmap", None, [ctypes.c_void_p, ctypes.c_void_p]),
+        ("gbm_bo_get_fd", ctypes.c_int, [ctypes.c_void_p]), ("gbm_bo_get_stride", ctypes.c_uint32, [ctypes.c_void_p]),
+        ("gbm_bo_get_offset", ctypes.c_uint32, [ctypes.c_void_p, ctypes.c_int]),
+        ("gbm_bo_get_modifier", ctypes.c_uint64, [ctypes.c_void_p])):
+    getattr(gbm, name).restype, getattr(gbm, name).argtypes = res, args
+
+
+def picture(device, modifiers):
+    """A buffer in one of the layouts SteamVR takes, filled: (fd, modifier, offset, stride)."""
+    mods = (ctypes.c_uint64 * len(modifiers))(*modifiers)
+    bo = gbm.gbm_bo_create_with_modifiers(device, W, H, FORMAT, mods, len(modifiers))
+    if not bo:
+        sys.exit("libgbm made no buffer")
+    stride, handle = ctypes.c_uint32(), ctypes.c_void_p()
+    at = gbm.gbm_bo_map(bo, 0, 0, W, H, MAP_WRITE, ctypes.byref(stride), ctypes.byref(handle))
+    if not at:
+        sys.exit("libgbm didn't map the buffer")
+    line = (0xFF2A6F97).to_bytes(4, "little") * W
+    for y in range(H):
+        ctypes.memmove(at + y * stride.value, line, len(line))
+    gbm.gbm_bo_unmap(bo, handle)
+    return gbm.gbm_bo_get_fd(bo), gbm.gbm_bo_get_modifier(bo), gbm.gbm_bo_get_offset(bo, 0), gbm.gbm_bo_get_stride(bo)
+
+
+def child_socket():
+    """The socket ft-screens gives a program it starts, as fd 3, or None."""
+    try:
+        s = socket.socket(fileno=3)
+        return s if s.type & socket.SOCK_SEQPACKET == socket.SOCK_SEQPACKET else None
+    except OSError:
+        return None
+
+
+child = child_socket() if len(sys.argv) > 1 and not sys.argv[1].startswith("/") else None
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+if child:
+    link, words = child, []
+    log = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "frametop-shortcut-panel.log")
+else:
+    if len(sys.argv) < 2 or not sys.argv[1].startswith("/"):
+        sys.exit(__doc__)
+    log, words = sys.argv[1], sys.argv[3::2]
+    link = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    link.connect("\0ft_panels")
+    link.send(f"panel shortcut-test main {W}x{H} 1.4 Shortcut panel".encode())
+out = open(log, "a", buffering=1, encoding="utf-8")
+link.setblocking(True)
+keep = []
+while True:
+    data = link.recv(4096)
+    if not data:
+        break
+    text = data.decode(errors="replace")
+    if text.startswith("modifiers"):
+        mods = [int(m, 16) for m in text.split()[1:]] or [LINEAR]
+        device = gbm.gbm_create_device(os.open("/dev/dri/renderD128", os.O_RDWR | os.O_CLOEXEC))
+        ring = [picture(device, mods) for _ in range(3)]
+        keep.append((device, ring))
+        _, modifier, offset, stride = ring[0]
+        link.sendmsg([f"buffers {W} {H} {FORMAT:x} {modifier:x} {offset} {stride}".encode()],
+                     [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [r[0] for r in ring]))])
+        link.send(b"frame 0")
+        link.send(b"state live test")
+        for w in words:
+            link.send(w.encode())
+        print("open", file=out)
+    elif text.split(None, 1)[0] in ("ok", "no", "key", "button", "focus", "blur"):
+        print(text, file=out)
+        if text.startswith("no "):
+            sys.exit(text)

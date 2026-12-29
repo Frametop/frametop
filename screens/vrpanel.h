@@ -110,6 +110,8 @@ struct Screen {
     const void *shown = nullptr;  // a frame arrived
     bool visible = false;         // shown in VR right now
     bool gameFloat = false;       // Float in World: it stays shown inside a game (vrgamefloat.cpp)
+    int shortcuts = -1;           // Keyboard Shortcuts: what it shows gets them (1), Frametop does (0), -1 no such choice (vrshortcuts.cpp)
+    std::string shortcutsName;    // ...and what that is (an app, a computer), as last answered
     bool onlyFloats = false;      // ...and that alone shows it now (UpdateVisibility)
     bool alone = false;           // hidden on its own (conceal <screen>), whatever the mode
     float alpha = 1;
@@ -502,6 +504,13 @@ bool GameFloatOffered(const Screen &s);   // false: it stops for a game (a remot
 void GameFloatKnown(int i, const std::string &key);   // its key now: on, if it's remembered so
 void GameFloatGone(int i);
 bool SetGameFloat(int i, bool on, const char *by);   // false: no such panel, or it isn't offered there
+
+// ---------------------------------------------------------------- vrshortcuts.cpp's
+
+// Whether what a panel shows gets the keyboard shortcuts: asked ("ask"), or switched ("on", "off"); the
+// answer comes as the command "shortcuts N on|off|none [NAME]" (ShortcutsAre; false: no such panel).
+void AskShortcuts(int i, const char *verb);
+bool ShortcutsAre(int i, const char *state, const char *name);
 
 // ---------------------------------------------------------------- vr.cpp's head pins
 

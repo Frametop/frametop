@@ -146,6 +146,7 @@ panelmenu::Kind KindOf(const Screen &s, int i) {
     k.centres = k.tiled && i != SteamDashIndex();
     k.views = !s.steamDash;
     k.gameFloats = GameFloatOffered(s);
+    k.shortcuts = s.shortcuts >= 0;
     k.curved = s.curve > 0;
     return k;
 }
@@ -178,6 +179,7 @@ bool On(const panelmenu::Row &r, const Screen &s, int i) {
         case panelmenu::Item::ResolutionLock: return s.resolutionLocked;
         case panelmenu::Item::CurveAuto: return s.curveSet <= 0;
         case panelmenu::Item::GameFloat: return s.gameFloat;
+        case panelmenu::Item::Shortcuts: return s.shortcuts > 0;
         default: return false;
     }
 }
@@ -228,6 +230,10 @@ barmenuart::RowLook Look(const panelmenu::Row &r, const Screen &s, int i, const 
             l.icon = Icon::World;
             if (s.gameFloat) l.value = "In games", l.valueBlue = true;
             break;
+        case Item::Shortcuts:   // (whose, where the panel doesn't say it: a screen's typed-in window)
+            l.icon = Icon::Keyboard;
+            if (!s.floating && !s.remote) l.value = s.shortcutsName.substr(0, 16), l.valueBlue = s.shortcuts > 0;
+            break;
         case Item::ResolutionLock: l.icon = Icon::Scale; break;
         case Item::CurveRadius: {
             const double radius = RadiusShown(s);
@@ -260,7 +266,7 @@ void DrawMenu(const Screen &s, int i) {
     const int n = int(g_menu.rows.size()), lit = g_menu.hover >= 0 ? g_menu.hover : g_menu.handHover;
     const bool pressed = g_menu.holding != kNone;
     std::string page = std::to_string(int(s.barSide)) + "/" + std::to_string(int(Placed(s, i))) + "/" +
-                       std::to_string(appscale::Percent(AppScale(i))) + "/" + std::to_string(std::lround(RadiusShown(s) * 100)) + "/";
+                       std::to_string(appscale::Percent(AppScale(i))) + "/" + std::to_string(std::lround(RadiusShown(s) * 100)) + "/" + s.shortcutsName + "/";
     for (const auto &r : g_menu.rows) page += char('a' + int(r.item)), page += On(r, s, i) ? '1' : '0';
     const std::string what = std::to_string(lit) + "/" + (pressed ? "p" : "") + page;
     if (what == g_menu.drawn) return;
@@ -355,6 +361,7 @@ void PressRow(int row, vr::TrackedDeviceIndex_t dev, const char *by) {
         case Item::LockSize: SetSizeLock(i, !s.sizeLocked, "its bar's menu"); break;
         case Item::ResolutionLock: ToggleResolutionLock(i); break;
         case Item::GameFloat: SetGameFloat(i, !s.gameFloat, "its bar's menu"); break;
+        case Item::Shortcuts: AskShortcuts(i, s.shortcuts > 0 ? "off" : "on"); break;
         case Item::Inside: SetBarInset(i, barside::Inset::Inside, "its bar's menu"); break;
         case Item::Outside: SetBarInset(i, barside::Inset::Outside, "its bar's menu"); break;
         default: break;
@@ -437,6 +444,7 @@ void OpenBarMenu(int i, double along, bool edges) {
     g_menu.openedMs = g_menu.usedMs = NowMs(), g_menu.drawn.clear(), g_menu.basePage.clear();
     for (tiptap::Tap &t : g_menu.tip) t.Reset();
     for (tiptap::Tap &t : g_menu.beside) t.Reset();
+    AskShortcuts(i, "ask");   // (its row comes with the answer: Rows, each tick)
     Rows(it->second, i);
     std::printf("screen %d: grab bar menu open (%s; its bar on the %s)\n", i + 1, edges ? "its edges" : "tapped",
                 barside::Name(it->second.barSide));

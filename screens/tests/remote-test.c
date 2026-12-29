@@ -673,11 +673,14 @@ static bool app_panel(void) {
     char msg[128];
     EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair));
     int i = ft_remote_attach("helioglass", "display-1", 1920, 1080, 1.6, "Test", pair[0], msg, sizeof msg) - 1;
+    char which[FT_REMOTE_WHICH];
     EXPECT(i == 116 && !ft_remote_free_size(i) && !ft_remote_local_shortcuts(i));
+    EXPECT(ft_remote_which(i, which, sizeof which) && !strcmp(which, "app helioglass 0 Test"));  // (it hasn't asked)
     EXPECT(send(pair[1], "resize free", 11, 0) == 11);
     EXPECT(send(pair[1], "shortcuts local", 15, 0) == 15);
     run(20);
     EXPECT(ft_remote_free_size(i) && ft_remote_local_shortcuts(i));
+    EXPECT(!ft_remote_which(i, which, sizeof which) && !which[0]);
     while (recv(pair[1], msg, sizeof msg, 0) > 0) {}  // hello, modifiers and attention
     char reply[256], stop[32];
     snprintf(stop, sizeof stop, "remote %d stop", i + 1);  // (its own program's to end)
@@ -699,6 +702,7 @@ static bool app_panel(void) {
     EXPECT(send(pair[1], "shortcuts desktop", 17, 0) == 17);
     run(20);
     EXPECT(!ft_remote_local_shortcuts(i) && ft_remote_free_size(i));
+    EXPECT(ft_remote_which(i, which, sizeof which) && !strcmp(which, "app helioglass 1 Test"));
     EXPECT(send(pair[1], "resize locked", 13, 0) == 13);
     run(20);
     EXPECT(!ft_remote_free_size(i));

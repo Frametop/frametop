@@ -15,6 +15,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import types
 from unittest import mock
 
@@ -76,6 +77,8 @@ def new_daemon():
     d.loop = types.SimpleNamespace(quit="loop.quit")
     d.tear = None
     d.app_mouse = types.SimpleNamespace(said=lambda *a: calls.append(["app_mouse.said", plain(list(a)), {}]))
+    d.app_keys = types.SimpleNamespace(changed=lambda *a: calls.append(["app_keys.changed", plain(list(a)), {}]))
+    d.shortcuts = lambda *a: calls.append(["shortcuts", plain(list(a)), {}])
     return d, calls
 
 
@@ -106,6 +109,7 @@ CASES = [
     "density 3 -2", "density 3 +1", "density 3 x", "density 3", "resize 3 1000 600", "resize 3 800 500",
     "resize 3 100 100", "resize 4 1000 600", "resize 3 1000", "resize 3 a b", "dock w1", "dock w2", "dock w9",
     "close active", "close active x", "appkeys 1", "appkeys 0", "appkeys", "appkeys 2",
+    "shortcuts reload", "shortcuts 3 ask", "shortcuts 3 on", "shortcuts 3 maybe", "shortcuts x ask", "shortcuts 3",
     "float w1", "float w9", "close w1", "close w9", "float w1 extra",
     "float pointer x", "dock all x", "close", "resize w1", "resize w1 1000 600", "scale", "density", "resize",
     "float active x", "dock active x", "float all", "float all x", "float keep", "dock desktopless", "dock desktopless x", "tear", "dockat", "front 3 4", "profile  ", "dashlaunch  ",
@@ -130,5 +134,31 @@ for text in sorted(set(want) | set(got)):
     ok = want.get(text) == got.get(text)
     failed += not ok
     print(f"{'ok  ' if ok else 'FAIL'}  {text!r}" + ("" if ok else f"\n  got  {got.get(text)}\n  want {want.get(text)}"))
+
+
+def menus():
+    """The switch in a panel's bar menu, for real: which window a panel's is, and what's saved and answered."""
+    d, _ = new_daemon()
+    del d.shortcuts
+    told, changed, rules = [], [], os.path.join(tempfile.mkdtemp(prefix="ft-request-test-"), "rules.json")
+    floatd.INPUT_RULES, gets = rules, floatd.ft_shortcut_focus.Watched(rules)
+    d.screens = types.SimpleNamespace(ask=lambda text, quiet=False: told.append(text) or "ok")
+    d.app_keys = types.SimpleNamespace(
+        active={"id": "w1"}, changed=lambda: changed.append(1),
+        state=lambda ev: (ev.get("app", ""), ev.get("app", "").title(),
+                          floatd.ft_shortcut_focus.app_gets(gets(), ev.get("app", ""), ev.get("app") == "helio")))
+    d.windows = {"w1": {"id": "w1", "app": "kate", "normal": True, "output": "WL-1"}, "w2": {"id": "w2", "app": "helio"}, "w3": {"id": "w3"}}
+    for request in ("3 ask", "3 off", "2 ask", "2 on", "1 ask", "4 on"):
+        d.shortcuts(int(request.split()[0]), request.split()[1])
+    with open(rules) as f:
+        return told, len(changed), json.load(f)
+
+
+bar = menus()
+bar_want = (["shortcuts 3 on Helio", "shortcuts 3 off Helio", "shortcuts 2 off Kate", "shortcuts 2 on Kate", "shortcuts 1 none", "shortcuts 4 none"],
+            2, {"shortcut_focus": {"apps": {"helio": False, "kate": True}}})
+failed += bar != bar_want
+print("ok    a bar menu's switch: the floating window's, the typed-in one's on its screen, none elsewhere" if bar == bar_want
+      else f"FAIL  a bar menu's switch: got {bar}, want {bar_want}")
 print(f"{len(got) - failed} of {len(set(want) | set(got))} requests as recorded")
 sys.exit(1 if failed else 0)

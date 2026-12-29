@@ -53,6 +53,8 @@ exactly these H2s in order: `Sub-features`, `How to get to it (user POV)`,
 - [SteamVR dashboard](./dashboard.md): open and close it with a controller's system button.
 - [3D mouse](./mouse-pointer.md): a mouse or keyboard plugged into the relay moves the cursor
   over the panels, clicks, scrolls and types.
+- [Keyboard shortcuts follow focus](./shortcut-focus.md): the window typed in gets the shortcuts when
+  it's on the list, Frametop otherwise.
 - [Gaze pointer](./gaze-pointer.md): the eyes aim the cursor in gaze mode.
 - [Hand tracking](./hands.md): posed hands, pinch clicks and grips.
 - [Display power](./display-power.md): the headset displays off and back on.

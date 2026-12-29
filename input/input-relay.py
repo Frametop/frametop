@@ -113,32 +113,26 @@ unless "controller_in_games" is true in the rules file (then a mapped button no 
 reaches games; see pointer/helper/vrbuttons.h). The hand controllers' finger chords press the same
 buttons with choices of their own, frametop.conf's HANDS_MAPPED and HANDS_MAPPED_GAMES (conf/ft_hand_chords.py).
 
-A remote display's computer gets the key combinations the rules give it ("remote_key_bindings":
-{pressed: sent}, conf/ft_remote_keys.py; Frametop Settings' Remote display keys page) while its
-desktop has the keys (ft-screens' sixth "keyboard" word; pc_keys). One sent as itself isn't
-Frametop's then: it's typed through, so Super+Space opens the computer's launcher, not frunner.
-One sent as another combination is tapped there once, as a keys: action is, on the press (a lone
-modifier's tap: on its release); Meta+Shift+Space can send the computer Meta+Space while
-Meta+Space stays frunner's. pressed needn't be a key combination of Frametop's. A modifier's tap
-("29": a Ctrl tap) is either side's, but not a right-hand key's that has an entry or a binding of
-its own ("97": Right Ctrl, dictation's). Every other combination stays Frametop's there: Meta+J
-still clicks where you look. A rules file without the table gets ft_remote_keys.DEFAULT, Frametop's
-default Meta combinations but the gaze clicks, each as itself. release_keys never goes to the
-computer, whatever the table says: it's the way out of stuck keys.
+The keyboard shortcuts follow the typing (conf/ft_shortcut_focus.py: "shortcut_focus" in the rules
+file, Frametop Settings' App shortcuts page, and each panel's bar menu). While a window on that list
+is typed in, every key combination is typed there, Meta's and a tap of Meta included, and nothing
+here acts on one (given): a remote display whose computer is on it (pc_keys), an app panel, or a
+window on the desktop (app_keys: ft-floatd says so, "appkeys"). A click outside it gives them back.
+Two are never given: release_keys, the way out of stuck keys, and dictation's (ft_shortcut_focus's
+RESERVED). A VR game's game keys come before all of it. A pill says whose they are when they change
+hands (app_shortcuts.Notice).
 
-The table is all the Meta the computer gets from a keyboard (user, 2026-11-27: "all meta/super
-input forwards to remote displays when they are focussed, not just the ones that are bound in
-settings"). While a remote display has the typing (pc_typing: the sixth word 1 to 3), Meta's
-press goes nowhere at first, and nor does a modifier pressed after it ("key <code> 1 held":
-ft-screens only notes them; holds_back). The key they are for decides. A combination in the table
-is the computer's, and it gets the modifiers first. One of Frametop's does its action, and the
+A remote display whose computer is switched off there, and a single window of a computer's, get no
+Meta combination at all. While one has the typing (pc_typing without pc_keys), Meta's press goes
+nowhere at first, and nor does a modifier pressed after it ("key <code> 1 held": ft-screens only
+notes them; holds_back). The key they are for decides. One of Frametop's does its action, and the
 computer hears nothing, no F24 either: the modifiers stop waiting as it starts, so a gaze click
-isn't the computer's Meta+click. Any other one with Meta (Meta+E, Meta+Tab, a tap that
-does nothing) is typed on the Frame's own desktop, where KWin has the keyboard ("key <code>
-<value> here"), as it would be off the remote display, and comes up there. Without Meta
-nothing changes: Ctrl+C and Alt+Tab are the computer's. A laser's click or a wheel never passes
-here, so ft-screens sends the modifiers it noted ahead of one (screens/waiting-keys.h): Super+drag
-on the computer's screen stays its own.
+isn't the computer's Meta+click. Any other one with Meta (Meta+E, Meta+Tab, a tap that does nothing)
+is typed on the Frame's own desktop, where KWin has the keyboard ("key <code> <value> here"), as it
+would be off the remote display, and comes up there. Without Meta nothing changes: Ctrl+C and
+Alt+Tab are the computer's. A laser's click or a wheel never passes here, so ft-screens sends the
+modifiers it noted ahead of one (screens/waiting-keys.h): Super+drag on the computer's screen stays
+its own.
 
 Exclusive gamepad mode (input/vrpad.py) makes the Frame controllers one Xbox pad for a Frametop panel. It is
 Frametop's own: ft-screens' "Enter Exclusive Gamepad Mode" pill (above a game's panel, and above the panel
@@ -308,19 +302,21 @@ Control socket (abstract datagram @frametop_relay, JSON replies to the sender):
   tilefocus 1|0     from ft-screens: an anchored app's dashboard tile has the focus (a floating
                     window, a gamescope app or a PC's app window; renewed every 2 s, lapses
                     TILE_FOCUS_LAPSE after the last), so the tiling keys (TILE_FOCUS_ACTIONS) are
-                    ft-screens', unbound Meta+arrows move it too (APP_TILE_KEY_BINDINGS), and
-                    they aren't a PC's even when its desktop has the keys. Without it (a screen's
+                    ft-screens', and unbound Meta+arrows move it too (APP_TILE_KEY_BINDINGS), unless
+                    the app is one that gets the shortcuts. Without it (a screen's
                     or a remote display's tile too: those are dragged) they go to the desktop.
                     Ignored from another user
   tilefocus 2       from ft-screens: a screen's or a remote display's tile has the focus: only the
                     nudges (TILE_NUDGE_ACTIONS) are ft-screens' (renewed and lapsing as 1)
   appkeys 1 [SESSION NAME] | 0   from ft-floatd: the window with the keyboard on the desktop is of an
-                    app that keeps its own Super shortcuts (float/ft_appkeys.py; renewed every second,
-                    lapses app_shortcuts.LAPSE after the last), so every Meta combination and Meta's tap
-                    are typed there and not Frametop's, all but release_keys, until Meta is tapped twice
-                    (app_shortcuts.py). SESSION: another number each time a window of such an app gets the
+                    app that gets the keyboard shortcuts (float/ft_appkeys.py; renewed every second,
+                    lapses app_shortcuts.LAPSE after the last), so every key combination but the reserved
+                    ones is typed there. SESSION: another number each time a window of such an app gets the
                     keyboard; NAME, the app's. Only while typing goes to the desktop, and not on a PC.
                     ft-floatd hears back whose they are ("appkeys 1|0"). Ignored from another user
+  shortcuts N ask|on|off computer CLIENT | app APP 0|1 [LABEL]   from ft-screens: the bar menu of
+                    remote display or app panel N asks whether it gets the keyboard shortcuts, or
+                    switches it. "shortcuts N on|off" goes back there. Ignored from another user
   vrbtn, vrhello, gazeawake, gazewoke, mousehas   from the pointer helper (above)
   vrgame 1|0        from the pointer helper: a VR game runs (on a change and every 5 s), for pausing
   vrlink 1|0        from the pointer helper: Steam Link's client is the scene app (on a change and
@@ -456,7 +452,7 @@ from ft_input_actions import (  # noqa: E402  (the rules file's shared vocabular
     release_combo,
     renamed_actions,
 )
-import ft_remote_keys  # noqa: E402  (the key combinations a remote display's computer gets)
+import ft_shortcut_focus  # noqa: E402  (which windows get the keyboard shortcuts)
 
 # Linux input constants (include/uapi/linux/input-event-codes.h, input.h, uinput.h). The event
 # record and the ioctl numbers are ft_evdev's (shared with vrpad.py); the codes are here.
@@ -856,7 +852,7 @@ def read_rules(path=RULES_PATH):
     "controller_buttons": {"<hand>/<button>": action}, "controller_in_games": bool,
     "steam_controller_buttons": {"<button>": action} (steamctl_report.BUTTONS),
     "key_bindings": {"<code>+<code>...": action}, "meta_tap": bool,
-    "remote_key_bindings": {"<pressed combination>": "<sent combination>"} (ft_remote_keys),
+    "shortcut_focus": {"apps": {"<app>": bool}, "computers": {"<computer>": bool}} (ft_shortcut_focus),
     "vr_keyboard": one of VR_KEYBOARD_MODES, "vr_keyboard_persist": bool}."""
     try:
         with open(path) as f:
@@ -1567,12 +1563,14 @@ class Relay:
         self.vr_capture_until, self.vr_bind_retry = 0.0, False
         self.calpanel_until, self.shown_until, self.wheel_until = 0.0, 0.0, 0.0
         self.pc_word = "0"  # ft-screens' "keyboard" sixth word: a PC has the typing (pc_typing, pc_keys)
-        self.remote_keys = {}  # the rules' "remote_key_bindings" (ft_remote_keys): pressed -> sent
+        self.remote = app_shortcuts.Remote(ft_shortcut_focus.Watched(pc_game.LAYOUT_PATH))  # ...which one, and is it on the list
         self.tile_focus_until = 0.0  # ft-screens' "tilefocus 1" or "2": the tiling keys are its until then
         self.tile_focus_app = False  # ...1: an app's tile (every tiling key); 2: a display's (the nudges)
         self.window_word = None  # ...eighth: "1" a desktop window is typed in, "2" frunner over it, "0" neither (None: not said)
-        # Super's shortcuts while an app that keeps its own is focused and typed in (ft-floatd's "appkeys").
+        # The shortcuts while an app that gets them is focused and typed in (ft-floatd's "appkeys").
         self.apps = app_shortcuts.AppShortcuts(lambda owned: self.send(f"appkeys {int(owned)}", FLOAT))
+        self.handed = app_shortcuts.Notice(lambda name: self.notice(app_shortcuts.NOTICE, f"Shortcuts: {name}"))
+        self.handed_from = time.monotonic() + app_shortcuts.LAPSE  # (whose they were as the relay started isn't news)
         self.text_field_said, self.text_field_said_at = None, 0.0  # text_field's last log line, and when
         self.last_press = LastPress()  # a real mouse or keyboard, or a hand (text_field)
         # ft-textinput's address while a desktop text field is focused (its "textfield 1"), for the
@@ -1760,7 +1758,8 @@ class Relay:
             self.pause.configure(rules)
         self.rules = rules
         self.game_keys.set_rules(rules)
-        self.remote_keys = ft_remote_keys.read(rules, lambda sent: keys_codes(KEYS + sent) is not None)
+        self.remote.refresh(rules)
+        self.send("shortcuts reload", FLOAT)  # (which windows on the desktop get them: float/ft_appkeys.py)
         self.pc_game.configure(rules)
         self.lease.configure(pointer_on, sensitivity, idle, wake_counts, self.pause.paused)
         self.gamepad.sound_on = self.pause.settings["sound"]
@@ -2124,8 +2123,8 @@ class Relay:
                     self.cancel_talk()  # another modifier with it: a shortcut (Ctrl+Shift+T)
                 self.held.tap = mod if not self.held.modifiers and not self.held.combos else None
                 self.held.tap_code = code
-                if (self.held.tap is not None and self.held.talk_code is None and self.tap_action(mod, code)[1] == "dictate_hold"
-                        and not self.pc_tap(mod, code, now)):
+                if (self.held.tap is not None and self.held.talk_code is None
+                        and self.tap_action(mod, code)[1] == "dictate_hold"):
                     # Hold to talk: dictation starts on the press, not the release. The desktop
                     # doesn't get the press (cancel_talk sends it after all for a shortcut), so
                     # text that arrives while it's held (the dictation before this one, still being
@@ -2148,7 +2147,7 @@ class Relay:
                     self.held.meta_hidden.discard(code)
                     return True  # the desktop already had it come up (below)
             if value == 1 and not hide and self.holds_back(mod, now):
-                # A PC has the typing: nothing gets Meta, or a modifier after it, until the key
+                # A PC without the shortcuts has the typing: nothing gets Meta, or a modifier after it, until the key
                 # they're for says whose the combination is (see the top).
                 self.hold_back(code, 1)
                 return True
@@ -2182,12 +2181,12 @@ class Relay:
             return True
         combo, action = self.combo_for(code) if value == 1 else (None, None)
         if value == 1 and action is None and self.headset_combo(combo, now):
-            # A Meta combination that is neither Frametop's nor in the PC's list: typed on the
-            # Frame's own desktop, with the modifiers held, and the PC hears none of it.
+            # A Meta combination that isn't Frametop's, and the PC doesn't get the shortcuts: typed
+            # on the Frame's own desktop, with the modifiers held, and the PC hears none of it.
             for c in sorted(self.held.mod_codes - self.held.here):
                 self.to_here(c, 1)
             self.to_here(code, 1)
-            log(f"key combination {combo}: the Frame's desktop's (a PC has the typing, and its list hasn't this one)")
+            log(f"key combination {combo}: the Frame's desktop's (the PC typed on doesn't get the shortcuts)")
             return True
         if value == 1 and action is None and (self.held.meta_hidden or self.held.lifted or self.held.waiting):
             # Another key while Meta is still held after a combination, a modifier a "keys:"
@@ -2208,7 +2207,7 @@ class Relay:
                 log(f"Meta combination {combo}: nothing of Frametop's ("
                     + ("none is bound to it" if not bound
                        else f"{bound}, but Frametop is paused for a VR game" if self.pause.paused
-                       else f"{bound}, but the app typed in keeps its own shortcuts" if self.app_keys(now)
+                       else f"{bound}, but the window typed in gets the shortcuts" if self.given(now)
                        else f"{bound}, not now") + ")")
             return value == 2 and code in self.held.combos
         self.held.combos[code] = action
@@ -2240,59 +2239,62 @@ class Relay:
         return True
 
     def pc_typing(self, now):
-        """Whether what's typed goes to a PC now: a remote display's desktop has the typing
-        (ft-screens' sixth word, 1 to 3). A Meta combination goes there only when the rules give
-        it one (pc_keys, pc_combo): every other one is Frametop's, or the Frame's own desktop's
-        (headset_combo)."""
+        """Whether what's typed goes to a PC now (or an app panel): a remote display's desktop has
+        the typing (ft-screens' sixth word, 1 or 3)."""
         return now < self.desktop_until and self.pc_word != "0"
 
     def pc_keys(self, now):
-        """Whether a PC's desktop has the keys now: typing goes to a remote display's desktop, and
-        the 3D mouse is on it ("1"), or was last and sleeps ("2"). The combinations in
-        "remote_key_bindings" are the PC's then (pc_combo); the 3D mouse moved off it gives them
-        back. (Asleep: not active; the lease's Pointer stays while pointer mode is on.)"""
-        asleep = not (self.lease.current and self.lease.current.active)
-        return now < self.desktop_until and (self.pc_word == "1" or (self.pc_word == "2" and asleep))
-
-    def holds_back(self, mod, now):
-        """Whether a modifier's press (folded) is kept from everything for now: a PC has the
-        typing, and it's Meta, or a modifier pressed while one is already held back. The key it
-        is for says where it goes (key_binding), a tap what it does (modifier_tap), and a laser's
-        click takes it along (ft-screens, screens/waiting-keys.h)."""
-        return self.pc_typing(now) and (mod == KEY_LEFTMETA or bool(self.held.waiting))
-
-    def headset_combo(self, combo, now):
-        """Whether a combination nothing here acts on is typed on the Frame's own desktop
-        instead of where typing goes: Meta is in it, a PC has the typing, and the rules don't
-        give the PC this one (pc_combo)."""
-        return (combo is not None and KEY_LEFTMETA in self.held.modifiers and self.pc_typing(now)
-                and not self.pc_combo(combo, now))
-
-    def pc_combo(self, combo, now):
-        """A combination that is a PC's now ("remote_key_bindings", ft_remote_keys; its desktop has
-        the keys): (combo, None) when the PC gets it as it is, typed through, or (combo, action)
-        with the "keys:" action that taps the combination it gets instead. None: it's Frametop's."""
-        sent = self.remote_keys.get(combo) if self.pc_keys(now) else None
-        if sent is None:
-            return None
-        return combo, None if sent == combo else KEYS + sent
-
-    def pc_tap(self, mod, code, now):
-        """A lone modifier's tap that is a PC's now, as pc_combo gives it, or None. A right-hand
-        key's own entry ("97": Right Ctrl) comes before the folded one, as in tap_action, and so
-        does its own binding of Frametop's: an entry for a Ctrl tap leaves Right Ctrl's dictation."""
-        own = str(code)
-        if code != mod and own not in self.remote_keys:
-            if own in self.rules["key_bindings"]:
-                return None
-            own = str(mod)
-        return self.pc_combo(own, now)
+        """Whether it gets the keyboard shortcuts too: it may have them ("1"; "3" is a panel that
+        never does, a single window of a PC's), and it's on the list (ft_shortcut_focus). Without,
+        every Meta combination is Frametop's, or the Frame's own desktop's (headset_combo)."""
+        return now < self.desktop_until and self.pc_word == "1" and self.remote.gets
 
     def app_keys(self, now):
-        """Whether Super's shortcuts belong to the focused app now (ft-floatd's "appkeys"):
-        its desktop window is actively focused and typed in (not frunner, a PC, a gamescope app, or empty space)."""
+        """Whether the shortcuts belong to the focused app now (ft-floatd's "appkeys"): its desktop
+        window is actively focused and typed in (not frunner, a PC, a gamescope app, or empty space)."""
         return (now < self.apps.until and now < self.desktop_until and not self.pc_typing(now)
                 and self.window_word in ("1", None))
+
+    def given(self, now):
+        """Whether the shortcuts belong to the window that's typed in, not to Frametop."""
+        return self.app_keys(now) or self.pc_keys(now)
+
+    def handed_over(self, now):
+        """The pill, when the shortcuts change hands. Frunner over a window is only passing."""
+        name = (self.apps.name or "the app" if self.app_keys(now) else
+                self.remote.name or "the computer" if self.pc_keys(now) else
+                self.handed.seen if self.window_word == "2" else "")
+        self.handed.update(now, name, quiet=self.pause.paused or bool(self.pause.game) or now < self.handed_from)
+
+    def switch_shortcuts(self, words):
+        """ft-screens' "shortcuts N ask|on|off ...": a panel's switch in its bar menu."""
+        panel, verb, which = words[1], words[2], words[3:]
+        entry = self.remote.entry(which)
+        if not entry or not panel.isdigit() or verb not in ("ask", "on", "off"):
+            return
+        if verb != "ask":
+            try:
+                ft_shortcut_focus.save(RULES_PATH, *entry, verb == "on")
+            except (OSError, ft_shortcut_focus.ft_store.StoreError) as e:
+                log(f"shortcuts {verb} for {entry[1]}: the rules file couldn't be written: {e}")
+            else:
+                ft_shortcut_focus.put(self.rules, *entry, verb == "on")
+                self.remote.refresh(self.rules)
+                log(f"shortcuts {verb} for {entry[1]}")
+        self.send(f"shortcuts {panel} {'on' if self.remote.state(which, self.rules)[0] else 'off'}", SCREENS)
+
+    def holds_back(self, mod, now):
+        """Whether a modifier's press (folded) is kept from everything for now: a PC that doesn't get
+        the shortcuts has the typing, and it's Meta, or a modifier pressed while one is already held
+        back. The key it is for says where it goes (key_binding), a tap what it does (modifier_tap),
+        and a laser's click takes it along (ft-screens, screens/waiting-keys.h)."""
+        return self.pc_typing(now) and not self.pc_keys(now) and (mod == KEY_LEFTMETA or bool(self.held.waiting))
+
+    def headset_combo(self, combo, now):
+        """Whether a combination nothing here acts on is typed on the Frame's own desktop instead of
+        where typing goes: Meta is in it, and a PC that doesn't get the shortcuts has the typing."""
+        return (combo is not None and KEY_LEFTMETA in self.held.modifiers and self.pc_typing(now)
+                and not self.pc_keys(now))
 
     def combo_for(self, code):
         """The key combination a key's press completes with the modifiers held, and its action:
@@ -2307,7 +2309,7 @@ class Relay:
                                             or not release_combo(self.rules["key_bindings"], self.held.modifiers, code)):
                 return combo, game
         if not self.rules["key_bindings"]:
-            return self.pc_combo(combo, time.monotonic()) or (combo, None)
+            return combo, None
         action = self.rules["key_bindings"].get(combo)
         focused = time.monotonic() < self.tile_focus_until
         tile = focused and self.tile_focus_app
@@ -2318,22 +2320,16 @@ class Relay:
             stuck = release_combo(self.rules["key_bindings"], self.held.modifiers, code)
             if stuck:
                 combo, action = stuck, "release_keys"
-        # An app that keeps its own Super shortcuts gets them, but never the way out of stuck keys.
-        if action != "release_keys" and KEY_LEFTMETA in self.held.modifiers and self.app_keys(time.monotonic()):
+        # The window typed in gets the shortcuts: a tile's keys too, but never the way out of stuck
+        # keys (hazards.md) or dictation.
+        if action not in ft_shortcut_focus.RESERVED and self.given(time.monotonic()):
             return combo, None
-        # A PC's desktop has the keys and the rules give it this combination: its own, or another
-        # one tapped there. It comes before Frametop's action, a tile's keys too (the rules say
-        # so by name), but never before the way out of stuck keys (hazards.md).
-        pc = None if action == "release_keys" else self.pc_combo(combo, time.monotonic())
-        if pc:
-            return pc
         if not known_action(action) or action in ("key", "none") or (self.pause.paused and not works_paused(action)):
             return combo, None
         if action in TILE_NUDGE_ACTIONS:
             return combo, action if focused else None  # (any tile's: a display's too)
         if action in TILE_FOCUS_ACTIONS:
-            # An app's tile has the focus: ft-screens' key, on a PC's app window too (its desktop
-            # may have the keys). None has: the desktop's key (KWin's, or a PC's).
+            # An app's tile has the focus: ft-screens' key. None has: the desktop's (KWin's).
             return combo, action if tile else None
         return combo, action
 
@@ -2345,8 +2341,8 @@ class Relay:
         action = bindings.get(combo)
         if mod == KEY_LEFTMETA and not self.rules.get("meta_tap", True):
             return combo, None  # Meta taps turned off (Input Settings): Meta as an unbound one
-        if mod == KEY_LEFTMETA and action != "release_keys" and self.app_keys(time.monotonic()):
-            return combo, None  # the app's that's typed in
+        if action not in ft_shortcut_focus.RESERVED and self.given(time.monotonic()):
+            return combo, None  # the window's that's typed in
         if not known_action(action) or action in ("key", "none") or (self.pause.paused and not works_paused(action)):
             return combo, None
         return combo, action
@@ -2356,7 +2352,7 @@ class Relay:
         (Ctrl+C), so the dictation it started is dropped, without its cancel tone."""
         if self.held.talk_code is not None:
             if self.held.talk_hidden and self.holds_back(MODIFIERS[self.held.talk_code], time.monotonic()):
-                self.hold_back(self.held.talk_code, 1)  # a PC has the typing: the key it's for says where it goes
+                self.hold_back(self.held.talk_code, 1)  # (a PC without the shortcuts: the key it's for says where it goes)
             elif self.held.talk_hidden:
                 self.to_screens(self.held.talk_code, 1)  # the desktop gets the modifier before the key it's for
             self.held.talk_code, self.held.talk_hidden = None, False
@@ -2369,22 +2365,13 @@ class Relay:
     def modifier_tap(self, mod, code, now):
         """A modifier pressed and released alone: its binding, if it has one ("125": Meta tap)."""
         combo, action = self.tap_action(mod, code)
-        pc = None if action == "release_keys" else self.pc_tap(mod, code, now)
         waited = code in self.held.waiting  # nothing has had its press (hold_back)
-        if pc and pc[1] is None:
-            if waited:
-                self.held.waiting.discard(code)  # (ft-screens forgets it with its press)
-                self.to_screens(code, 1)  # the PC gets the press now, and the release as it comes
-            log(f"key combination {pc[0]}: the PC's (its desktop has the keys)")
-            return  # the PC's own tap (Windows' Start menu on Meta), with no F24 in between
-        if pc:
-            combo, action = pc  # another combination for the PC, tapped as a keys: action is
         if action is None and waited:
-            # Nothing of Frametop's and not in the PC's list: a tap on the Frame's own desktop
-            # (Plasma's launcher on Meta), as it is off a PC.
+            # Nothing of Frametop's: a tap on the Frame's own desktop (Plasma's launcher on Meta),
+            # as it is off a PC.
             self.to_here(code, 1)
             self.to_here(code, 0)
-            log(f"key combination {combo}: the Frame's desktop's (a PC has the typing, and its list hasn't this one)")
+            log(f"key combination {combo}: the Frame's desktop's (the PC typed on doesn't get the shortcuts)")
         if action is None or action == "dictate_hold":
             return  # nothing, or hold to talk (key_binding), which started on the press
         if not waited:
@@ -2426,9 +2413,9 @@ class Relay:
                 self.held.lifted.discard(code)
 
     def to_here(self, code, value):
-        """A key for the Frame's own desktop while a PC has the typing ("key <code> <value>
+        """A key for the Frame's own desktop while a PC without the shortcuts has the typing ("key <code> <value>
         here": ft-screens gives it to the screen KWin has the keyboard on, not the remote one).
-        A Meta combination the PC's list hasn't goes this way, and comes up this way."""
+        A Meta combination that isn't Frametop's goes this way, and comes up this way."""
         try:
             self.screens_sock.sendto(f"key {code} {value} here".encode(), SCREENS)
         except OSError:
@@ -2905,19 +2892,20 @@ class Relay:
         the sender's address (empty for an unbound one); pid and uid, the sender's, from the kernel."""
         if cmd == "keyboard":
             # From ft-screens (unbound, no reply): where typing goes, repeated every second.
-            # "keyboard desktop|steam 1|0 1|0 1|0 0|1|2|3 N": the third word, whether the screens
+            # "keyboard desktop|steam 1|0 1|0 1|0 0|1|3 N 0|1|2 [WHICH]": the third word, whether the screens
             # show; the fourth, whether it's paused, the fifth whether the 3D mouse's laser is on a
             # panel so ft-screens takes its wheel, the sixth whether a PC has the typing (pc_typing:
-            # 1 to 3) and its desktop the key combinations the rules give it (pc_keys: 1, 2), the
-            # seventh how many panels float in games, the eighth whether a window on the desktop is
-            # typed in (window_word) (an older ft-screens leaves them out).
+            # 1 or 3) and may get the shortcuts (pc_keys: 1), the seventh how many panels float in
+            # games, the eighth whether a window on the desktop is typed in (window_word), and the
+            # rest which panel a PC's is (app_shortcuts.Remote) (an older ft-screens leaves them out).
             desktop = len(words) > 1 and words[1] == "desktop" and not self.pause.paused
             self.desktop_until = now + 3.0 if desktop else 0.0
             if uid == os.getuid():
                 self.screens_until = now + 3.0
             self.shown_until = now + 3.0 if len(words) > 2 and words[2] == "1" else 0.0
             self.wheel_until = now + 3.0 if len(words) > 4 and words[4] == "1" else 0.0
-            self.pc_word = words[5] if len(words) > 5 and words[5] in ("1", "2", "3") else "0"
+            self.pc_word = words[5] if len(words) > 5 and words[5] in ("1", "3") else "0"
+            self.remote.said(words[8:], self.rules)
             self.window_word = words[7] if len(words) > 7 else None
             if uid == os.getuid():
                 self.pause.screens_seen(pid)  # a desktop started while paused hides too
@@ -2932,10 +2920,10 @@ class Relay:
             # on the desktop, where KWin may not have had the click either (ft-screens carried the
             # window): with Meta held there, it gets an F24 press in between, as for a
             # combination, so letting go of Meta doesn't open Plasma's launcher. Not with another
-            # key it holds (Shift): that already stops it, and a terminal would type F24. Nor for an
-            # app with its own shortcuts: the click or the wheel went to it, and so would F24.
+            # key it holds (Shift): that already stops it, and a terminal would type F24. Nor for a
+            # window that gets the shortcuts: the click or the wheel went to it, and so would F24.
             self.not_a_tap()
-            if not self.app_keys(now) and self.held.meta - self.held.meta_hidden - self.held.waiting and not any(
+            if not self.given(now) and self.held.meta - self.held.meta_hidden - self.held.waiting and not any(
                     c < BTN_MISC and c not in self.held.meta for c in self.held.desktop):
                 self.to_screens(KEY_F24, 1)
                 self.to_screens(KEY_F24, 0)
@@ -3042,9 +3030,13 @@ class Relay:
                 self.tile_focus_app = words[1] == "1"
             return
         if cmd == "appkeys" and (words[1:] == ["0"] or words[1:2] == ["1"]):
-            # From ft-floatd (unbound, no reply): the app that's typed in keeps its own shortcuts.
+            # From ft-floatd (unbound, no reply): the app that's typed in gets the shortcuts.
             if uid == os.getuid():
-                self.apps.said(words[1] == "1", now)
+                self.apps.said(words[1] == "1", now, " ".join(words[3:]))
+            return
+        if cmd == "shortcuts" and len(words) > 3:
+            if uid == os.getuid():
+                self.switch_shortcuts(words)
             return
         if cmd == "pause" and words[1:] in (["enforce"], ["defer", "remote"]):
             # From frametop-session.sh (input/ft-pause enforce|defer-remote) as a desktop
@@ -3308,7 +3300,8 @@ class Relay:
             ready, _, _ = select.select(list(self.nodes) + [self.control] + self.magic.fds() + self.steamctl.fds()
                                         + ([self.kwin_ei] if self.kwin_ei.fileno() >= 0 else []), [], [],
                                         self.typing_timeout(now, min(self.volume.timeout(now, pointer.timeout() if pointer else 0.5),
-                                                                     self.pause.timeout(now), self.gamepad.timeout(now))))
+                                                                     self.pause.timeout(now), self.gamepad.timeout(now),
+                                                                     self.handed.timeout(now, 0.5))))
             now = time.monotonic()
             self.tick(now, pointer)
             for fd in ready:
@@ -3326,6 +3319,7 @@ class Relay:
                 elif fd in self.magic.fds():
                     self.read_magic(fd, now)
             self.apps.update(now, self.app_keys(now))  # (after what was heard: whose the keys are changes at once)
+            self.handed_over(now)
 
     def tell_wheel_route(self):
         # Don't wait for the next scan on resume, or the 3 s lease to expire on pause.

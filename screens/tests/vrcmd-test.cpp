@@ -49,6 +49,7 @@ int main() {
         {"barside 2 left", BarSide}, {"barside 2 menu", BarSide}, {"curveset 1 1.5", CurveSet}, {"curveset 1 0", CurveSet},
         {"sizelock 2 on", SizeLock}, {"sizelock 2 off", SizeLock},
         {"gamefloat 2 on", GameFloat}, {"gamefloat 2 off", GameFloat},
+        {"shortcuts 101 on dody", Shortcuts}, {"shortcuts 5 off Helio Glass", Shortcuts}, {"shortcuts 1 none", Shortcuts},
         {"front 2", Front}, {"debug", Debug}, {"state", State},
     };
     bool all = true;
@@ -183,6 +184,10 @@ int main() {
     { Cmd t; check("gamefloat: panel and on or off", Parse("gamefloat 3 on", t) == GameFloat && t.n == 3 && !std::strcmp(t.word, "on")); }
     check("gamefloat: on or off is needed, and it's a panel's", V("gamefloat 3") == Unknown && V("gamefloat 3 maybe") == Unknown &&
           GroupOf(GameFloat) == PanelGroup);
+    { Cmd t; check("shortcuts: panel, on, off or none, and a name with its spaces", Parse("shortcuts 5 on Helio Glass", t) == Shortcuts && t.n == 5 &&
+                       !std::strcmp(t.word, "on") && !std::strcmp(t.rest, "Helio Glass") &&
+                       Parse("shortcuts 5 none", t) == Shortcuts && !std::strcmp(t.word, "none") && !*t.rest); }
+    check("shortcuts: the answer only, and a panel's", V("shortcuts 5") == Unknown && V("shortcuts 5 ask") == Unknown && GroupOf(Shortcuts) == PanelGroup);
     check("groups: a hand-set curve and the size lock are panels'", GroupOf(CurveSet) == PanelGroup && GroupOf(SizeLock) == PanelGroup);
     check("groups: tiles", GroupOf(Anchor) == TileGroup && GroupOf(Tiles) == TileGroup && GroupOf(FloatApp) == TileGroup);
 

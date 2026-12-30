@@ -92,6 +92,15 @@ void MouseLockCommand(const char *args, char *reply, int size) {
     std::snprintf(reply, size, "ok panel %d %s", g_lock.panel + 1, g_lock.look ? "look" : "point");
 }
 
+// The locked window's part of the panel's buffer, pixels: of a floating window's, which is a crop of a larger
+// buffer, or of the whole screen.
+struct Part { double x0, y0, x1, y1; };
+static Part LockedPart(const Screen &s) {
+    const bool crop = s.floating && s.cropW > 0;
+    const double x = crop ? s.cropX : 0, y = crop ? s.cropY : 0, w = crop ? s.cropW : s.width, h = crop ? s.cropH : s.height;
+    return {x + g_lock.rect[0] * w, y + (1 - g_lock.rect[3]) * h, x + g_lock.rect[2] * w, y + (1 - g_lock.rect[1]) * h};
+}
+
 void UpdateMouseLock() {
     if (g_lock.panel < 0) return;
     const auto it = g_screens.find(g_lock.panel);
@@ -105,9 +114,15 @@ void UpdateMouseLock() {
     char key[vr::k_unVROverlayMaxKeyLength] = "";
     vr::EVROverlayError error = vr::VROverlayError_None;
     vr::VROverlay()->GetOverlayKey(it->second.overlay, key, sizeof key, &error);
-    if (*key && error == vr::VROverlayError_None) {
+    const Screen &s = it->second;
+    // A ray's hit is told in the overlay's whole texture (CropOverlay): the buffer, or a cutout of it (CutBounds).
+    const bool cut = s.mouseH > 0;
+    const double tx = cut ? s.mouseX0 : 0, ty = cut ? s.mouseY0 : 0, tw = cut ? s.cropW : s.width, th = cut ? s.cropH : s.height;
+    if (*key && error == vr::VROverlayError_None && tw > 0 && th > 0) {
+        const Part p = LockedPart(s);
         char msg[vr::k_unVROverlayMaxKeyLength + 64];
-        std::snprintf(msg, sizeof msg, "confine %s %.5f %.5f %.5f %.5f", key, g_lock.rect[0], g_lock.rect[1], g_lock.rect[2], g_lock.rect[3]);
+        std::snprintf(msg, sizeof msg, "confine %s %.5f %.5f %.5f %.5f", key, (p.x0 - tx) / tw, 1 - (p.y1 - ty) / th,
+                      (p.x1 - tx) / tw, 1 - (p.y0 - ty) / th);
         confine = msg;
     }
     const bool look = g_lock.kwin && g_lock.capture.Held(now);
@@ -119,6 +134,17 @@ void UpdateMouseLock() {
 }
 
 }  // namespace ftvr
+
+// The helper stops the pointer a hair inside the edge (its kConfineInset: past that SteamVR's laser flickers off the
+// panel), and a game that scrolls its map at the screen's edge waits for the last pixel: that hair counts as it.
+void ft_vr_mouse_edge(int screen, double *x, double *y) {
+    using namespace ftvr;
+    const auto it = g_screens.find(screen);
+    if (g_lock.panel != screen || it == g_screens.end()) return;
+    const Part p = LockedPart(it->second);
+    const double bx = (p.x1 - p.x0) * mouselock::kEdge, by = (p.y1 - p.y0) * mouselock::kEdge;
+    *x = mouselock::ToEdge(*x, p.x0, p.x1, bx), *y = mouselock::ToEdge(*y, p.y0, p.y1, by);
+}
 
 void ft_vr_mouse_moved(int screen, double x, double y) {
     if (ftvr::g_lock.panel == screen && ftvr::g_lock.kwin) ftvr::g_lock.capture.Motion(x, y, ftvr::NowMs());

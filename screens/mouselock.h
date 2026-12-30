@@ -24,6 +24,13 @@ inline constexpr double kMovedPx = 24;        // this far on the panel...
 inline constexpr int64_t kNoAnswerMs = 200;   // ...and this long, with KWin's cursor still: held
 inline constexpr int64_t kPauseMs = 80;       // (a rest this long starts that over: motion comes each frame)
 inline constexpr int64_t kReportsMs = 3000;   // no report for this long: ft-floatd or its script has gone
+inline constexpr double kEdge = 0.005;        // of the window's size: this near its edge is at it (past the helper's kConfineInset)
+
+// v, taken to the last pixel's middle when it's within `near` of an edge of low..high (or past it).
+inline double ToEdge(double v, double low, double high, double near) {
+    if (high - low < 1) return v;
+    return v < low + near ? low + 0.5 : v > high - near ? high - 0.5 : v;
+}
 
 class Capture {
 public:

@@ -773,6 +773,7 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
     if (e->type == FT_BUTTON && e->pressed && !s->beside) relay_send(s, "panelpress");
     struct ft_event steady = *e;
     if (!steady_click(s, &steady)) return;
+    if (s->vr && (e->type == FT_MOTION || (e->type == FT_BUTTON && e->x >= 0))) ft_vr_mouse_edge(e->screen, &steady.x, &steady.y);
     e = &steady;
     if (ft_remote_is(e->screen)) {
         // Another machine's display: its stream takes the input, and a click or a spin to it

@@ -62,6 +62,9 @@ int main() {
         c.Reset();
         check("reset: not held", !c.Held(1010));
     }
+    using mouselock::ToEdge;
+    check("a hair inside the window's edge: its last pixel", ToEdge(202, 200, 1000, 4) == 200.5 && ToEdge(997, 200, 1000, 4) == 999.5);
+    check("...and further in, where it is", ToEdge(205, 200, 1000, 4) == 205 && ToEdge(600, 200, 1000, 4) == 600);
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed != 0;
 }

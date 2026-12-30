@@ -1444,8 +1444,10 @@ struct Pointer {
     bool pointerOff = false;
     // The mouse locked to a panel (KeepOnPanel): its overlay key, the part of it, and until when unless renewed.
     std::string confineKey;
-    double confineRect[4] = {0, 0, 1, 1};
-    static constexpr double kConfineInset = 0.0012;   // of the panel's width and height: about a pixel or two
+    confine::Rect confineRect;
+    // Of the rectangle's width and height, kept clear of its edge: from the eye SteamVR's own laser comes off a panel
+    // about 0.15% inside it (measured 2026-12-29). ft-screens takes it as the edge itself (mouselock.h kEdge).
+    static constexpr double kConfineInset = 0.003;
     Clock::time_point confineUntil{}, confineSought{};
     confine::Keeper keeper;
     bool Confined() const { return Clock::now() < confineUntil; }
@@ -4688,37 +4690,35 @@ void Pointer::PosePointer() {
 void Pointer::KeepOnPanel() {
     if (!Confined() || fr.rayMode) return;
     const std::string popups = confineKey + ".sub.";
-    const auto on = [&](double y, double p) {
-        const Vec3 d = Direction(y, p);
+    const auto own = handles.find(confineKey);
+    const auto uv = [&](double y, double p, double &u, double &v) {
         vr::VROverlayIntersectionResults_t r{};
-        for (const auto &[key, handle] : handles) {
-            const bool panel = key == confineKey;
-            if ((!panel && key.rfind(popups, 0) != 0) || !visible[key] || !Cast(handle, anchor, d, &r)) continue;
-            // (a hair inside: at the very edge SteamVR's own laser, from the eye, lands beside it)
-            const double in = kConfineInset;
-            if (!panel || (r.vUVs.v[0] >= confineRect[0] + in && r.vUVs.v[1] >= confineRect[1] + in &&
-                           r.vUVs.v[0] <= confineRect[2] - in && r.vUVs.v[1] <= confineRect[3] - in))
-                return true;
-        }
+        if (own == handles.end() || !visible[confineKey] || !Cast(own->second, anchor, Direction(y, p), &r)) return false;
+        return u = r.vUVs.v[0], v = r.vUVs.v[1], true;
+    };
+    const auto on = [&](double y, double p) {
+        double u, v;
+        if (uv(y, p, u, v) && confineRect.Has(u, v, kConfineInset)) return true;
+        vr::VROverlayIntersectionResults_t r{};
+        for (const auto &[key, handle] : handles)
+            if (key.rfind(popups, 0) == 0 && visible[key] && Cast(handle, anchor, Direction(y, p), &r)) return true;
         return false;
     };
     double y = yaw, p = std::clamp(pitch, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
-    if (!keeper.Keep(on, y, p)) {
-        // It moved away from the pointer, or the pointer began beside it: to its middle.
+    if (!keeper.Keep(on, uv, confineRect, y, p)) {
+        // It moved away from the pointer, or the pointer began beside it: from its middle.
         Panel at;
         Vec3 eye;
         if (fr.tnow - confineSought < std::chrono::milliseconds(200)) return;   // (the search casts a grid of rays)
         confineSought = fr.tnow;
         if (!findPanel(confineKey.c_str(), at, eye).empty()) return;
-        const Vec3 middle = at.center + at.basis.x * (((confineRect[0] + confineRect[2]) / 2 - 0.5) * at.width) +
-                            at.basis.y * (((confineRect[1] + confineRect[3]) / 2 - 0.5) * at.height);
+        const Vec3 middle = at.center + at.basis.x * (((confineRect.u0 + confineRect.u1) / 2 - 0.5) * at.width) +
+                            at.basis.y * (((confineRect.v0 + confineRect.v1) / 2 - 0.5) * at.height);
         const Vec3 d = Normalize(middle - anchor);
-        y = std::atan2(-d.x, -d.z) * 180 / M_PI;
-        p = std::clamp(std::asin(std::clamp(d.y, -1.0, 1.0)) * 180 / M_PI, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
-        if (!on(y, p)) return;   // (behind you, or edge on: nowhere to put it)
-        keeper.Keep(on, y, p);
+        keeper.StartAt(std::atan2(-d.x, -d.z) * 180 / M_PI, std::asin(std::clamp(d.y, -1.0, 1.0)) * 180 / M_PI);
+        if (!keeper.Keep(on, uv, confineRect, y, p)) return;   // (behind you, or edge on: nowhere to put it)
     }
-    yaw = y, pitch = p;
+    yaw = y, pitch = std::clamp(p, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
 }
 
 // "confine KEY [U0 V0 U1 V1]" (each second while it lasts; the texture's rectangle, V up as in SteamVR's hits)
@@ -4741,7 +4741,7 @@ void Pointer::ConfineCommand(const char *arg) {
         std::printf("mouse lock: on %s\n", key);
     }
     confineKey = key;
-    std::copy(r, r + 4, confineRect);
+    confineRect = {r[0], r[1], r[2], r[3]};
     confineUntil = Clock::now() + std::chrono::seconds(3);
 }
 

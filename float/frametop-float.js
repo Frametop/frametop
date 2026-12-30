@@ -423,16 +423,27 @@ function underPointer() {
 
 // ft-screens' mouse lock (screens/vrmouselock.cpp): while it lasts, whether KWin's cursor moved (it stays put
 // while a game holds the pointer) and where the locked window is on its screen, at most every 50 ms and at least
-// once a second. The window is the one under the pointer when it starts, or there's none to say. Its content only:
-// a game that scrolls its map at the edge gets nothing on the title bar or a border, where a click resizes it. Its
-// dialogs and menus count as part of it, but for a floating window's, which have panels of their own.
-let cursorOutput = "", cursorWindow = null, cursorMoved = false, cursorTicks = 0;
+// once a second. The window is the one under the pointer when it starts, or there's none to say. KWin's cursor gets
+// to a panel only with the first motion there, so if it starts elsewhere (locked by the key with the mouse at rest),
+// it's the one under it once it's on the screen. Its content only: a game that scrolls its map at the edge gets
+// nothing on the title bar or a border, where a click resizes it. Its dialogs and menus count as part of it, but for
+// a floating window's, which have panels of their own.
+let cursorOutput = "", cursorWindow = null, cursorSeen = false, cursorMoved = false, cursorTicks = 0;
 const cursorTimer = new QTimer();
 cursorTimer.interval = 50;
 cursorTimer.timeout.connect(() => {
     if (cursorMoved || ++cursorTicks >= 20) cursorReport();
 });
+// The locked window: the one under the cursor the first time it's on the screen.
+function cursorFind() {
+    const o = outputByName(cursorOutput), s = o && o.geometry, p = workspace.cursorPos;
+    if (cursorSeen || !s || p.x < s.x || p.y < s.y || p.x >= s.x + s.width || p.y >= s.y + s.height) return;
+    cursorSeen = true;
+    const w = underPointer();
+    if (w && w.output && w.output.name === cursorOutput) cursorWindow = w;
+}
 function cursorReport() {
+    cursorFind();
     const ev = {ev: "cursor", moved: cursorMoved};
     cursorMoved = false;
     cursorTicks = 0;
@@ -463,9 +474,8 @@ function cursorWatch(output) {
     cursorTimer.stop();
     cursorOutput = output || "";
     cursorWindow = null;
+    cursorSeen = false;
     if (!output) return;
-    const w = underPointer();
-    if (w && w.output && w.output.name === output) cursorWindow = w;
     cursorMoved = false;
     workspace.cursorPosChanged.connect(cursorMove);
     cursorReport();

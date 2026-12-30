@@ -665,10 +665,14 @@ int RunStream(const std::string &host, const std::string &route, int port, const
             const double mbps = (cur_bytes - prev_bytes) * 8.0 / secs / 1e6;
             prev_bytes = cur_bytes;
             std::printf("%s: in %.1f fps, shown %.1f fps (%d dropped, %d out of sight), %.1f Mbit/s, "
-                        "convert %.2f ms, lost %llu pkts, CPU %.1f%% of a core%s\n",
+                        "convert %.2f ms, lost %llu pkts, asked for %llu repairs, "
+                        "got %llu intra pictures (%.1f MB), CPU %.1f%% of a core%s\n",
                         g_hidden ? "hidden" : "shown", fed_cnt / secs, shown / secs, dropped, rested, mbps,
                         shown ? conv.msSum / shown : 0.0,
                         (unsigned long long)client.assembler().lost_packets(),
+                        (unsigned long long)client.repair_requests(),
+                        (unsigned long long)client.assembler().intra_pictures(),
+                        client.assembler().intra_bytes() / 1e6,
                         100.0 * (CpuNs() - cpu0) / 1e9 / secs,
                         audio.active() ? ", playing its sound" : "");
             std::fflush(stdout);

@@ -521,6 +521,119 @@ void TestH264RtpAssembler() {
     CHECK(nack_ssrc == 0x55aa1122u && nacks.count(13) == 1);
 }
 
+// One picture of three FU-A packets, from sequence number `seq`. `skip` is lost on the way.
+void PushPicture(H264RtpAssembler &a, uint16_t seq, uint32_t ts, int skip,
+                 std::vector<H264RtpAssembler::AccessUnit> *aus, bool intra = false) {
+    SrtpContext::RtpHeader h{};
+    h.ssrc = 7;
+    h.timestamp = ts;
+    for (int i = 0; i < 3; ++i) {
+        if (i == skip) continue;
+        h.seq = uint16_t(seq + i);
+        h.marker = i == 2;
+        const uint8_t fu = uint8_t((i == 0 ? 0x80 : i == 2 ? 0x40 : 0) | (intra ? 5 : 1));
+        // First slice byte: first_mb 0, then slice_type 0 (P, 0xe0) or 7 (I, 0x88).
+        const uint8_t slice = intra ? 0x88 : 0xe0;
+        a.PushPacket(h, {0x7c, fu, uint8_t(i == 0 ? slice : 0x70 + i), 0x55}, aus);
+    }
+}
+
+void TestDamagedPictures() {
+    const auto pkt92 = BuildAvcConfig0x92Packet(BuildSyntheticHighProfileSps(52, 8), {0x68, 0xce, 0x3c, 0x80});
+    std::vector<H264RtpAssembler::AccessUnit> aus;
+    SrtpContext::RtpHeader h{};
+    h.ssrc = 7;
+
+    H264RtpAssembler a;
+    h.seq = 10;
+    a.PushPacket(h, pkt92, &aus);
+    PushPicture(a, 11, 1000, -1, &aus);
+    h.seq = 14;  // a repeated config packet between pictures isn't a loss
+    a.PushPacket(h, pkt92, &aus);
+    PushPicture(a, 15, 2000, -1, &aus);
+    CHECK(aus.size() == 2 && !a.damaged());
+    PushPicture(a, 18, 3000, 1, &aus);  // the middle packet lost
+    CHECK(a.damaged() && a.pictures_damaged() == 1);
+    PushPicture(a, 21, 4000, -1, &aus);  // a whole P picture builds on the damage
+    CHECK(a.damaged() && a.pictures_damaged() == 1 && a.intra_pictures() == 0);
+    PushPicture(a, 24, 5000, 1, &aus, true);  // an intra picture that lost a packet itself
+    CHECK(a.damaged() && a.pictures_damaged() == 2 && a.intra_pictures() == 1);
+    PushPicture(a, 27, 6000, -1, &aus, true);
+    CHECK(!a.damaged() && a.intra_pictures() == 2);
+    CHECK(aus.back().is_keyframe && a.intra_bytes() > 0);
+    PushPicture(a, 30, 7000, -1, &aus, true);  // one that nothing needed counts too
+    CHECK(!a.damaged() && a.intra_pictures() == 3);
+    PushPicture(a, 33, 8000, 2, &aus);  // the last packet lost: seen at the next picture
+    CHECK(!a.damaged());
+    PushPicture(a, 36, 9000, -1, &aus);
+    CHECK(a.damaged());
+
+    // A late resend of an old picture's packet doesn't cut the next picture in two.
+    aus.clear();
+    h.seq = 39, h.timestamp = 10000, h.marker = false;
+    a.PushPacket(h, {0x7c, 0x81, 0xe0, 0x55}, &aus);
+    h.seq = 19, h.timestamp = 3000;
+    a.PushPacket(h, {0x7c, 0x01, 0x71, 0x55}, &aus);
+    h.seq = 40, h.timestamp = 10000;
+    a.PushPacket(h, {0x7c, 0x01, 0x71, 0x55}, &aus);
+    h.seq = 41, h.marker = true;
+    a.PushPacket(h, {0x7c, 0x41, 0x72, 0x55}, &aus);
+    CHECK(aus.size() == 1);
+
+    // A picture whose sequence numbers wrap comes out whole.
+    H264RtpAssembler w;
+    aus.clear();
+    h.seq = 65531, h.timestamp = 0;
+    w.PushPacket(h, pkt92, &aus);
+    PushPicture(w, 65532, 1000, -1, &aus);
+    PushPicture(w, 65535, 2000, -1, &aus);
+    CHECK(aus.size() == 2 && !w.damaged());
+}
+
+void TestLossRepair() {
+    constexpr int64_t kMs = 1'000'000LL;
+    // The times (ms) it asks at over `ms`, stepped every 10 ms. A picture is damaged every
+    // `loss_ms`, and each request is answered after `answer_ms` (0: never).
+    const auto run = [&](int ms, int loss_ms, int answer_ms) {
+        LossRepair r;
+        std::vector<int> asked;
+        uint64_t losses = 0, intras = 0;
+        bool damaged = false;
+        int answer_at = -1;
+        for (int t = 0; t < ms; t += 10) {
+            if (t == answer_at) damaged = false, ++intras;
+            if (loss_ms ? t % loss_ms == 0 : t == 0) damaged = true, ++losses;
+            if (r.Step((5000 + t) * kMs, damaged, losses, intras)) {
+                asked.push_back(t);
+                if (answer_ms) answer_at = t + answer_ms;
+            }
+        }
+        return asked;
+    };
+
+    LossRepair idle;
+    CHECK(!idle.Step(1 * kMs, false, 0, 0));  // nothing lost, nothing asked
+    // One loss, answered: one request, also when the answer takes 400 ms.
+    CHECK(run(20000, 0, 100) == std::vector<int>({0}));
+    CHECK(run(20000, 0, 400) == std::vector<int>({0}));
+    // Never answered: slower each time, then it gives up.
+    CHECK(run(60000, 0, 0) == std::vector<int>({0, 500, 1500, 3500, 5500, 7500, 9500, 11500}));
+    // Loss all the time: when answered, each request comes 1.1 s after the last intra picture.
+    CHECK(run(5000, 50, 100) == std::vector<int>({0, 1200, 2400, 3600, 4800}));
+    // When not, one every 2 s.
+    const auto silent = run(60000, 50, 0);
+    CHECK(silent.size() <= 32);
+    for (size_t i = 4; i < silent.size(); ++i) CHECK(silent[i] - silent[i - 1] >= 2000);
+    // Losses further apart than the gap are each asked for at once.
+    CHECK(run(10000, 2500, 100) == std::vector<int>({0, 2500, 5000, 7500}));
+    // An intra picture that comes damaged holds the next request back as a whole one does.
+    LossRepair r;
+    CHECK(r.Step(5000 * kMs, true, 1, 0));
+    CHECK(!r.Step(5100 * kMs, true, 2, 1));
+    CHECK(!r.Step(6190 * kMs, true, 2, 1));
+    CHECK(r.Step(6200 * kMs, true, 2, 1));
+}
+
 void TestFullLoopbackSession() {
     // Ephemeral TCP listener on 127.0.0.1 + distinct server/client UDP port pairs on loopback.
     const int srv_listen = socket(AF_INET, SOCK_STREAM, 0);
@@ -556,7 +669,7 @@ void TestFullLoopbackSession() {
     UniquePkey srv_rsa(EVP_RSA_gen(2048));
     const auto srv_spki = EncodeDerSpki(srv_rsa.get());
 
-    std::atomic<bool> srv_ok{false};
+    std::atomic<bool> srv_ok{false}, asked{false};
     std::thread server_thread([&]() {
         const int cfd = accept(srv_listen, nullptr, nullptr);
         if (cfd < 0) return;
@@ -745,6 +858,11 @@ void TestFullLoopbackSession() {
             if (saw_globe_up && saw_btn_clear) break;
         }
 
+        // 11. A picture with its middle packet (seq 5) lost: the client asks for an intra picture.
+        send_srtp(4, 15000, false, {0x7c, 0x81, 0xe0, 0x55});
+        send_srtp(6, 15000, true, {0x7c, 0x41, 0x72, 0x55});
+        for (int i = 0; i < 300 && !asked; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
         close(ufd);
         close(cfd);
         srv_ok = saw_right && saw_right_mid && saw_pure_scroll && saw_globe_down && saw_globe_up && saw_btn_clear;
@@ -778,7 +896,13 @@ void TestFullLoopbackSession() {
     CHECK(client.SendMouseScroll(0.0, -2.0));     // 2 pure 0x08 scroll-up ticks even while buttons held
     CHECK(client.SendEvdevKey(29, true));         // Physical Left Ctrl -> 0x10 Globe (kVK_Function = 0x3f) down
     CHECK(client.SendInputBlur());                // Releases 0x10 Globe up + clears mouse buttons to 0x00
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    std::vector<H264RtpAssembler::AccessUnit> later;
+    CHECK(client.repair_requests() == 0);
+    for (int i = 0; i < 150 && client.repair_requests() == 0; ++i) {
+        if (!client.PollStep(20, &later)) break;
+    }
+    CHECK(client.repair_requests() == 1);
+    asked = true;
     client.Close();
     server_thread.join();
     close(srv_listen);
@@ -1569,6 +1693,8 @@ int main() {
     TestSrtpAndSrtcp();
     TestAvcConfig0x92AndSpsPatch();
     TestH264RtpAssembler();
+    TestDamagedPictures();
+    TestLossRepair();
     TestZeroDelayPoc2Rewrite();
     TestInputKeyMappingAndMetaHoldback();
     TestRfc3640AudioAndCredsStore();

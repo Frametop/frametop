@@ -33,6 +33,7 @@ class Lib:
 
     def __init__(self):
         self.calls, self.events, self.backend_ok = [], [], True
+        self.caps = {kwin_ei.CAP_SCROLL, kwin_ei.CAP_POINTER, kwin_ei.CAP_BUTTON}
 
     def ei_new_sender(self, _ctx):
         return 100
@@ -72,7 +73,7 @@ class Lib:
         self.calls.append(("bind", seat.value, tuple(c.value for c in caps)))
 
     def ei_device_has_capability(self, dev, cap):
-        return dev == 55 and cap == kwin_ei.CAP_SCROLL
+        return dev == 55 and cap in self.caps
 
     def ei_device_ref(self, dev):
         return dev
@@ -85,6 +86,12 @@ class Lib:
 
     def ei_device_scroll_discrete(self, dev, dx, dy):
         self.calls.append(("scroll", dev, dx, dy))
+
+    def ei_device_pointer_motion(self, dev, dx, dy):
+        self.calls.append(("motion", dev, dx, dy))
+
+    def ei_device_button_button(self, dev, code, pressed):
+        self.calls.append(("button", dev, code, pressed))
 
     def ei_device_frame(self, dev, t):
         self.calls.append(("frame", dev))
@@ -143,7 +150,7 @@ check("connected: a scroll before then doesn't go", ei.scroll(0, 120), False)
 lib.events = [(kwin_ei.EV_CONNECT, None), (kwin_ei.EV_SEAT_ADDED, None), (kwin_ei.EV_DEVICE_ADDED, 44),
               (kwin_ei.EV_DEVICE_ADDED, 55), (kwin_ei.EV_DEVICE_RESUMED, 55)]
 ei.dispatch()
-check("seat: binds pointer and scroll", ("bind", 7, (kwin_ei.CAP_POINTER, kwin_ei.CAP_SCROLL, None)) in lib.calls, True)
+check("seat: binds pointer, scroll and buttons", ("bind", 7, (kwin_ei.CAP_POINTER, kwin_ei.CAP_SCROLL, kwin_ei.CAP_BUTTON, None)) in lib.calls, True)
 check("device: the scroll one is kept", ei.device, 55)
 check("resumed: emulating", (ei.ready(), ("start", 55, 1) in lib.calls), (True, True))
 
@@ -207,6 +214,20 @@ try:
 except OSError:
     closed = True
 check("no sender: KWin's socket closed", (ei3.fileno(), closed), (-1, True))
+
+# The mouse lock's motion and buttons (issue 149): only on a device that takes both.
+for caps, want in ((lib.caps, [("motion", 55, 3.0, -4.0), ("frame", 55), ("button", 55, 0x111, True), ("frame", 55)]),
+                   ({kwin_ei.CAP_SCROLL}, [])):
+    lib4 = Lib()
+    lib4.caps = caps
+    ei4 = kwin_ei.KwinEi(logs.append, lambda: "unix:path=/tmp/dbus-test", lib=lib4, connect=connect)
+    check("before the device: no motion, no button", (ei4.motion(1, 1), ei4.button(0x110, 1)), (False, False))
+    ei4.poll(0.0)
+    lib4.events += [(kwin_ei.EV_DEVICE_ADDED, 55), (kwin_ei.EV_DEVICE_RESUMED, 55)]
+    ei4.dispatch()
+    lib4.calls.clear()
+    check("a device with" + ("" if want else "out") + " a pointer and buttons",
+          (ei4.motion(3, -4), ei4.button(0x111, 1), lib4.calls), (bool(want), bool(want), want))
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

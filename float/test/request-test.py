@@ -106,6 +106,7 @@ CASES = [
     "density 3 -2", "density 3 +1", "density 3 x", "density 3", "resize 3 1000 600", "resize 3 800 500",
     "resize 3 100 100", "resize 4 1000 600", "resize 3 1000", "resize 3 a b", "dock w1", "dock w2", "dock w9",
     "close active", "close active x", "appkeys 1", "appkeys 0", "appkeys", "appkeys 2",
+    "cursorwatch 1 1", "cursorwatch 1 5", "cursorwatch 0", "cursorwatch", "cursorwatch 1", "cursorwatch 1 x", "cursorwatch 2",
     "float w1", "float w9", "close w1", "close w9", "float w1 extra",
     "float pointer x", "dock all x", "close", "resize w1", "resize w1 1000 600", "scale", "density", "resize",
     "float active x", "dock active x", "float all", "float all x", "float keep", "dock desktopless", "dock desktopless x", "tear", "dockat", "front 3 4", "profile  ", "dashlaunch  ",

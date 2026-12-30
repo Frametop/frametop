@@ -421,6 +421,56 @@ function underPointer() {
     return null;
 }
 
+// ft-screens' mouse lock (screens/vrmouselock.cpp): while it lasts, whether KWin's cursor moved (it stays put
+// while a game holds the pointer) and where the locked window is on its screen, at most every 50 ms and at least
+// once a second. The window is the one under the pointer when it starts, or there's none to say. Its content only:
+// a game that scrolls its map at the edge gets nothing on the title bar or a border, where a click resizes it. Its
+// dialogs and menus count as part of it, but for a floating window's, which have panels of their own.
+let cursorOutput = "", cursorWindow = null, cursorMoved = false, cursorTicks = 0;
+const cursorTimer = new QTimer();
+cursorTimer.interval = 50;
+cursorTimer.timeout.connect(() => {
+    if (cursorMoved || ++cursorTicks >= 20) cursorReport();
+});
+function cursorReport() {
+    const ev = {ev: "cursor", moved: cursorMoved};
+    cursorMoved = false;
+    cursorTicks = 0;
+    if (cursorWindow) {
+        const w = cursorWindow, o = outputByName(cursorOutput);
+        if (w.deleted || w.minimized || !o || !w.output || w.output.name !== cursorOutput) {
+            ev.gone = true;
+        } else {
+            const c = w.clientGeometry;
+            let l = c.x, t = c.y, r = l + c.width, b = t + c.height;
+            if (!isSpare(w.output)) workspace.windowList().forEach(x => {
+                if (x === w || x.deleted || x.minimized || x.hidden || topOf(x) !== w) return;
+                const g = x.frameGeometry;
+                l = Math.min(l, g.x), t = Math.min(t, g.y), r = Math.max(r, g.x + g.width), b = Math.max(b, g.y + g.height);
+            });
+            const s = o.geometry, part = (v, from, size) => Math.min(1, Math.max(0, (v - from) / size));
+            ev.win = [part(l, s.x, s.width), part(t, s.y, s.height), part(r, s.x, s.width), part(b, s.y, s.height)];
+        }
+    }
+    send(ev);
+    if (ev.gone) cursorWatch(null);
+}
+function cursorMove() {
+    cursorMoved = true;
+}
+function cursorWatch(output) {
+    if (cursorOutput) workspace.cursorPosChanged.disconnect(cursorMove);  // (heard only while asked: every mouse move)
+    cursorTimer.stop();
+    cursorOutput = output || "";
+    cursorWindow = null;
+    if (!output) return;
+    const w = underPointer();
+    if (w && w.output && w.output.name === output) cursorWindow = w;
+    cursorMoved = false;
+    workspace.cursorPosChanged.connect(cursorMove);
+    cursorReport();
+    if (cursorOutput) cursorTimer.start();
+}
 function run(c) {
     const w = c.id ? byId(c.id) : null;
     switch (c.cmd) {
@@ -499,6 +549,9 @@ function run(c) {
             break;
         case "request-active":  // ft-float float|dock active
             requestFloat(workspace.activeWindow);
+            break;
+        case "cursor-watch":  // OUTPUT, or nothing to stop
+            cursorWatch(c.output);
             break;
         case "request-pointer":  // the float key: the window under the pointer, else the active one
             requestFloat(underPointer() || workspace.activeWindow);

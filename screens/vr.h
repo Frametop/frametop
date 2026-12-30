@@ -145,6 +145,10 @@ void ft_vr_gamepad_leave(const char *why);
 int ft_vr_mouse_screen(void);
 // The panel the 3D mouse's laser is on, held press or not (keys_update: Meta to a PC); -1 none.
 int ft_vr_mouse_panel(void);
+// A position on a panel, before anything is told it: at the locked window's very edge when it's a hair from it (vrmouselock.cpp).
+void ft_vr_mouse_edge(int screen, double *x, double *y);
+// The pointer went to x, y on a KWin panel, as the seat is about to be told (vrmouselock.cpp: whether KWin's follows).
+void ft_vr_mouse_moved(int screen, double x, double y);
 // The relay's wheel in the ~100 ms before it hears ft_vr_mouse_screen() went -1 for a held press, a
 // torn-off window or a KWin move (keys_update): what SteamVR's scroll would do there (push or pull a
 // carried window, tear one off, or scroll under the held button). False if that isn't why it's -1.

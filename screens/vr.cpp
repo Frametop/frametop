@@ -130,6 +130,7 @@
 #include "vrpanel.h"
 #include "padmode.h"
 #include "vrcarry.h"
+#include "vrmouselock.h"
 #include "vrcommand.h"
 #include "../hands/include/fh_events.h"
 
@@ -1778,10 +1779,16 @@ void UpdateControls() {
     StepChromePool();
     for (auto &[i, s] : g_screens) {
         const bool inUse = s.drag != Drag::None || s.barPressMs >= 0 || std::any_of(std::begin(s.hover), std::end(s.hover), [](bool h) { return h; });
-        const bool want = s.visible && (inUse || g_tick < s.nearUntil);
+        const bool locked = MouseLocked(i);   // (nothing at its edge takes the laser: vrmouselock.cpp)
+        const bool want = s.visible && !locked && (inUse || g_tick < s.nearUntil);
+        if (locked && s.controlsUp) {
+            for (auto o : s.Controls())
+                if (o != vr::k_ulOverlayHandleInvalid) PinHide(o);
+            s.controls = 0, s.controlsUp = false;
+        }
         // A panel's set of controls stays shown while it has one, just fully transparent when
         // not wanted: SteamVR's laser still hits them, and the hover event keeps them in.
-        if (s.visible && !s.controlsUp && s.bar != vr::k_ulOverlayHandleInvalid) {
+        if (s.visible && !locked && !s.controlsUp && s.bar != vr::k_ulOverlayHandleInvalid) {
             for (auto o : s.Controls())
                 // (a locked one's handle stays away, and one with no room where it is: PaintResizeMask)
                 if (o != vr::k_ulOverlayHandleInvalid && !(o == s.handle && (s.sizeLocked || s.resizePaintedVersion == kResizeQuiet))) PinShow(o);
@@ -6314,6 +6321,7 @@ void ft_vr_shutdown(void) {
     // the pointer helper's carry modes end with us (they'd freeze its cursor or keep the laser)
     if (g_carryTurnOn) SendPointer("carry turn off"), g_carryTurnOn = false;
     if (CarryAllOn()) SendPointer("follow carry off");
+    MouseLockEnd("the desktop stops");
     TilesStopping();   // (the panels about to go are coming back: no gaps filled for them)
     // (a change from the last 2 seconds; before GsShutdown on purpose: the apps going back to gamescope
     // aren't the user's changes, so their panels' last states stay as they were)
@@ -7372,6 +7380,7 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
     UpdateAppScale();
     UpdatePad();
     UpdateSteamPad();
+    UpdateMouseLock();
     UpdateControls();
     UpdateGuides();
     UpdateCarryGlow();
@@ -7807,6 +7816,9 @@ void FloatCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, char *r
     }
     case vrcmd::CarryToggle:
         CarryToggle(reply, size);
+        return;
+    case vrcmd::MouseLock:
+        MouseLockCommand(cmd + std::strlen("mouselock"), reply, size);
         return;
     case vrcmd::CarryTake:
         // ft-floatd: a window went from the desktop to floating on panel n

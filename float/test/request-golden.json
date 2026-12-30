@@ -178,6 +178,91 @@
   "reply": "error no window w9",
   "tear": null
  },
+ "cursorwatch": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error unknown command",
+  "tear": null
+ },
+ "cursorwatch 0": {
+  "calls": [
+   [
+    "command",
+    [],
+    {
+     "cmd": "cursor-watch",
+     "output": null
+    }
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "cursorwatch 1": {
+  "calls": [
+   [
+    "command",
+    [],
+    {
+     "cmd": "cursor-watch",
+     "output": null
+    }
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "cursorwatch 1 1": {
+  "calls": [
+   [
+    "command",
+    [],
+    {
+     "cmd": "cursor-watch",
+     "output": "WL-0"
+    }
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "cursorwatch 1 5": {
+  "calls": [
+   [
+    "command",
+    [],
+    {
+     "cmd": "cursor-watch",
+     "output": "WL-4"
+    }
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "cursorwatch 1 x": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error unknown command",
+  "tear": null
+ },
+ "cursorwatch 2": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error unknown command",
+  "tear": null
+ },
  "dashlaunch": {
   "calls": [],
   "idle_add": [],

@@ -64,7 +64,7 @@ APP_TILE_KEY_BINDINGS = MappingProxyType({"125+105": "tile_left", "125+106": "ti
                                           "125+108": "tile_down"})
 DEFAULT_KEY_BINDINGS = MappingProxyType({"125": "steam_menu", "125+36": "gaze_left", "125+37": "gaze_right",
                         "42+125+33": "float_toggle", "56+125+15": "spin_next", "42+56+125+15": "spin_prev",
-                        "125+57": "frunner", "125+35": "hands_toggle", "42+125+35": "screens_toggle",
+                        "125+57": "frunner", "125+35": "hands_toggle", "42+125+35": "screens_toggle", "42+125+38": "mouse_lock",
                         "42+125+32": "desktopless_toggle", "29+42+56+1": "release_keys", "125+17": "close_app",
                         **TILE_KEY_BINDINGS})
 
@@ -140,6 +140,7 @@ ACTION_LABELS = MappingProxyType({
     "dictate_hold": "Dictation: while held",
     "spin_next": "Spin the panels: next one on the right to the front",
     "spin_prev": "Spin the panels: next one on the left to the front",
+    "mouse_lock": "Lock the mouse to the window it's on, or let it go",
     "carry_toggle": "Carry the panel under the pointer / carry all",
     "frunner": "Frunner: search apps and remote displays",
     "os_menu": "OS menu: Frametop's actions in frunner",

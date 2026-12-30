@@ -773,6 +773,7 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
     if (e->type == FT_BUTTON && e->pressed && !s->beside) relay_send(s, "panelpress");
     struct ft_event steady = *e;
     if (!steady_click(s, &steady)) return;
+    if (s->vr && (e->type == FT_MOTION || (e->type == FT_BUTTON && e->x >= 0))) ft_vr_mouse_edge(e->screen, &steady.x, &steady.y);
     e = &steady;
     if (ft_remote_is(e->screen)) {
         // Another machine's display: its stream takes the input, and a click or a spin to it
@@ -817,6 +818,7 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
         return;
     }
     if ((e->type == FT_BUTTON && e->pressed) || e->type == FT_SCROLL) waiting_keys_go(s, -1);
+    if (e->type == FT_MOTION && s->vr) ft_vr_mouse_moved(e->screen, e->x, e->y);
     seat_event(s, e);
     if (e->type == FT_BUTTON && e->pressed) {  // the wearer's click: typing goes to this screen
         spot_dismiss(s, "click");

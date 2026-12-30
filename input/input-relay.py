@@ -47,7 +47,8 @@ keyboard_toggle = open or close Frametop's keyboard, float_toggle = float the de
 pointer (else the active one) in VR, or put it back if it floats, dock_all = put every floating
 window back (both to ft-floatd, @frametop_float), spin_next and spin_prev = turn every panel in the
 room about your head so the next one to the right or left comes to the front (ft-screens' "spin",
-Meta+Alt+Tab and Meta+Alt+Shift+Tab by default), profile:NAME = switch to that profile (ft-layout
+Meta+Alt+Tab and Meta+Alt+Shift+Tab by default), mouse_lock = lock the 3D mouse to the window its laser
+is on, or let it go ("mouselock toggle" to ft-screens; Meta+Shift+L by default), profile:NAME = switch to that profile (ft-layout
 use NAME: its screens and apps; docs/profiles.md), steam_menu = open the SteamVR dashboard on
 Steam's menu, or close the dashboard (steam/ft-steam menu, through Steam's UI), pause_toggle =
 pause Frametop for a VR game, or resume it (game_pause.py), dictate = start or stop dictation, and
@@ -89,7 +90,7 @@ modifier bound to dictate_hold is hold to talk instead: dictation starts on its 
 stops on its release, and a key, mouse button or scroll in between makes it a shortcut, which
 cancels that dictation quietly ("cancel keyboard quiet"). A rules
 file without "key_bindings" gets DEFAULT_KEY_BINDINGS (Meta tap: steam_menu, Meta+J: gaze_left,
-Meta+K: gaze_right, Meta+Shift+F: float_toggle, Meta+Shift+H: screens_toggle, Ctrl+Alt+Shift+Esc:
+Meta+K: gaze_right, Meta+Shift+F: float_toggle, Meta+Shift+H: screens_toggle, Meta+Shift+L: mouse_lock, Ctrl+Alt+Shift+Esc:
 release_keys, Meta+W: close_app, Meta+Shift+arrows and Meta+Ctrl+arrows: the dashboard tiling keys, Meta+/:
 keys_list), plus a
 Right Ctrl tap for dictate once Frametop Voice is installed
@@ -328,6 +329,9 @@ Control socket (abstract datagram @frametop_relay, JSON replies to the sender):
   kwinscroll DX DY  from ft-screens, while the relay tells it "kwinei 1" (each second): a KWin
                     screen's wheel in 120ths of a notch, through KWin's EIS (kwin_ei.py, issue 108);
                     ignored from another user
+  mouselook 1|0     from ft-screens: a game holds the mouse on the panel it's locked to (mouse_lock), so
+                    its motion and buttons go to KWin's EIS instead of the laser (each second while it
+                    does; it lapses after 3); ignored from another user
   vrdash 1|0        from the pointer helper: the dashboard is open (on a change and every 5 s), so
                     hand tracking parked for a game wakes (game_pause.py, PARK_PATH), and gamepad mode's pad lets go
   gamepad desktop|game [app id]|remote|off   from ft-screens: gamepad mode is on, for a desktop
@@ -487,7 +491,7 @@ RULES_PATH = os.path.expanduser("~/.config/frametop-input.json")
 ACTIONS = ("left", "right", "middle", "back", "scroll_up", "scroll_down", "dashboard", "recenter",
            "pointer_toggle", "follow_toggle", "gaze_toggle", "gaze_precision", "gaze_drag", "gaze_left", "gaze_right",
            "gaze_quickcal", "sens_up", "sens_down", "layout_reset", "screens_toggle", "keyboard_toggle", "float_toggle",
-           "dock_all", "spin_next", "spin_prev", "carry_toggle", "steam_menu", "pause_toggle", "dictate", "dictate_hold",
+           "dock_all", "spin_next", "spin_prev", "carry_toggle", "mouse_lock", "steam_menu", "pause_toggle", "dictate", "dictate_hold",
            "frunner", "os_menu", "hands_toggle", "laser_floor_toggle", "release_keys", "desktopless_toggle", "close_app",
            *TILE_ACTIONS,
            "keys_list", "desktop_start", "key", "none")
@@ -569,9 +573,10 @@ FLOAT_ACTIONS = {"float_toggle": b"float pointer", "dock_all": b"dock all"}
 # so the next one to the right or left comes to the front, and screens_toggle hides or shows the
 # screens. carry_toggle carries the panel under the 3D mouse (off any panel: the one nearest your gaze)
 # with its ray until a click or Enter (Esc puts it back); another press meanwhile turns carry-all on or off (Meta+A is the
-# Arteck HB305 touchpad's four-finger tap). They don't need pointer mode either.
+# Arteck HB305 touchpad's four-finger tap). mouse_lock keeps the 3D mouse on the window it's on. They don't
+# need pointer mode either.
 SCREENS_ACTIONS = {"spin_next": b"spin next", "spin_prev": b"spin prev", "screens_toggle": b"toggle",
-                   "carry_toggle": b"carry toggle"}
+                   "carry_toggle": b"carry toggle", "mouse_lock": b"mouselock toggle"}
 # frunner (frunner/ft-frunner, in the Frametop desktop) opens or closes its search; it's told
 # what pressed it, since one from a mouse or controller opens Frametop's keyboard too. It doesn't
 # need pointer mode, and does nothing while Frametop is paused.
@@ -1004,6 +1009,12 @@ class Pointer:
         # or says False: the joystick then. PointerLease sets it (ft-screens' "keyboard", its
         # fifth word).
         self.wheel_to = lambda notches, hwheel=0: False
+        # The same for motion (counts) and for the buttons, while a game holds the mouse on the panel
+        # it's locked to (ft-screens' "mouselook"): the laser stays where it is, the game gets these.
+        self.look_to = lambda dx, dy: False
+        self.press_to = lambda name, value: False
+        self.look_down = set()  # the buttons press_to took, whose releases go there too
+        self.look_kept = 0.0  # the helper last heard that the mouse is in use then (flush)
         self.claim_at = None  # when to press the claim button
         self.claim_release = None
         self.system_at = None  # dashboard toggle: when to press the virtual system button
@@ -1132,7 +1143,13 @@ class Pointer:
             self.send(f"{'precision' if name == 'gaze_precision' else 'gazedrag'} {source} {value}")
             return
         driver = self.DRIVER_BUTTONS.get(name)
-        if driver:
+        if driver and (name in self.look_down if value == 0 else self.press_to(name, 1)):
+            self.wake(now)
+            if value:
+                self.look_down.add(name)
+            else:
+                self.look_up(name)
+        elif driver:
             self.wake(now)
             self.flush()
             self.send(f"btn {driver} {value}")
@@ -1207,9 +1224,20 @@ class Pointer:
         if not (self.dx or self.dy) or (now is not None and now - self.move_at < self.MOVE_EVERY):
             return
         self.move_at = time.monotonic() if now is None else now
+        if self.look_to(self.dx, self.dy):
+            self.dx = self.dy = 0
+            if self.move_at - self.look_kept >= 0.5:  # still the mouse's: no other pointer takes over
+                self.look_kept = self.move_at
+                self._move(0.0, 0.0)
+            return
         # Mouse right turns the ray right (negative yaw); mouse down tilts it down.
         self._move(-self.dx * self.sensitivity, -self.dy * self.sensitivity)
         self.dx = self.dy = 0
+
+    def look_up(self, name):
+        """A button press_to took comes up, there."""
+        self.look_down.discard(name)
+        self.press_to(name, 0)
 
     def dashboard(self, now=None):
         """Toggle the SteamVR dashboard with the virtual controller's system button.
@@ -1317,6 +1345,8 @@ class Pointer:
         for driver in sorted(self.driver_down):
             self.send(f"btn {driver} 0")
         self.driver_down.clear()
+        for name in sorted(self.look_down):
+            self.look_up(name)
         self.end_pulses()
         self.gaze_awake_until = 0.0
         self.send("hide pause")
@@ -1432,12 +1462,15 @@ class PointerLease:
         self.holding = False
         # Each Pointer's wheel_to (Pointer.scroll): the relay's, which sends notches to ft-screens.
         self.wheel_to = lambda notches, hwheel=0: False
+        # ...and its look_to and press_to: the relay's, through KWin's EIS.
+        self.look_to = lambda dx, dy: False
+        self.press_to = lambda name, value: False
 
     def configure(self, on, sensitivity, idle, wake_counts, paused):
         """frametop.conf's pointer settings (pointer_settings), put in place."""
         if on:
             p = self.conf or Pointer(0.03, 30)
-            p.wheel_to = self.wheel_to
+            p.wheel_to, p.look_to, p.press_to = self.wheel_to, self.look_to, self.press_to
             p.sensitivity, p.idle, p.wake_counts = sensitivity, idle, wake_counts
             self.conf = p
             log(f"pointer mode: {p.sensitivity} deg/count, idle {p.idle} s, wake {p.wake_counts} counts")
@@ -1581,6 +1614,8 @@ class Relay:
         self.last_typing = 0.0  # the helper was last told of a key then (see "typing" at the top)
         self.lease = PointerLease()
         self.lease.wheel_to = self.wheel_to
+        self.lease.look_to, self.lease.press_to = self.look_to, self.press_to
+        self.look_until = 0.0  # a game holds the mouse on the panel it's locked to until then (ft-screens' "mouselook")
         self.held = HeldKeys()
         self.typing = Typing()
         self.kb = FullKeyboardLink()
@@ -1856,6 +1891,18 @@ class Relay:
         text fields and games included (user, 2026-11-28: "make it the keyboard across the board").
         Not with the Keyboard setting on "never": Steam's is then the only one there is."""
         return self.vr_keyboard_mode() != "never"
+
+    LOOK_BUTTONS = {"left": BTN_LEFT, "right": BTN_RIGHT, "middle": BTN_MIDDLE, "back": BTN_SIDE}
+
+    def look_to(self, dx, dy):
+        """The mouse's own motion to the game that holds it (mouse_lock, issue 149), through KWin's EIS."""
+        return time.monotonic() < self.look_until and self.kwin_ei.motion(dx, dy)
+
+    def press_to(self, name, value):
+        """...and its buttons: the laser's take SteamVR's round trip, and it has one at a time."""
+        if value and time.monotonic() >= self.look_until:
+            return False
+        return self.kwin_ei.button(self.LOOK_BUTTONS[name], value)
 
     def wheel_to(self, notches, hwheel=0):
         """The 3D mouse's wheel to ft-screens, while its laser is on a panel (Pointer.scroll):
@@ -2925,6 +2972,12 @@ class Relay:
                     self.pause.screens_report(words[3] == "1")
                 if len(words) > 6:
                     self.pause.screens_float(words[6] != "0")
+            return
+        if cmd == "mouselook" and len(words) == 2:
+            # From ft-screens (no reply): a game holds the mouse on the panel it's locked to (1, each
+            # second), or doesn't. It moves and presses on the desktop, so only from this user.
+            if uid == os.getuid():
+                self.look_until = now + 3.0 if words[1] == "1" and not self.pause.paused else 0.0
             return
         if cmd == "notap" and len(words) == 1:
             # From ft-screens (no reply): a laser clicked with a modifier held (Super+drag, say).

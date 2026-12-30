@@ -20,7 +20,7 @@ enum Verb {
     Pause, InGames, SteamvrMode, Controllers, PadMode, HandSetting, SpinDistance, Hands,
     SteamvrList, Typing, CalPanel, Ray, Turn, HandInput, PalmMenu, GrabThat, Cutouts, Wallpaper,
     Float, Hold, Unfloat, Pose, Sub, Minimized, Moving, Torn, CarryToggle, CarryTake, CarryTurn, Carry, Up,
-    WindowDrag, AppKeys, Pulled,
+    WindowDrag, AppKeys, Pulled, MouseLock,
     Spin, Shift, ShiftBack, Recentre, ArrangedFrom,
     Anchor, Stay, Tile, Tiles, FloatApp, BarSide, CurveSet, SizeLock, GameFloat,
     Front, Debug, State,  // keep State last: kLastVerb, and the test walks Place..kLastVerb
@@ -75,7 +75,7 @@ inline Group GroupOf(Verb v) {
     case Cutouts: case Wallpaper:
         return CutoutsGroup;
     case Float: case Hold: case Unfloat: case Sub: case Minimized: case Moving: case Torn: case CarryToggle:
-    case CarryTake: case CarryTurn: case Carry: case Up: case WindowDrag: case AppKeys: case Pulled:
+    case CarryTake: case CarryTurn: case Carry: case Up: case WindowDrag: case AppKeys: case Pulled: case MouseLock:
         return FloatGroup;
     case Spin: case Shift: case ShiftBack: case Recentre: case ArrangedFrom:
         return SpinGroup;
@@ -165,6 +165,7 @@ inline Verb Parse(const char *cmd, Cmd &c) {
     if (std::sscanf(cmd, "carryturn %lf %lf", &c.da, &c.db) == 2) return CarryTurn;
     if (std::sscanf(cmd, "carry %d", &c.n) == 1) return Carry;
     if (std::strcmp(cmd, "up") == 0) return Up;
+    if (!std::strcmp(cmd, "mouselock") || !std::strncmp(cmd, "mouselock ", 10)) return MouseLock;
     if (std::sscanf(cmd, "windowdrag %15s %15s %15s %15s", c.mod, c.b1, c.b2, c.b3) == 4) return WindowDrag;
     if (std::sscanf(cmd, "appkeys %d", &c.n) == 1) return AppKeys;
     if (std::sscanf(cmd, "pulled %d %lf %lf %d", &c.n, &c.x, &c.y, &c.seq) >= 3) return Pulled;   // (no SEQ: 0, refused)

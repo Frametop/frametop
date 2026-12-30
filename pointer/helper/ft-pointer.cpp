@@ -617,6 +617,7 @@
 #include "../../hands/include/fh_ray.h"
 #include "../../screens/posemath.h"
 #include "calpanel.h"
+#include "confine.h"
 #include "deskclass.h"
 #include "devpose.h"
 #include "gameapp.h"
@@ -1441,6 +1442,15 @@ struct Pointer {
     // Turned off on purpose (the relay's pointer_toggle, "hide toggle"): gaze mode leaves it off
     // until something wakes it (see "Gaze owns the pointer" at the top).
     bool pointerOff = false;
+    // The mouse locked to a panel (KeepOnPanel): its overlay key, the part of it, and until when unless renewed.
+    std::string confineKey;
+    confine::Rect confineRect;
+    // Of the rectangle's width and height, kept clear of its edge: from the eye SteamVR's own laser comes off a panel
+    // about 0.15% inside it (measured 2026-12-29). ft-screens takes it as the edge itself (mouselock.h kEdge).
+    static constexpr double kConfineInset = 0.003;
+    Clock::time_point confineUntil{}, confineSought{};
+    confine::Keeper keeper;
+    bool Confined() const { return Clock::now() < confineUntil; }
     Vec3 anchor;
     double yaw = 0, pitch = 0;
     Vec3 followRef{0, 0, -1};  // head follow's reference direction (see the top)
@@ -2757,7 +2767,8 @@ struct Pointer {
         PickRayOwner(const bool typingSide[2]);
     void EndCancelledHolds(), HandFrame(), SteerHolds(), StartPendingBegins(), RayPress(), EndStaleHolds(),
         GestureEdges(const fh_pinch_t *const slots[3], bool allowed, bool screensNear);
-    void AimAndPose(), FindTarget(bool dragging, const Vec3 &dir, Pass &t),
+    void ConfineCommand(const char *arg);
+    void AimAndPose(), KeepOnPanel(), FindTarget(bool dragging, const Vec3 &dir, Pass &t),
         PlaceDots(const Vec3 &dir, const Vec3 &point, const Vec3 &sight, bool onPanel, bool onScene, bool typingQuiet);
     Hit nearest(Vec3 from, Vec3 d);
     bool OnVrSettingsPage(const Vec3 &from, const Vec3 &d);
@@ -3272,7 +3283,7 @@ void Pointer::ButtonCommand(const char *buf) {
         return;
     } else if (std::strncmp(buf, "btn b 0", 7) == 0 && rightButton(false)) {
         return;
-    } else if (std::strncmp(buf, "btn b 1", 7) == 0 && leftHeld) {
+    } else if (std::strncmp(buf, "btn b 1", 7) == 0 && leftHeld && !Confined()) {
         tilting = tiltStart = swallowedRight = true;  // right press while dragging: tilt, no right-click
     } else if (std::strncmp(buf, "btn b 0", 7) == 0 && swallowedRight) {
         tilting = swallowedRight = false;
@@ -3308,6 +3319,8 @@ void Pointer::ButtonCommand(const char *buf) {
         // the rest of the press: the ray finding the carried panel moved the cursor, the panel with
         // it, onto it again, nearer each frame, till it was at the eyes and went back (Daenon, 2026-11-07).
         if (leftHeld && !pressKey.empty()) pressKey.clear(), std::printf("drag lock: the press carries a panel\n");
+    } else if (std::strncmp(buf, "confine ", 8) == 0) {
+        ConfineCommand(buf + 8);
     } else if (std::strncmp(buf, "carry turn ", 11) == 0) {
         carryTurn = std::strncmp(buf + 11, "on", 2) == 0;
     } else if (double at[3]; std::sscanf(buf, "aimat %lf %lf %lf", &at[0], &at[1], &at[2]) == 3) {
@@ -3520,7 +3533,7 @@ void Pointer::RecenterAndGaze() {
         fr.tnow >= dropHoldUntil && raySide < 0 && !chordBtn.On() &&
         fr.tnow - gz.at < std::chrono::milliseconds(150)) {
         const Vec3 g = Rotate(hmd.mDeviceToAbsoluteTracking, Direction(gz.hy, gz.hp));
-        if (!gazeOwns && havePoint) {
+        if (!gazeOwns && havePoint && !Confined()) {
             const double off = std::acos(std::clamp(Dot(g, Normalize(lastPoint - fr.eye)), -1.0, 1.0)) * 180 / M_PI;
             if (off > gazeRetake && fr.tnow - lastMouse > std::chrono::milliseconds(300)) {
                 if (retakeSince == Clock::time_point{}) retakeSince = fr.tnow;
@@ -4672,7 +4685,68 @@ void Pointer::PosePointer() {
     }
 }
 
+// The mouse locked to a panel (ft-screens' "confine", confine.h): the direction stays on it, or on the popups
+// ft-screens draws over it (KEY.sub.N). With a button held too: a selection dragged past the edge stops there.
+void Pointer::KeepOnPanel() {
+    if (!Confined() || fr.rayMode) return;
+    const std::string popups = confineKey + ".sub.";
+    const auto own = handles.find(confineKey);
+    const auto uv = [&](double y, double p, double &u, double &v) {
+        vr::VROverlayIntersectionResults_t r{};
+        if (own == handles.end() || !visible[confineKey] || !Cast(own->second, anchor, Direction(y, p), &r)) return false;
+        return u = r.vUVs.v[0], v = r.vUVs.v[1], true;
+    };
+    const auto on = [&](double y, double p) {
+        double u, v;
+        if (uv(y, p, u, v) && confineRect.Has(u, v, kConfineInset)) return true;
+        vr::VROverlayIntersectionResults_t r{};
+        for (const auto &[key, handle] : handles)
+            if (key.rfind(popups, 0) == 0 && visible[key] && Cast(handle, anchor, Direction(y, p), &r)) return true;
+        return false;
+    };
+    double y = yaw, p = std::clamp(pitch, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
+    if (!keeper.Keep(on, uv, confineRect, y, p)) {
+        // It moved away from the pointer, or the pointer began beside it: from its middle.
+        Panel at;
+        Vec3 eye;
+        if (fr.tnow - confineSought < std::chrono::milliseconds(200)) return;   // (the search casts a grid of rays)
+        confineSought = fr.tnow;
+        if (!findPanel(confineKey.c_str(), at, eye).empty()) return;
+        const Vec3 middle = at.center + at.basis.x * (((confineRect.u0 + confineRect.u1) / 2 - 0.5) * at.width) +
+                            at.basis.y * (((confineRect.v0 + confineRect.v1) / 2 - 0.5) * at.height);
+        const Vec3 d = Normalize(middle - anchor);
+        keeper.StartAt(std::atan2(-d.x, -d.z) * 180 / M_PI, std::asin(std::clamp(d.y, -1.0, 1.0)) * 180 / M_PI);
+        if (!keeper.Keep(on, uv, confineRect, y, p)) return;   // (behind you, or edge on: nowhere to put it)
+    }
+    yaw = y, pitch = std::clamp(p, -posemath::kPitchClampDeg, posemath::kPitchClampDeg);
+}
+
+// "confine KEY [U0 V0 U1 V1]" (each second while it lasts; the texture's rectangle, V up as in SteamVR's hits)
+// or "confine off".
+void Pointer::ConfineCommand(const char *arg) {
+    char key[128];
+    double r[4] = {0, 0, 1, 1};
+    const int got = std::sscanf(arg, "%127s %lf %lf %lf %lf", key, &r[0], &r[1], &r[2], &r[3]);
+    const bool was = Confined();
+    if (got == 1 && !std::strcmp(key, "off")) {
+        confineUntil = {};
+        if (was) std::printf("mouse lock: off %s\n", confineKey.c_str());
+        return;
+    }
+    if ((got != 1 && got != 5) || !(r[0] < r[2] && r[1] < r[3])) return;
+    if (!was || confineKey != key) {
+        keeper.Forget();
+        confineSought = {};
+        gazeOwns = false, nudging = false;   // (the mouse has it till the lock goes: RecenterAndGaze)
+        std::printf("mouse lock: on %s\n", key);
+    }
+    confineKey = key;
+    confineRect = {r[0], r[1], r[2], r[3]};
+    confineUntil = Clock::now() + std::chrono::seconds(3);
+}
+
 void Pointer::AimAndPose() {
+    KeepOnPanel();
     const bool dragging = leftHeld || fr.tnow < dropHoldUntil;
     if (!dragging) tiltYaw = tiltPitch = 0;  // drop finished: back to plain pointing
     const Vec3 dir = Direction(yaw, pitch);

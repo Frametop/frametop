@@ -41,7 +41,7 @@ int main() {
         {"sub 5 1 10 20 300 200", Sub}, {"sub 5 1 off", Sub}, {"minimized 5 1", Minimized},
         {"moving 5 1", Moving}, {"torn 5 100 200", Torn}, {"carry toggle", CarryToggle}, {"carry take 5", CarryTake},
         {"carryturn 1.5 -2", CarryTurn}, {"carry 5", Carry}, {"up", Up},
-        {"windowdrag meta move resize none", WindowDrag}, {"appkeys 5", AppKeys}, {"pulled 103 0.5 0.02 7", Pulled}, {"spin 30", Spin},
+        {"windowdrag meta move resize none", WindowDrag}, {"appkeys 5", AppKeys}, {"mouselock", MouseLock}, {"mouselock toggle", MouseLock}, {"mouselock cursor 1 0 0 1 1", MouseLock}, {"pulled 103 0.5 0.02 7", Pulled}, {"spin 30", Spin},
         {"shift 0.25 -1.5 30", Shift}, {"shift back", ShiftBack}, {"recentre 1 0.00", Recentre},
         {"arrangedfrom", ArrangedFrom}, {"arrangedfrom 0.5000 1.6000 -0.2000 25.00", ArrangedFrom},
         {"anchor focused toggle", Anchor}, {"stay 2 on", Stay}, {"tile left", Tile}, {"tiles", Tiles},

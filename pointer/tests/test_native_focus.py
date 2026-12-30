@@ -27,6 +27,19 @@ class NativeFocusTests(unittest.TestCase):
             self.focus.update(key, self.out)
         self.assertEqual(self.out.sendto.call_count, 2)
 
+    def test_steams_store_page_takes_typing_on_each_return(self):
+        # as recorded on a Frame: the menu opens, the store's search box is clicked, then the menu closes
+        page = "valve.steam.browserview_MainBrowser_2"
+        for key in ("frametop.remote.101", "valve.steam.gamepadui.main", page, page, "frametop.remote.101", page):
+            self.focus.update(key, self.out)
+        self.assertEqual([c.args for c in self.out.sendto.call_args_list], [(f"click {page}".encode(), dashpatch.SCREENS)] * 2)
+
+    def test_opening_the_steam_menu_leaves_typing(self):
+        for key in ("frametop.remote.101", "valve.steam.gamepadui.main", "frametop.remote.101",
+                    "valve.steam.gamepadui.bar", "valve.steam.gamepadui.keyboard", "valve.steam.browserview_MainBrowser_2.bar"):
+            self.focus.update(key, self.out)
+        self.out.sendto.assert_not_called()
+
     def test_our_keyboard_controls_unknown_and_cursor_do_not_steal_typing(self):
         for key in ("org.framekeyboard.panel", "frametop.float.1.bar", "frametop.frunner", "-",
                     "gamescope.gamescope-0.cursor.70", "gamescope.gamescope-0.window.70.thumb",

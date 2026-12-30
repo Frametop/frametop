@@ -22,6 +22,7 @@ namespace mouselock {
 
 inline constexpr double kMovedPx = 24;        // this far on the panel...
 inline constexpr int64_t kNoAnswerMs = 200;   // ...and this long, with KWin's cursor still: held
+inline constexpr int64_t kPauseMs = 80;       // (a rest this long starts that over: motion comes each frame)
 inline constexpr int64_t kReportsMs = 3000;   // no report for this long: ft-floatd or its script has gone
 
 class Capture {
@@ -37,8 +38,8 @@ public:
         const double d = at_ ? std::hypot(x - x_, y - y_) : 0;
         at_ = true, x_ = x, y_ = y;
         if (d <= 0) return;
-        if (px_ == 0) since_ = now;
-        px_ += d;
+        if (px_ == 0 || now - motionAt_ > kPauseMs) since_ = now, px_ = 0;
+        motionAt_ = now, px_ += d;
         if (Reported(now) && px_ >= kMovedPx && now - since_ >= kNoAnswerMs) held_ = true;
     }
     bool Held(int64_t now) const { return held_ && Reported(now); }
@@ -46,7 +47,7 @@ public:
 private:
     bool Reported(int64_t now) const { return reported_ && now - reportAt_ < kReportsMs; }
     bool reported_ = false, held_ = false, at_ = false;
-    int64_t reportAt_ = 0, since_ = 0;
+    int64_t reportAt_ = 0, since_ = 0, motionAt_ = 0;
     double x_ = 0, y_ = 0, px_ = 0;
 };
 

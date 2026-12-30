@@ -45,6 +45,13 @@ int main() {
         check("a few pixels of jitter: not held", !c.Held(2400));
     }
     {
+        Capture c;   // (as seen on the Frame: a window that holds nothing was taken for one that does)
+        c.Report(true, 0);
+        c.Motion(500, 300, 0), c.Motion(500.2, 300, 60);
+        c.Motion(540, 300, 700);
+        check("a twitch, a rest, then a jump the cursor hasn't answered yet: not held", !c.Held(700));
+    }
+    {
         Capture c;
         for (int t = 0; t <= 1000; t += 10) c.Motion(t, 0, t);
         check("no report ever (no ft-floatd): not held", !c.Held(1000));

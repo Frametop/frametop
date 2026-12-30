@@ -1445,6 +1445,7 @@ struct Pointer {
     // The mouse locked to a panel (KeepOnPanel): its overlay key, the part of it, and until when unless renewed.
     std::string confineKey;
     double confineRect[4] = {0, 0, 1, 1};
+    static constexpr double kConfineInset = 0.0012;   // of the panel's width and height: about a pixel or two
     Clock::time_point confineUntil{}, confineSought{};
     confine::Keeper keeper;
     bool Confined() const { return Clock::now() < confineUntil; }
@@ -4693,8 +4694,10 @@ void Pointer::KeepOnPanel() {
         for (const auto &[key, handle] : handles) {
             const bool panel = key == confineKey;
             if ((!panel && key.rfind(popups, 0) != 0) || !visible[key] || !Cast(handle, anchor, d, &r)) continue;
-            if (!panel || (r.vUVs.v[0] >= confineRect[0] && r.vUVs.v[1] >= confineRect[1] &&
-                           r.vUVs.v[0] <= confineRect[2] && r.vUVs.v[1] <= confineRect[3]))
+            // (a hair inside: at the very edge SteamVR's own laser, from the eye, lands beside it)
+            const double in = kConfineInset;
+            if (!panel || (r.vUVs.v[0] >= confineRect[0] + in && r.vUVs.v[1] >= confineRect[1] + in &&
+                           r.vUVs.v[0] <= confineRect[2] - in && r.vUVs.v[1] <= confineRect[3] - in))
                 return true;
         }
         return false;

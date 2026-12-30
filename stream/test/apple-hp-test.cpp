@@ -635,6 +635,35 @@ void TestLossRepair() {
 }
 
 void TestFullLoopbackSession() {
+void TestScroll() {
+    // The virtual Mac's ServerInit bitmap: 0x17 is in it, 0x18 isn't.
+    std::vector<uint8_t> name(22, 0);
+    const uint8_t bitmap[5] = {0xbf, 0xf6, 0xe7, 0x2f, 0xec};
+    std::copy(bitmap, bitmap + 5, name.begin() + 6);
+    CHECK(ServerTakesMessage(name, 0x17) && ServerTakesMessage(name, 0x1d));
+    CHECK(!ServerTakesMessage(name, 0x01) && !ServerTakesMessage(name, 0x80));
+    name.resize(21);
+    CHECK(!ServerTakesMessage(name, 0x17));  // a plain name
+
+    const auto m = BuildScrollEvent0x17(-7, 50, 300, 200);
+    CHECK(m.size() == 58 && m[0] == 0x17 && ReadBe16(&m[2]) == 54 && ReadBe16(&m[4]) == 1 && ReadBe16(&m[6]) == 11);
+    CHECK(int16_t(ReadBe16(&m[8])) == -1 && ReadBe16(&m[10]) == 5);
+    CHECK(ReadBe32(&m[18]) == 5u << 16);
+    CHECK(int32_t(ReadBe32(&m[26])) == -7 && ReadBe32(&m[30]) == 50 && ReadBe32(&m[34]) == 0);
+    CHECK(ReadBe32(&m[38]) == 0 && ReadBe32(&m[50]) == 2);
+    CHECK(ReadBe16(&m[54]) == 300 && ReadBe16(&m[56]) == 200);
+
+    ScrollSteps s;
+    CHECK(s.Take(1, 50, 5000) == 50 && s.Take(-1, 50, 5000) == -50);
+    int sum = 0;
+    for (int i = 0; i < 100; ++i) sum += s.Take(0.013, 50, 5000);  // a hand's scroll: 1.3 notches
+    CHECK(sum == 65);
+    CHECK(s.Take(0.01, 50, 5000) == 0 && s.Take(-0.02, 50, 5000) == -1);  // turned round
+    CHECK(s.Take(1e9, 50, 5000) == 5000 && s.Take(NAN, 50, 5000) == 0);
+}
+
+// `precise`: the Mac says it takes the 0x17 scroll event.
+void TestFullLoopbackSession(bool precise) {
     // Ephemeral TCP listener on 127.0.0.1 + distinct server/client UDP port pairs on loopback.
     const int srv_listen = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(srv_listen >= 0);
@@ -727,8 +756,11 @@ void TestFullLoopbackSession() {
         std::vector<uint8_t> sinit(24, 0);
         WriteBe16(&sinit[0], 3840);
         WriteBe16(&sinit[2], 2160);
-        WriteBe32(&sinit[20], 4);
-        sinit.insert(sinit.end(), {'T', 'e', 's', 't'});
+        std::vector<uint8_t> name(precise ? 22 : 0, 0);
+        if (precise) name[6 + 2] = 0x01;
+        name.insert(name.end(), {'T', 'e', 's', 't'});
+        WriteBe32(&sinit[20], uint32_t(name.size()));
+        sinit.insert(sinit.end(), name.begin(), name.end());
         if (!SendAll(cfd, sinit)) {
             close(cfd);
             return;
@@ -840,10 +872,14 @@ void TestFullLoopbackSession() {
         for (int i = 0; i < 8; ++i) {
             std::vector<uint8_t> imsg;
             if (!read_enc(&imsg) || imsg.empty()) break;
+            // 2 notches up and 1 right at twice the speed
+            if (imsg[0] == 0x17 && imsg.size() == 58) {
+                saw_pure_scroll = precise && ReadBe32(&imsg[30]) == 200 && int32_t(ReadBe32(&imsg[26])) == -100;
+            }
             if (imsg[0] == 0x05 && imsg.size() == 6) {
                 if (imsg[1] == 0x02) saw_right = true;
                 else if (imsg[1] == 0x06) saw_right_mid = true;
-                else if (imsg[1] == 0x08) saw_pure_scroll = true;
+                else if (imsg[1] == 0x08) saw_pure_scroll = !precise;
                 else if (imsg[1] == 0x00 && saw_right_mid) saw_btn_clear = true;
             } else if (imsg[0] == 0x10) {
                 bool g_down = false;
@@ -893,7 +929,9 @@ void TestFullLoopbackSession() {
     }
     CHECK(client.SendMouseButton(0x111, true));   // BTN_RIGHT -> 0x02
     CHECK(client.SendMouseButton(0x112, true));   // BTN_MIDDLE -> 0x02 | 0x04 = 0x06
-    CHECK(client.SendMouseScroll(0.0, -2.0));     // 2 pure 0x08 scroll-up ticks even while buttons held
+    CHECK(client.precise_scroll() == precise);
+    if (precise) CHECK(client.SetScrollSpeed(2.0) && !client.SetScrollSpeed(2.0));
+    CHECK(client.SendMouseScroll(1.0, -2.0));     // a 0x17, or 2 pure 0x08 scroll-up ticks, even while buttons held
     CHECK(client.SendEvdevKey(29, true));         // Physical Left Ctrl -> 0x10 Globe (kVK_Function = 0x3f) down
     CHECK(client.SendInputBlur());                // Releases 0x10 Globe up + clears mouse buttons to 0x00
     std::vector<H264RtpAssembler::AccessUnit> later;
@@ -1699,7 +1737,9 @@ int main() {
     TestInputKeyMappingAndMetaHoldback();
     TestRfc3640AudioAndCredsStore();
     TestSleepWakeAndIdleLivenessTimeout();
-    TestFullLoopbackSession();
+    TestScroll();
+    TestFullLoopbackSession(false);
+    TestFullLoopbackSession(true);
     std::printf("apple_hp_test: all %d checks passed\n", g_checks);
     return 0;
 }

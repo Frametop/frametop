@@ -37,6 +37,7 @@ struct SessionOptions {
     int64_t rx_probe_ms = 6000;
     int64_t rx_timeout_ms = 15000;
     KeyboardMappingConfig keyboard{};
+    double scroll_speed = 1.0;   // how far a wheel notch goes, times the default
 };
 
 // Maps a Frametop remote app token ("apple:physical", "apple:virtual", "apple:virtual@1",
@@ -426,6 +427,7 @@ public:
         server_w_ = ReadBe16(sinit);
         server_h_ = ReadBe16(sinit + 2);
         const uint32_t name_len = ReadBe32(sinit + 20);
+        precise_scroll_ = false;
         if (name_len > 0) {
             std::vector<uint8_t> name_buf(std::min<uint32_t>(name_len, 4096));
             if (name_len > 4096 || !RecvExact(tcp_fd_, name_buf.data(), name_len)) {
@@ -433,6 +435,7 @@ public:
                 Close();
                 return false;
             }
+            precise_scroll_ = ServerTakesMessage(name_buf, 0x17);
         }
 
         // Check optional SessionSelect prompt (00 4a 00 01) when auth user != console user.
@@ -687,17 +690,31 @@ public:
     // and exact button_mask == 0x10 posts scroll down (-1) via SSAgent_PostScrollWheelEvent_rpc
     // without touching mouse button state; OR-ing buttons_mask_ or sending 0x20/0x40 falls through
     // into PostMouseEventIntoSession as extra mouse button clicks.
+    // Those bits move a Mac by a point each, so a Mac that takes 0x17 gets the distance instead.
     bool SendMouseScroll(double dx, double dy) {
-        (void)dx;
-        if (tcp_fd_ < 0 || dy == 0.0) return tcp_fd_ >= 0;
-        scroll_accum_y_ = 0.0;
-        const int ticks = std::clamp(int(std::lround(std::fabs(dy))), 1, 12);
-        const uint8_t bit = (dy < 0.0) ? 0x08 : 0x10;
+        if (tcp_fd_ < 0) return false;
+        if (precise_scroll_) {
+            const double points = kScrollPointsPerNotch * opt_.scroll_speed;
+            const int px = -scroll_x_.Take(dx, points, kMaxScrollPoints);
+            const int py = -scroll_y_.Take(dy, points, kMaxScrollPoints);
+            return (px == 0 && py == 0) || SendEncrypted(BuildScrollEvent0x17(px, py, last_ptr_x_, last_ptr_y_));
+        }
+        const int ticks = scroll_y_.Take(dy, opt_.scroll_speed, 12);
+        const uint8_t bit = (ticks < 0) ? 0x08 : 0x10;
         bool ok = true;
-        for (int t = 0; t < ticks; ++t) {
+        for (int t = 0; t < std::abs(ticks); ++t) {
             ok = SendEncrypted(BuildPointerEvent(bit, last_ptr_x_, last_ptr_y_)) && ok;
         }
         return ok;
+    }
+
+    bool precise_scroll() const { return precise_scroll_; }
+
+    // How far a wheel notch goes, times the default. True: it changed.
+    bool SetScrollSpeed(double speed) {
+        if (speed == opt_.scroll_speed) return false;
+        opt_.scroll_speed = speed;
+        return true;
     }
 
     const KeyboardMappingConfig &keyboard_mapping() const { return key_mapper_.config(); }
@@ -1157,7 +1174,11 @@ private:
     uint8_t buttons_mask_ = 0;
     uint16_t last_ptr_x_ = 0;
     uint16_t last_ptr_y_ = 0;
-    double scroll_accum_y_ = 0.0;
+    static constexpr double kScrollPointsPerNotch = 50.0;  // about what a notch goes in a Linux app
+    static constexpr int kMaxScrollPoints = 5000;
+    bool precise_scroll_ = false;
+    ScrollSteps scroll_x_{};
+    ScrollSteps scroll_y_{};
     std::vector<uint8_t> tcp_rx_buf_;
     uint32_t last_media_ssrc_ = 0;
     uint64_t video_rtp_pkts_ = 0;

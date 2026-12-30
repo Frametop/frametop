@@ -9,13 +9,13 @@ scale in thousandths (`ft-layout remote-view` prints them). CREDENTIALS is the f
 password and certificate; the password is read here, so that it is on krdpserver's command line
 only, which takes it no other way. krdp takes a screen by its number in
 Qt's list, and sends the pointer as if that screen sat at 0,0, so this looks the number up and
-loads ft-krdp-pointer.so (krdp-pointer.c), which puts the pointer where the screen is."""
+loads ft-remote-input.so (remote-input.c), which puts the pointer where the screen is."""
 import getpass
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-POINTER = os.path.join(HERE, "build", "ft-krdp-pointer.so")
+POINTER = os.path.join(HERE, "build", "ft-remote-input.so")
 
 
 def command(name, x, y, scale, port, creds, screens, env, pointer=POINTER):

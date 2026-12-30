@@ -1,4 +1,5 @@
-// krdp-pointer.c: where a point of krdp's picture lands in the workspace. Offline.
+// remote-input.c: where a point of krdp's picture lands in the workspace, and no XInput2
+// events for xfreerdp. Offline.
 #include <dlfcn.h>
 #include <math.h>
 #include <stdio.h>
@@ -17,7 +18,7 @@ static void *FakeDlsym(void *handle, const char *name) {
     return *(void **)&(void (*)(struct ei_device *, double, double)){Libei};
 }
 #define dlsym FakeDlsym
-#include "../krdp-pointer.c"
+#include "../remote-input.c"
 
 static void Expect(const char *what, const char *at, double x, double y, double wantX, double wantY) {
     g_x = g_y = 0, g_scale = 1;
@@ -39,5 +40,6 @@ int main(void) {
     Expect("a screen left of the origin", "-1920 0 2000", 200, 100, -1820, 50);
     Expect("not a place", "left", 100, 50, 100, 50);
     Expect("no scale", "10 10 0", 100, 50, 100, 50);
+    if (XISelectEvents(NULL, 0, NULL, 1) != 0) g_failed = 1;
     return g_failed;
 }

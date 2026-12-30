@@ -128,21 +128,23 @@ match_krdp() {
   echo "krdpserver isn't serving $v" >&2
 }
 
-# Start FreeRDP inside the VNC screen, sized for $v.
+# Start FreeRDP inside the VNC screen, sized for $v. Without our library its pointer is one move
+# behind (remote/remote-input.c).
 # /cert:ignore is fine here: the connection never leaves this host.
 start_rdp() {
   read -r _ _ _ w h _ <<< "$v"
   match_krdp
   box env DISPLAY=$display bash -c '
-    size=$1 creds=$2 rdp_port=$3
+    size=$1 creds=$2 rdp_port=$3 input=$4
     if [ "$(xrandr | sed -n "s/.*current \([0-9]*\) x \([0-9]*\),.*/\1x\2/p")" != "$size" ]; then
       xrandr --newmode "$size" 0 "${size%x*}" 0 0 0 "${size#*x}" 0 0 0 2>/dev/null || true
       xrandr --addmode VNC-0 "$size" 2>/dev/null || true
       xrandr --fb "$size" --output VNC-0 --mode "$size"
     fi
+    [ ! -e "$input" ] || export LD_PRELOAD=$input
     exec xfreerdp /v:127.0.0.1:"$rdp_port" /u:"$(id -un)" /p:"$(cat "$creds/password")" \
       /cert:ignore /size:"$size" -decorations +clipboard >/dev/null 2>&1
-  ' vnc-rdp "${w}x$h" "$creds" "$rdp_port" || true &
+  ' vnc-rdp "${w}x$h" "$creds" "$rdp_port" "$(realpath "$here/../remote/build/ft-remote-input.so")" || true &
   rdp=$!
 }
 

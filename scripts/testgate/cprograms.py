@@ -185,7 +185,7 @@ def items(root, env=os.environ):
             out.append(single(rel, CXX, cflags="-I."))
     out += [
         single("power/standby-test.cpp", CXX),   # ft-powerd's forced standby (power/standby.h)
-        single("remote/test/krdp-pointer-test.c", GNU11, libs="-lm"),   # remote access's pointer (remote/krdp-pointer.c)
+        single("remote/test/remote-input-test.c", GNU11, libs="-lm"),   # remote access's pointer (remote/remote-input.c)
         single("stream/test/hostinput-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/clipboard-test.cpp", CXX, cflags="-Istream"),
         single("stream/test/audio-clock-test.cpp", CXX),

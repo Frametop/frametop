@@ -12,6 +12,7 @@
 // Theater: its window lent to SteamVR's theater, back when it leaves (gstheater.h).
 
 #include "vrpanel.h"
+#include "mousepanel.h"
 #include "gscontrol.h"
 #include "gsdisplay.h"
 #include "gslink.h"
@@ -209,16 +210,11 @@ void GsPanelEvents(Screen &s, int index) {
     if (!g_gsControl) return;
     gsapps::Control &gs = *g_gsControl;
     auto one = [&](const vr::VREvent_t &ev, int sub, int ox, int oy, int h) {
+        if (!mousepanel::Event(index, ev)) return;
         const int64_t now = NowMs();
         if (ev.eventType != vr::VREvent_FocusLeave) {
             s.inputMs = now;
             NoteLaser(s, ev);
-        }
-        const int ours = OurPointer(ev.trackedDeviceIndex);
-        if (ev.eventType == vr::VREvent_FocusLeave) {
-            if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
-        } else if (ours > 0) {
-            g_mouseScreen = index, g_mouseDevice = ev.trackedDeviceIndex;
         }
         // where on the X screen (OpenVR's y runs up from the bottom)
         const int x = ox + int(std::lround(ev.data.mouse.x)), y = oy + h - int(std::lround(ev.data.mouse.y));

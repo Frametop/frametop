@@ -131,6 +131,7 @@
 #include "padmode.h"
 #include "vrcarry.h"
 #include "vrmouselock.h"
+#include "mousepanel.h"
 #include "vrcommand.h"
 #include "../hands/include/fh_events.h"
 
@@ -7111,14 +7112,9 @@ void ft_vr_poll(void (*handle)(const struct ft_event *, void *), void *data) {
         vr::VREvent_t ev;
         // The screen itself (and a floating window's popups): input for KWin.
         auto panelEvent = [&](const vr::VREvent_t &ev, bool sub) {
-            // Where the 3D mouse's wheel goes (ft_vr_mouse_screen). Another controller's laser
-            // leaving doesn't take it away. Track focus even when a fling defers KWin's leave.
-            const int ours = OurPointer(ev.trackedDeviceIndex);
-            if (ev.eventType == vr::VREvent_FocusLeave) {
-                if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
-            } else if (ours > 0) {
-                g_mouseScreen = index, g_mouseDevice = ev.trackedDeviceIndex;
-            }
+            // Where the 3D mouse's wheel goes (ft_vr_mouse_screen). Track focus even when a fling
+            // defers KWin's leave.
+            if (!mousepanel::Event(index, ev)) return;
             if (HandScrollEvent(index, ev, handle, data)) return;
             ft_event e{};
             e.screen = index;

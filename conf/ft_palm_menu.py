@@ -66,9 +66,9 @@ CATALOGUE = (
 # closed (screens/palmtiles.h's kOpenDesktop, WithoutDesktop). The relay takes these from the palm too.
 ADDED = frozenset({"desktop_start"})
 # The relay's other actions make no sense from a tap on the palm: clicks and scrolls where the
-# pointer is, what's held down, and the two that pass a button through or do nothing.
+# pointer is, the mouse locked to the window it's on, what's held down, and the two that pass a button through or do nothing.
 LEFT_OUT = frozenset({"left", "right", "middle", "back", "scroll_up", "scroll_down", "gaze_precision", "gaze_drag",
-                      "gaze_left", "gaze_right", "dictate_hold", "key", "none"})
+                      "gaze_left", "gaze_right", "mouse_lock", "dictate_hold", "key", "none"})
 
 
 SPACE = " \t\r\n"   # what a field is trimmed of (screens/palmtiles.h's Trim)

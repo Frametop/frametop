@@ -746,6 +746,7 @@ public:
     // Feeds one decrypted RTP packet; emits 0 or more reassembled Annex-B access units.
     void PushPacket(const SrtpContext::RtpHeader &hdr, const std::vector<uint8_t> &payload,
                     std::vector<AccessUnit> *out_aus) {
+        groups_[hdr.ssrc].Saw(hdr.seq);
         if (payload.empty()) {
             groups_[hdr.ssrc].no_picture.insert(hdr.seq);
             return;
@@ -804,6 +805,13 @@ private:
         std::set<uint16_t> no_picture;  // arrived, but carry no picture data
         bool flushed = false;
         uint16_t flushed_seq = 0;       // the newest packet of the last flushed picture
+        bool seen = false;
+        uint16_t first_seq = 0;         // the oldest packet that came before the first picture was flushed
+
+        void Saw(uint16_t seq) {
+            if (!seen || (!flushed && int16_t(seq - first_seq) < 0)) first_seq = seq;
+            seen = true;
+        }
     };
 
     using PacketMap = std::map<uint16_t, std::vector<uint8_t>>;
@@ -819,12 +827,13 @@ private:
         return order;
     }
 
-    // Whether no packets are missing since the last flushed picture. Notes it when some are.
+    // Whether no packets are missing since the last flushed picture, or for the first one since the
+    // stream's first packet (its decoder configuration, usually). Notes it when some are.
     bool CheckComplete(Group &grp) {
         bool whole = true;
         const auto order = InOrder(grp.packets);
         const uint16_t newest = order.back()->first;
-        const uint16_t from = grp.flushed ? uint16_t(grp.flushed_seq + 1) : order.front()->first;
+        const uint16_t from = grp.flushed ? uint16_t(grp.flushed_seq + 1) : grp.first_seq;
         for (uint16_t s = from; s != newest; ++s) {
             if (!grp.packets.count(s) && !grp.no_picture.count(s)) {
                 whole = false;
@@ -843,6 +852,7 @@ private:
 
     void FlushGroup(uint32_t ssrc, Group &grp, std::vector<AccessUnit> *out_aus) {
         if (grp.packets.empty()) return;
+        const bool first = !grp.flushed;
         const bool whole = CheckComplete(grp);
         bool intra = false;  // also when what came of it is too broken for the decoder
         size_t bytes = 0;
@@ -911,7 +921,10 @@ private:
         grp.packets.clear();
         for (const auto &nal : nals) intra = intra || IsH264IntraNal(nal.data(), nal.size());
         if (intra) ++intra_pictures_, intra_bytes_ += bytes;
-        if (nals.empty()) return;
+        if (nals.empty()) {
+            if (first) damaged_ = true;  // it began before the first packet that came
+            return;
+        }
 
         bool has_inband_sps = false;
         bool is_key = false;
@@ -938,7 +951,10 @@ private:
             }
         }
 
-        if (!has_config() && !has_inband_sps) return;  // Can't decode before first SPS/PPS.
+        if (!has_config() && !has_inband_sps) {  // Can't decode before first SPS/PPS.
+            damaged_ = true;
+            return;
+        }
 
         AccessUnit au;
         au.ssrc = ssrc;

@@ -590,6 +590,51 @@ void TestDamagedPictures() {
     CHECK(aus.size() == 2 && !w.damaged());
 }
 
+// The first picture is the one everything builds on, and nothing came before it to count from.
+void TestFirstPictureLost() {
+    const auto pkt92 = BuildAvcConfig0x92Packet(BuildSyntheticHighProfileSps(52, 8), {0x68, 0xce, 0x3c, 0x80});
+    std::vector<H264RtpAssembler::AccessUnit> aus;
+    SrtpContext::RtpHeader h{};
+    h.ssrc = 7;
+    for (int lost = -1; lost < 3; ++lost) {  // none, or one of its three packets
+        H264RtpAssembler a;
+        h.seq = 65535;
+        a.PushPacket(h, pkt92, &aus);
+        PushPicture(a, 0, 1000, lost, &aus, true);
+        PushPicture(a, 3, 2000, -1, &aus);
+        CHECK(a.damaged() == (lost >= 0) && a.pictures_damaged() == uint64_t(lost >= 0));
+        PushPicture(a, 6, 3000, -1, &aus, true);
+        CHECK(!a.damaged());
+    }
+    {
+        H264RtpAssembler a;  // all of it
+        h.seq = 10;
+        a.PushPacket(h, pkt92, &aus);
+        PushPicture(a, 14, 2000, -1, &aus);
+        CHECK(a.damaged());
+    }
+    {
+        H264RtpAssembler a;  // the configuration too: seen from what can't be decoded
+        PushPicture(a, 11, 1000, 0, &aus, true);
+        CHECK(a.damaged());
+        H264RtpAssembler b;
+        PushPicture(b, 11, 1000, -1, &aus, true);
+        CHECK(b.damaged());
+        h.seq = 14;
+        b.PushPacket(h, pkt92, &aus);
+        PushPicture(b, 15, 2000, -1, &aus, true);
+        CHECK(!b.damaged());
+    }
+    H264RtpAssembler a;  // two packets that swapped places on the way aren't a loss
+    aus.clear();
+    PushPicture(a, 11, 1000, 2, &aus, true);
+    h.seq = 10;
+    a.PushPacket(h, pkt92, &aus);
+    h.seq = 13, h.timestamp = 1000, h.marker = true;
+    a.PushPacket(h, {0x7c, 0x45, 0x72, 0x55}, &aus);
+    CHECK(aus.size() == 1 && !a.damaged());
+}
+
 void TestLossRepair() {
     constexpr int64_t kMs = 1'000'000LL;
     // The times (ms) it asks at over `ms`, stepped every 10 ms. A picture is damaged every
@@ -1694,6 +1739,7 @@ int main() {
     TestAvcConfig0x92AndSpsPatch();
     TestH264RtpAssembler();
     TestDamagedPictures();
+    TestFirstPictureLost();
     TestLossRepair();
     TestZeroDelayPoc2Rewrite();
     TestInputKeyMappingAndMetaHoldback();

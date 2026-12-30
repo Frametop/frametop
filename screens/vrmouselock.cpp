@@ -2,7 +2,8 @@
 // "lock/confine the mouse cursor to a single window for flatscreen game and other").
 //
 // Locking keeps the pointer on the panel the 3D mouse's laser is on: a floating window, a remote display, an app's
-// panel, or a desktop screen, and there on the window under the pointer (its dialogs and menus with it). The pointer
+// panel, or a desktop screen, and there on the window under the pointer (its dialogs and menus with it). One of KWin's
+// windows is its content, without the title bar and borders. The pointer
 // helper does that ("confine KEY U0 V0 U1 V1", pointer/helper/confine.h). The panel's bar and its resize handle
 // stay away meanwhile, so nothing at its edge takes the laser.
 //
@@ -18,6 +19,7 @@
 #include "mouselock.h"
 #include "vrmouselock.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -28,7 +30,8 @@ static struct MouseLock {
     int panel = -1;
     bool kwin = false;                  // one of the desktop's own panels: KWin's cursor can be asked about
     bool dashboard = false;             // the dashboard was open last tick
-    double rect[4] = {0, 0, 1, 1};      // the window's part of the panel (u0 v0 u1 v1, v up); all of a floating window's
+    bool window = false;                // ft-floatd has said where the window is:
+    double rect[4] = {0, 0, 1, 1};      // ...L T R B, as fractions of its screen from the top left
     mouselock::Capture capture;
     std::string confined;               // what the helper was told last
     bool look = false;                  // ...and the relay
@@ -80,7 +83,7 @@ static void Report(const char *args, char *reply, int size) {
     if (std::sscanf(args, "%*d %7s", gone) == 1 && !std::strcmp(gone, "gone")) return MouseLockEnd("its window closed or moved away");
     g_lock.capture.Report(moved != 0, NowMs());
     if (std::sscanf(args, "%*d %lf %lf %lf %lf", &l, &t, &r, &b) == 4 && l < r && t < b)
-        g_lock.rect[0] = l, g_lock.rect[1] = 1 - b, g_lock.rect[2] = r, g_lock.rect[3] = 1 - t;
+        g_lock.window = true, g_lock.rect[0] = l, g_lock.rect[1] = t, g_lock.rect[2] = r, g_lock.rect[3] = b;
 }
 
 void MouseLockCommand(const char *args, char *reply, int size) {
@@ -92,13 +95,16 @@ void MouseLockCommand(const char *args, char *reply, int size) {
     std::snprintf(reply, size, "ok panel %d %s", g_lock.panel + 1, g_lock.look ? "look" : "point");
 }
 
-// The locked window's part of the panel's buffer, pixels: of a floating window's, which is a crop of a larger
-// buffer, or of the whole screen.
+// The locked window's part of the panel's buffer (its screen), pixels. A floating window's panel shows a crop of that.
 struct Part { double x0, y0, x1, y1; };
 static Part LockedPart(const Screen &s) {
     const bool crop = s.floating && s.cropW > 0;
     const double x = crop ? s.cropX : 0, y = crop ? s.cropY : 0, w = crop ? s.cropW : s.width, h = crop ? s.cropH : s.height;
-    return {x + g_lock.rect[0] * w, y + (1 - g_lock.rect[3]) * h, x + g_lock.rect[2] * w, y + (1 - g_lock.rect[1]) * h};
+    const Part all{x, y, x + w, y + h};
+    if (!g_lock.window) return all;
+    const Part p{std::max(all.x0, g_lock.rect[0] * s.width), std::max(all.y0, g_lock.rect[1] * s.height),
+                 std::min(all.x1, g_lock.rect[2] * s.width), std::min(all.y1, g_lock.rect[3] * s.height)};
+    return p.x0 < p.x1 && p.y0 < p.y1 ? p : all;   // (moving to another place on its output: the crop follows a moment later)
 }
 
 void UpdateMouseLock() {

@@ -28,7 +28,8 @@ function win(id, output, x, y, width, height, more) {
      "fullScreenChanged", "minimizedChanged", "maximizedChanged", "tileChanged"].forEach(n => { w[n] = new Signal(); });
     return Object.assign(w, more);
 }
-const game = win("game", screen, 200, 100, 1000, 500), floating = win("float", spare, 4100, 4100, 800, 600);
+const game = win("game", screen, 196, 70, 1008, 534, {clientGeometry: {x: 200, y: 100, width: 1000, height: 500}});
+const floating = win("float", spare, 4100, 4100, 800, 600, {clientGeometry: {x: 4100, y: 4130, width: 800, height: 570}});
 const workspace = {windows: [game, floating], cursorPos: {x: 300, y: 200}, cursorPosChanged: new Signal(), screens: [screen, spare],
                    screensChanged: any, windowAdded: any, windowRemoved: any, windowActivated: any, clientArea: () => screen.geometry,
                    windowList() { return this.windows; }, get stackingOrder() { return this.windows; }};
@@ -43,7 +44,7 @@ check("not asked: the cursor isn't listened to", workspace.cursorPosChanged.slot
 
 const part = [0.1, 0.1, 0.6, 0.6];
 say({cmd: "cursor-watch", output: "WL-0"});
-check("asked: answers at once, with the window's part of its screen", cursor(), [{ev: "cursor", moved: false, win: part}]);
+check("asked: answers at once, with the part of its screen the window's content has", cursor(), [{ev: "cursor", moved: false, win: part}]);
 check("no move: nothing for a second", tick(19), []);
 check("...then that it's still there", tick(1), [{ev: "cursor", moved: false, win: part}]);
 for (let i = 0; i < 30; ++i) workspace.cursorPosChanged.emit();
@@ -61,7 +62,11 @@ say({cmd: "cursor-watch", output: "WL-0"});
 check("over no window: the whole screen", cursor(), [{ev: "cursor", moved: false}]);
 workspace.cursorPos = {x: 4300, y: 4300};
 say({cmd: "cursor-watch", output: "WL-1"});
-check("a floating window: its panel is the window", cursor(), [{ev: "cursor", moved: false}]);
+workspace.windows.push(win("dialog", spare, 4000, 4000, 1000, 1000, {popupWindow: true, transientFor: floating}));
+workspace.cursorPos = {x: 4050, y: 4050};
+say({cmd: "cursor-watch", output: "WL-1"});
+check("a floating window: its content, without its menu", cursor(), [{ev: "cursor", moved: false, win: [0.1, 0.13, 0.9, 0.7]}]);
+workspace.windows.pop();
 check("asked twice: one listener", workspace.cursorPosChanged.slots.length, 1);
 say({cmd: "cursor-watch", output: null});
 check("told to stop: silent, not listening", [tick(40), workspace.cursorPosChanged.slots.length], [[], 0]);

@@ -423,8 +423,9 @@ function underPointer() {
 
 // ft-screens' mouse lock (screens/vrmouselock.cpp): while it lasts, whether KWin's cursor moved (it stays put
 // while a game holds the pointer) and where the locked window is on its screen, at most every 50 ms and at least
-// once a second. The window is the one under the pointer when it starts; over none, or on a spare (a floating
-// window, whose panel shows only it), there's no window to say. A window's dialogs and menus count as part of it.
+// once a second. The window is the one under the pointer when it starts, or there's none to say. Its content only:
+// a game that scrolls its map at the edge gets nothing on the title bar or a border, where a click resizes it. Its
+// dialogs and menus count as part of it, but for a floating window's, which have panels of their own.
 let cursorOutput = "", cursorWindow = null, cursorMoved = false, cursorTicks = 0;
 const cursorTimer = new QTimer();
 cursorTimer.interval = 50;
@@ -440,8 +441,9 @@ function cursorReport() {
         if (w.deleted || w.minimized || !o || !w.output || w.output.name !== cursorOutput) {
             ev.gone = true;
         } else {
-            let l = w.frameGeometry.x, t = w.frameGeometry.y, r = l + w.frameGeometry.width, b = t + w.frameGeometry.height;
-            workspace.windowList().forEach(x => {
+            const c = w.clientGeometry;
+            let l = c.x, t = c.y, r = l + c.width, b = t + c.height;
+            if (!isSpare(w.output)) workspace.windowList().forEach(x => {
                 if (x === w || x.deleted || x.minimized || x.hidden || topOf(x) !== w) return;
                 const g = x.frameGeometry;
                 l = Math.min(l, g.x), t = Math.min(t, g.y), r = Math.max(r, g.x + g.width), b = Math.max(b, g.y + g.height);
@@ -463,7 +465,7 @@ function cursorWatch(output) {
     cursorWindow = null;
     if (!output) return;
     const w = underPointer();
-    if (w && w.output && w.output.name === output && !isSpare(w.output)) cursorWindow = w;
+    if (w && w.output && w.output.name === output) cursorWindow = w;
     cursorMoved = false;
     workspace.cursorPosChanged.connect(cursorMove);
     cursorReport();

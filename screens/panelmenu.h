@@ -44,6 +44,7 @@ enum class Item {
     CurveRadius,   // a curved display's radius: a slider, dragged or tapped along (not a click: it stays open)
     CurveAuto,     // ...automatic, its distance from the head each time it's moved (checked when it is)
     GameFloat,     // Float in World: it stays shown inside a game (checked when on; vrgamefloat.cpp)
+    Shortcuts,     // Keyboard Shortcuts: what it shows gets them while it's typed in, not Frametop (checked when on; vrshortcuts.cpp)
 };
 
 struct Row {
@@ -68,6 +69,7 @@ struct Kind {
     bool curved = false;     // curved now
     bool views = true;       // it can be kept in view (not Steam's own window: Steam paints it only with the dashboard)
     bool gameFloats = false; // it can stay shown in a game (GameFloatOffered)
+    bool shortcuts = false;  // it shows an app or a computer that can have the keyboard shortcuts (Screen::shortcuts)
 };
 
 // Desktop screens and remote displays have the layout's own row (reset).
@@ -83,7 +85,7 @@ inline bool Tile(Item i) { return i == Item::Curve || i == Item::Rotate || i == 
 
 inline std::vector<Row> Main(const Kind &k) {
     std::vector<Row> r;  // (reserved, then pushed: GCC 16's -O2 -Warray-bounds misreads growing an initializer list)
-    r.reserve(15);
+    r.reserve(16);
     r.push_back({Item::Curve}), r.push_back({Item::Rotate});
     if (k.floating) r.push_back({Item::Dock}), r.push_back({Item::Close});
     // (user, 2026-11-29: "if the user selectes curve on the display it should display the curve radius
@@ -96,6 +98,8 @@ inline std::vector<Row> Main(const Kind &k) {
     if (k.anchored && k.centres) r.push_back({Item::CentreDisplay});
     // (user, 2026-12-21: "a new setting for float in world ... that specific window stays showing while they are inside of a game")
     if (k.gameFloats) r.push_back({Item::GameFloat});
+    // (user, 2026-12-29: "when you are focused on a window, that window actually gets the keyboard shortcuts", for those switched on)
+    if (k.shortcuts) r.push_back({Item::Shortcuts});
     if (k.scales) r.push_back({Item::Scale});
     if (k.theater) r.push_back({Item::Theater});
     if (!k.rides) r.push_back({Item::MoveAll});
@@ -174,6 +178,7 @@ inline std::string Label(const Row &r) {
         case Item::CurveRadius: return "Curve Radius";
         case Item::CurveAuto: return "Automatic Radius";
         case Item::GameFloat: return "Float in World";
+        case Item::Shortcuts: return "Keyboard Shortcuts";
     }
     return "";
 }
@@ -187,7 +192,7 @@ inline bool Choice(Item i) {
 // on is turned off only by choosing another).
 inline bool Toggle(Item i) {
     return i == Item::Curve || i == Item::StayShown || i == Item::CentreDisplay || i == Item::LockSize ||
-           i == Item::ResolutionLock || i == Item::CurveAuto || i == Item::GameFloat;
+           i == Item::ResolutionLock || i == Item::CurveAuto || i == Item::GameFloat || i == Item::Shortcuts;
 }
 // It opens a page (a chevron at its right).
 inline bool Opens(Item i) { return i == Item::Placement || i == Item::BarPosition || i == Item::Scale; }

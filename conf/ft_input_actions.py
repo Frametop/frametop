@@ -26,7 +26,7 @@ GAZE_ACTIONS = ("gaze_toggle", "gaze_precision", "gaze_drag", "gaze_left", "gaze
 # Frametop Voice's dictation actions.
 VOICE_ACTIONS = ("dictate", "dictate_hold")
 
-# Key combinations ("key_bindings", "remote_key_bindings"): modifiers, each side's evdev code
+# Key combinations ("key_bindings"): modifiers, each side's evdev code
 # folded into the left one's.
 MODIFIERS = MappingProxyType({29: 29, 97: 29, 42: 42, 54: 42, 56: 56, 100: 56, 125: 125, 126: 125})
 
@@ -224,3 +224,17 @@ def release_combo(bindings, held, key):
         if action == "release_keys" and mods and last == str(key) and held.issuperset(mods):
             return combo
     return None
+
+
+def releases(pressed, bindings):
+    """Whether the relay takes pressed (a combination as "key_bindings" writes one) as release_keys, the
+    way it reads bindings: a key or modifier alone by its own binding, a right-hand modifier with
+    none of its own by the left one's, and a combination by its own binding, or with none, as a
+    release_keys combination with more modifiers held (one may be stuck too). (The relay does that
+    last for a binding it doesn't know as well, which only a file written by hand has.)"""
+    *mods, key = pressed.split("+")
+    if not mods and pressed not in bindings:
+        pressed = str(MODIFIERS.get(int(key), key))
+    if pressed in bindings:
+        return bindings[pressed] == "release_keys"
+    return release_combo(bindings, mods, key) is not None

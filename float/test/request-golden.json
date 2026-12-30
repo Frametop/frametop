@@ -1235,6 +1235,91 @@
   "reply": null,
   "tear": null
  },
+ "shortcuts 3": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error unknown command",
+  "tear": null
+ },
+ "shortcuts 3 ask": {
+  "calls": [
+   [
+    "shortcuts",
+    [
+     3,
+     "ask",
+     ""
+    ],
+    {}
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "shortcuts 3 maybe": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error unknown command",
+  "tear": null
+ },
+ "shortcuts 3 on": {
+  "calls": [
+   [
+    "shortcuts",
+    [
+     3,
+     "on",
+     ""
+    ],
+    {}
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "shortcuts 3 on Helio  Glass": {
+  "calls": [
+   [
+    "shortcuts",
+    [
+     3,
+     "on",
+     "Helio Glass"
+    ],
+    {}
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "shortcuts reload": {
+  "calls": [
+   [
+    "app_keys.changed",
+    [],
+    {}
+   ]
+  ],
+  "idle_add": [],
+  "raised": null,
+  "reply": "ok",
+  "tear": null
+ },
+ "shortcuts x ask": {
+  "calls": [],
+  "idle_add": [],
+  "raised": null,
+  "reply": "error unknown command",
+  "tear": null
+ },
  "spotlist": {
   "calls": [
    [

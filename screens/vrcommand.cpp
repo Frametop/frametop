@@ -120,6 +120,11 @@ static void PanelCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *cmd, 
         std::snprintf(reply, size, "ok");
         return;
     }
+    case vrcmd::Shortcuts: {
+        if (!ShortcutsAre(n - 1, word, parsed.rest)) return (void)std::snprintf(reply, size, "error no screen %d", n);
+        std::snprintf(reply, size, "ok");
+        return;
+    }
     case vrcmd::Pin: {
         if (std::strcmp(hand, "left") && std::strcmp(hand, "right") && std::strcmp(hand, "head") && std::strcmp(hand, "dashboard") &&
             std::strcmp(hand, "tiled"))
@@ -442,6 +447,8 @@ static void VisibilityCommand(vrcmd::Verb verb, vrcmd::Cmd &parsed, const char *
 //                             (remembered by the panel's key; Lock Size in its bar's menu, vrsizelock.cpp)
 //   gamefloat <screen> on|off   Float in World: it stays shown inside a game, paused or not (remembered
 //                             by the panel's key; its bar's menu, vrgamefloat.cpp)
+//   shortcuts <screen> on|off|none [name]   whether what it shows gets the keyboard shortcuts: ft-floatd's
+//                             and the input relay's answer for its bar's menu (vrshortcuts.cpp)
 //   barside <screen> bottom|top|left|right|menu   the edge its grab bar and buttons are on (remembered
 //                             by the panel's key), or open the bar's right-click menu at its middle
 //   pin <screen|all> <left|right|head|dashboard> [12 numbers]   pin to that hand's controller,

@@ -439,6 +439,19 @@ static bool pointer_leaves(void) {
     return true;
 }
 
+// Whose switch the shortcuts go by (ft_remote_which): a computer's display is the computer's; one window of
+// its, Vibepollo's or KWin Window Stream's, is never on the list.
+static bool whose_shortcuts(void) {
+    char which[FT_REMOTE_WHICH];
+    start(101, "192.0.2.7", "display:DP-2", 60);
+    start(102, "192.0.2.8", "window:0x9", 60);
+    start(103, "192.0.2.9", "kwin:{8d3e0000-1111-2222-3333-444455556666}", 60);
+    EXPECT(ft_remote_which(100, which, sizeof which) && !strcmp(which, "computer frame 192.0.2.7"));
+    EXPECT(!ft_remote_which(101, which, sizeof which) && !which[0]);
+    EXPECT(!ft_remote_which(102, which, sizeof which) && !which[0]);
+    return true;
+}
+
 // Someone else of a Together room on a window of the wearer's PC (peerinput.h): their pointer
 // and keys go to its stream, a key in a word of its own, and only to a display whose stream
 // runs: not to a room's panel or a number that is none. Where the wearer's pointer is and what
@@ -673,11 +686,14 @@ static bool app_panel(void) {
     char msg[128];
     EXPECT(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair));
     int i = ft_remote_attach("helioglass", "display-1", 1920, 1080, 1.6, "Test", pair[0], msg, sizeof msg) - 1;
+    char which[FT_REMOTE_WHICH];
     EXPECT(i == 116 && !ft_remote_free_size(i) && !ft_remote_local_shortcuts(i));
+    EXPECT(ft_remote_which(i, which, sizeof which) && !strcmp(which, "app helioglass 0 Test"));  // (it hasn't asked)
     EXPECT(send(pair[1], "resize free", 11, 0) == 11);
     EXPECT(send(pair[1], "shortcuts local", 15, 0) == 15);
     run(20);
     EXPECT(ft_remote_free_size(i) && ft_remote_local_shortcuts(i));
+    EXPECT(!ft_remote_which(i, which, sizeof which) && !which[0]);
     while (recv(pair[1], msg, sizeof msg, 0) > 0) {}  // hello, modifiers and attention
     char reply[256], stop[32];
     snprintf(stop, sizeof stop, "remote %d stop", i + 1);  // (its own program's to end)
@@ -699,6 +715,7 @@ static bool app_panel(void) {
     EXPECT(send(pair[1], "shortcuts desktop", 17, 0) == 17);
     run(20);
     EXPECT(!ft_remote_local_shortcuts(i) && ft_remote_free_size(i));
+    EXPECT(ft_remote_which(i, which, sizeof which) && !strcmp(which, "app helioglass 1 Test"));
     EXPECT(send(pair[1], "resize locked", 13, 0) == 13);
     run(20);
     EXPECT(!ft_remote_free_size(i));
@@ -781,7 +798,7 @@ int main(int argc, char **argv) {
         {"stop then start", stop_start}, {"new settings", new_settings}, {"same host", same_host},
         {"other host", other_host},      {"hung ft-stream", hung},       {"focus and blur", focus_blur},
         {"window closed", window_closed}, {"window retry", window_retry}, {"room panels", room_panels},
-        {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else},
+        {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else}, {"whose shortcuts", whose_shortcuts},
         {"named for its tile", named},
         {"apple backend", apple_backend}, {"app panel resize and focus", app_panel},
         {"app panel buffers", app_panel_buffers}, {"app panel releases", app_panel_releases}, {"app panel number", app_panel_number},

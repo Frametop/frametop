@@ -37,6 +37,10 @@ class KWinEffects(unittest.TestCase):
     def setUpClass(cls):
         cls.m = load()
 
+    def test_plasmas_shortcuts_can_be_blocked(self):
+        self.assertEqual(self.m.global_shortcuts(b"x\0blockGlobalShortcuts\0")[0], "ok")
+        self.assertEqual(self.m.global_shortcuts(b"")[0], "warn")
+
     def test_kwin_6_2_has_both(self):
         state, label, detail = self.m.kwin_effects(b"x" + BLUR + CONTRAST)
         self.assertEqual((state, label), ("ok", "KWin effects"))

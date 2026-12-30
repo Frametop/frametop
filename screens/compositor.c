@@ -184,9 +184,9 @@ struct server {
     int keys_floats;      // ...and how many panels float in games (see keys_update)
     int keys_window;      // ...and whether a window of the desktop's is typed in (see keys_update)
     bool keys_wheel;      // ...and that the 3D mouse's wheel comes here (see keys_update)
-    int keys_pc;          // ...and whether a PC's desktop has the keys, Meta's too (see keys_update)
+    int keys_pc;          // ...and whether a remote screen has the typing, and may get the shortcuts (see keys_update)
+    char keys_which[FT_REMOTE_WHICH];  // ...which one it is
     int key_remote;       // the last click was on this remote screen (index): typing goes to it; -1 not
-    int mouse_last;       // the panel the 3D mouse was on last, or the one clicked since; -1 none
     int kb_asked;         // the remote screen a click asked the relay to open the keyboard for (-1 none): remote_clicked
     int mouse_on;         // the panel the 3D mouse is on now (-1 none), and since when (ms): keys_follow_mouse
     uint32_t mouse_on_ms;
@@ -640,7 +640,7 @@ static void set_key_remote(struct server *s, int index) {
     if (s->key_remote >= 0 && s->key_remote != index) ft_remote_blur(s->key_remote);
     if (index != s->kb_asked) s->kb_asked = -1;
     s->key_remote = index;
-    if (index >= 0) ft_remote_focus(index), s->mouse_last = index, s->mouse_parked = true, s->parked_on = ft_vr_mouse_panel();
+    if (index >= 0) ft_remote_focus(index), s->mouse_parked = true, s->parked_on = ft_vr_mouse_panel();
 }
 
 // A pointer event on one of the desktop's screens or floating windows, to the seat: the
@@ -858,7 +858,7 @@ static void typing_to(struct server *s, int screen) {
 // The 3D mouse left the remote screen typing went to and rests on another panel (user, 2026-11-21:
 // "it's only typing into the vibepollo display and is not typing into others when I change the
 // cursor focus"): typing comes with it, to that panel, another remote screen or one of the
-// desktop's, as Meta does (keys_update's sixth word). A press held (a drag off the PC's screen)
+// desktop's, and so do the keyboard shortcuts. A press held (a drag off the PC's screen)
 // moves nothing, and nor does a 3D mouse left where it was while a hand's tap or a controller's
 // click took typing to the remote screen (off every panel meanwhile too: Full Keyboard opening over it).
 static void keys_follow_mouse(struct server *s, int mouse, uint32_t t) {
@@ -907,32 +907,23 @@ static void keys_update(struct server *s) {
     const uint32_t t = now_ms();
     // The fifth word: the 3D mouse's laser is on a panel, so its wheel comes here ("wheel").
     const bool wheel = ft_vr_mouse_screen() >= 0;
-    // The sixth: a remote screen has the typing, with the 3D mouse on it (1), or on no panel since
-    // it was (2: the relay takes that for the PC's while the 3D mouse sleeps). Then the key
-    // combinations in the rules' "remote_key_bindings" are the PC's (Super+Space opens its
-    // launcher, not frunner; the gaze clicks stay ours): input-relay.py's pc_keys. The 3D mouse on
-    // another panel, or awake off every panel, gives them back (3: the PC still gets what's
-    // typed, but no Meta combination). Whichever it is, a Meta combination the rules don't give
-    // the PC never goes there: the relay sends those keys "here" (handle_key).
-    const int mouse = ft_vr_mouse_panel();
-    if (mouse >= 0) s->mouse_last = mouse;
+    // The sixth: a remote screen has the typing (1), or one has that never gets the keyboard shortcuts (3: a
+    // single window of a PC's, someone's panel in a room, an app panel that said "shortcuts local"). Whether
+    // the first gets them is the relay's to say (input-relay.py's pc_keys); a PC without them gets what's
+    // typed, but no Meta combination: the relay sends those keys "here" (handle_key).
     const bool remote = desktop && !spot_open(s) && !ft_vr_app_typing() && s->key_remote >= 0 &&
                         ft_remote_is(s->key_remote);
-    // (a 3D mouse parked on another panel while a hand's tap took typing there counts as on it: the
-    // letters go to the PC, so Meta does too)
-    // Keep the remote typing target (3) so Meta waits for its chord. Ordinary
-    // keys still reach the app, but the relay resolves shortcuts on the Frame.
-    const int pc = !remote ? 0 : ft_remote_local_shortcuts(s->key_remote) ? 3
-                 : mouse == s->key_remote || (s->mouse_parked && mouse >= 0) ? 1
-                 : mouse < 0 && (s->mouse_last == s->key_remote || s->mouse_parked) ? 2 : 3;
+    char which[FT_REMOTE_WHICH] = "";
+    const int pc = !remote ? 0 : ft_remote_which(s->key_remote, which, sizeof which) ? 1 : 3;
     // The seventh: how many panels float in games, for which the relay hides the desktop for a game
     // where it would close it (game_pause.py).
     const int floats = ft_vr_game_floats();
     // The eighth: a window of the desktop's is typed in (1), frunner's search over it (2), or neither (0: a
-    // remote screen, a gamescope app, Steam). An app's own Super shortcuts and the close key go by it.
+    // remote screen, a gamescope app, Steam). An app's own shortcuts and the close key go by it. The rest: which
+    // remote screen it is, for the list of what gets the shortcuts (conf/ft_shortcut_focus.py).
     const int window = !desktop ? 0 : spot_open(s) ? 2 : remote || ft_vr_app_typing() ? 0 : 1;
     if (desktop == s->keys_desktop && shown == s->keys_shown && paused == s->keys_paused && wheel == s->keys_wheel && floats == s->keys_floats &&
-        window == s->keys_window && pc == s->keys_pc && t - s->relay_sent < 1000)
+        window == s->keys_window && pc == s->keys_pc && !strcmp(which, s->keys_which) && t - s->relay_sent < 1000)
         return;
     if (desktop != s->keys_desktop) wlr_log(WLR_INFO, "typing goes to %s", desktop ? "the desktop" : "Steam");
     s->keys_desktop = desktop;
@@ -941,13 +932,12 @@ static void keys_update(struct server *s) {
     s->keys_wheel = wheel;
     s->keys_floats = floats;
     s->keys_window = window;
-    if ((pc == 1 || pc == 2) != (s->keys_pc == 1 || s->keys_pc == 2))
-        wlr_log(WLR_INFO, "Meta goes to %s", pc == 1 || pc == 2 ? "the PC" : "Frametop");
     s->keys_pc = pc;
+    memcpy(s->keys_which, which, sizeof which);
     s->relay_sent = t;
-    char msg[40];
-    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d %d %d", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
-             wheel ? 1 : 0, pc, floats, window);
+    char msg[60 + FT_REMOTE_WHICH];
+    snprintf(msg, sizeof msg, "keyboard %s %d %d %d %d %d %d%s%s", desktop ? "desktop" : "steam", shown ? 1 : 0, paused ? 1 : 0,
+             wheel ? 1 : 0, pc, floats, window, which[0] ? " " : "", which);
     relay_send(s, msg);
 }
 
@@ -1886,7 +1876,6 @@ int main(int argc, char **argv) {
     s.controller_click.threshold = 32;
     for (int i = 0; i < MAX_SCREENS; ++i) s.scale[i] = 1;
     s.key_remote = -1;
-    s.mouse_last = -1;
     s.mouse_on = -1;
     s.parked_on = -1;
     s.kb_asked = -1;

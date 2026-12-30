@@ -29,7 +29,10 @@ command-line side). Replies go to the sender:
   ("float pointer" is the float key: the window under the pointer, else the active one,
   floated or docked; the input relay sends it for float_toggle, and "dock all" for dock_all)
   close active   (the input relay's close_app: KWin closes the window with the keyboard)
-  appkeys 1|0   (the input relay, every second while 1: whether Super is the active window's app's, ft_appmouse.py)
+  appkeys 1|0   (the input relay, every second while 1: whether the shortcuts are the active window's app's, ft_appmouse.py)
+  shortcuts reload   (the input relay: the rules file changed, so which apps get the shortcuts may have, ft_appkeys.py)
+  shortcuts N ask|on|off [NAME]   (ft-screens, for panel N's bar menu: whether the app there gets the shortcuts, or
+            switch it; "shortcuts N on|off NAME", or "shortcuts N none" with no app's window, goes back to it)
   density-nm N NM   remember a corner drag at fixed resolution, in nanometres per pixel
   dock N | close N | resize N W H | scale N STEPS                      (ft-screens, N = its screen)
             (while a resize or scale changes the window, ft-screens holds its panel's picture:
@@ -86,9 +89,10 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "layout"))
 import ft_layout  # noqa: E402  (config and layout)
 from ft_layout import ft_conf  # noqa: E402  (frametop.conf's grammar, docs/config.md)
-import ft_store  # noqa: E402  (conf/, on the path from ft_layout)
-import ft_appkeys  # noqa: E402  (apps with their own Super shortcuts)
-import ft_appmouse  # noqa: E402  (...and Super with the mouse over them)
+import ft_shortcut_focus  # noqa: E402  (which apps get the shortcuts; conf/, on the path from ft_layout)
+import ft_store  # noqa: E402  (conf/ too)
+import ft_appkeys  # noqa: E402  (apps that get the keyboard shortcuts)
+import ft_appmouse  # noqa: E402  (...and what KWin and ft-screens leave alone then)
 import ft_apps  # noqa: E402  (Launch as Standalone)
 import ft_floatfit  # noqa: E402  (staying fitted to the spare)
 import ft_floatprompt  # noqa: E402  (password prompts over a floating window)
@@ -410,6 +414,17 @@ def run_program(argv, done):
     GLib.child_watch_add(GLib.PRIORITY_DEFAULT, proc.pid, lambda *_: done())
 
 
+def block_shortcuts(on, done):
+    """Plasma's global shortcuts off (on True), or back: done(None), or done(error). KGlobalAccel's own switch
+    (scripts/update-check.py)."""
+    try:
+        accel = dbus.SessionBus().get_object("org.kde.kglobalaccel", "/kglobalaccel")
+        accel.blockGlobalShortcuts(on, dbus_interface="org.kde.KGlobalAccel", signature="b",
+                                   reply_handler=lambda *_: done(), error_handler=done)
+    except dbus.DBusException as e:
+        done(e)
+
+
 class Launch:
     """An app we started: its first window floats, or (for a profile) its windows go to the
     profile's entries for it, in order."""
@@ -505,10 +520,12 @@ class Daemon:
         self.screens = Screens(args.control)
         self.sub_numbers = {}    # popup/dialog id -> (window id, number)
         self.prompt = ft_floatprompt.Prompts(self, log)  # password prompts over a floating window
-        self.app_keys = ft_appkeys.AppKeys(desktop_entry, GLib.timeout_add_seconds, log)
+        self.app_keys = ft_appkeys.AppKeys(desktop_entry, ft_shortcut_focus.Watched(INPUT_RULES), GLib.timeout_add_seconds, log)
         self.app_mouse = ft_appmouse.AppMouse(self.app_panel, lambda text: self.screens.ask(text, quiet=True),
                                               lambda: ft_layout.read_conf().get("WINDOW_DRAG_MOD", "meta"),
-                                              ft_appmouse.KWinDrag(run_program), GLib.timeout_add_seconds)
+                                              ft_appmouse.KWinDrag(run_program),
+                                              ft_appmouse.KWinShortcuts(block_shortcuts, GLib.timeout_add_seconds, log), GLib.timeout_add_seconds)
+        self.menu_windows = {}   # panel -> the window its bar menu's Keyboard Shortcuts row was last for
         self.fit = ft_floatfit.Fitter(self, log, lambda *a: kscreen(*a), whole, GLib.timeout_add, GLib.source_remove)
         self.next_sub = 1
         self.launches = []       # Launch: apps we started, waiting for their window
@@ -1482,11 +1499,40 @@ class Daemon:
         return None
 
     def app_panel(self):
-        """The floating panel of the app window with its own shortcuts that has the keyboard (its dialogs
-        too), or 0."""
+        """The floating panel of the app window that has the keyboard and the shortcuts (its dialogs too), or 0."""
         wid = self.app_keys.window
         f = self.floats.get(self.sub_numbers.get(wid, (wid,))[0])
         return f.slot.index if f else 0
+
+    def window_on(self, panel):
+        """The window a panel's bar menu speaks for: the one floating there, or on a screen (N: output
+        WL-<N - 1>) the one with the keyboard, if it's there. None without one."""
+        f = self.by_panel(panel)
+        if f:
+            return self.windows.get(f.id)
+        active = self.app_keys.active
+        ev = self.windows.get(active.get("id", "")) if active else None
+        return ev if ev and (ev.get("normal") or ev.get("dialog")) and ev.get("output") == f"WL-{panel - 1}" else None
+
+    def shortcuts(self, panel, verb, named=""):
+        """ft-screens' "shortcuts N ask|on|off": the switch in a panel's bar menu. It switches the app the menu
+        asked about as it opened, whatever has the keyboard by now. named: the app its row was for; another one
+        (an answer from before the menu opened again) only gets the answer."""
+        if verb == "ask":
+            self.menu_windows[panel] = self.window_on(panel)
+        ev = self.menu_windows.get(panel)
+        app, name, gets = self.app_keys.state(ev) if ev else ("", "", False)
+        if app and verb != "ask" and named in ("", " ".join(name.split())):
+            try:
+                ft_shortcut_focus.save(INPUT_RULES, ft_shortcut_focus.APPS, app, verb == "on")
+            except (OSError, ft_store.StoreError) as e:
+                log(f"shortcuts {verb} for {app}: the rules file couldn't be written: {e}")
+            else:
+                log(f"shortcuts {verb} for {app}")
+                gets = verb == "on"
+                self.app_keys.changed()
+                self.app_keys.saved()
+        self.screens.ask(f"shortcuts {panel} {'on' if gets else 'off'} {name}" if app else f"shortcuts {panel} none", quiet=True)
 
     def request(self, text, sender=None):
         words = text.split()
@@ -1541,6 +1587,12 @@ class Daemon:
             return "ok"
         if cmd == "appkeys" and rest in (["1"], ["0"]):
             self.app_mouse.said(rest == ["1"])
+            return "ok"
+        if cmd == "shortcuts" and rest == ["reload"]:
+            self.app_keys.changed()
+            return "ok"
+        if cmd == "shortcuts" and len(rest) > 1 and rest[0].isdigit() and rest[1] in ("ask", "on", "off"):
+            self.shortcuts(int(rest[0]), rest[1], " ".join(rest[2:]))
             return "ok"
         if cmd == "float" and rest == ["all"]:
             return self.float_all()
@@ -1731,6 +1783,7 @@ def main():
     log(f"{args.screens} screens, {args.slots} floating slots (WL-{args.screens} and up), margin {args.margin} px")
     daemon.load_script(bus)
     daemon.app_mouse.kwin.go()
+    daemon.app_mouse.shortcuts.go()
     watch_apps(daemon)
     daemon.loop.run()
 

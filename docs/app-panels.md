@@ -44,7 +44,7 @@ ft-screens answers `ok <N>` with the screen number the panel got (117 to 132: 10
 | --- | --- |
 | `resize free` | Opt into independent width and height. With Resolution Lock off, dragging an edge changes one axis and a corner changes both. On release, ft-screens sends `size W H` (320–4096 wide, 240–4096 high). The app reflows its contents and sends new buffers. The old picture stretches until the first frame at that size |
 | `resize locked` | Back to the start: dragging an edge or corner makes the panel bigger or smaller in the shape its picture has, and no `size` is sent. The app can still change its picture's size with new `buffers`; the panel keeps its width. For an app that shows a whole monitor, say |
-| `shortcuts local` or `shortcuts desktop` | Keep Frametop bindings and tiling keys local, or allow the user's Remote PC shortcuts for a focused whole desktop. Ordinary typing still goes to the panel. Applies only to this connection |
+| `shortcuts local` or `shortcuts desktop` | Leave every keyboard shortcut and the tiling keys to Frametop, always, or ask for all of them while the panel is typed in ([floating-windows.md](floating-windows.md#apps-with-their-own-shortcuts)). A panel that asks starts with them, one that says neither starts without, and the user can switch either by the app's id. Ordinary typing goes to the panel whichever it is. Applies only to this connection |
 | `buffers W H FORMAT MODIFIER OFFSET STRIDE` with three dmabuf fds | Its ring, after each change of size |
 | `frame I` | Buffer I holds a new picture |
 | `state connecting\|live\|lost ...` | Shown in the panel's info and, its first word (letters, digits, `_` and `-`), in `remotes` |
@@ -87,7 +87,7 @@ Without the desktop (`desktops.sh streams`) there is no KWin, so only drags betw
 - **ft-layout.** `ft-layout remote list` lists app panels with their app and key. Profiles save an app panel's place under `app/key` and put it back when the app opens that panel again; a profile doesn't start the app. Reset Layout and Arrange now move app panels with the rest.
 - **Frametop Settings.** The Remote displays page lists app panels under their app, with Shown and width, and no stream settings (the app has its own).
 - **The pointer and gaze.** App panels are remote screens, so ft-pointer and the gaze service see them as they do now.
-- **Keys.** An app says whether Frametop's own shortcuts apply on its panel (`shortcuts local`). Without that word a panel keeps the remote keyboard policy.
+- **Keys.** An app asks for the keyboard shortcuts (`shortcuts desktop`), or leaves them to Frametop for good (`shortcuts local`). Without either they're Frametop's until the user switches the app on.
 
 ## Order of work
 

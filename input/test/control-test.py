@@ -134,6 +134,7 @@ HANDOFFS = ("vr_button", "vr_bind", "text_field", "host_message", "type_text", "
 
 def new_relay(gamepad_returns=None):
     r = relay.Relay(FakeVirtual(), FakeVirtual(), control, screens_sock, can_grab=False, stored={})
+    r.floatd_owed = False  # (no ft-floatd here to hear of the list)
     calls = []
     r.pause = Recorder("pause", calls, returns={"status": {"t": "pause", "paused": False}}, paused=False,
                        game=False)
@@ -226,6 +227,9 @@ CASES += [
     ("tilefocus 1", "tilefocus 1", {}), ("tilefocus 0", "tilefocus 0", {}),
     ("tilefocus 1, other user", "tilefocus 1", {"uid": OTHER}), ("tilefocus bad", "tilefocus 3", {}), ("tilefocus 2", "tilefocus 2", {}),
     ("appkeys 1", "appkeys 1", {}), ("appkeys 1 with a session and a name", "appkeys 1 7 Helio Glass", {}), ("appkeys 0 with more", "appkeys 0 7", {}), ("appkeys 0", "appkeys 0", {}),
+    ("shortcuts ask", "shortcuts 101 ask computer frame-1", {}), ("shortcuts on, other user", "shortcuts 101 on computer frame-1", {"uid": OTHER}),
+    ("shortcuts for nothing", "shortcuts 101 ask window x", {}), ("shortcuts, arity", "shortcuts 101 ask", {}),
+    ("keyboard with an app panel", "keyboard desktop 1 0 1 1 0 0 app helio 1 Helio Glass", {}),
     ("appkeys 1, other user", "appkeys 1", {"uid": OTHER}), ("appkeys bad", "appkeys 2", {}),
     ("action tile_left (the key list's)", "action tile_left", {}), ("action keys_list (not runnable)", "action keys_list", {}),
     ("hostdev ok", "hostdev pc.1 mouse x", {}), ("hostev keyboard", "hostev pc-2 keyboard 1 30 1", {}),

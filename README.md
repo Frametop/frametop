@@ -107,11 +107,12 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | `Meta+Shift+H` | Hide or show all screens |
 | `Meta+Shift+L` | Lock the mouse to the window it's on, for flat games, or let it go |
 | `Meta+H` | Temporarily toggle hand tracking on/off |
-| `Meta+W` | Close the active app (passes through to PC when focused on a remote display) |
+| `Meta+W` | Close the active app |
 | `Meta+/` | Open the searchable shortcut reference in frunner |
 | `Ctrl+Alt+Shift+Esc` | Release all stuck keys (works even while hidden or paused) |
 | Tap `Meta` | Open or close the Steam menu / SteamVR dashboard |
-| Tap empty space | In an app that keeps its own shortcuts: give them back to Frametop until you click into the app again |
+
+These are Frametop's everywhere but in an app or on a computer that gets the keyboard shortcuts itself: while you type there, every combination is its own (`Meta+Space` opens its launcher). Click outside its window to have Frametop's back. Remote displays and apps that ask for it, as Helioglass does, start that way; **Keyboard Shortcuts** in a panel's bar menu, or Frametop Settings > App shortcuts, switches each one. `Ctrl+Alt+Shift+Esc` and dictation always work.
 
 For full panel controls, carry-toggle mode, dashboard tiling shortcuts, and desktopless mode, see [docs/reference.md](docs/reference.md), [docs/floating-windows.md](docs/floating-windows.md), [docs/desktopless.md](docs/desktopless.md), and [docs/resize-corners.md](docs/resize-corners.md).
 
@@ -131,7 +132,7 @@ Stream monitors or virtual displays from other computers as native Frametop pane
 2. On the Frame, open **Frametop Settings → Remote displays → Add computer**.
 3. Sign in (or pair by PIN) and pick the displays you want.
 
-Key features: separate **Dongle / direct** and **Network** stream settings (auto-switches to direct route when available), **Shared clipboard** for text and images ([docs/shared-clipboard.md](docs/shared-clipboard.md)), **PC display control** (automatically toggles physical monitors while streaming), **Remote PC shortcuts** (choose which `Meta` combos pass through to the PC), and automatic stream pause when you take the headset off. See [docs/reference-apps.md](docs/reference-apps.md#remote-displays).
+Key features: separate **Dongle / direct** and **Network** stream settings (auto-switches to direct route when available), **Shared clipboard** for text and images ([docs/shared-clipboard.md](docs/shared-clipboard.md)), **PC display control** (automatically toggles physical monitors while streaming), **keyboard shortcuts that follow focus** (the computer gets `Meta` combos while you type on it; one switch per computer), and automatic stream pause when you take the headset off. See [docs/reference-apps.md](docs/reference-apps.md#remote-displays).
 
 ### Profiles & flatscreen Steam games
 

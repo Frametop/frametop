@@ -16,7 +16,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf"))
 import ft_game_poses as gp  # noqa: E402
 import ft_store  # noqa: E402
-from remote_keys import releases  # noqa: E402  (whether a combination is release_keys', as the relay reads it)
+from ft_input_actions import releases  # noqa: E402  (whether a combination is release_keys', as the relay reads it)
 
 # Each axis on the page: label, what + is, unit, how far either way (as the Hand pose in games rows).
 AXES = (

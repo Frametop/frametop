@@ -4,8 +4,8 @@
 #include <stdint.h>
 #include <string.h>
 // Modifiers a keyboard holds that nothing has been told went down. While a remote screen has the
-// typing, its computer gets a Meta combination only when the input rules give it one
-// ("remote_key_bindings", conf/ft_remote_keys.py), so the input relay keeps Meta, and a modifier
+// typing and doesn't get the keyboard shortcuts (conf/ft_shortcut_focus.py), its computer hears no
+// Meta combination, so the input relay keeps Meta, and a modifier
 // pressed after it, from everything until the key they are for says where they go:
 // "key <code> 1 held". ft-screens only notes them (ft_vr_key: Super+drag, a carry), and keeps
 // them here, because a laser's click or a wheel never passes the relay: one that goes to a panel

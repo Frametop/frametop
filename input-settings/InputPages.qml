@@ -14,20 +14,19 @@ Item {
     // Another page of the app, by its name (settings/ft_settings.py, SECTIONS).
     function show(name) { window.showSection(name) }
     function showPassiveNotification(text, duration) { window.showPassiveNotification(text, duration) }
-    // Another section opened: the page left gives up the key combination it was waiting for (the
-    // Keyboard page's, the Remote display keys page's), so the next keys pressed aren't taken for it.
+    // Another section opened: the Keyboard page gives up the key combination it was waiting for, so
+    // the next keys pressed aren't taken for it.
     Connections {
         target: root.window
         function onCurrentChanged() {
             if (backend.capturingShortcut) backend.cancelShortcutCapture()
-            backend.remoteKeys.cancelCapture()
         }
     }
 
     // The page for a section of the app, by name; null for a name that isn't one of these.
     function page(name) {
         return ({ devices: devicesPage, buttons: buttonsPage, controllers: controllersPage, games: gamesPage,
-                  keyboard: keyboardPage, "remote-keys": remoteKeysPage, commands: commandsPage, voice: voicePage,
+                  keyboard: keyboardPage, "app-shortcuts": appShortcutsPage, commands: commandsPage, voice: voicePage,
                   pointer: pointerPage, ignore: ignorePage, gaze: gazePage, hands: handsPage,
                   bluetooth: bluetoothPage })[name] || null
     }
@@ -977,9 +976,9 @@ Item {
                     Layout.preferredWidth: Kirigami.Units.gridUnit * 24
                 }
                 Controls.Button {
-                    text: "Configure shortcuts for remote PCs…"
+                    text: "Choose which apps get the shortcuts…"
                     icon.name: "preferences-desktop-keyboard-shortcut"
-                    onClicked: root.show("remote-keys")
+                    onClicked: root.show("app-shortcuts")
                 }
                 Controls.Label {
                     Layout.maximumWidth: Kirigami.Units.gridUnit * 30
@@ -2400,11 +2399,11 @@ Item {
         }
     }
 
-    // ---------------------------------------------------------------- Remote display keys
-    // (RemoteKeysPage.qml, a file of its own)
+    // ---------------------------------------------------------------- App shortcuts
+    // (AppShortcutsPage.qml, a file of its own)
     Component {
-        id: remoteKeysPage
-        RemoteKeysPage { backend: root.backend }
+        id: appShortcutsPage
+        AppShortcutsPage { backend: root.backend }
     }
 
     // ---------------------------------------------------------------- Bluetooth

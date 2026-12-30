@@ -29,6 +29,9 @@ user removes afterwards stays removed.
   close-app-key (2026-11-23): Meta+W closes the app you're typing in ("125+17": close_app, a new
   default). Added the same way.
 
+  mouse-lock-key (2026-12-29): Meta+Shift+L locks the 3D mouse to the window it's on ("42+125+38":
+  mouse_lock, a new default; issue 149). Added the same way.
+
   input/rules-migrate.py [RULES [STATE]]
 Python 3 standard library only: it runs on the SteamOS host.
 """
@@ -59,6 +62,8 @@ TILE_NUDGE_KEY = "dashboard-tile-nudge-keys"
 TILE_NUDGE_COMBOS = {"56+125+103": "tile_nudge_up", "56+125+108": "tile_nudge_down"}
 CLOSE_APP_KEY = "close-app-key"
 CLOSE_APP_COMBO, CLOSE_APP_ACTION = "125+17", "close_app"
+MOUSE_LOCK_KEY = "mouse-lock-key"
+MOUSE_LOCK_COMBO, MOUSE_LOCK_ACTION = "42+125+38", "mouse_lock"
 
 
 def read_state(path):
@@ -186,6 +191,11 @@ def close_app_key(path):
                        "close the app you're typing in", "Close app")
 
 
+def mouse_lock_key(path):
+    return add_binding(path, MOUSE_LOCK_KEY, MOUSE_LOCK_COMBO, MOUSE_LOCK_ACTION, "Meta+Shift+L",
+                       "lock the mouse to the window it's on", "Lock the mouse to the window it's on, or let it go")
+
+
 def tile_nudge_keys(path):
     return add_bindings(path, TILE_NUDGE_KEY, TILE_NUDGE_COMBOS, "Meta+Alt+Up/Down",
                         "nudge a dashboard tile up or down a degree", "Dashboard tile: nudge ...")
@@ -193,7 +203,7 @@ def tile_nudge_keys(path):
 
 MIGRATIONS = ((SCREENS_TOGGLE_KEY, screens_toggle_key), (RELEASE_KEYS_KEY, release_keys_key),
               (DESKTOPLESS_KEY, desktopless_key), (TILE_KEYS_KEY, tile_keys), (CLOSE_APP_KEY, close_app_key),
-              (TILE_NUDGE_KEY, tile_nudge_keys))
+              (TILE_NUDGE_KEY, tile_nudge_keys), (MOUSE_LOCK_KEY, mouse_lock_key))
 
 
 def main(rules=RULES, state_path=STATE):

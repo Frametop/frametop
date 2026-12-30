@@ -116,7 +116,9 @@ PACKAGES = {
             "picked on Frametop Settings' Keyboard page applies at once (KWin's "
             "org.kde.keyboard.reloadConfig on /Layouts); the wheel scrolls Zed (the input relay's "
             "libei sender into KWin's EIS, input/kwin_ei.py: its log says \"KWin's EIS has the scroll "
-            "device\"), and if KWin's Wayland backend now sends a wheel's steps itself, kwin_ei can go",
+            "device\"); with the mouse locked (Meta+Shift+L) to a game that captures it, looking round "
+            "works and the relay hears \"mouselook 1\" (KWin's cursor stands still for a locked pointer, "
+            "and EIS motion still reaches it: screens/mouselock.h)",
     "plasma-workspace": "the taskbar and panels after a desktop restart; no DiscoverNotifier or "
                         "ibus-daemon inside the desktop; a notification in the desktop shows in the "
                         "Steam session and its buttons work (ft-notifyfwd)",

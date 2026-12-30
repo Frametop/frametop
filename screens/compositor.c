@@ -817,6 +817,7 @@ static void handle_vr_event(const struct ft_event *e, void *data) {
         return;
     }
     if ((e->type == FT_BUTTON && e->pressed) || e->type == FT_SCROLL) waiting_keys_go(s, -1);
+    if (e->type == FT_MOTION && s->vr) ft_vr_mouse_moved(e->screen, e->x, e->y);
     seat_event(s, e);
     if (e->type == FT_BUTTON && e->pressed) {  // the wearer's click: typing goes to this screen
         spot_dismiss(s, "click");

@@ -206,7 +206,7 @@ try:
     # Ctrl+Alt+Shift+Esc, with the changes before it, as an install of its day ran them.
     check("every change runs, in order", [name for name, _ in ALL_MIGRATIONS],
           ["screens-toggle-key", "release-keys-key", "desktopless-key", "dashboard-tile-keys", "close-app-key",
-           "dashboard-tile-nudge-keys"])
+           "dashboard-tile-nudge-keys", "mouse-lock-key"])
     rm.MIGRATIONS = ALL_MIGRATIONS[:2]
     # A list that got Meta+Shift+H already (an install with the screens-toggle key change): it gets this one, once.
     with_h = {**CUSTOM, "key_bindings": {"42+125+35": "screens_toggle", **CUSTOM["key_bindings"]}}
@@ -405,7 +405,7 @@ try:
           (read(rules), read(rules + ".bak-close-app-key"), marked(state, rm.CLOSE_APP_KEY)), (before, None, True))
 
     # Meta+Alt+Up/Down (nudge a tile), after every other change: a list that has the tiling keys gets them too.
-    rm.MIGRATIONS = ALL_MIGRATIONS
+    rm.MIGRATIONS = ALL_MIGRATIONS[:6]
     with_close = {**with_tiles, "key_bindings": {"125+17": "close_app", **with_tiles["key_bindings"]}}
     rules, state = case("tile-nudge-after", with_close)
     os.makedirs(os.path.dirname(state))
@@ -419,6 +419,22 @@ try:
           [*rm.TILE_NUDGE_COMBOS, *with_close["key_bindings"]])
     check("...backed up, marked, the relay told once",
           (read(rules + ".bak-dashboard-tile-nudge-keys"), marked(state, rm.TILE_NUDGE_KEY), reloads()), (before, True, 1))
+
+    # Meta+Shift+L (the mouse lock), after every other change; and a list that binds it already keeps its own.
+    rm.MIGRATIONS = ALL_MIGRATIONS
+    check("Meta+Shift+L is ft_input_actions' default", ft_input_actions.DEFAULT_KEY_BINDINGS.get(rm.MOUSE_LOCK_COMBO),
+          rm.MOUSE_LOCK_ACTION)
+    for name, mine in (("mouse-lock-after", None), ("mouse-lock-taken", "command:mine")):
+        table = {**({rm.MOUSE_LOCK_COMBO: mine} if mine else {}), **with_close["key_bindings"]}
+        rules, state = case(name, {**with_close, "key_bindings": table})
+        os.makedirs(os.path.dirname(state))
+        with open(state, "w") as f:
+            json.dump({**before_close, rm.CLOSE_APP_KEY: True, rm.TILE_NUDGE_KEY: True}, f)
+        reloads()
+        check(f"{name}: done", rm.main(rules, state), 0)
+        check("...in the list, first, once", (list(json.loads(read(rules))["key_bindings"].items())[0],
+                                              marked(state, rm.MOUSE_LOCK_KEY), reloads()),
+              ((rm.MOUSE_LOCK_COMBO, mine or rm.MOUSE_LOCK_ACTION), True, 0 if mine else 1))
 finally:
     rm.MIGRATIONS = ALL_MIGRATIONS
     relay.close()

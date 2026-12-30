@@ -105,6 +105,7 @@ To try it, tick **FrameSpace demo apps** in Frametop Installer, or answer yes wh
 | `Meta+Shift+F` (or title bar float button) | Float the focused window into its own VR panel, or dock it back |
 | `Meta+Alt+Tab` / `Meta+Alt+Shift+Tab` | Spin panels around you like a lazy susan |
 | `Meta+Shift+H` | Hide or show all screens |
+| `Meta+Shift+L` | Lock the mouse to the window it's on, for flat games, or let it go |
 | `Meta+H` | Temporarily toggle hand tracking on/off |
 | `Meta+W` | Close the active app (passes through to PC when focused on a remote display) |
 | `Meta+/` | Open the searchable shortcut reference in frunner |

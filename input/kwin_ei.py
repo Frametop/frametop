@@ -16,6 +16,11 @@ and down) instead of through its seat. KWin puts it where its pointer is, which 
 has just moved. On pause or without word for 3 s ft-screens scrolls through its seat again, so a desktop with
 no EIS, or a host without libei, scrolls as before.
 
+The same device moves the pointer by relative motion and presses buttons, for a game that holds the
+mouse on the panel it's locked to (mouse_lock, issue 149): ft-screens' seat says only where the laser
+is, and KWin passes a locked pointer nothing from that (screens/mouselock.h). ft-screens says when
+("mouselook 1" to the relay).
+
 libei goes through ctypes (the host's libei.so.1, which KWin's own EIS server comes with), and
 D-Bus through dbus-python, both on the host's system Python. `KwinEi.fileno()` goes in the relay's
 select(); `dispatch()` when it's readable, `poll(now)` once a second.
@@ -32,7 +37,7 @@ SERVICE, PATH, IFACE = "org.kde.KWin", "/org/kde/KWin/EIS/RemoteDesktop", "org.k
 POINTER_PORTAL = 2  # connectToEIS's capabilities: pointer, absolute pointer, buttons and scroll
 
 # libei.h
-CAP_POINTER, CAP_SCROLL = 1 << 0, 1 << 4
+CAP_POINTER, CAP_SCROLL, CAP_BUTTON = 1 << 0, 1 << 4, 1 << 5
 (EV_CONNECT, EV_DISCONNECT, EV_SEAT_ADDED, EV_SEAT_REMOVED, EV_DEVICE_ADDED, EV_DEVICE_REMOVED,
  EV_DEVICE_PAUSED, EV_DEVICE_RESUMED) = range(1, 9)
 
@@ -54,7 +59,9 @@ def load_libei():
             ("ei_device_ref", p, [p]), ("ei_device_unref", p, [p]),
             ("ei_device_has_capability", ctypes.c_bool, [p, ctypes.c_int]),
             ("ei_device_start_emulating", None, [p, u32]), ("ei_device_frame", None, [p, u64]),
-            ("ei_device_scroll_discrete", None, [p, i32, i32])):
+            ("ei_device_scroll_discrete", None, [p, i32, i32]),
+            ("ei_device_pointer_motion", None, [p, ctypes.c_double, ctypes.c_double]),
+            ("ei_device_button_button", None, [p, u32, ctypes.c_bool])):
         f = getattr(lib, fn)
         f.restype, f.argtypes = res, args
     # Variadic, NULL-terminated: its arguments are typed at the call.
@@ -86,6 +93,7 @@ class KwinEi:
         self.ei = self.bus = self.device = None
         self.fd = -1
         self.emulating = False
+        self.moves = False  # the device moves the pointer and has buttons too (KWin's does)
         self.sequence = 0
         self.forwarded = self.missed = 0
         self.retry_at = 0.0
@@ -154,7 +162,8 @@ class KwinEi:
             if kind == EV_SEAT_ADDED:
                 # Untyped (variadic): a bare int would go as 32 bits, so the seat goes as a pointer.
                 lib.ei_seat_bind_capabilities(ctypes.c_void_p(lib.ei_event_get_seat(ev)), ctypes.c_int(CAP_POINTER),
-                                              ctypes.c_int(CAP_SCROLL), ctypes.c_void_p(None))
+                                              ctypes.c_int(CAP_SCROLL), ctypes.c_int(CAP_BUTTON),
+                                              ctypes.c_void_p(None))
             elif kind == EV_DEVICE_ADDED:
                 dev = lib.ei_event_get_device(ev)
                 if self.device is None and lib.ei_device_has_capability(dev, CAP_SCROLL):
@@ -163,6 +172,8 @@ class KwinEi:
                 self.sequence += 1
                 lib.ei_device_start_emulating(self.device, self.sequence)
                 self.emulating = True
+                self.moves = (lib.ei_device_has_capability(self.device, CAP_POINTER)
+                              and lib.ei_device_has_capability(self.device, CAP_BUTTON))
                 self.log("desktop wheel: KWin's EIS has the scroll device: the wheel goes that way")
             elif kind == EV_DEVICE_PAUSED and self.device and lib.ei_event_get_device(ev) == self.device:
                 self.emulating = False
@@ -187,6 +198,23 @@ class KwinEi:
         self.forwarded += 1
         if self.forwarded == 1:
             self.log("desktop wheel: sent the first discrete scroll frame to KWin")
+        return True
+
+    def motion(self, dx, dy):
+        """The mouse's own motion, in counts. False if it can't go this way."""
+        if not (self.emulating and self.moves):
+            return False
+        self.lib.ei_device_pointer_motion(self.device, float(dx), float(dy))
+        self.lib.ei_device_frame(self.device, self.lib.ei_now(self.ei))
+        return True
+
+    def button(self, code, pressed):
+        """A mouse button, by its evdev code. False if it can't go this way. KWin lets go of what's
+        down when the device goes."""
+        if not (self.emulating and self.moves):
+            return False
+        self.lib.ei_device_button_button(self.device, int(code), bool(pressed))
+        self.lib.ei_device_frame(self.device, self.lib.ei_now(self.ei))
         return True
 
     def close(self, why):

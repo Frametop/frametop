@@ -581,6 +581,11 @@ class Daemon:
             # The script reports every window after "config"; spares nothing floats on are off.
             GLib.timeout_add(1500, self.disable_unused)
             return
+        if kind == "cursor":
+            win = ev.get("win")
+            where = " gone" if ev.get("gone") else " " + " ".join(f"{f:.5f}" for f in win) if win else ""
+            self.screens.ask(f"mouselock cursor {1 if ev.get('moved') else 0}{where}", quiet=True)
+            return
         if wid in self.gone:
             return  # an event that came after the window closed (it would bring it back)
         if kind == "screen-move":
@@ -1527,6 +1532,12 @@ class Daemon:
             return "ok"
         if cmd == "close" and rest == ["active"]:
             self.command(cmd="close-active")  # the relay's close_app: the window that's typed in
+            return "ok"
+        if cmd == "cursorwatch" and rest and rest[0] in ("0", "1") and all(w.isdigit() for w in rest):
+            # ft-screens' mouse lock (vrmouselock.cpp): the KWin script reports the cursor's moves on
+            # panel N, and where the window under it is, till it's told 0.
+            output = f"WL-{int(rest[1]) - 1}" if rest[0] == "1" and len(rest) == 2 else None
+            self.command(cmd="cursor-watch", output=output)
             return "ok"
         if cmd == "appkeys" and rest in (["1"], ["0"]):
             self.app_mouse.said(rest == ["1"])

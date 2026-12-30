@@ -22,6 +22,7 @@ running() { pgrep -f '[X]vnc :20 ' >/dev/null && pgrep -f '[k]rdpserver --plasma
 stop() {
   pkill -f "[v]nc-bridge.sh" 2>/dev/null
   pkill -f "[r]emote-desktop.sh" 2>/dev/null
+  pkill -f '[k]rdp_start.py' 2>/dev/null  # about to become krdpserver
   pkill -f '[k]rdpserver --plasma' 2>/dev/null
   pkill -f '[X]vnc :20 ' 2>/dev/null
   pkill -f '[x]freerdp /v:127.0.0.1:' 2>/dev/null

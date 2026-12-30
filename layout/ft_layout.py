@@ -105,7 +105,7 @@ Usage (on the Frame host; Frametop Settings calls it too):
   ft-layout scale                    per-screen scale, positions (as the screens are around
                                      you), and primary to KWin
   ft-layout screen-args              ft-screens' --screen arguments for the session script
-  ft-layout remote-view              the primary screen's place in the workspace, for the VNC bridge
+  ft-layout remote-view              the primary screen's name, place, pixels and scale, for the VNC bridge
   ft-layout toggle                   hide or show all screens (ft-screens)
   ft-layout desktopless on|off|toggle|status|sources
                                      desktopless mode (docs/desktopless.md): the screens and the
@@ -2403,22 +2403,19 @@ def kwin_follow():
 
 
 def remote_view():
-    """Where the primary screen sits in the workspace (all screens' bounding box), in
-    logical units: "x y width height workspace_width workspace_height". The VNC bridge
-    (session/vnc-bridge.sh) shows that part of krdp's workspace stream."""
+    """The primary screen, for remote access (session/remote-desktop.sh, session/vnc-bridge.sh):
+    "name x y width height scale", its place in the workspace in logical units, its size in
+    pixels and its scale in thousandths."""
     env = nested_env()
     if not env:
         raise RuntimeError("the Frametop desktop isn't running")
     outs = [o for o in outputs(env) if o.get("enabled", True) and o.get("size") and o.get("pos")]
     if not outs:
         raise RuntimeError("the Frametop desktop has no screens yet")
-    scales = kwin_scales()
-    rects = [(o["pos"]["x"], o["pos"]["y"], *logical_size(o, scales.get(o.get("name")))) for o in outs]
-    left, top = min(r[0] for r in rects), min(r[1] for r in rects)
-    right, bottom = max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects)
-    p = next((i for i, o in enumerate(outs) if o.get("priority") == 1), 0)
-    x, y, w, h = rects[p]
-    return f"{x - left} {y - top} {w} {h} {right - left} {bottom - top}"
+    p = next((o for o in outs if o.get("priority") == 1), outs[0])
+    scale = kwin_scales().get(p.get("name")) or float(p.get("scale", 1))
+    return (f"{p['name']} {p['pos']['x']} {p['pos']['y']} {p['size']['width']} {p['size']['height']} "
+            f"{round(scale * 1000)}")
 
 
 def reset_countdown():

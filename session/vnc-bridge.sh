@@ -6,11 +6,10 @@
 # the dev container. VNC listens on the tailnet address only.
 # Started by frametop-session.sh when REMOTE=1, after remote-desktop.sh.
 #
-# krdp streams the whole workspace (every screen). Its --monitor would stream one screen,
-# but krdp 6.7 then maps the pointer as if that screen sat at 0,0, so clicks miss on a
-# screen placed lower or further right. Instead the VNC screen is the primary's size, and
-# the workspace-sized RDP window inside it is shifted so the primary fills it. The pointer
-# maps 1:1. When the layout changes, the VNC screen resizes and the RDP client reconnects.
+# krdp streams the primary screen alone, at its size in pixels, and the VNC screen is that size
+# too, so the pointer maps 1:1. Which screen that is, and where, is fixed when krdpserver
+# starts: when the layout changes, this ends it, remote-desktop.sh starts it again on the new
+# one, the VNC screen resizes and the RDP client reconnects.
 #
 # The RDP client runs only while someone watches. While connected, krdp captures and
 # H.264-encodes every redraw in software, about 60% of a core, with FreeRDP and Xvnc adding
@@ -35,6 +34,7 @@ vnc_port=${VNC_PORT:-5900}
 rdp_port=${RDP_PORT:-3390}
 display=:20
 creds=$HOME/.config/frametop-remote
+ran=/run/user/$(id -u)/frametop/remote-view  # what krdpserver runs with (remote-desktop.sh)
 
 addr=$(ip -4 -o addr show tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
 if [ -z "$addr" ]; then
@@ -55,8 +55,8 @@ for _ in $(seq 60); do
   sleep 1
 done
 
-# "x y width height workspace_width workspace_height" of the primary screen, once Plasma is up.
-view() { "$here/../layout/ft-layout" remote-view 2>/dev/null | grep -xE '[0-9]+( [0-9]+){5}'; }
+# "name x y width height scale" of the primary screen, once Plasma is up.
+view() { "$here/../layout/ft-layout" remote-view 2>/dev/null | grep -xE '[^ ]+( -?[0-9]+){5}'; }
 v=
 for _ in $(seq 90); do
   v=$(view) && [ -n "$v" ] && break
@@ -67,7 +67,7 @@ if [ -z "$v" ]; then
   echo "couldn't read the desktop's screens, not starting VNC" >&2
   exit 1
 fi
-read -r _ _ w h _ _ <<< "$v"
+read -r _ _ _ w h _ <<< "$v"
 
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 box() { "$here/../scripts/in-box" "$@"; }
@@ -111,36 +111,40 @@ watch() {
   fi || true
 }
 
-# What remote-view depends on: KWin's saved outputs (positions, scales, primary) and
+# What the view depends on: KWin's saved outputs (positions, scales, primary) and
 # Frametop's layout (screen sizes). It's read again only after one of these changes, and
 # once a minute in case a change didn't touch them, and only while FreeRDP runs.
 layout_files=("$HOME/.config/frametop/kwinoutputconfig.json" "$HOME/.config/frametop-layout.json")
 stamp() { stat -c %y "${layout_files[@]}" 2>/dev/null || true; }
 
-# Start FreeRDP inside the VNC screen, sized and shifted for $v.
+# krdpserver on the screen in $v: remote-desktop.sh writes what it runs with. On another one
+# (the layout changed), end it and wait for the next. Up to 20 seconds, then go on anyway.
+match_krdp() {
+  [ "$(cat "$ran" 2>/dev/null)" = "$v" ] || pkill -f '[k]rdpserver --plasma' 2>/dev/null || true
+  for _ in $(seq 40); do
+    [ "$(cat "$ran" 2>/dev/null)" = "$v" ] && ss -ltn | grep -q "127.0.0.1:$rdp_port " && return 0
+    sleep 0.5
+  done
+  echo "krdpserver isn't serving $v" >&2
+}
+
+# Start FreeRDP inside the VNC screen, sized for $v. Without our library its pointer is one move
+# behind (remote/remote-input.c).
 # /cert:ignore is fine here: the connection never leaves this host.
 start_rdp() {
-  read -r x y w h ww wh <<< "$v"
+  read -r _ _ _ w h _ <<< "$v"
+  match_krdp
   box env DISPLAY=$display bash -c '
-    size=$1 x=$2 y=$3 ww=$4 wh=$5 creds=$6 rdp_port=$7
+    size=$1 creds=$2 rdp_port=$3 input=$4
     if [ "$(xrandr | sed -n "s/.*current \([0-9]*\) x \([0-9]*\),.*/\1x\2/p")" != "$size" ]; then
       xrandr --newmode "$size" 0 "${size%x*}" 0 0 0 "${size#*x}" 0 0 0 2>/dev/null || true
       xrandr --addmode VNC-0 "$size" 2>/dev/null || true
       xrandr --fb "$size" --output VNC-0 --mode "$size"
     fi
-    xfreerdp /v:127.0.0.1:"$rdp_port" /u:"$(id -un)" /p:"$(cat "$creds/password")" \
-      /cert:ignore /size:"${ww}x${wh}" -decorations +clipboard >/dev/null 2>&1 &
-    rdp=$!
-    # FreeRDP takes no negative position, so move its window once it is up.
-    for _ in $(seq 60); do
-      kill -0 $rdp 2>/dev/null || break
-      win=$(xdotool search --class xfreerdp 2>/dev/null | tail -1)
-      [ -n "$win" ] && break
-      sleep 0.5
-    done
-    [ -n "$win" ] && xdotool windowmove "$win" "$((-x))" "$((-y))"
-    wait $rdp
-  ' vnc-rdp "${w}x$h" "$x" "$y" "$ww" "$wh" "$creds" "$rdp_port" || true &
+    [ ! -e "$input" ] || export LD_PRELOAD=$input
+    exec xfreerdp /v:127.0.0.1:"$rdp_port" /u:"$(id -un)" /p:"$(cat "$creds/password")" \
+      /cert:ignore /size:"$size" -decorations +clipboard >/dev/null 2>&1
+  ' vnc-rdp "${w}x$h" "$creds" "$rdp_port" "$(realpath "$here/../remote/build/ft-remote-input.so")" || true &
   rdp=$!
 }
 

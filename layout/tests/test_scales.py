@@ -110,14 +110,25 @@ class Scales(unittest.TestCase):
             self.assertEqual(self.m.kwin_scales(self.layout), {})
 
     def test_remote_view_by_layout_scale(self):
-        # KWin 6.6 shows a 200% screen as 3840x2160 at scale 1: logically it is 1920x1080.
+        # KWin 6.6 shows a 200% screen as 3840x2160 at scale 1: the scale is the layout's.
         shown = [{"id": 1, "name": "WL-0", "enabled": True, "scale": 1, "priority": 1,
                   "size": {"width": 3840, "height": 2160}, "pos": {"x": 0, "y": 0}}]
         with patch.object(self.m, "backend", return_value="screens"), \
              patch.object(self.m, "nested_env", return_value={"WAYLAND_DISPLAY": "test"}), \
              patch.object(self.m, "load_layout", return_value={"screens": self.layout["screens"][:1]}), \
              patch.object(self.m, "outputs", return_value=shown):
-            self.assertEqual(self.m.remote_view(), "0 0 1920 1080 1920 1080")
+            self.assertEqual(self.m.remote_view(), "WL-0 0 0 3840 2160 2000")
+
+    def test_remote_view_is_the_primary_where_it_is(self):
+        shown = [{"id": 1, "name": "WL-0", "enabled": True, "scale": 1, "priority": 2,
+                  "size": {"width": 3840, "height": 2160}, "pos": {"x": 0, "y": 0}},
+                 {"id": 2, "name": "WL-1", "enabled": True, "scale": 1, "priority": 1,
+                  "size": {"width": 1920, "height": 1080}, "pos": {"x": 1920, "y": 120}}]
+        with patch.object(self.m, "backend", return_value="screens"), \
+             patch.object(self.m, "nested_env", return_value={"WAYLAND_DISPLAY": "test"}), \
+             patch.object(self.m, "load_layout", return_value=self.layout), \
+             patch.object(self.m, "outputs", return_value=shown):
+            self.assertEqual(self.m.remote_view(), "WL-1 1920 120 1920 1080 1500")
 
     def test_gamescope_does_not_notify_host(self):
         _, events, calls, sleep = self.apply(backend="gamescope")

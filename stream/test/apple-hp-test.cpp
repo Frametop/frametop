@@ -634,7 +634,6 @@ void TestLossRepair() {
     CHECK(r.Step(6200 * kMs, true, 2, 1));
 }
 
-void TestFullLoopbackSession() {
 void TestScroll() {
     // The virtual Mac's ServerInit bitmap: 0x17 is in it, 0x18 isn't.
     std::vector<uint8_t> name(22, 0);

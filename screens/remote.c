@@ -34,7 +34,7 @@
 // stream of the same display or host is still on its way out: see host_busy.
 // A stream that ends starts again, after 2 s, then longer after quick failures (up to 30 s),
 // unless it streamed a window that closed on the host: that panel goes. A window panel's
-// first try again comes after 0.2 s.
+// first try again comes after 0.2 s, and so does one that left a dead or poor direct link.
 // Its panel keeps the last picture meanwhile. ft-stream logs to
 // $XDG_RUNTIME_DIR/frametop-remote-<N>.log.
 #define _GNU_SOURCE
@@ -233,6 +233,7 @@ static void message(struct remote *r, const char *msg, const int *fds, int nfds)
 // closed (Super+W on it), and the answer to that try (404) is what takes the panel away. It
 // used to keep its last picture for the usual 2 s first.
 #define FT_REMOTE_WINDOW_RETRY_MS 200
+#define FT_REMOTE_MOVE_RETRY_MS 200
 
 static void schedule_restart(struct remote *r) {
     const uint32_t ran = now_ms() - r->started_ms;
@@ -243,6 +244,9 @@ static void schedule_restart(struct remote *r) {
     if (wait > most) wait = most;
     if (!strncmp(r->app, "window:", 7) && r->failures <= 1 && strncmp(r->state, "lost 404", 8) != 0)
         wait = FT_REMOTE_WINDOW_RETRY_MS;
+    // It left a direct link that's gone (stream/ft-stream.cpp WatchLink): the picture has stood still
+    // for seconds already, and the host answers on its own address.
+    if (strcmp(r->state, "lost moving to the network") == 0) wait = FT_REMOTE_MOVE_RETRY_MS;
     r->restart_at = now_ms() + wait;
     if (!r->restart_at) r->restart_at = 1;
     wlr_log(WLR_INFO, "remote %d: starting it again in %.1f s", r->index + 1, wait / 1000.0);

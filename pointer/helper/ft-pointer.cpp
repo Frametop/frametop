@@ -15,6 +15,8 @@
 //   - Then the line of sight from the eye (not the anchor) to that point is tested too:
 //     after the head moves, something nearer can cover the point, and the cursor goes on
 //     whatever you see under it (panels close together in view, at different depths).
+//   - Change seats, and the pointer stays behind where it was: the first mouse move after a rest
+//     recenters it once you're well away from the anchor and can't see it (strayed.h).
 //   - Looks: the compositor ignores live changes to dashboard.laserRayWidthScale (only
 //     the dashboard's own Settings screen reloads it), so the beam can't be switched
 //     off per device. Instead the laser starts POINTER_ORIGIN_FRACTION (0.95) of the way
@@ -634,6 +636,7 @@
 #include "poseguide.h"
 #include "twohand.h"
 #include "rayowner.h"
+#include "strayed.h"
 #include "typing.h"
 #include "vrbuttons.h"
 #include "vrmath.h"
@@ -2180,6 +2183,17 @@ struct Pointer {
         lastMouse = lastUsed = Clock::now();
         typist.Mouse(secsOf(lastMouse));
     }
+    // The mouse moves again after a rest, and you've gone elsewhere since (strayed.h). Not while a press or a
+    // hold has the pointer, nor when something else says where it is: the gaze, a carry, a window it's locked to.
+    bool leftBehind() const {
+        if (!active || recenter || !anchored || !havePoint || !haveHead || gazeOn || carryFollow || Confined()) return false;
+        if (leftHeld || tilting || aimHeld || clickPress || clickRelease || hold.src != Src::None || touch.side >= 0 ||
+            Clock::now() < dropHoldUntil)
+            return false;
+        const Vec3 facing{-lastHead.m[0][2], -lastHead.m[1][2], -lastHead.m[2][2]};
+        return strayed::Is(Position(lastHead), facing, anchor, lastPoint,
+                           std::chrono::duration<double>(Clock::now() - lastMove).count());
+    }
     // "move <dyaw> <dpitch>" from the relay.
     auto mouseMove(double a, double b) {
         // A move held back (POINTER_GAZE_MOUSE_MOVE=held) only wakes the pointer: it isn't using
@@ -2211,6 +2225,10 @@ struct Pointer {
             std::snprintf(msg, sizeof msg, "carryturn %.4f %.4f", a, b);
             SendTo(out, FT_SOCK_SCREENS, msg);
             return;
+        }
+        if (leftBehind()) {
+            recenter = true;
+            std::printf("the pointer was left behind, out of sight: back in front of you\n");
         }
         lastMove = Clock::now();  // the dot shows while the mouse moves it (gaze mode)
         rayParked = false;

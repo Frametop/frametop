@@ -7,6 +7,8 @@
 // where you see it then. A game or a floating window kept in view stays there (user, 2026-12-26; vrviewpin.cpp).
 // What's pinned to a wrist or the dashboard stays on its pin (the tiles: "tiles recentre", vrtiles.cpp), and
 // one held stays in the hand. Where the screens were arranged from (vrarrangedfrom.cpp) is your head now.
+// The 3D mouse's pointer comes too: it's a direction from where you were at its last recenter, so it stayed
+// behind as the panels came to you.
 
 #include "vrpanel.h"
 #include "recentre.h"
@@ -95,6 +97,7 @@ void RecentreCommand(const vrcmd::Cmd &c, char *reply, int size) {
         ArrangeDesktopSoon();     // KWin's outputs follow where the screens are now
         ArrangedFromHead(head);   // ... and a save is relative to here (in this command: no universe change between)
     }
+    SendPointer("recenter");
     std::snprintf(reply, size, "ok %d %.4f %.4f %.4f %.2f", moved, head.m[0][3], head.m[1][3], head.m[2][3],
                   recentre::YawOf(head) * 180 / M_PI);
 }

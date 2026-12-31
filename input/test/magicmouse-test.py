@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="ft-mm-sysfs-") as sysfs:
     check("sysfs names only the Magic Mouse 2 with that uniq", mm._hidraw_names("aa:bb", sysfs), ["hidraw1"])
     check("...and nothing when there's no sysfs", mm._hidraw_names("aa:bb", sysfs + "/none"), [])
 
-# MagicMice.sync: a mouse whose surface reports won't turn on isn't tried again each second.
+# MagicMice.sync: a mouse whose surface reports won't turn on is retried, but logged once.
 import types  # noqa: E402
 tries, logged = [], []
 mm._find_hidraw = lambda uniq: tries.append(uniq) or ("/dev/hidraw9", os.open(os.devnull, os.O_RDONLY))
@@ -108,10 +108,10 @@ mice = mm.MagicMice(logged.append)
 node = types.SimpleNamespace(is_mouse=True, uniq="AA:BB", vendor=0x004C, product=0x0269)
 for _ in range(3):
     mice.sync({1: node})
-check("surface reports that won't turn on: tried once, logged once", (tries, len(logged), mice.fds()), (["aa:bb"], 1, []))
+check("surface reports that won't turn on: retried, logged once", (tries, len(logged), mice.fds()), (["aa:bb", "aa:bb", "aa:bb"], 1, []))
 mice.sync({})
 mice.sync({1: node})
-check("...and tried again after it reconnects", tries, ["aa:bb", "aa:bb"])
+check("...and logged again after it reconnects", (tries[-1], len(logged)), ("aa:bb", 2))
 
 print("FAILED: " + ", ".join(failures) if failures else "all passed", flush=True)
 sys.exit(1 if failures else 0)

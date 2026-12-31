@@ -10,6 +10,7 @@ import errno
 import fcntl
 import os
 import struct
+import time
 
 from ft_evdev import ioc, ior
 
@@ -139,9 +140,9 @@ class MagicMice:
         self.log = log
         self.by_fd = {}
         self.by_uniq = {}
-        # Mice whose surface reports wouldn't turn on: not tried again (or logged each second)
-        # until they reconnect.
-        self.failed = set()
+        # Uniques whose last enable failed: still retried (Bluetooth hidraw often isn't ready
+        # on the first scan), but the failure is logged once until they reconnect.
+        self._said = set()
 
     def fds(self):
         return list(self.by_fd)
@@ -152,9 +153,9 @@ class MagicMice:
                 if n.is_mouse and n.uniq and is_magic_mouse2(n.vendor, n.product)}
         for uniq in [u for u in self.by_uniq if u not in want]:
             self._close(self.by_uniq[uniq])
-        self.failed &= want
+        self._said &= want
         for uniq in want:
-            if uniq in self.by_uniq or uniq in self.failed:
+            if uniq in self.by_uniq:
                 continue
             found = _find_hidraw(uniq)
             if found is None:
@@ -162,8 +163,9 @@ class MagicMice:
             path, fd = found
             if not _enable_multitouch(fd):
                 os.close(fd)
-                self.failed.add(uniq)
-                self.log(f"Magic Mouse 2 ({uniq}): could not enable surface reports")
+                if uniq not in self._said:
+                    self._said.add(uniq)
+                    self.log(f"Magic Mouse 2 ({uniq}): could not enable surface reports")
                 continue
             dev = _Device(fd, path, uniq)
             self.by_fd[fd] = dev
@@ -205,12 +207,18 @@ class MagicMice:
             pass
 
 
-def _enable_multitouch(fd):
-    buf = bytearray(FEATURE_MT)
-    try:
-        return fcntl.ioctl(fd, HIDIOCSFEATURE, buf) >= 0
-    except OSError:
-        return False
+def _enable_multitouch(fd, attempts=5):
+    """HIDIOCSFEATURE F1 02 01. The mouse often rejects it for a few hundred ms after connect."""
+    for i in range(attempts):
+        buf = bytearray(FEATURE_MT)
+        try:
+            if fcntl.ioctl(fd, HIDIOCSFEATURE, buf) >= 0:
+                return True
+        except OSError:
+            pass
+        if i + 1 < attempts:
+            time.sleep(0.02)
+    return False
 
 
 def _hidraw_names(uniq, sysfs="/sys/class/hidraw"):

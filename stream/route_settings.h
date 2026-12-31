@@ -71,12 +71,14 @@ inline bool WatchesDirect(const HostRoute &h) { return h.known && h.mode == "aut
 // host's ft-streams (RerouteHistory, a file in $XDG_RUNTIME_DIR), and a stream that starts
 // through the host's own address within kRerouteSettledSeconds of the last move waits before it
 // watches: kRerouteHoldFirstSeconds, then twice the last wait each time, up to
-// kRerouteHoldMaxSeconds. A direct stream that lasted longer than that clears it.
+// kRerouteHoldMaxSeconds. A direct stream that lasted longer than that clears it. A stream that
+// left a direct address (DirectWatch, below) counts as a move, so its wait runs from there.
 constexpr int kRerouteSettledSeconds = 600, kRerouteHoldFirstSeconds = 60, kRerouteHoldMaxSeconds = 600;
 
 struct RerouteHistory {
     int64_t moved_ns = 0;  // the last move to a direct address (CLOCK_MONOTONIC); 0: none
     int hold_s = 0;        // how long the stream that moved had waited before it watched
+    int64_t left_ns = 0;   // a stream left a direct address then, and none has moved back since; 0: no
 };
 
 // The seconds a stream starting through the host's own address at now_ns waits before it watches.
@@ -85,6 +87,81 @@ inline int RerouteHold(const RerouteHistory &h, int64_t now_ns) {
     if (h.moved_ns <= 0 || since < 0 || since > kRerouteSettledSeconds * 1'000'000'000LL) return 0;
     return std::min(kRerouteHoldMaxSeconds, std::max(kRerouteHoldFirstSeconds, 2 * std::max(0, h.hold_s)));
 }
+
+// The history once a stream that started at started_ns left its direct address. A link that had
+// held longer than kRerouteSettledSeconds starts over at the shortest wait. A host's other
+// streams leave too, seconds apart: they find the same wait, not a longer one each.
+inline RerouteHistory AfterLeaving(RerouteHistory h, int64_t started_ns, int64_t now_ns) {
+    constexpr int64_t kSettled = kRerouteSettledSeconds * 1'000'000'000LL;
+    if (now_ns - started_ns > kSettled || h.moved_ns <= 0 || started_ns - h.moved_ns > kSettled) h.hold_s = 0;
+    h.moved_ns = h.left_ns = now_ns;
+    return h;
+}
+
+// Whether a stream starting now keeps off the direct addresses, though one may answer: a stream
+// left one a moment ago, and the wait for it (RerouteHold) isn't over.
+inline bool KeepsOffDirect(const RerouteHistory &h, int64_t now_ns) {
+    return h.left_ns > 0 && h.left_ns == h.moved_ns && now_ns >= h.left_ns &&
+           now_ns - h.left_ns < RerouteHold(h, now_ns) * 1'000'000'000LL;
+}
+
+// While a stream goes through a direct address with route auto, whether to leave it for the
+// host's own address: a dongle carried out of range froze the panel, and the PC's cursor in its
+// picture, for the 10 s moonlight takes to give the connection up. A host sends a picture only
+// when its screen changes, so no picture says nothing. Two things do, and only with the host's
+// own address answering (a host that's asleep or restarting has nowhere better to be reached):
+//   - Gone: nothing at all has come for kDirectQuietMs (no picture, no sound), and the address
+//     then misses kDirectMisses checks in a row, kDirectCheckMs apart. About 2.5 s in all.
+//   - Poor: moonlight has called the connection poor (CONN_STATUS_POOR: a third of a few
+//     seconds' pictures lost, or 15% twice running) for kDirectPoorMs without a break.
+constexpr int kDirectQuietMs = 1000, kDirectMisses = 3, kDirectCheckMs = 500, kDirectAnswerMs = 400;
+constexpr int kDirectPoorMs = 5000;
+constexpr int kDirectAgainMs = 2000;  // the next check after an answer, or with nowhere to go
+
+// Since when the connection is poor, by moonlight's word and the pictures. It looks again only as
+// pictures come, so its "poor" outlives a burst of loss on a desktop that then stands still: it
+// counts only while they come, and from the start again after a pause.
+constexpr int kPoorPauseMs = 3000;
+struct PoorLink {
+    int64_t since_ns = 0, picture_ns = 0;
+    void Said(bool poor, int64_t now_ns) { since_ns = poor ? now_ns : 0; }
+    void Picture(int64_t now_ns) {
+        if (since_ns && now_ns - picture_ns > kPoorPauseMs * 1'000'000LL) since_ns = now_ns;
+        picture_ns = now_ns;
+    }
+    int64_t Since(int64_t now_ns) const { return now_ns - picture_ns > kPoorPauseMs * 1'000'000LL ? 0 : since_ns; }
+};
+
+struct DirectWatch {
+    enum class Leave { No, Gone, Poor };
+    int misses = 0;
+    int64_t next_ns = 0, seen_ns = 0;
+
+    // Asked many times a second. arrived(): when something last came from the host (0: nothing
+    // yet, the connection is still being made). poor_ns: poor since then, 0 when it isn't.
+    // direct(), own(): whether that address answers a check now (each may take a while).
+    template <class Arrived, class Direct, class Own>
+    Leave Check(int64_t now_ns, Arrived &&arrived, int64_t poor_ns, Direct &&direct, Own &&own) {
+        constexpr int64_t kMs = 1'000'000;
+        const int64_t last = arrived();
+        if (last != seen_ns) seen_ns = last, misses = 0;
+        if (last <= 0 || now_ns < next_ns) return Leave::No;
+        Leave why = Leave::No;
+        if (now_ns - last >= kDirectQuietMs * kMs) {
+            const bool ok = direct();
+            misses = ok ? 0 : misses + 1;
+            next_ns = now_ns + (ok ? kDirectAgainMs : kDirectCheckMs) * kMs;
+            if (misses >= kDirectMisses) why = Leave::Gone;
+        }
+        if (why == Leave::No && poor_ns > 0 && now_ns - poor_ns >= kDirectPoorMs * kMs) why = Leave::Poor;
+        if (why == Leave::No) return why;
+        const bool elsewhere = own();
+        if (why == Leave::Gone && arrived() != last) return misses = 0, Leave::No;  // it came back meanwhile
+        if (elsewhere) return why;
+        misses = 0, next_ns = now_ns + kDirectAgainMs * kMs;
+        return Leave::No;
+    }
+};
 
 // Where a host's history is kept: "" without a runtime folder (then nothing is remembered). It
 // goes with the session, as the monotonic clock's times in it do with a reboot.
@@ -100,9 +177,10 @@ inline RerouteHistory ReadRerouteHistory(const std::string &path) {
     RerouteHistory h;
     std::FILE *f = path.empty() ? nullptr : std::fopen(path.c_str(), "re");
     if (!f) return h;
-    long long moved = 0;
+    long long moved = 0, left = 0;
     int hold = 0;
-    if (std::fscanf(f, "%lld %d", &moved, &hold) == 2 && moved > 0 && hold >= 0) h = {moved, hold};
+    if (std::fscanf(f, "%lld %d %lld", &moved, &hold, &left) >= 2 && moved > 0 && hold >= 0)
+        h = {moved, hold, left > 0 ? left : 0};
     std::fclose(f);
     return h;
 }
@@ -110,7 +188,7 @@ inline RerouteHistory ReadRerouteHistory(const std::string &path) {
 inline void WriteRerouteHistory(const std::string &path, const RerouteHistory &h) {
     std::FILE *f = path.empty() ? nullptr : std::fopen(path.c_str(), "we");
     if (!f) return;
-    std::fprintf(f, "%lld %d\n", static_cast<long long>(h.moved_ns), h.hold_s);
+    std::fprintf(f, "%lld %d %lld\n", static_cast<long long>(h.moved_ns), h.hold_s, static_cast<long long>(h.left_ns));
     std::fclose(f);
 }
 

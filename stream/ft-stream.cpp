@@ -130,6 +130,11 @@ std::atomic<int> g_ended{0};  // connection terminated: error code + 1
 // Seconds the way out may take before ft-stream ends itself (Stream): longer than ft-screens'
 // FT_REMOTE_QUIT_MS (20 s), so while ft-screens runs, its SIGKILL comes first.
 constexpr unsigned kExitWatchdogS = 25;
+// For a stream through a direct address (WatchLink): when anything last came from the host
+// (CLOCK_MONOTONIC ns), and whether its connection is poor.
+std::atomic<int64_t> g_arrived{0};
+std::mutex g_poorMu;
+PoorLink g_poor;
 // For the log's report: frames received and decoded, bytes, decode time.
 std::atomic<int> g_received{0}, g_skipped{0};
 std::atomic<uint64_t> g_bytes{0};
@@ -188,6 +193,7 @@ void AudioCleanup() {
 
 // On moonlight-common-c's audio thread; a lost packet comes as nullptr (Opus fills it in).
 void AudioPlay(char *data, int length) {
+    if (data) g_arrived = MonoNs();
     if (!g_audio.on || !g_audio.dec || g_audio.paFailed) return;
     if (!g_audio.pa) {
         if (g_audio.paFailed) return;
@@ -597,6 +603,12 @@ void HostInputRecord(const unsigned char *data, int length) { g_hostin.Got(data,
 int Submit(PDECODE_UNIT du) {
     const bool idr = du->frameType == FRAME_TYPE_IDR;
     ++g_received, g_bytes += uint64_t(du->fullLength);
+    const int64_t now = MonoNs();
+    g_arrived = now;
+    {
+        std::lock_guard<std::mutex> lock(g_poorMu);
+        g_poor.Picture(now);
+    }
     if (idr) g_waitIdr = false;
     if (!idr && g_waitIdr) return ++g_skipped, DR_OK;
     std::lock_guard<std::mutex> lock(g_mu);
@@ -630,6 +642,14 @@ void Log(const char *format, ...) {
 }
 
 void StageFailed(int stage, int error) { std::printf("stream: %s failed (%d)\n", LiGetStageName(stage), error); }
+
+void Quality(int status) {
+    const bool poor = status == CONN_STATUS_POOR;
+    std::printf("stream: the connection is %s\n", poor ? "poor" : "good again");
+    std::fflush(stdout);
+    std::lock_guard<std::mutex> lock(g_poorMu);
+    g_poor.Said(poor, MonoNs());
+}
 
 void Terminated(int error) {
     std::printf("stream: connection ended (%d)\n", error);
@@ -809,6 +829,11 @@ nlohmann::json Layout() {
 std::string Route(const std::string &host, int port) {
     const HostRoute h = HostRouteOf(Layout(), host);
     if (!h.known || h.mode == "network") return host;
+    // A direct address a stream left a moment ago may well answer: its link was poor, or comes and goes.
+    if (h.mode == "auto" &&
+        KeepsOffDirect(ReadRerouteHistory(RerouteHistoryPath(std::getenv("XDG_RUNTIME_DIR"), host)), MonoNs()) &&
+        Answers(host, port, 1000))
+        return host;
     for (const std::string &d : h.direct)
         // A second: right after Vibepollo starts, 300 ms sent streams the long way.
         if (Answers(d, port, 1000)) return d;
@@ -852,6 +877,38 @@ void WatchDirect(std::string host, int port) {
             g_stop = 1;
             return;
         }
+    }
+}
+
+// While a stream goes through a direct address with route auto: leaves it once it's gone or poor
+// and the host's own address answers (DirectWatch), so ft-screens starts the stream again, through
+// that one (KeepsOffDirect). Its own thread, as WatchDirect's.
+std::atomic<bool> g_leftDirect{false};
+
+void WatchLink(std::string host, std::string direct, int port) {
+    const int64_t started = MonoNs();
+    DirectWatch watch;
+    for (; !g_stop; usleep(100'000)) {
+        const int64_t now = MonoNs();
+        int64_t poor;
+        {
+            std::lock_guard<std::mutex> lock(g_poorMu);
+            poor = g_poor.Since(now);
+        }
+        const DirectWatch::Leave why = watch.Check(
+            now, [] { return g_arrived.load(); }, poor, [&] { return Answers(direct, port, kDirectAnswerMs); },
+            [&] { return Answers(host, port, 1000); });
+        if (why == DirectWatch::Leave::No || g_stop) continue;
+        const std::string history = RerouteHistoryPath(std::getenv("XDG_RUNTIME_DIR"), host);
+        const RerouteHistory h = AfterLeaving(ReadRerouteHistory(history), started, MonoNs());
+        WriteRerouteHistory(history, h);
+        std::printf("route: %s %s, so the stream starts again through %s, for %d s at least\n", direct.c_str(),
+                    why == DirectWatch::Leave::Gone ? "is gone" : "loses too many pictures", host.c_str(),
+                    RerouteHold(h, h.left_ns));
+        std::fflush(stdout);
+        g_leftDirect = true;
+        g_stop = 1;
+        return;
     }
 }
 
@@ -1010,6 +1067,7 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     cl.logMessage = Log;
     cl.stageFailed = StageFailed;
     cl.connectionTerminated = Terminated;
+    cl.connectionStatusUpdate = Quality;
     AUDIO_RENDERER_CALLBACKS ar;
     LiInitializeAudioCallbacks(&ar);
     ar.init = AudioInit;
@@ -1167,7 +1225,8 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     alarm(kExitWatchdogS);
     // "lost" before LiStopConnection, not after: a connection the host ended that hangs in it
     // used to stay "live" in ft-screens, which never killed it.
-    viewer.Send(g_rerouted ? "state lost moving to a direct address"
+    viewer.Send(g_rerouted     ? "state lost moving to a direct address"
+                : g_leftDirect ? "state lost moving to the network"
                 : ended    ? "state lost the host ended the stream"
                            : "state lost");
     g_mic.Stop();  // no packet after this, before the connection goes
@@ -1176,6 +1235,8 @@ int Stream(Client &client, const std::string &app, int fd, int width, int height
     LiStopConnection();
     dec.Close();
     if (appId == kRemoteMonitor) {
+        // Over the way the next stream takes: on a link that's gone this waits its time out.
+        if (g_leftDirect) client.server.serverInfo.address = g_host.c_str();
         code = client.Launch(cfg, kDisconnectMonitor, false, &message);
         std::printf("release monitor: %d %s\n", code, message.c_str());
     }
@@ -1297,7 +1358,10 @@ int main(int argc, char **argv) {
             if (route != host) api.base = "https://" + route + api.base.substr(api.base.rfind(':'));
             ReleaseMonitors(api, host);
         }
-        if (route == host && WatchesDirect(HostRouteOf(Layout(), host))) std::thread(WatchDirect, host, port).detach();
+        if (WatchesDirect(HostRouteOf(Layout(), host))) {
+            if (route == host) std::thread(WatchDirect, host, port).detach();
+            else std::thread(WatchLink, host, route, port).detach();
+        }
         return Stream(client, app, fd, width, height, fps, bitrate);
     }
     return std::fprintf(stderr, "unknown command %s\n", cmd.c_str()), 2;

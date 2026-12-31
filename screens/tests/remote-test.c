@@ -70,6 +70,15 @@ static int fake_stream(const char *host, const char *app) {
         note("exit", getpid(), host, app);
         return 1;
     }
+    if (!strncmp(app, "ends-", 5)) {  // live, then off that link for the other one
+        send(3, "state live via dongle", 21, MSG_NOSIGNAL);
+        usleep(100000);
+        const char *why = !strcmp(app, "ends-network") ? "state lost moving to the network"
+                                                       : "state lost moving to a direct address";
+        send(3, why, strlen(why), MSG_NOSIGNAL);
+        note("exit", getpid(), host, app);
+        return 0;
+    }
     if (!strcmp(app, "hang")) signal(SIGTERM, SIG_IGN), alarm(10);  // gone in the end, even if nothing kills it
     else signal(SIGTERM, on_term);
     send(3, "state live via network", 22, MSG_NOSIGNAL);
@@ -511,6 +520,23 @@ static bool window_retry(void) {
     return true;
 }
 
+// A stream that left a dead direct link for the network: again after 0.2 s. One that moves to a
+// direct link waits the usual 2 s.
+static bool move_retry(void) {
+    start(101, "192.0.2.7", "ends-network", 60);
+    run(900);
+    read_log();
+    EXPECT(g_nprocs >= 2 && g_procs[1].start - g_procs[0].gone < 600);
+    return true;
+}
+static bool move_direct(void) {
+    start(101, "192.0.2.7", "ends-direct", 60);
+    run(1200);
+    read_log();
+    EXPECT(g_nprocs == 1);
+    return true;
+}
+
 // Apple High Performance Screen Sharing apps ("apple:virtual@2") accept '@' and run ft-appless
 // ($FT_APPLESS), following the same one-stream-per-display and host_busy rules.
 static bool apple_backend(void) {
@@ -797,7 +823,7 @@ int main(int argc, char **argv) {
     const struct { const char *name; scenario s; } all[] = {
         {"stop then start", stop_start}, {"new settings", new_settings}, {"same host", same_host},
         {"other host", other_host},      {"hung ft-stream", hung},       {"focus and blur", focus_blur},
-        {"window closed", window_closed}, {"window retry", window_retry}, {"room panels", room_panels},
+        {"window closed", window_closed}, {"window retry", window_retry}, {"move retry", move_retry}, {"move direct", move_direct}, {"room panels", room_panels},
         {"room panel refused", room_panel_refused}, {"pointer leaves", pointer_leaves}, {"someone else", someone_else}, {"whose shortcuts", whose_shortcuts},
         {"named for its tile", named},
         {"apple backend", apple_backend}, {"app panel resize and focus", app_panel},

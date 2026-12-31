@@ -174,6 +174,93 @@ int main() {
         CHECK(moves_at[5] - moves_at[4] == (30 + kRerouteHoldMaxSeconds + 20) * s);
     }
 
+    // A stream that left a direct address: the next one keeps off it for the wait, which starts there.
+    {
+        const RerouteHistory first = AfterLeaving({}, moved - 90 * s, moved);  // Route chose it: never moved
+        CHECK(first.moved_ns == moved), CHECK(first.left_ns == moved), CHECK(first.hold_s == 0);
+        CHECK(RerouteHold(first, moved + 3 * s) == kRerouteHoldFirstSeconds);
+        CHECK(KeepsOffDirect(first, moved)), CHECK(KeepsOffDirect(first, moved + 59 * s));
+        CHECK(!KeepsOffDirect(first, moved + 60 * s));                      // tried again after the wait
+        CHECK(!KeepsOffDirect(first, moved - s));                           // from before a reboot
+        CHECK(!KeepsOffDirect({}, moved)), CHECK(!KeepsOffDirect({moved, 60}, moved + s));  // moved there, not left
+        // lost again soon after moving back: twice as long, and the host's other streams, a second later, no longer
+        const RerouteHistory again = AfterLeaving({moved, 60}, moved + s, moved + 30 * s);
+        CHECK(again.hold_s == 60), CHECK(RerouteHold(again, moved + 31 * s) == 120);
+        const RerouteHistory other = AfterLeaving(again, moved + 2 * s, moved + 31 * s);
+        CHECK(other.hold_s == 60), CHECK(RerouteHold(other, moved + 32 * s) == 120);
+        CHECK(KeepsOffDirect(other, moved + 150 * s)), CHECK(!KeepsOffDirect(other, moved + 151 * s));
+        // a link that had held, or was moved to long ago, starts over
+        CHECK(AfterLeaving({moved, 480}, moved + s, moved + 700 * s).hold_s == 0);
+        CHECK(AfterLeaving({moved, 480}, moved + 700 * s, moved + 730 * s).hold_s == 0);
+    }
+
+    // When a stream through a direct address leaves it: the link as made-up arrivals and answers, asked each 100 ms.
+    {
+        using Leave = DirectWatch::Leave;
+        const int64_t ms = 1'000'000, t0 = 9000 * s;
+        struct Link {
+            DirectWatch w;
+            int64_t arrived = 0, poor = 0;
+            bool direct = true, own = true;
+            int checks = 0;
+            Leave At(int64_t now) {
+                return w.Check(now, [&] { return arrived; }, poor, [&] { return ++checks, direct; }, [&] { return own; });
+            }
+            // Runs from..to; when it left (0: it didn't).
+            int64_t Run(int64_t from, int64_t to, Leave want) {
+                for (int64_t t = from; t <= to; t += 100'000'000)
+                    if (const Leave l = At(t); l != Leave::No) return l == want ? t : -1;
+                return 0;
+            }
+        };
+        Link l;
+        l.direct = false;
+        CHECK(l.Run(t0, t0 + 20 * s, Leave::Gone) == 0), CHECK(l.checks == 0);  // still connecting
+        l.arrived = t0;
+        const int64_t left = l.Run(t0, t0 + 20 * s, Leave::Gone);
+        CHECK(left == t0 + 2000 * ms);                                          // quiet 1 s, then 3 misses 0.5 s apart
+        l = {};
+        l.arrived = t0;                                                         // an idle desktop with no sound
+        CHECK(l.Run(t0, t0 + 600 * s, Leave::Gone) == 0), CHECK(l.checks > 100 && l.checks < 310);
+        l = {};
+        l.arrived = t0, l.direct = l.own = false;                               // the host sleeps, or restarts
+        CHECK(l.Run(t0, t0 + 60 * s, Leave::Gone) == 0);
+        l.own = true;                                                           // and then only the network is back
+        CHECK(l.Run(t0 + 60 * s, t0 + 70 * s, Leave::Gone) > 0);
+        l = {};
+        l.arrived = t0, l.direct = false;                                       // a hiccup: two misses, then a packet
+        CHECK(l.Run(t0, t0 + 1600 * ms, Leave::Gone) == 0), CHECK(l.checks == 2);
+        l.arrived = t0 + 1650 * ms;
+        CHECK(l.Run(t0 + 1700 * ms, t0 + 3600 * ms, Leave::Gone) == 0);
+        DirectWatch late;                                                       // a packet during the last check
+        int64_t at = t0;
+        for (int i = 0; i < 3; ++i)
+            CHECK(late.Check(t0 + (1000 + 500 * i) * ms, [&] { return at; }, 0, [] { return false; },
+                             [&] { return at = t0 + 2100 * ms, true; }) == Leave::No);
+
+        l = {};                                                                 // pictures come, a third of them lost
+        for (int64_t t = t0; t < t0 + 4900 * ms; t += 100 * ms) l.arrived = t, l.poor = t0, CHECK(l.At(t) == Leave::No);
+        l.arrived = t0 + 5000 * ms;
+        l.own = false;
+        CHECK(l.At(t0 + 5000 * ms) == Leave::No);                               // nowhere to go
+        l.own = true;
+        CHECK(l.At(t0 + 5100 * ms) == Leave::No);                               // asked again 2 s on
+        l.arrived = t0 + 7000 * ms;
+        CHECK(l.At(t0 + 7000 * ms) == Leave::Poor);
+        PoorLink p;                                                             // poor only while pictures come
+        p.Picture(t0), p.Said(true, t0);
+        CHECK(p.Since(t0 + 1000 * ms) == t0);
+        CHECK(p.Since(t0 + 4000 * ms) == 0);                                    // a still desktop since: no word on it
+        p.Picture(t0 + 60 * s);
+        CHECK(p.Since(t0 + 61 * s) == t0 + 60 * s);                             // they come again: from the start
+        p.Said(false, t0 + 62 * s), p.Picture(t0 + 62 * s);
+        CHECK(p.Since(t0 + 62 * s) == 0);
+        l = {};
+        l.poor = 0;                                                             // good again before then
+        for (int64_t t = t0; t < t0 + 60 * s; t += 100 * ms) l.arrived = t, CHECK(l.At(t) == Leave::No);
+        CHECK(l.checks == 0);
+    }
+
     // The history is a host's own file in the runtime folder, and nothing without one.
     CHECK(RerouteHistoryPath(nullptr, "mac.local").empty()), CHECK(RerouteHistoryPath("", "mac.local").empty());
     CHECK(RerouteHistoryPath("/run/user/1000", "mac.local") == "/run/user/1000/frametop-reroute-mac.local");
@@ -188,7 +275,14 @@ int main() {
         CHECK(ReadRerouteHistory(path).moved_ns == 0);  // no file yet
         WriteRerouteHistory(path, {moved, 120});
         RerouteHistory back = ReadRerouteHistory(path);
-        CHECK(back.moved_ns == moved), CHECK(back.hold_s == 120);
+        CHECK(back.moved_ns == moved), CHECK(back.hold_s == 120), CHECK(back.left_ns == 0);
+        WriteRerouteHistory(path, {moved, 60, moved});
+        back = ReadRerouteHistory(path);
+        CHECK(back.moved_ns == moved), CHECK(back.hold_s == 60), CHECK(back.left_ns == moved);
+        std::FILE *old = std::fopen(path.c_str(), "w");  // as written before left_ns
+        std::fputs("5000 60\n", old), std::fclose(old);
+        back = ReadRerouteHistory(path);
+        CHECK(back.moved_ns == 5000), CHECK(back.hold_s == 60), CHECK(back.left_ns == 0);
         for (const char *bad : {"", "soon\n", "-5 60\n", "5000 -1\n", "5000\n"}) {
             std::FILE *f = std::fopen(path.c_str(), "w");
             std::fputs(bad, f), std::fclose(f);

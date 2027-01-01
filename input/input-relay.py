@@ -167,7 +167,9 @@ pinches right after a key, since typing touches thumb to index like a pinch.
 Keys also go to ft-screens (@ft_screens, the Frametop desktop's compositor), which
 types them into the desktop screen that has focus: from pass-through keyboards, a USB or
 Bluetooth keyboard's media keys (its Consumer Control node, which has volume keys, so it's
-never grabbed and gamescope has them too), and keys a pointer device passes through. In
+never grabbed and gamescope has them too), and keys a pointer device passes through (a
+keyboard with a mouse node of its own, or a mouse's extra buttons that send keys; in pointer mode
+the virtual keyboard gets those only while typing goes to Steam, since gamescope reads it). In
 pointer mode a mouse button passed through as a key (BTN_MOUSE..BTN_TASK, a side button for
 Back) goes there too, and ft-screens gives it the screen the pointer is on, not the one
 typing goes to (it releases the button itself when the pointer leaves the screens, they
@@ -474,6 +476,8 @@ KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
 VOLUME_STANDIN = {KEY_MUTE: 0x2AB, KEY_VOLUMEUP: 0x2AC, KEY_VOLUMEDOWN: 0x2AD}
 VOLUME_ORIGINAL = {v: k for k, v in VOLUME_STANDIN.items()}
 VOLUME_CODES = set(VOLUME_STANDIN) | set(VOLUME_ORIGINAL)
+# The keys that work a player: next, play/pause, previous, stop, rewind, play CD, pause CD, play, fast forward
+MEDIA_CODES = frozenset((163, 164, 165, 166, 168, 200, 201, 207, 208))
 BUS_USB, BUS_BLUETOOTH, BUS_VIRTUAL = 0x03, 0x05, 0x06
 BUS_NETWORK = 0x1000  # ours, past the kernel's: a host's keyboard or mouse (see "Host devices")
 HOST_TIMEOUT = 3.0  # a host device with no word for this long goes away
@@ -1374,6 +1378,7 @@ class Node:
         self.remapped = False  # volume keys remapped to their stand-ins
         self.swapped = False  # Alt and Meta swapped in its keymap (ALT_META_SWAP)
         self.held = set()  # keys and buttons currently down, released if the device vanishes
+        self.typed = set()  # a pointer device's keys down on the desktop alone
         self.actions = {}  # pointer-mode buttons down: code -> the action they pressed (drop)
         self.last_watch = 0.0
 
@@ -2734,6 +2739,7 @@ class Relay:
         for code in node.held:
             (self.mouse if code >= BTN_MISC else self.keyboard).emit(EV_KEY, code, 0)
         node.held.clear()
+        node.typed.clear()  # (reconcile_desktop_keys lets go of them on the desktop)
         self.mouse.sync()
         self.keyboard.sync()
 
@@ -3579,16 +3585,31 @@ class Relay:
             if etype == EV_KEY:
                 action = buttons.get(str(code), DEFAULT_BUTTONS.get(code, "key"))
                 # A button that went down on the virtual devices (paused, POINTER=0, or as a
-                # key) comes up there, even if pointer mode or its binding changed meanwhile.
+                # key) comes up there, even if pointer mode or its binding changed meanwhile. So
+                # does a key that went down on the desktop alone (below).
                 went_virtual = value != 1 and code in node.held
-                if not went_virtual and (pointer or action == "pause_toggle") and action not in ("key", "none"):
+                went_desktop = value != 1 and code in node.typed and not went_virtual
+                if value == 1:
+                    node.typed.discard(code)  # (a key combination can take a release)
+                if not went_virtual and not went_desktop and (pointer or action == "pause_toggle") and action not in ("key", "none"):
                     if value == 1:
                         node.actions[code] = action
                     elif value == 0:
                         node.actions.pop(code, None)
                     self.do_action(action, value, now)
                     continue
-                if action == "none" and not went_virtual:
+                if action == "none" and not went_virtual and not went_desktop:
+                    continue
+                # A key typed on the desktop goes nowhere else, as a pass-through keyboard's
+                # doesn't: gamescope reads the virtual keyboard, and typed it into its focused app
+                # too (Frametop Settings opened from Steam got every key typed on a remote display).
+                # Not with POINTER=0: a 2D mouse's click on Steam's side isn't seen here, so typing
+                # may be Steam's by then, and these keys have no other way there. Nor media keys: a
+                # player on Steam's side hears them wherever typing goes, as it does a keyboard's
+                # Consumer Control node (the "volume" role).
+                if code < BTN_MISC and code not in MEDIA_CODES and (went_desktop or (pointer and value == 1 and now < self.desktop_until)):
+                    self.to_screens(code, value)
+                    (node.typed.add if value else node.typed.discard)(code)
                     continue
                 target = self.mouse if code >= BTN_MISC else self.keyboard
                 target.emit(etype, code, value)

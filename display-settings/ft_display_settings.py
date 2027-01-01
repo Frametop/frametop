@@ -59,6 +59,7 @@ CONF_PATH = ft_layout.CONF_PATH
 # gamescope's VR backend uploads a texture the size of a screen at start, through a
 # 1920x1080x4-byte buffer: more pixels than 1920x1080 abort it (see the design notes).
 MAX_PIXELS = 1920 * 1080
+MAX_SCREENS = 24  # ft-screens' own (screens/compositor.c): it ignores any more
 RESOLUTIONS = [(1280, 720), (1600, 900), (1920, 1080), (1728, 1080), (1920, 800), (2224, 928), (2560, 800)]
 SCREEN_RESOLUTIONS = ft_layout.SCREEN_RESOLUTIONS
 FT_SCREENS = "\0ft_screens"
@@ -499,6 +500,9 @@ class Backend(QObject):
     @Slot()
     def addScreen(self):
         layout = ft_layout.load_layout()
+        if ft_layout.screen_count(layout) >= MAX_SCREENS:
+            self.message.emit(f"The desktop shows {MAX_SCREENS} screens at most", True)
+            return
         layout.setdefault("screens", []).append({"size": [1920, 1080], "metres": 1920 / ft_layout.PIXELS_PER_METRE})
         if not self._save(layout):
             return

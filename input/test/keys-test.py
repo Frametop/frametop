@@ -1103,6 +1103,82 @@ def tests():
           (menus + 3, [("keyboard", META, 1), ("keyboard", META, 0)]))
     typed()
 
+    # A 3D pointer device with keys (a keyboard that has a mouse node): its keys go where typing goes,
+    # and nowhere else. gamescope reads the virtual keyboard, so with typing on the desktop or a remote
+    # display they went into its focused app as well.
+    SPACE = 57
+
+    def typing_goes(where):
+        to_relay(f"keyboard {where}")
+        time.sleep(0.05)
+
+    for mode in ("0", "1"):
+        conf["POINTER"] = mode
+        use(None)
+        for where in ("desktop 1 0 1 0", "desktop 1 0 1 1"):
+            typing_goes(where)
+            typed(), emitted()
+            key(SPACE, 1, ms_w); send(ms_w, relay.EV_KEY, SPACE, 2); key(SPACE, 0, ms_w)
+            check(f"POINTER={mode}, typing goes to '{where}': a pointer device's key goes there"
+                  + (" alone" if mode == "1" else ", and on the virtual keyboard (a 2D mouse's clicks aren't seen)"),
+                  (typed(), emitted()), (["key 57 1", "key 57 0"], [] if mode == "1" else
+                                         [("keyboard", SPACE, 1), ("keyboard", SPACE, 2), ("keyboard", SPACE, 0)]))
+        typing_goes("steam")
+        typed(), emitted()
+        key(SPACE, 1, ms_w); key(SPACE, 0, ms_w)
+        check(f"POINTER={mode}, typing goes to Steam: it goes on the virtual keyboard",
+              emitted(), [("keyboard", SPACE, 1), ("keyboard", SPACE, 0)])
+    typing_goes("desktop 1 0 1 1")
+    typed(), emitted()
+    for code in sorted(relay.MEDIA_CODES):
+        key(code, 1, ms_w); key(code, 0, ms_w)
+        check(f"a pointer device's media key {code} while typing is on a remote display: Steam's side hears it too",
+              ([t for t in typed() if t.startswith("key ")], emitted()), ([f"key {code} 1", f"key {code} 0"],
+               [("keyboard", code, 1), ("keyboard", code, 0)]))
+    key(A, 1, ms_w)
+    typing_goes("steam")
+    key(A, 0, ms_w)
+    check("typing moves to Steam with its key down: it comes up on the desktop, where it went down",
+          ([t for t in typed() if t.startswith("key ")], emitted()), (["key 30 1", "key 30 0"], []))
+    key(A, 1, ms_w)
+    typing_goes("desktop 1 0 1 1")
+    key(A, 0, ms_w)
+    check("...and to the desktop with one down: it comes up on the virtual keyboard",
+          emitted(), [("keyboard", A, 1), ("keyboard", A, 0)])
+    typed()
+    key(A, 1, ms_w)
+    devices["buttons"] = {MOUSE_ID: {str(A): "recenter"}}
+    use(None)  # mapped to an action while it's held
+    key(A, 0, ms_w)
+    check("mapped to an action while down on the desktop: it still comes up there",
+          ([t for t in typed() if t.startswith("key ")], emitted()), (["key 30 0"], []))
+    devices["buttons"] = {}
+    use(None)
+    key(A, 1, ms_w)
+    conf["POINTER"] = "0"
+    use(None)  # the 3D mouse switched off while it's held
+    key(A, 0, ms_w)
+    check("POINTER=0 while a key is down on the desktop alone: it comes up there, and nowhere else",
+          ([t for t in typed() if t.startswith("key ")], emitted()), (["key 30 0"], []))
+    conf["POINTER"] = "1"
+    devices["roles"] = {MOUSE_ID: "combo"}
+    use(None)
+    key(META, 1, ms_w); key(J, 1, ms_w); key(J, 0, ms_w); key(META, 0, ms_w)
+    typing_goes("steam")
+    typed(), emitted()
+    key(META, 1, ms_w); key(META, 0, ms_w)
+    check("a combination took Meta's release on the desktop: the next, for Steam, comes up on the virtual keyboard",
+          emitted(), [("keyboard", META, 1), ("keyboard", META, 0)])
+    typing_goes("desktop 1 0 1 0")
+    typed(), emitted()
+    key(relay.BTN_SIDE, 1, ms_w); key(relay.BTN_SIDE, 0, ms_w)
+    check("typing on the desktop doesn't change its mouse buttons", [e for e in emitted() if e[0] == "keyboard"], [])
+    typing_goes("steam")
+    devices["roles"] = {}
+    conf["POINTER"] = "0"
+    use(None)
+    typed(), emitted(), clicks()
+
     # "keys:CODES" taps a key combination where typing goes, from a controller button or a key
     # combination: all down in order, then up, on the press; the release sends nothing.
     check("keys: specs", [relay.keys_codes(a) for a in ("keys:125+32", "keys:", "keys:115", "keys:256",

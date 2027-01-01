@@ -192,8 +192,10 @@ ASKS = {**steampage.ASKS, **gamepadmode.ASKS}  # ft-screens' one-shot asks (list
 class NativeFocus:
     """Bridge changes in SteamVR's clicked focus, not laser hover, to ft-screens.
 
-    Only gamescope's native app windows are handled here. Frametop's panels already
-    report their own clicks, and Full Keyboard must keep the previous typing target.
+    Only gamescope's native app windows and Steam's web pages (the store) are handled
+    here. Frametop's panels already report their own clicks, and Full Keyboard must keep
+    the previous typing target. Not Steam's main panel (valve.steam.gamepadui.main): it
+    takes the focus as the Steam menu opens, with nothing clicked.
     Do not renew a native click every second: stale focus must not undo a later desktop
     click or Frunner's keyboard lease. A failed send is retried on the next sample.
     """
@@ -204,7 +206,7 @@ class NativeFocus:
     def update(self, key, out):
         if key == self.last:
             return
-        if re.fullmatch(r"gamescope\.[A-Za-z0-9_-]+\.window\.\d+", key):
+        if re.fullmatch(r"gamescope\.[A-Za-z0-9_-]+\.window\.\d+|valve\.steam\.browserview_[A-Za-z0-9_-]+", key):
             try:
                 out.sendto(f"click {key}".encode(), SCREENS)
             except OSError:

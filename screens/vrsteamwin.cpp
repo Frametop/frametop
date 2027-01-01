@@ -18,6 +18,7 @@
 // Shown, they'd catch the laser in front of the tiles: vrsteamhit.cpp shrinks them to nothing.
 
 #include "vrpanel.h"
+#include "mousepanel.h"
 #include "gsdisplay.h"
 #include "gslink.h"
 #include "steamcdp.h"
@@ -360,7 +361,7 @@ void SteamDashEvents(Screen &s, int index) {
     vr::VREvent_t ev;
     while (PollOverlay(s.overlay, &ev)) {
         const steamwin::Tracker *t = s.gsWin ? g_fleet.Find(s.gsWin) : nullptr;
-        if (!g_pages || !t) continue;
+        if (!g_pages || !t || !mousepanel::Event(index, ev)) continue;
         const std::string &page = t->Win().title;
         const int64_t now = NowMs();
         if (ev.eventType != vr::VREvent_FocusLeave) {
@@ -374,12 +375,6 @@ void SteamDashEvents(Screen &s, int index) {
                 if (off) g_glue.leftMs = now, g_glue.leftCrop = g_glue.crop;
                 g_glue.askAt = 0;
             }
-        }
-        const int ours = OurPointer(ev.trackedDeviceIndex);
-        if (ev.eventType == vr::VREvent_FocusLeave) {
-            if (ours >= 0 && g_mouseScreen == index) g_mouseScreen = -1;
-        } else if (ours > 0) {
-            g_mouseScreen = index, g_mouseDevice = ev.trackedDeviceIndex;
         }
         const int x = int(std::lround(ev.data.mouse.x)), y = s.height - int(std::lround(ev.data.mouse.y));
         switch (ev.eventType) {
